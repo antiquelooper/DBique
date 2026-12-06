@@ -1,0 +1,21 @@
+SET app:version "1.4.2"
+SET app:maintenance false
+SET app:banner "이번 주말 2배 이벤트!"
+INCRBY counter:visits 1024
+SET session:abc123 "{\"userId\":1,\"device\":\"pc\"}" EX 86400
+SETEX otp:user:1 3600 482913
+HSET user:1 name "김민준" email user1@example.com level 42 country KR
+HSET user:2 name "이서연" email user2@example.com level 17 country KR
+HSET user:3 name "Alice" email user3@example.com level 58 country US
+HSET user:4 name "Bob" email user4@example.com level 3 country DE
+HSET user:5 name "Carol" email user5@example.com level 29 country JP
+RPUSH queue:emails "welcome:user:4" "receipt:order:100001" "reset:user:2"
+SADD tags:popular vip beta whale guild-master
+ZADD leaderboard:season1 1500 user:1 2300 user:3 870 user:2 1999 user:5 120 user:4
+XADD stream:orders * orderNo 100001 status paid total 24.99
+XADD stream:orders * orderNo 100002 status shipped total 120.00
+JSON.SET product:W-001 $ "{\"sku\":\"W-001\",\"name\":\"Iron Sword\",\"price\":12.5,\"attributes\":{\"damage\":14}}"
+PFADD hll:daily-users user:1 user:2 user:3 user:1
+SELECT 1
+SET db1:hello "world from db 1"
+HSET db1:config theme dark lang ko

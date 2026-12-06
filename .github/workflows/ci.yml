@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    # A version tag (v0.3.0, v0.3.0-rc.1) also makes a draft GitHub release from the bundles.
+    tags: ["v*"]
+  pull_request:
+
+# A newer push to the same branch or PR makes the running one obsolete.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Format, lint and unit tests on every OS: the code has cfg(windows) / cfg(unix) parts, and
+  # clippy only sees the ones of the OS it runs on. Integration tests need the docker databases
+  # of dev/docker-compose.yml and skip themselves without DBIQUE_IT, so they are not run here.
+  check:
+    name: check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # WebKitGTK and GTK for Tauri; libdbus for the keyring's Secret Service client.
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libdbus-1-dev xdg-utils
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm test
+      # Also what the Rust build embeds: tauri::generate_context! needs ../dist to exist.
+      - run: pnpm build
+
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+        working-directory: src-tauri
+      - name: cargo clippy
+        run: cargo clippy --all-targets -- -D warnings
+        working-directory: src-tauri
+      - name: cargo test
+        run: cargo test --lib
+        working-directory: src-tauri
+
+  # Release bundles, kept as workflow artifacts; on a version tag also attached to a draft
+  # GitHub release, published by hand. Windows: NSIS .exe and WiX .msi. macOS: one universal
+  # (arm64 + x86_64) .dmg and .app, ad-hoc signed (bundle.macOS.signingIdentity "-"): without an
+  # Apple Developer ID Gatekeeper still asks once ("Open Anyway"), but the app is not "damaged".
+  # Linux: .AppImage, .deb and .rpm, built on the oldest runner for the oldest glibc.
+  bundle:
+    name: bundle (${{ matrix.os }})
+    needs: check
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+          - os: macos-latest
+            args: --target universal-apple-darwin
+          - os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libdbus-1-dev xdg-utils
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: pnpm install --frozen-lockfile
+      # Without a tagName (a branch push or PR) the action only builds and uploads artifacts.
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          # Creates the draft release and uploads to it; unused without a tag.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: ${{ matrix.args }}
+          uploadWorkflowArtifacts: true
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          releaseName: DBique ${{ github.ref_name }}
+          releaseBody: "How to install, and the first-launch steps for the unsigned builds: see the README's Install section."
+          releaseDraft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

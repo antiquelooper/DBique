@@ -1,0 +1,43 @@
+// UI texts by area. To add an area: create `<area>.ts` exporting `en` and
+// `ko: Record<keyof typeof en, string>`, then add it to this list. Keys are `<area>.<name>`.
+import * as common from "./common";
+import * as complete from "./complete";
+import * as conn from "./conn";
+import * as help from "./help";
+import * as history from "./history";
+import * as keymap from "./keymap";
+import * as menus from "./menus";
+import * as mongo from "./mongo";
+import * as mongoshell from "./mongoshell";
+import * as panels from "./panels";
+import * as rediscli from "./rediscli";
+import * as redismem from "./redismem";
+import * as refresh from "./refresh";
+import * as results from "./results";
+import * as run from "./run";
+import * as settings from "./settings";
+import * as shell from "./shell";
+import * as tabs from "./tabs";
+import * as views from "./views";
+
+export const DICTIONARIES = [
+  common,
+  complete,
+  conn,
+  help,
+  history,
+  keymap,
+  menus,
+  mongo,
+  mongoshell,
+  panels,
+  rediscli,
+  redismem,
+  refresh,
+  results,
+  run,
+  settings,
+  shell,
+  tabs,
+  views,
+] as const;

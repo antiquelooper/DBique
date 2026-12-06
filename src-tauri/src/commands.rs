@@ -1,0 +1,748 @@
+//! Thin IPC layer: validate input, then call `store`, `secrets`, `db`, `ai` and `fonts`.
+//! Engine tools (context-menu features) live in the submodules, one per engine.
+
+pub mod editor;
+pub mod mongo_tools;
+pub mod mysql_tools;
+pub mod redis_cli;
+pub mod redis_mem;
+pub mod redis_tools;
+
+use std::path::PathBuf;
+
+use serde::Serialize;
+use tauri::{State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::AppState;
+use crate::ai;
+use crate::bundle_crypto;
+use crate::db::mongo_exec;
+use crate::db::mysql_dump::restore::{self, RestoreOptions, RestorePick, RestoreReport};
+use crate::db::mysql_dump::{self, DumpOptions, DumpPlan, DumpReport};
+use crate::db::mysql_exec::{self, ScriptOptions, ScriptResult};
+use crate::db::redis::{self, KeyEdit, KeyInfo, KeyPage};
+use crate::db::{self, ObjectNode, QueryResult, Session};
+use crate::error::{AppError, Result};
+use crate::fonts;
+use crate::secrets::{AI_ACCOUNT, Secrets};
+use crate::ssh;
+use crate::store::{self, AiSettings, Connection, Folder, Kind, Provider, Ssh, Tree};
+
+pub(crate) fn required(value: &str, what: &str) -> Result<()> {
+    if value.trim().is_empty() {
+        return Err(AppError::Invalid(format!("{what} is required")));
+    }
+    Ok(())
+}
+
+/// Installed font family names for the font picker.
+#[tauri::command]
+pub async fn list_fonts() -> Result<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(fonts::installed_families)
+        .await
+        .map_err(AppError::internal)
+}
+
+#[tauri::command]
+pub async fn list_tree(state: State<'_, AppState>) -> Result<Tree> {
+    Ok(state.store()?.tree().clone())
+}
+
+#[tauri::command]
+pub async fn save_folder(state: State<'_, AppState>, folder: Folder) -> Result<Folder> {
+    state.store()?.save_folder(folder)
+}
+
+#[tauri::command]
+pub async fn delete_folder(state: State<'_, AppState>, id: String) -> Result<()> {
+    state.store()?.delete_folder(&id)
+}
+
+#[tauri::command]
+pub async fn save_connection(
+    state: State<'_, AppState>,
+    conn: Connection,
+    password: Option<String>,
+    ssh_secret: Option<String>,
+) -> Result<Connection> {
+    let saved = state.store()?.save_connection(conn)?;
+    state
+        .secrets
+        .apply(&Secrets::conn_account(&saved.id), password.as_deref())?;
+    // A connection without a tunnel keeps no SSH secret.
+    let ssh_secret = if saved.ssh.is_some() {
+        ssh_secret
+    } else {
+        Some(String::new())
+    };
+    state
+        .secrets
+        .apply(&Secrets::ssh_account(&saved.id), ssh_secret.as_deref())?;
+    state.drop_session(&saved.id).await;
+    Ok(saved)
+}
+
+/// Moves a connection to another folder (None: the root) or place (`before`: the connection it
+/// goes in front of, None: last) without dropping its session.
+#[tauri::command]
+pub async fn move_connection(
+    state: State<'_, AppState>,
+    id: String,
+    folder_id: Option<String>,
+    before: Option<String>,
+) -> Result<()> {
+    state
+        .store()?
+        .move_connection(&id, folder_id, before.as_deref())
+}
+
+/// Moves a folder under another one (None: the root), in front of `before` (None: last).
+#[tauri::command]
+pub async fn move_folder(
+    state: State<'_, AppState>,
+    id: String,
+    parent_id: Option<String>,
+    before: Option<String>,
+) -> Result<()> {
+    state
+        .store()?
+        .move_folder(&id, parent_id, before.as_deref())
+}
+
+#[tauri::command]
+pub async fn delete_connection(state: State<'_, AppState>, id: String) -> Result<()> {
+    state.store()?.delete_connection(&id)?;
+    state.secrets.delete(&Secrets::conn_account(&id))?;
+    state.secrets.delete(&Secrets::ssh_account(&id))?;
+    state.drop_session(&id).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn test_connection(
+    state: State<'_, AppState>,
+    mut conn: Connection,
+    password: Option<String>,
+    ssh_secret: Option<String>,
+) -> Result<()> {
+    store::validate_connection(&mut conn)?;
+    let stored = |account: String, given: Option<String>| match given {
+        Some(secret) => Ok(Some(secret)),
+        None if !conn.id.is_empty() => state.secrets.get(&account),
+        None => Ok(None),
+    };
+    let password = stored(Secrets::conn_account(&conn.id), password)?;
+    let ssh_secret = stored(Secrets::ssh_account(&conn.id), ssh_secret)?;
+    let (session, _tunnel) =
+        Session::connect_tunneled(&conn, password.as_deref(), ssh_secret.as_deref()).await?;
+    session.close().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn close_session(state: State<'_, AppState>, id: String) -> Result<()> {
+    state.drop_session(&id).await;
+    Ok(())
+}
+
+/// Connections by session state now; later changes come as the `sessions` event.
+#[tauri::command]
+pub async fn open_sessions(state: State<'_, AppState>) -> Result<crate::SessionStatus> {
+    Ok(state.sessions.lock().await.status())
+}
+
+/// The frontend calls this after a call on `id` failed: drops the session if its server is gone.
+#[tauri::command]
+pub async fn check_session(state: State<'_, AppState>, id: String) -> Result<()> {
+    state.check_session(&id).await;
+    Ok(())
+}
+
+/// Which secrets of a connection are in the keyring, so the dialog can say "not set" (an
+/// imported connection has none yet). The secrets themselves never leave the backend.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionSecrets {
+    password: bool,
+    ssh: bool,
+}
+
+#[tauri::command]
+pub async fn connection_secrets(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<ConnectionSecrets> {
+    Ok(ConnectionSecrets {
+        password: state.secrets.get(&Secrets::conn_account(&id))?.is_some(),
+        ssh: state.secrets.get(&Secrets::ssh_account(&id))?.is_some(),
+    })
+}
+
+/// Native open dialog for an SSH private key (any file name). The path goes into the
+/// connection; the key itself is read only when the tunnel opens.
+#[tauri::command]
+pub async fn pick_ssh_key(window: WebviewWindow) -> Result<Option<String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("SSH private key")
+        .pick_file(move |path| drop(tx.send(path)));
+    rx.await
+        .map_err(AppError::internal)?
+        .map(|path| {
+            path.into_path()
+                .map(|p| p.display().to_string())
+                .map_err(AppError::internal)
+        })
+        .transpose()
+}
+
+/// The SSH server's host key fingerprint, for the "trust this key?" question. Nothing is
+/// trusted or logged in; the frontend stores the answer in the connection.
+#[tauri::command]
+pub async fn ssh_host_key(mut ssh: Ssh) -> Result<String> {
+    store::validate_ssh(&mut ssh)?;
+    ssh::host_key(&ssh).await
+}
+
+const JSON_FILES: (&str, &[&str]) = ("JSON", &["json"]);
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionsExport {
+    path: String,
+    folders: usize,
+    connections: usize,
+}
+
+/// Writes every folder and connection to a file the user picks. The saved DB/SSH
+/// passwords go in too, encrypted with `passphrase`; plaintext secrets never reach the file.
+/// `None` if they cancel the dialog.
+#[tauri::command]
+pub async fn export_connections(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    passphrase: String,
+) -> Result<Option<ConnectionsExport>> {
+    // Before the dialog, so a weak passphrase does not cost the user a picked file name.
+    bundle_crypto::check_passphrase(&passphrase)?;
+    let Some(path) = pick_path(
+        &window,
+        "Export connections",
+        JSON_FILES,
+        Some("dbique-connections.json".into()),
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let bundle = state.store()?.export_bundle(&passphrase, |c| {
+        state.secrets.connection(&c.id, c.ssh.is_some())
+    })?;
+    store::write_bundle(&path, &bundle)?;
+    Ok(Some(ConnectionsExport {
+        path: path.display().to_string(),
+        folders: bundle.folders.len(),
+        connections: bundle.connections.len(),
+    }))
+}
+
+/// First step of an import: the user picks a file, which is read and checked; nothing is
+/// added. The preview carries the checked file back for `import_connections`.
+#[tauri::command]
+pub async fn import_connections_pick(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Option<store::ImportPreview>> {
+    let Some(path) = pick_path(&window, "Import connections", JSON_FILES, None).await? else {
+        return Ok(None);
+    };
+    let bundle = store::read_bundle(&path)?;
+    state.store()?.preview_import(bundle).map(Some)
+}
+
+/// Second step: adds what the preview showed. With the file's `passphrase`, the passwords saved
+/// in it go to the keyring for the connections that were created; without it (or for a file
+/// that has none) the imported connections have no password until the user enters it.
+#[tauri::command]
+pub async fn import_connections(
+    state: State<'_, AppState>,
+    bundle: store::ConnectionBundle,
+    passphrase: Option<String>,
+) -> Result<store::ImportReport> {
+    state
+        .store()?
+        .import_bundle(bundle, passphrase.as_deref(), |items| {
+            state.secrets.restore(items)
+        })
+}
+
+/// Does `query` write? Production connections ask before running one. Read off
+/// the text, so it needs no connection.
+#[tauri::command]
+pub fn classify_write(kind: Kind, query: String) -> bool {
+    db::protect::is_write(kind, &query)
+}
+
+#[tauri::command]
+pub async fn list_objects(
+    state: State<'_, AppState>,
+    id: String,
+    path: Vec<String>,
+    filter: Option<String>,
+) -> Result<Vec<ObjectNode>> {
+    let conn = state.connection(&id)?;
+    state
+        .session(&conn)
+        .await?
+        .list_objects(&conn, &path, filter.as_deref())
+        .await
+}
+
+#[tauri::command]
+pub async fn execute(
+    state: State<'_, AppState>,
+    id: String,
+    query: String,
+    database: Option<String>,
+) -> Result<QueryResult> {
+    required(&query, "Query")?;
+    let conn = state.connection(&id)?;
+    state
+        .session(&conn)
+        .await?
+        .execute(&conn, &query, database.as_deref())
+        .await
+}
+
+/// Runs the statements the editor cut out of its text, in order (MySQL on one
+/// connection). `request_id` names the run for `cancel_query`. A statement
+/// that fails is an outcome, not an error of the call.
+#[tauri::command]
+pub async fn execute_script(
+    state: State<'_, AppState>,
+    id: String,
+    request_id: String,
+    statements: Vec<String>,
+    database: Option<String>,
+    options: ScriptOptions,
+) -> Result<ScriptResult> {
+    required(&request_id, "Request id")?;
+    if statements.is_empty() || statements.iter().any(|s| s.trim().is_empty()) {
+        return Err(AppError::Invalid("Query is required".into()));
+    }
+    let conn = state.connection(&id)?;
+    let session = state.session(&conn).await?;
+    let db = db::target_db(&conn, database.as_deref());
+    match &session {
+        Session::MySql(pool) => {
+            mysql_exec::run_script(
+                pool,
+                &state.runs,
+                &conn,
+                &request_id,
+                db,
+                &statements,
+                options,
+            )
+            .await
+        }
+        Session::Mongo(client) => {
+            mongo_exec::run_script(
+                client,
+                &state.mongo_runs,
+                &conn,
+                &request_id,
+                db,
+                &statements,
+                options,
+            )
+            .await
+        }
+        Session::Redis(_) => Err(AppError::Invalid("Redis commands run one at a time".into())),
+    }
+}
+
+/// Stops the run `request_id` of a connection. `false` when it already finished.
+#[tauri::command]
+pub async fn cancel_query(
+    state: State<'_, AppState>,
+    id: String,
+    request_id: String,
+) -> Result<bool> {
+    let conn = state.connection(&id)?;
+    let session = state.session(&conn).await?;
+    match &session {
+        Session::MySql(pool) => mysql_exec::cancel(pool, &state.runs, &request_id).await,
+        Session::Mongo(client) => mongo_exec::cancel(client, &state.mongo_runs, &request_id).await,
+        Session::Redis(_) => Ok(false),
+    }
+}
+
+/// How many rows one SELECT statement returns in all, for the result's `Count`.
+#[tauri::command]
+pub async fn mysql_count_result(
+    state: State<'_, AppState>,
+    id: String,
+    query: String,
+    database: Option<String>,
+) -> Result<u64> {
+    required(&query, "Query")?;
+    let conn = state.connection(&id)?;
+    let session = state.session(&conn).await?;
+    mysql_exec::count_rows(
+        session.mysql()?,
+        db::target_db(&conn, database.as_deref()),
+        &query,
+    )
+    .await
+}
+
+/// Shows a native file dialog without blocking the async runtime: save when `save_as` is a
+/// file name, else open. `filter` is a name and its extensions, e.g. `("SQL", &["sql"])`.
+/// `None` when the user cancels. File access stays in Rust; the frontend never gets a path API.
+pub(crate) async fn pick_path(
+    window: &WebviewWindow,
+    title: &str,
+    filter: (&str, &[&str]),
+    save_as: Option<String>,
+) -> Result<Option<PathBuf>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let dialog = window
+        .dialog()
+        .file()
+        .set_parent(window)
+        .set_title(title)
+        .add_filter(filter.0, filter.1);
+    match save_as {
+        Some(name) => dialog
+            .set_file_name(name)
+            .save_file(move |path| drop(tx.send(path))),
+        None => dialog.pick_file(move |path| drop(tx.send(path))),
+    }
+    let picked = rx.await.map_err(AppError::internal)?;
+    picked
+        .map(|path| path.into_path().map_err(AppError::internal))
+        .transpose()
+}
+
+const SQL_FILES: (&str, &[&str]) = ("SQL", &["sql"]);
+
+/// The tables of one MySQL database (with size estimates) and how many triggers, routines and
+/// events it has, for the dump options dialog.
+#[tauri::command]
+pub async fn mysql_dump_plan(
+    state: State<'_, AppState>,
+    id: String,
+    database: String,
+) -> Result<DumpPlan> {
+    required(&database, "Database")?;
+    let conn = state.connection(&id)?;
+    let session = state.session(&conn).await?;
+    mysql_dump::dump_plan(session.mysql()?, &database).await
+}
+
+/// Dumps one MySQL database to a file the user picks, as `options` say. `None` if
+/// they cancel the save dialog.
+#[tauri::command]
+pub async fn mysql_dump(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+    database: String,
+    options: DumpOptions,
+) -> Result<Option<DumpReport>> {
+    required(&database, "Database")?;
+    options.validate()?;
+    let conn = state.connection(&id)?;
+    let session = state.session(&conn).await?;
+    let pool = session.mysql()?;
+    let name = mysql_dump::dump_file_name(&database);
+    let Some(path) = pick_path(&window, "Save dump", SQL_FILES, Some(name)).await? else {
+        return Ok(None);
+    };
+    mysql_dump::dump_with(pool, &database, &path, &options)
+        .await
+        .map(Some)
+}
+
+/// First step of a restore: the user picks a `.sql` file, which is scanned (nothing runs) so
+/// the frontend can say what it would do. `None` if they cancel the file dialog.
+#[tauri::command]
+pub async fn mysql_restore_pick(window: WebviewWindow) -> Result<Option<RestorePick>> {
+    let Some(path) = pick_path(&window, "Choose a .sql file", SQL_FILES, None).await? else {
+        return Ok(None);
+    };
+    restore::pick(path).await.map(Some)
+}
+
+/// Second step: runs the picked file (by `token`) in `database`, or in a new database first.
+/// The frontend confirms with the scan in front of the user.
+#[tauri::command]
+pub async fn mysql_restore_run(
+    state: State<'_, AppState>,
+    id: String,
+    database: String,
+    token: String,
+    options: RestoreOptions,
+) -> Result<RestoreReport> {
+    state.writable(&id)?;
+    required(&database, "Database")?;
+    if let Some(name) = &options.new_database {
+        required(name, "New database name")?;
+    }
+    let conn = state.connection(&id)?;
+    let session = state.session(&conn).await?;
+    restore::run(session.mysql()?, &database, &token, &options).await
+}
+
+/// `CREATE` statements of one database's tables and views, or of the one table or view `table`
+/// names, for the schema diff.
+#[tauri::command]
+pub async fn mysql_schema_ddl(
+    state: State<'_, AppState>,
+    id: String,
+    database: String,
+    table: Option<String>,
+) -> Result<mysql_dump::SchemaDdl> {
+    required(&database, "Database")?;
+    let conn = state.connection(&id)?;
+    let session = state.session(&conn).await?;
+    mysql_dump::schema_ddl(session.mysql()?, &database, table.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn redis_key_info(
+    state: State<'_, AppState>,
+    id: String,
+    db: String,
+    key: String,
+) -> Result<KeyInfo> {
+    let conn = state.connection(&id)?;
+    redis::key_info(state.session(&conn).await?.redis()?, &db, &key).await
+}
+
+/// `cursor` "0" starts over; `filter` is a substring or glob for hash fields and (sorted) set members.
+#[tauri::command]
+pub async fn redis_key_page(
+    state: State<'_, AppState>,
+    id: String,
+    db: String,
+    key: String,
+    cursor: String,
+    count: usize,
+    filter: Option<String>,
+) -> Result<KeyPage> {
+    let conn = state.connection(&id)?;
+    let session = state.session(&conn).await?;
+    redis::key_page(
+        session.redis()?,
+        &db,
+        &key,
+        &cursor,
+        count,
+        filter.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn redis_key_edit(
+    state: State<'_, AppState>,
+    id: String,
+    db: String,
+    key: String,
+    edit: KeyEdit,
+) -> Result<()> {
+    state.writable(&id)?;
+    let conn = state.connection(&id)?;
+    redis::edit_key(state.session(&conn).await?.redis()?, &db, &key, edit).await
+}
+
+/// `values`: one whole `stringSet`/`jsonSet`/`streamAdd`, or rows of one adding edit
+/// (`hashSet`, `listPush`, `setAdd`, `zsetAdd`), written by one command.
+#[tauri::command]
+pub async fn redis_key_create(
+    state: State<'_, AppState>,
+    id: String,
+    db: String,
+    key: String,
+    values: Vec<KeyEdit>,
+    ttl_ms: Option<i64>,
+) -> Result<()> {
+    state.writable(&id)?;
+    required(&key, "Key name")?;
+    let conn = state.connection(&id)?;
+    redis::create_key_items(
+        state.session(&conn).await?.redis()?,
+        &db,
+        &key,
+        &values,
+        ttl_ms,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn get_ai_settings(state: State<'_, AppState>) -> Result<AiSettings> {
+    let settings = state.store()?.ai_settings().clone();
+    Ok(AiSettings {
+        has_api_key: state.secrets.get(AI_ACCOUNT)?.is_some(),
+        ..settings
+    })
+}
+
+#[tauri::command]
+pub async fn save_ai_settings(
+    state: State<'_, AppState>,
+    settings: AiSettings,
+    api_key: Option<String>,
+) -> Result<()> {
+    state.store()?.save_ai_settings(settings)?;
+    // Chats survive: the next turn catches a restarted agent up from their history.
+    state.agent.stop();
+    state.secrets.apply(AI_ACCOUNT, api_key.as_deref())
+}
+
+/// One chat turn on a connection; returns the answer text (queries in fenced code blocks).
+/// `message` may be blank right after `ai_run`: the turn then carries the run's result.
+#[tauri::command]
+pub async fn ai_chat(
+    state: State<'_, AppState>,
+    id: String,
+    message: String,
+    database: Option<String>,
+) -> Result<String> {
+    let conn = state.connection(&id)?;
+    let database = db::target_db(&conn, database.as_deref()).map(str::to_owned);
+    let (history, text) = {
+        let chats = state.chats.lock().await;
+        let empty = ai::Chat::default();
+        let chat = chats.get(&id).unwrap_or(&empty);
+        (
+            chat.messages.clone(),
+            chat.turn_text(&message, database.as_deref())?,
+        )
+    };
+    let schema = state
+        .session(&conn)
+        .await?
+        .schema_summary(&conn, database.as_deref())
+        .await?;
+    let system = ai::system_prompt(conn.kind, database.as_deref(), &schema);
+    let settings = state.store()?.ai_settings().clone();
+    let reply = match settings.provider {
+        Provider::Openai => {
+            let api_key = state.secrets.get(AI_ACCOUNT)?;
+            ai::chat(&settings, api_key.as_deref(), &system, &history, &text).await?
+        }
+        // The agent authenticates itself; DBique's keyring is never handed to it.
+        Provider::Acp => {
+            let mcp = ai::acp::McpServer::for_connection(&state.config_dir, &id)?;
+            state
+                .agent
+                .chat(
+                    &settings.acp_command,
+                    settings.acp_agent,
+                    &settings.acp_model,
+                    &id,
+                    &system,
+                    &history,
+                    &text,
+                    Some(&mcp),
+                )
+                .await?
+        }
+    };
+    state
+        .chats
+        .lock()
+        .await
+        .entry(id)
+        .or_default()
+        .record(text, reply.clone(), database);
+    Ok(reply)
+}
+
+/// Forgets a connection's chat, including the agent session behind it.
+#[tauri::command]
+pub async fn ai_reset(state: State<'_, AppState>, id: String) -> Result<()> {
+    state.chats.lock().await.remove(&id);
+    state.agent.reset(&id).await;
+    Ok(())
+}
+
+/// The ACP agent's models; None for the OpenAI-compatible API or an agent that
+/// reports no model option. Starts the agent without prompting it.
+#[tauri::command]
+pub async fn ai_models(state: State<'_, AppState>) -> Result<Option<ai::acp::ModelChoice>> {
+    let settings = state.store()?.ai_settings().clone();
+    if settings.provider != Provider::Acp {
+        return Ok(None);
+    }
+    state
+        .agent
+        .models(&settings.acp_command, settings.acp_agent)
+        .await
+}
+
+/// Picks the ACP agent's model; empty is the agent's default. Open chats switch to it.
+#[tauri::command]
+pub async fn ai_set_model(state: State<'_, AppState>, model: String) -> Result<()> {
+    state.store()?.set_acp_model(model.clone())?;
+    state.agent.set_model(model.trim()).await
+}
+
+/// Runs a query the user approved on an AI Run card. The result, or the error,
+/// also goes to the AI with the next chat turn, capped.
+#[tauri::command]
+pub async fn ai_run(
+    state: State<'_, AppState>,
+    id: String,
+    query: String,
+    database: Option<String>,
+) -> Result<QueryResult> {
+    required(&query, "Query")?;
+    let conn = state.connection(&id)?;
+    let result = match state.session(&conn).await {
+        Ok(session) => session.execute(&conn, &query, database.as_deref()).await,
+        Err(e) => Err(e),
+    };
+    let note = ai::result_note(&query, db::target_db(&conn, database.as_deref()), &result);
+    state
+        .chats
+        .lock()
+        .await
+        .entry(id)
+        .or_default()
+        .attach_result(note);
+    result
+}
+
+/// Checks unsaved settings without spending tokens. `api_key`: `None` uses the stored key.
+#[tauri::command]
+pub async fn ai_test(
+    state: State<'_, AppState>,
+    mut settings: AiSettings,
+    api_key: Option<String>,
+) -> Result<String> {
+    store::validate_ai_settings(&mut settings)?;
+    match settings.provider {
+        Provider::Openai => {
+            let api_key = match api_key {
+                Some(key) => Some(key),
+                None => state.secrets.get(AI_ACCOUNT)?,
+            };
+            ai::test(&settings, api_key.as_deref()).await
+        }
+        Provider::Acp => {
+            state
+                .agent
+                .test(&settings.acp_command, settings.acp_agent)
+                .await
+        }
+    }
+}

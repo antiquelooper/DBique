@@ -1,0 +1,471 @@
+pub mod ai;
+pub mod bundle_crypto;
+mod commands;
+pub mod db;
+pub mod error;
+mod fonts;
+pub mod history;
+pub mod mcp;
+pub mod secrets;
+pub mod ssh;
+pub mod store;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+
+use serde::Serialize;
+use tauri::window::Color;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+
+use crate::db::Session;
+use crate::error::{AppError, Result};
+use crate::secrets::Secrets;
+use crate::store::{Connection, Store};
+
+/// An open session and the SSH tunnel it runs through; they live and die together.
+struct Open {
+    session: Session,
+    tunnel: Option<ssh::Tunnel>,
+    /// Tells this session from a later one for the same connection: a ping that started on
+    /// this one must not drop its replacement.
+    seq: u64,
+}
+
+impl Open {
+    /// A tunnel whose SSH session died cannot carry anything any more.
+    fn usable(&self) -> bool {
+        !self.tunnel.as_ref().is_some_and(ssh::Tunnel::is_closed)
+    }
+}
+
+/// The session cache and what the tree shows of it: a connection is connected
+/// (green), failed (red: the last contact with its server failed), or neither.
+#[derive(Default)]
+struct Sessions {
+    open: HashMap<String, Open>,
+    failed: HashSet<String>,
+    next_seq: u64,
+}
+
+/// The `sessions` event and `open_sessions`: connection ids by state.
+#[derive(Clone, Serialize)]
+pub(crate) struct SessionStatus {
+    connected: Vec<String>,
+    failed: Vec<String>,
+}
+
+impl Sessions {
+    fn status(&self) -> SessionStatus {
+        SessionStatus {
+            connected: self
+                .open
+                .iter()
+                .filter(|(_, open)| open.usable())
+                .map(|(id, _)| id.clone())
+                .collect(),
+            failed: self.failed.iter().cloned().collect(),
+        }
+    }
+}
+
+/// How often open sessions are pinged, so a server that went away turns its row red without
+/// anyone using it. Longer than `CONNECT_TIMEOUT`, which bounds one ping, so pings never pile up.
+const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Shared state behind every command.
+pub(crate) struct AppState {
+    store: Mutex<Store>,
+    secrets: Secrets,
+    /// Open sessions by connection id; opened on first use. Every change is announced to the
+    /// frontend as a `sessions` event (`SessionStatus`), so the tree can mark the rows.
+    sessions: tokio::sync::Mutex<Sessions>,
+    app: AppHandle,
+    /// Editor executions in flight, for `cancel_query`.
+    runs: db::mysql_exec::Runs,
+    /// MongoDB editor executions in flight, for `cancel_query`.
+    mongo_runs: db::mongo_exec::Runs,
+    /// Local ACP agent process for `Provider::Acp`; started on first use.
+    agent: ai::acp::Agent,
+    /// AI chat per connection id, in memory only.
+    chats: tokio::sync::Mutex<HashMap<String, ai::Chat>>,
+    /// Where `Store` lives; DBique's MCP server process loads it from here too.
+    config_dir: PathBuf,
+}
+
+impl AppState {
+    fn store(&self) -> Result<MutexGuard<'_, Store>> {
+        self.store
+            .lock()
+            .map_err(|_| AppError::Internal("Connection store is unavailable".into()))
+    }
+
+    fn connection(&self, id: &str) -> Result<Connection> {
+        self.store()?.connection(id).cloned()
+    }
+
+    /// Refuses a command that changes data when the connection is read-only. Every
+    /// command that writes calls this first; reads must not.
+    fn writable(&self, id: &str) -> Result<()> {
+        let conn = self.connection(id)?;
+        if conn.read_only {
+            return Err(db::protect::refused(&conn));
+        }
+        Ok(())
+    }
+
+    /// Cached session for `conn`, connecting with the stored password (through the SSH tunnel,
+    /// if it has one) when none is open. A failed connect marks the connection failed.
+    async fn session(&self, conn: &Connection) -> Result<Session> {
+        {
+            let mut sessions = self.sessions.lock().await;
+            match sessions.open.get(&conn.id) {
+                Some(open) if open.usable() => return Ok(open.session.clone()),
+                // A dead tunnel: the server is out of reach, whether or not reconnecting works.
+                Some(_) => {
+                    sessions.open.remove(&conn.id);
+                    sessions.failed.insert(conn.id.clone());
+                    self.announce(&sessions);
+                }
+                None => {}
+            }
+        }
+        // Connect without holding the cache lock so other connections stay usable meanwhile.
+        let password = self.secrets.get(&Secrets::conn_account(&conn.id))?;
+        let ssh_secret = self.secrets.get(&Secrets::ssh_account(&conn.id))?;
+        let connected =
+            Session::connect_tunneled(conn, password.as_deref(), ssh_secret.as_deref()).await;
+        let mut sessions = self.sessions.lock().await;
+        let (session, tunnel) = match connected {
+            Ok(pair) => pair,
+            Err(e) => {
+                if sessions.failed.insert(conn.id.clone()) {
+                    self.announce(&sessions);
+                }
+                return Err(e);
+            }
+        };
+        // A call that connected meanwhile wins; ours goes away with its tunnel.
+        if let Some(open) = sessions.open.get(&conn.id)
+            && open.usable()
+        {
+            return Ok(open.session.clone());
+        }
+        sessions.next_seq += 1;
+        let seq = sessions.next_seq;
+        sessions.open.insert(
+            conn.id.clone(),
+            Open {
+                session: session.clone(),
+                tunnel,
+                seq,
+            },
+        );
+        sessions.failed.remove(&conn.id);
+        self.announce(&sessions);
+        Ok(session)
+    }
+
+    fn announce(&self, sessions: &Sessions) {
+        // Only the tree's marks depend on it; a failed emit (window closing) loses nothing.
+        let _ = self.app.emit("sessions", sessions.status());
+    }
+
+    /// Where a dedicated connection (MONITOR, SUBSCRIBE) connects: the server itself, or the
+    /// local end of the connection's SSH tunnel.
+    async fn endpoint(&self, conn: &Connection) -> Result<Connection> {
+        self.session(conn).await?;
+        let sessions = self.sessions.lock().await;
+        Ok(sessions
+            .open
+            .get(&conn.id)
+            .and_then(|open| open.tunnel.as_ref())
+            .map_or_else(|| conn.clone(), |tunnel| tunnel.routed(conn)))
+    }
+
+    /// Drops the cached handle and the tunnel, and any failed mark: the connection was closed,
+    /// edited or deleted on purpose. In-flight calls keep their clone until they finish.
+    async fn drop_session(&self, id: &str) {
+        let mut sessions = self.sessions.lock().await;
+        let had = sessions.open.remove(id).is_some();
+        if sessions.failed.remove(id) || had {
+            self.announce(&sessions);
+        }
+    }
+
+    /// Pings `id`'s cached session; when the server no longer answers, drops it and marks the
+    /// connection failed. Runs after a failed call and every `PING_EVERY`. No session, no-op.
+    async fn check_session(&self, id: &str) {
+        let open = self
+            .sessions
+            .lock()
+            .await
+            .open
+            .get(id)
+            .map(|open| (open.session.clone(), open.seq, open.usable()));
+        let Some((session, seq, usable)) = open else {
+            return;
+        };
+        if usable && session.ping().await.is_ok() {
+            return;
+        }
+        let mut sessions = self.sessions.lock().await;
+        // Reconnected or closed while the ping waited: that newer state stands.
+        if sessions.open.get(id).is_none_or(|open| open.seq != seq) {
+            return;
+        }
+        sessions.open.remove(id);
+        sessions.failed.insert(id.to_string());
+        self.announce(&sessions);
+    }
+}
+
+/// Pings every open session each `PING_EVERY`, each on its own task so a slow server holds up
+/// no other.
+async fn ping_sessions(app: AppHandle) {
+    let mut every = tokio::time::interval(PING_EVERY);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        let ids: Vec<String> = {
+            let state = app.state::<AppState>();
+            let sessions = state.sessions.lock().await;
+            sessions.open.keys().cloned().collect()
+        };
+        for id in ids {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                app.state::<AppState>().check_session(&id).await;
+            });
+        }
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        // One app per user: every instance rewrites connections.json whole, so a second one would
+        // silently undo the first one's saves. Starting it again shows the running window instead.
+        // It has to be the first plugin.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
+        // Rust-side native dialogs only; no capability lets the frontend call the plugin.
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            // The window is built here rather than in tauri.conf.json so that its WebView starts
+            // with the OS theme's background (App.css's --bg). Set later, WebView2's default white
+            // shows until the page paints, a flash in dark mode. A theme forced
+            // opposite to the OS in Settings still shows the OS color for that moment.
+            let background = if os_prefers_dark() {
+                Color(0x0a, 0x0a, 0x0b, 0xff)
+            } else {
+                Color(0xff, 0xff, 0xff, 0xff)
+            };
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+                .title("DBique")
+                .inner_size(1280.0, 800.0)
+                .min_inner_size(800.0, 500.0)
+                .background_color(background)
+                .build()?;
+            let config_dir = app.path().app_config_dir()?;
+            let store = Store::load(config_dir.clone())?;
+            app.manage(AppState {
+                store: Mutex::new(store),
+                secrets: Secrets::new(secrets::SERVICE),
+                sessions: Default::default(),
+                app: app.handle().clone(),
+                runs: Default::default(),
+                mongo_runs: Default::default(),
+                agent: ai::acp::Agent::new(app.path().app_cache_dir()?.join("acp-workspace")),
+                chats: Default::default(),
+                config_dir,
+            });
+            tauri::async_runtime::spawn(ping_sessions(app.handle().clone()));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_tree,
+            commands::list_fonts,
+            commands::save_folder,
+            commands::delete_folder,
+            commands::move_folder,
+            commands::save_connection,
+            commands::move_connection,
+            commands::delete_connection,
+            commands::test_connection,
+            commands::close_session,
+            commands::open_sessions,
+            commands::check_session,
+            commands::list_objects,
+            // Query history and completion names
+            commands::editor::history_record,
+            commands::editor::history_list,
+            commands::editor::history_clear,
+            commands::editor::history_enabled,
+            commands::editor::history_set_enabled,
+            commands::editor::schema_names,
+            // Connection features: SSH tunnel, import/export, write protection
+            commands::connection_secrets,
+            commands::pick_ssh_key,
+            commands::ssh_host_key,
+            commands::export_connections,
+            commands::import_connections_pick,
+            commands::import_connections,
+            commands::classify_write,
+            commands::execute,
+            commands::execute_script,
+            commands::cancel_query,
+            commands::mysql_count_result,
+            // MySQL tools
+            commands::mysql_dump_plan,
+            commands::mysql_dump,
+            commands::mysql_restore_pick,
+            commands::mysql_restore_run,
+            commands::mysql_schema_ddl,
+            commands::mysql_tools::mysql_server_info,
+            commands::mysql_tools::mysql_processlist,
+            commands::mysql_tools::mysql_kill,
+            commands::mysql_tools::mysql_users,
+            commands::mysql_tools::mysql_grants,
+            commands::mysql_tools::mysql_create_user,
+            commands::mysql_tools::mysql_create_user_preview,
+            commands::mysql_tools::mysql_charsets,
+            commands::mysql_tools::mysql_create_database,
+            commands::mysql_tools::mysql_database_info,
+            commands::mysql_tools::mysql_drop_database,
+            commands::mysql_tools::mysql_create_table_preview,
+            commands::mysql_tools::mysql_create_table,
+            commands::mysql_tools::mysql_generate,
+            commands::mysql_tools::mysql_table_details,
+            commands::mysql_tools::mysql_table_def,
+            commands::mysql_tools::mysql_alter_preview,
+            commands::mysql_tools::mysql_alter_apply,
+            commands::mysql_tools::mysql_schema_defs,
+            commands::mysql_tools::mysql_sync_plan,
+            commands::mysql_tools::mysql_sync_sql,
+            commands::mysql_tools::mysql_sync_apply,
+            commands::mysql_tools::mysql_table_keys,
+            commands::mysql_tools::mysql_count_rows,
+            commands::mysql_tools::mysql_truncate_table,
+            commands::mysql_tools::mysql_drop_table,
+            commands::mysql_tools::mysql_rename_table,
+            commands::mysql_tools::mysql_export_table,
+            commands::mysql_tools::mysql_export_query,
+            commands::mysql_tools::mysql_import_pick,
+            commands::mysql_tools::mysql_import_run,
+            commands::mysql_tools::mysql_column_stats,
+            commands::mysql_tools::mysql_row_sql,
+            commands::mysql_tools::mysql_where_sql,
+            commands::mysql_tools::mysql_edit_preview,
+            commands::mysql_tools::mysql_apply_edits,
+            // MongoDB tools
+            commands::mongo_tools::mongo_server_status,
+            commands::mongo_tools::mongo_host_info,
+            commands::mongo_tools::mongo_current_op,
+            commands::mongo_tools::mongo_kill_op,
+            commands::mongo_tools::mongo_users,
+            commands::mongo_tools::mongo_roles,
+            commands::mongo_tools::mongo_create_user_preview,
+            commands::mongo_tools::mongo_create_user,
+            commands::mongo_tools::mongo_create_database,
+            commands::mongo_tools::mongo_create_collection,
+            commands::mongo_tools::mongo_db_stats,
+            commands::mongo_tools::mongo_drop_database,
+            commands::mongo_tools::mongo_drop_collection,
+            commands::mongo_tools::mongo_empty_collection,
+            commands::mongo_tools::mongo_rename_collection,
+            commands::mongo_tools::mongo_duplicate_collection,
+            commands::mongo_tools::mongo_collection_stats,
+            commands::mongo_tools::mongo_list_indexes,
+            commands::mongo_tools::mongo_create_index,
+            commands::mongo_tools::mongo_drop_index,
+            commands::mongo_tools::mongo_schema_analysis,
+            commands::mongo_tools::mongo_get_validation,
+            commands::mongo_tools::mongo_set_validation,
+            commands::mongo_tools::mongo_export_collection,
+            commands::mongo_tools::mongo_export_database,
+            commands::mongo_tools::mongo_export_query,
+            commands::mongo_tools::mongo_import,
+            commands::mongo_tools::mongo_apply_edits,
+            commands::mongo_tools::mongo_parse_document,
+            //
+            // Redis keys and tools
+            commands::redis_key_info,
+            commands::redis_key_page,
+            commands::redis_key_edit,
+            commands::redis_key_create,
+            commands::redis_tools::redis_info,
+            commands::redis_tools::redis_slowlog,
+            commands::redis_tools::redis_slowlog_reset,
+            commands::redis_tools::redis_clients,
+            commands::redis_tools::redis_client_kill,
+            commands::redis_tools::redis_pubsub_channels,
+            commands::redis_tools::redis_publish,
+            commands::redis_tools::redis_monitor_start,
+            commands::redis_tools::redis_subscribe_start,
+            commands::redis_tools::redis_stream_poll,
+            commands::redis_tools::redis_stream_stop,
+            commands::redis_tools::redis_db_size,
+            commands::redis_tools::redis_flush_db,
+            commands::redis_tools::redis_export,
+            commands::redis_tools::redis_import,
+            commands::redis_tools::redis_count_keys,
+            commands::redis_tools::redis_delete_keys,
+            commands::redis_tools::redis_expire_keys,
+            commands::redis_tools::redis_memory_keys,
+            commands::redis_tools::redis_key_rename,
+            commands::redis_tools::redis_key_copy,
+            commands::redis_tools::redis_key_move,
+            commands::redis_tools::redis_key_stats,
+            commands::redis_tools::redis_key_script,
+            commands::redis_tools::redis_key_copy_to,
+            commands::redis_tools::redis_command_info,
+            commands::redis_cli::redis_cli,
+            commands::redis_mem::redis_mem_start,
+            commands::redis_mem::redis_mem_poll,
+            commands::redis_mem::redis_mem_stop,
+            // AI
+            commands::get_ai_settings,
+            commands::save_ai_settings,
+            commands::ai_chat,
+            commands::ai_reset,
+            commands::ai_models,
+            commands::ai_set_model,
+            commands::ai_run,
+            commands::ai_test,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+
+/// Windows' "app mode" (Settings › Personalization › Colors): `AppsUseLightTheme` is 0 for dark.
+#[cfg(windows)]
+fn os_prefers_dark() -> bool {
+    windows_registry::CURRENT_USER
+        .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|key| key.get_u32("AppsUseLightTheme"))
+        .is_ok_and(|light| light == 0)
+}
+
+/// macOS: `AppleInterfaceStyle` is set (to "Dark") only in dark mode.
+#[cfg(target_os = "macos")]
+fn os_prefers_dark() -> bool {
+    std::process::Command::new("defaults")
+        .args(["read", "-g", "AppleInterfaceStyle"])
+        .output()
+        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("Dark"))
+}
+
+/// Linux: the freedesktop color-scheme setting that GNOME and most GTK desktops follow.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn os_prefers_dark() -> bool {
+    std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .output()
+        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("dark"))
+}

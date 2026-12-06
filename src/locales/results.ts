@@ -1,0 +1,83 @@
+// Result view tools: export, find, value panel, rows/columns.
+export const en = {
+  "results.export": "Export",
+  "results.exportTitle":
+    "Export the whole result (the statement runs again), not just the loaded rows",
+  "results.exportCsv": "CSV",
+  "results.exportJson": "JSON",
+  "results.exportXlsx": "Excel (.xlsx)",
+  "results.exportBusy": "Exporting the whole result…",
+  "results.exportFailed": "Export failed",
+  "results.exported": "Exported {count} {unit} ({size}, {time}) to {path}",
+  "results.exportedCapped":
+    "Exported the first {count} {unit} ({size}, {time}) to {path}. The result has more; an export stops at that many.",
+  "results.exportClipped":
+    "{cells} cells were cut to the 32,767 characters an Excel cell holds.",
+  "results.unitRows": "rows",
+  "results.unitDocs": "documents",
+  "results.find": "Find in results",
+  "results.findRows": "Find in loaded rows",
+  "results.findDocs": "Find in loaded documents",
+  "results.findCount": "{index} of {total}",
+  "results.findNone": "No matches",
+  "results.findPrev": "Previous match (Shift+Enter)",
+  "results.findNext": "Next match (Enter)",
+  "results.findClose": "Close (Esc)",
+  "results.value": "Value",
+  "results.valueTitle": "Show the value of the selected cell",
+  "results.valueEmpty": "Select a cell to see its value.",
+  "results.valueNull": "NULL",
+  "results.valueBinary": "Binary, {size} bytes",
+  "results.valueBinaryCut": "Binary, {size} bytes (the first {shown} shown)",
+  "results.valueChars": "{n} characters",
+  "results.valueCharsOne": "1 character",
+  "results.valueCopied": "Copied",
+  "results.valueClose": "Close the value panel",
+  "results.valueResize": "Resize the value panel",
+  "results.transpose": "Rows / Columns",
+  "results.transposeTitle":
+    "Show the selected row as a Column | Value table (and back)",
+  "results.column": "Column",
+} as const;
+
+export const ko: Record<keyof typeof en, string> = {
+  "results.export": "내보내기",
+  "results.exportTitle":
+    "불러온 행만이 아니라 결과 전체를 내보냅니다 (문장을 다시 실행합니다)",
+  "results.exportCsv": "CSV",
+  "results.exportJson": "JSON",
+  "results.exportXlsx": "Excel (.xlsx)",
+  "results.exportBusy": "결과 전체를 내보내는 중…",
+  "results.exportFailed": "내보내기에 실패했습니다",
+  "results.exported": "내보내기 완료: {count}{unit} ({size}, {time}) → {path}",
+  "results.exportedCapped":
+    "내보내기 완료: 앞의 {count}{unit} ({size}, {time}) → {path}. 결과가 더 있지만 내보내기는 이 개수에서 멈춥니다.",
+  "results.exportClipped":
+    "셀 {cells}개는 Excel 셀 하나에 들어가는 32,767자로 잘렸습니다.",
+  "results.unitRows": "행",
+  "results.unitDocs": "문서",
+  "results.find": "결과에서 찾기",
+  "results.findRows": "불러온 행에서 찾기",
+  "results.findDocs": "불러온 문서에서 찾기",
+  "results.findCount": "{total}개 중 {index}",
+  "results.findNone": "일치하는 항목 없음",
+  "results.findPrev": "이전 항목 (Shift+Enter)",
+  "results.findNext": "다음 항목 (Enter)",
+  "results.findClose": "닫기 (Esc)",
+  "results.value": "값",
+  "results.valueTitle": "선택한 셀의 값을 보여 줍니다",
+  "results.valueEmpty": "셀을 선택하면 값을 보여 줍니다.",
+  "results.valueNull": "NULL",
+  "results.valueBinary": "바이너리, {size}바이트",
+  "results.valueBinaryCut":
+    "바이너리, {size}바이트 (앞의 {shown}바이트만 표시)",
+  "results.valueChars": "{n}자",
+  "results.valueCharsOne": "{n}자",
+  "results.valueCopied": "복사했습니다",
+  "results.valueClose": "값 패널 닫기",
+  "results.valueResize": "값 패널 크기 조절",
+  "results.transpose": "행 / 열",
+  "results.transposeTitle":
+    "선택한 행을 열 이름 | 값 표로 보여 줍니다 (다시 누르면 원래대로)",
+  "results.column": "열",
+};

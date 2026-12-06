@@ -1,0 +1,1990 @@
+//! Schema sync A → B: the statements that make database B (or one table or view of
+//! it) like database A. `schema_defs` reads a database with a few information_schema queries (plus
+//! one `SHOW CREATE` per view, and per table when the `CREATE` text is wanted). `plan` is pure: it
+//! diffs every table both sides have with `alter::diff` (B as current, A as desired), compares
+//! foreign keys and views, and lists each change as an item the user can switch off. `script`
+//! orders the chosen items so the text runs top to bottom. Nothing here runs the script.
+
+use std::collections::{HashMap, HashSet};
+
+use mysql_async::Pool;
+use mysql_async::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use super::alter::{self, TableDef};
+use super::sql::table_ref;
+use super::{FK_COLUMNS, FkRow};
+use crate::db::mysql::{exec_rows, get_conn, quote_ident};
+use crate::db::mysql_dump::{
+    SCHEMA_OBJECT_LIMIT, order_views, show_create, strip_auto_increment, strip_definer, use_db,
+    view_dependencies,
+};
+use crate::error::{AppError, Result};
+
+/// Referential actions MySQL accepts.
+const FK_ACTIONS: [&str; 5] = [
+    "RESTRICT",
+    "CASCADE",
+    "SET NULL",
+    "NO ACTION",
+    "SET DEFAULT",
+];
+
+// --- What a database holds ---
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForeignKeyDef {
+    pub name: String,
+    pub columns: Vec<String>,
+    /// `None` for the table's own database; only another database is named.
+    #[serde(default)]
+    pub ref_schema: Option<String>,
+    pub ref_table: String,
+    pub ref_columns: Vec<String>,
+    pub on_update: String,
+    pub on_delete: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableSchema {
+    pub name: String,
+    pub def: TableDef,
+    #[serde(default)]
+    pub foreign_keys: Vec<ForeignKeyDef>,
+    /// `SHOW CREATE TABLE` without the AUTO_INCREMENT counter. Only read for side A, where a table
+    /// B lacks is created from it.
+    #[serde(default)]
+    pub create_sql: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewSchema {
+    pub name: String,
+    /// `SHOW CREATE VIEW` without the DEFINER.
+    pub create_sql: String,
+}
+
+/// A table that could not be read into a `TableDef`; the sync leaves it alone on both sides.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Skipped {
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaDefs {
+    pub database: String,
+    /// In name order.
+    pub tables: Vec<TableSchema>,
+    /// In creation order: a view comes after the views it selects from.
+    pub views: Vec<ViewSchema>,
+    #[serde(default)]
+    pub skipped: Vec<Skipped>,
+}
+
+// --- Reading ---
+
+/// (table, constraint, columns…) rows of every foreign key in the scope, grouped by table.
+async fn foreign_keys(
+    c: &mut mysql_async::Conn,
+    db: &str,
+    names: Option<&[String]>,
+) -> Result<HashMap<String, Vec<ForeignKeyDef>>> {
+    let mut out: HashMap<String, Vec<ForeignKeyDef>> = HashMap::new();
+    if names.is_some_and(<[String]>::is_empty) {
+        return Ok(out);
+    }
+    let (filter, params) = alter::scope("k.", db, names);
+    let rows: Vec<FkRow> = exec_rows(
+        c,
+        format!(
+            "{FK_COLUMNS}WHERE {filter} AND k.REFERENCED_TABLE_NAME IS NOT NULL \
+             ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION"
+        ),
+        params,
+    )
+    .await?;
+    for (name, _, table, column, ref_schema, ref_table, ref_column, on_update, on_delete) in rows {
+        let keys = out.entry(table).or_default();
+        match keys.last_mut() {
+            Some(key) if key.name == name => {
+                key.columns.push(column);
+                key.ref_columns.push(ref_column);
+            }
+            _ => keys.push(ForeignKeyDef {
+                name,
+                columns: vec![column],
+                ref_schema: (ref_schema != db).then_some(ref_schema),
+                ref_table,
+                ref_columns: vec![ref_column],
+                on_update,
+                on_delete,
+            }),
+        }
+    }
+    Ok(out)
+}
+
+/// What `db` holds, or only the tables and views in `only`. Unlike `schema_ddl` it refuses
+/// databases over the object limit: a cut-off list would make the sync drop what it never saw.
+pub async fn schema_defs(
+    pool: &Pool,
+    db: &str,
+    only: Option<&[String]>,
+    with_create: bool,
+) -> Result<SchemaDefs> {
+    alter::refuse_system(db)?;
+    let mut c = get_conn(pool).await?;
+    // `SHOW CREATE VIEW` leaves the qualifier off the tables of the current database; with
+    // another one current the text would depend on which pooled connection answered.
+    use_db(&mut c, db).await?;
+    let listed: Vec<(String, String)> = exec_rows(
+        &mut c,
+        "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES \
+         WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME",
+        (db,),
+    )
+    .await?;
+    if let Some(only) = only {
+        for name in only {
+            if !listed.iter().any(|(n, _)| n == name) {
+                return Err(AppError::NotFound(format!("{db}.{name} not found")));
+            }
+        }
+    }
+    let (views, tables): (Vec<_>, Vec<_>) = listed
+        .into_iter()
+        .filter(|(name, _)| only.is_none_or(|o| o.contains(name)))
+        .partition(|(_, kind)| kind == "VIEW");
+    if tables.len() + views.len() > SCHEMA_OBJECT_LIMIT {
+        return Err(AppError::invalid(format!(
+            "{db} has more than {SCHEMA_OBJECT_LIMIT} tables and views; compare single tables instead"
+        )));
+    }
+
+    let table_names: Vec<String> = tables.into_iter().map(|(name, _)| name).collect();
+    let scope = only.map(|_| table_names.as_slice());
+    let loaded = alter::load_many(&mut c, db, scope).await?;
+    let mut keys = foreign_keys(&mut c, db, scope).await?;
+    let mut tables = Vec::new();
+    let mut skipped = Vec::new();
+    for (name, def) in loaded {
+        match def {
+            Ok(def) => {
+                let create_sql = if with_create {
+                    strip_auto_increment(&show_create(&mut c, "TABLE", db, &name).await?)
+                } else {
+                    String::new()
+                };
+                tables.push(TableSchema {
+                    foreign_keys: keys.remove(&name).unwrap_or_default(),
+                    name,
+                    def,
+                    create_sql,
+                });
+            }
+            Err(e) => skipped.push(Skipped {
+                name,
+                reason: e.to_string(),
+            }),
+        }
+    }
+
+    let mut definitions = Vec::new();
+    for (name, _) in views {
+        let ddl = show_create(&mut c, "VIEW", db, &name).await?;
+        definitions.push((name, strip_definer(&ddl)));
+    }
+    let uses = if definitions.len() > 1 {
+        view_dependencies(&mut c, db).await
+    } else {
+        Vec::new()
+    };
+    let views = order_views(definitions, &uses)
+        .into_iter()
+        .map(|(name, create_sql)| ViewSchema { name, create_sql })
+        .collect();
+    Ok(SchemaDefs {
+        database: db.to_string(),
+        tables,
+        views,
+        skipped,
+    })
+}
+
+// --- The plan ---
+
+/// A pairing the user made: B's column `from` is the same column as A's `to`, renamed.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ColumnPair {
+    /// The table, by B's name.
+    pub table: String,
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncOptions {
+    /// Compare this table (or view) of A with this one of B, whatever they are called; `None`
+    /// compares the whole databases.
+    #[serde(default)]
+    pub pair: Option<(String, String)>,
+    #[serde(default)]
+    pub renames: Vec<ColumnPair>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ItemKind {
+    Create,
+    Drop,
+    Alter,
+    Replace,
+}
+
+/// Where a statement goes in the script. Foreign keys are let go first and put back last, so
+/// tables can be created, dropped and changed in any order in between.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Phase {
+    DropView,
+    DropForeignKey,
+    DropTable,
+    CreateTable,
+    Alter,
+    AddForeignKey,
+    CreateView,
+}
+
+#[derive(Debug)]
+struct Step {
+    phase: Phase,
+    /// Order inside the phase.
+    rank: usize,
+    /// For `Alter`, the table whose `ALTER` takes `sql` as one more clause.
+    table: String,
+    sql: String,
+}
+
+/// One change the user can take or leave.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncItem {
+    /// Stable across plans of the same two databases, so a choice survives a new pairing.
+    pub id: String,
+    /// The table or view it belongs to: B's name, or A's for one B lacks.
+    pub table: String,
+    pub view: bool,
+    pub kind: ItemKind,
+    pub label: String,
+    /// The statement as the script will have it.
+    pub sql: String,
+    /// Data or a schema object goes away for good: unchecked until the user asks.
+    pub destructive: bool,
+    pub warning: Option<String>,
+    #[serde(skip)]
+    steps: Vec<Step>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnBrief {
+    pub name: String,
+    pub column_type: String,
+}
+
+/// A table with columns only in A and columns only in B: some of them may be one column renamed.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameChoices {
+    pub table: String,
+    pub only_a: Vec<ColumnBrief>,
+    pub only_b: Vec<ColumnBrief>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncPlan {
+    pub items: Vec<SyncItem>,
+    pub renames: Vec<RenameChoices>,
+    /// What the sync could not handle (tables left out and why).
+    pub notes: Vec<String>,
+    #[serde(skip)]
+    database: String,
+    /// Tables to create or drop refer to each other in a cycle.
+    #[serde(skip)]
+    cyclic: bool,
+}
+
+type TablePair<'a> = (Option<&'a TableSchema>, Option<&'a TableSchema>);
+type ViewPair<'a> = (Option<&'a ViewSchema>, Option<&'a ViewSchema>);
+
+fn key(name: &str) -> String {
+    name.to_lowercase()
+}
+
+fn one_line(text: &str) -> String {
+    text.replace(['\n', '\r'], " ")
+}
+
+fn invalid(why: impl std::fmt::Display) -> AppError {
+    AppError::invalid(why)
+}
+
+/// End of the `` `schema`.`name` `` (or `` `name` ``) that starts at `from`.
+fn skip_name(s: &str, from: usize) -> usize {
+    let bytes = s.as_bytes();
+    let mut i = from;
+    while bytes.get(i) == Some(&b'`') {
+        i += 1;
+        while i < bytes.len() {
+            if bytes[i] != b'`' {
+                i += 1;
+            } else if bytes.get(i + 1) == Some(&b'`') {
+                i += 2;
+            } else {
+                break;
+            }
+        }
+        i += 1;
+        if bytes.get(i) == Some(&b'.') {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    i.min(s.len())
+}
+
+/// `CREATE TABLE `t` (…)` as `CREATE TABLE `db`.`t` (…);`.
+fn qualify_create(sql: &str, db: &str, name: &str) -> Result<String> {
+    let rest = sql
+        .trim()
+        .strip_prefix("CREATE TABLE ")
+        .ok_or_else(|| invalid(format!("The CREATE statement of {name} was not loaded")))?;
+    let at = skip_name(rest, 0);
+    Ok(format!(
+        "CREATE TABLE {}{};",
+        table_ref(Some(db), name),
+        &rest[at..]
+    ))
+}
+
+/// A view's `CREATE` taken apart at its name: what comes before the name, and what follows it
+/// with the tables of `from_db` renamed to `to_db`. `SHOW CREATE VIEW` writes the tables of the
+/// current database without a qualifier (8.0) or all of them qualified (5.7, MariaDB, or another
+/// current database): both read the same here.
+/// ponytail: the rename is a text replace of `` `from_db`. ``; a string literal in the view that
+/// happens to contain that exact text would change too. A SQL parser would fix it.
+fn view_parts(sql: &str, from_db: &str, to_db: &str) -> Result<(String, String)> {
+    const KEYWORD: &str = " VIEW ";
+    let at = sql
+        .find(KEYWORD)
+        .map(|n| n + KEYWORD.len())
+        .ok_or_else(|| invalid("Not a CREATE VIEW statement"))?;
+    let rest = sql[skip_name(sql, at)..].trim_end();
+    let rest = if from_db == to_db {
+        rest.to_string()
+    } else {
+        rest.replace(
+            &format!("{}.", quote_ident(from_db)),
+            &format!("{}.", quote_ident(to_db)),
+        )
+    };
+    Ok((sql[..at].to_string(), rest))
+}
+
+/// The view `sql` as `to_db.name`, for B.
+fn view_statement(sql: &str, from_db: &str, to_db: &str, name: &str) -> Result<String> {
+    let (head, rest) = view_parts(sql, from_db, to_db)?;
+    Ok(format!("{head}{}{rest}", table_ref(Some(to_db), name)))
+}
+
+/// Rank of each table so that it comes after the tables its foreign keys point at (`tables` are in
+/// name order); tables in a cycle follow in name order, and the flag says there was one.
+fn fk_order(tables: &[&TableSchema]) -> (Vec<usize>, bool) {
+    let index: HashMap<&str, usize> = tables
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.name.as_str(), i))
+        .collect();
+    let deps: Vec<Vec<usize>> = tables
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            t.foreign_keys
+                .iter()
+                .filter(|f| f.ref_schema.is_none())
+                .filter_map(|f| index.get(f.ref_table.as_str()).copied())
+                .filter(|&j| j != i)
+                .collect()
+        })
+        .collect();
+    let mut rank = vec![usize::MAX; tables.len()];
+    let mut cyclic = false;
+    // ponytail: quadratic in the table count; a real topological sort if thousands matter.
+    for next in 0..tables.len() {
+        let ready = (0..tables.len())
+            .find(|&i| rank[i] == usize::MAX && deps[i].iter().all(|&j| rank[j] != usize::MAX));
+        let i = match ready {
+            Some(i) => i,
+            None => {
+                cyclic = true;
+                match (0..tables.len()).find(|&i| rank[i] == usize::MAX) {
+                    Some(i) => i,
+                    None => break,
+                }
+            }
+        };
+        rank[i] = next;
+    }
+    (rank, cyclic)
+}
+
+// --- Foreign keys ---
+
+fn drop_fk_sql(db: &str, table: &str, fk: &ForeignKeyDef) -> String {
+    format!(
+        "ALTER TABLE {}\n  DROP FOREIGN KEY {};",
+        table_ref(Some(db), table),
+        quote_ident(&fk.name)
+    )
+}
+
+fn quoted(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|n| quote_ident(n))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `own` is the table's name on A and on B: a key that points at its own table keeps doing so.
+fn add_fk_sql(db: &str, table: &str, fk: &ForeignKeyDef, own: (&str, &str)) -> Result<String> {
+    let rule = |action: &str, what: &str| -> Result<String> {
+        let action = action.trim().to_ascii_uppercase();
+        if !FK_ACTIONS.contains(&action.as_str()) {
+            return Err(invalid(format!(
+                "Foreign key {}: {what} {action:?} is not accepted",
+                fk.name
+            )));
+        }
+        // NO ACTION is what an absent clause means, and SHOW CREATE TABLE leaves it out too.
+        Ok(if action == "NO ACTION" {
+            String::new()
+        } else {
+            format!(" {what} {action}")
+        })
+    };
+    let target = if fk.ref_schema.is_none() && fk.ref_table == own.0 {
+        own.1
+    } else {
+        &fk.ref_table
+    };
+    Ok(format!(
+        "ALTER TABLE {}\n  ADD CONSTRAINT {} FOREIGN KEY ({}) REFERENCES {} ({}){}{};",
+        table_ref(Some(db), table),
+        quote_ident(&fk.name),
+        quoted(&fk.columns),
+        table_ref(Some(fk.ref_schema.as_deref().unwrap_or(db)), target),
+        quoted(&fk.ref_columns),
+        rule(&fk.on_delete, "ON DELETE")?,
+        rule(&fk.on_update, "ON UPDATE")?,
+    ))
+}
+
+/// `RESTRICT` and `NO ACTION` do the same in InnoDB, and the server reports either.
+fn rule_key(action: &str) -> String {
+    let action = action.trim().to_ascii_uppercase();
+    if action == "RESTRICT" {
+        "NO ACTION".into()
+    } else {
+        action
+    }
+}
+
+/// What the ALTERs of all tables did to names, for comparing foreign keys.
+struct Ctx<'a> {
+    /// B's database.
+    db: &'a str,
+    /// B's table → (B's column, lower-cased → the column of A it becomes).
+    renames: HashMap<String, HashMap<String, String>>,
+    /// B's table → its columns (lower-cased) that an ALTER rewrites.
+    rewritten: HashMap<String, HashSet<String>>,
+}
+
+impl Ctx<'_> {
+    /// B's column of `table`, as A calls it once the sync is through.
+    fn renamed(&self, table: &str, column: &str) -> String {
+        self.renames
+            .get(table)
+            .and_then(|m| m.get(&key(column)))
+            .cloned()
+            .unwrap_or_else(|| column.to_string())
+    }
+
+    fn rewrites(&self, table: &str, column: &str) -> bool {
+        self.rewritten
+            .get(table)
+            .is_some_and(|s| s.contains(&key(column)))
+    }
+
+    /// Whether `fb`, a key of B's `table`, says what `fa`, a key of A's table, says once B's
+    /// columns have their A names: everything but the key's name.
+    fn same_fk(
+        &self,
+        table: &str,
+        own: (&str, &str),
+        fb: &ForeignKeyDef,
+        fa: &ForeignKeyDef,
+    ) -> bool {
+        // `None`: the key points at its own table, whatever that is called.
+        let target = |fk: &ForeignKeyDef, own: &str| {
+            (fk.ref_schema.is_some() || fk.ref_table != own).then(|| key(&fk.ref_table))
+        };
+        let same_names = |mine: &[String], theirs: &[String], owner: &str| {
+            mine.len() == theirs.len()
+                && mine
+                    .iter()
+                    .zip(theirs)
+                    .all(|(x, y)| key(&self.renamed(owner, x)) == key(y))
+        };
+        // The columns the key points at are renamed by the pairs of the table it points at.
+        let ref_owner = fb.ref_table.as_str();
+        same_names(&fb.columns, &fa.columns, table)
+            && fb.ref_schema.as_deref().map(key) == fa.ref_schema.as_deref().map(key)
+            && target(fb, own.1) == target(fa, own.0)
+            && same_names(&fb.ref_columns, &fa.ref_columns, ref_owner)
+            && rule_key(&fb.on_update) == rule_key(&fa.on_update)
+            && rule_key(&fb.on_delete) == rule_key(&fa.on_delete)
+    }
+
+    /// A column this key stands on gets rewritten, or one it points at.
+    fn touched(&self, table: &str, fk: &ForeignKeyDef) -> bool {
+        fk.columns.iter().any(|c| self.rewrites(table, c))
+            || (fk.ref_schema.is_none()
+                && fk
+                    .ref_columns
+                    .iter()
+                    .any(|c| self.rewrites(&fk.ref_table, c)))
+    }
+}
+
+fn describe_fk(fk: &ForeignKeyDef) -> String {
+    format!(
+        "FOREIGN KEY {} ({}) REFERENCES {} ({})",
+        quote_ident(&fk.name),
+        quoted(&fk.columns),
+        quote_ident(&fk.ref_table),
+        quoted(&fk.ref_columns)
+    )
+}
+
+/// The items for the foreign keys of one table both sides have.
+fn foreign_key_items(
+    a: &TableSchema,
+    b: &TableSchema,
+    ctx: &Ctx,
+    rank: usize,
+) -> Result<Vec<SyncItem>> {
+    let own = (a.name.as_str(), b.name.as_str());
+    let table = b.name.as_str();
+    let (a_keys, b_keys) = (&a.foreign_keys, &b.foreign_keys);
+    // Keys are paired by name first, then by what they say, so a key that only has another name
+    // is replaced rather than dropped and added as two things.
+    let mut taken = vec![false; b_keys.len()];
+    let mut partner: Vec<Option<usize>> = vec![None; a_keys.len()];
+    for (i, fa) in a_keys.iter().enumerate() {
+        if let Some(j) = b_keys.iter().position(|fb| key(&fb.name) == key(&fa.name)) {
+            partner[i] = Some(j);
+            taken[j] = true;
+        }
+    }
+    for (i, fa) in a_keys.iter().enumerate() {
+        if partner[i].is_none()
+            && let Some(j) =
+                (0..b_keys.len()).find(|&j| !taken[j] && ctx.same_fk(table, own, &b_keys[j], fa))
+        {
+            partner[i] = Some(j);
+            taken[j] = true;
+        }
+    }
+
+    let item = |id: String,
+                kind: ItemKind,
+                label: String,
+                destructive: bool,
+                warning: Option<String>,
+                steps: Vec<Step>| SyncItem {
+        sql: steps
+            .iter()
+            .map(|s| s.sql.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        id,
+        table: table.to_string(),
+        view: false,
+        kind,
+        label,
+        destructive,
+        warning,
+        steps,
+    };
+    let step = |phase: Phase, sql: String| Step {
+        phase,
+        rank,
+        table: table.to_string(),
+        sql,
+    };
+    let mut items = Vec::new();
+    for (i, fa) in a_keys.iter().enumerate() {
+        let add = step(Phase::AddForeignKey, add_fk_sql(ctx.db, table, fa, own)?);
+        let Some(j) = partner[i] else {
+            items.push(item(
+                format!("fk:{table}:add:{}", fa.name),
+                ItemKind::Alter,
+                format!("ADD {}", describe_fk(fa)),
+                false,
+                None,
+                vec![add],
+            ));
+            continue;
+        };
+        let fb = &b_keys[j];
+        let same = ctx.same_fk(table, own, fb, fa);
+        let renamed = key(&fb.name) != key(&fa.name);
+        if same && !renamed && !ctx.touched(table, fb) {
+            continue;
+        }
+        let (verb, why) = if !same {
+            ("CHANGE", None)
+        } else if renamed {
+            ("RENAME", None)
+        } else {
+            (
+                "REBUILD",
+                Some(format!(
+                    "{table}: foreign key {} is dropped and added again because a column it \
+                     uses is rewritten.",
+                    fb.name
+                )),
+            )
+        };
+        items.push(item(
+            format!("fk:{table}:change:{}", fa.name),
+            ItemKind::Alter,
+            format!("{verb} {}", describe_fk(fa)),
+            false,
+            why,
+            vec![
+                step(Phase::DropForeignKey, drop_fk_sql(ctx.db, table, fb)),
+                add,
+            ],
+        ));
+    }
+    for (fb, _) in b_keys.iter().zip(&taken).filter(|(_, used)| !**used) {
+        items.push(item(
+            format!("fk:{table}:drop:{}", fb.name),
+            ItemKind::Drop,
+            format!("DROP {}", describe_fk(fb)),
+            true,
+            Some(format!("{table}: foreign key {} is dropped.", fb.name)),
+            vec![step(Phase::DropForeignKey, drop_fk_sql(ctx.db, table, fb))],
+        ));
+    }
+    Ok(items)
+}
+
+// --- Tables and views ---
+
+fn alter_plan(a: &TableSchema, b: &TableSchema, renames: &[&ColumnPair]) -> Result<alter::Plan> {
+    let mut desired = a.def.clone();
+    // The next AUTO_INCREMENT value is data, not structure.
+    desired.options.auto_increment = None;
+    desired.options.convert = false;
+    for c in &mut desired.columns {
+        c.renamed_from = None;
+    }
+    for r in renames {
+        let column = desired
+            .columns
+            .iter_mut()
+            .find(|c| key(&c.name) == key(&r.to))
+            .ok_or_else(|| invalid(format!("Column {} does not exist in {}", r.to, a.name)))?;
+        column.renamed_from = Some(r.from.clone());
+    }
+    alter::diff(&b.def, &desired)
+}
+
+fn alter_items(b: &TableSchema, plan: &alter::Plan, db: &str, rank: usize) -> Vec<SyncItem> {
+    plan.clauses
+        .iter()
+        .map(|clause| SyncItem {
+            id: format!("alter:{}:{}", b.name, clause.sql),
+            table: b.name.clone(),
+            view: false,
+            kind: ItemKind::Alter,
+            label: one_line(&clause.sql),
+            sql: alter::alter_statement(db, &b.name, &[clause.sql.as_str()]).unwrap_or_default(),
+            destructive: clause.destructive,
+            warning: clause.warning.as_ref().map(|w| format!("{}: {w}", b.name)),
+            steps: vec![Step {
+                phase: Phase::Alter,
+                rank,
+                table: b.name.clone(),
+                sql: clause.sql.clone(),
+            }],
+        })
+        .collect()
+}
+
+fn whole_item(
+    table: &str,
+    view: bool,
+    kind: ItemKind,
+    label: String,
+    sql: String,
+    warning: Option<String>,
+    (phase, rank): (Phase, usize),
+) -> SyncItem {
+    SyncItem {
+        id: format!(
+            "{}:{table}",
+            match (view, kind) {
+                (false, ItemKind::Create) => "create",
+                (false, _) => "drop",
+                (true, ItemKind::Create) => "create-view",
+                (true, ItemKind::Replace) => "replace-view",
+                (true, _) => "drop-view",
+            }
+        ),
+        table: table.to_string(),
+        view,
+        kind,
+        label,
+        destructive: kind == ItemKind::Drop,
+        warning,
+        steps: vec![Step {
+            phase,
+            rank,
+            table: table.to_string(),
+            sql: sql.clone(),
+        }],
+        sql,
+    }
+}
+
+fn choices(a: &TableSchema, b: &TableSchema) -> Option<RenameChoices> {
+    let brief = |c: &alter::ColumnDef| ColumnBrief {
+        name: c.name.clone(),
+        column_type: c.column_type.clone(),
+    };
+    let has = |t: &TableSchema, name: &str| t.def.columns.iter().any(|c| key(&c.name) == key(name));
+    let only_a: Vec<_> = a
+        .def
+        .columns
+        .iter()
+        .filter(|c| !has(b, &c.name))
+        .map(brief)
+        .collect();
+    let only_b: Vec<_> = b
+        .def
+        .columns
+        .iter()
+        .filter(|c| !has(a, &c.name))
+        .map(brief)
+        .collect();
+    (!only_a.is_empty() && !only_b.is_empty()).then(|| RenameChoices {
+        table: b.name.clone(),
+        only_a,
+        only_b,
+    })
+}
+
+/// The pairs of tables and of views to compare when whole databases are synced. Skipped tables
+/// are left out of both sides; a name that is a table on one side and a view on the other is
+/// left out with a note.
+fn database_objects<'a>(
+    a: &'a SchemaDefs,
+    b: &'a SchemaDefs,
+    notes: &mut Vec<String>,
+) -> (Vec<TablePair<'a>>, Vec<ViewPair<'a>>) {
+    for s in a.skipped.iter().chain(&b.skipped) {
+        notes.push(format!("Table {} was left out: {}", s.name, s.reason));
+    }
+    let skipped: HashSet<&str> = a
+        .skipped
+        .iter()
+        .chain(&b.skipped)
+        .map(|s| s.name.as_str())
+        .collect();
+    let by_name = |d: &'a SchemaDefs| -> HashMap<&'a str, &'a TableSchema> {
+        d.tables.iter().map(|t| (t.name.as_str(), t)).collect()
+    };
+    let views_by_name = |d: &'a SchemaDefs| -> HashMap<&'a str, &'a ViewSchema> {
+        d.views.iter().map(|v| (v.name.as_str(), v)).collect()
+    };
+    let (a_tables, b_tables) = (by_name(a), by_name(b));
+    let (a_views, b_views) = (views_by_name(a), views_by_name(b));
+    let mut clash = HashSet::new();
+    for name in a_tables.keys().filter(|n| b_views.contains_key(*n)) {
+        notes.push(format!("{name} is a table in A but a view in B; left out."));
+        clash.insert(*name);
+    }
+    for name in a_views.keys().filter(|n| b_tables.contains_key(*n)) {
+        notes.push(format!("{name} is a view in A but a table in B; left out."));
+        clash.insert(*name);
+    }
+    let names = |x: Vec<&'a str>, y: Vec<&'a str>| -> Vec<&'a str> {
+        let mut all: Vec<&str> = x
+            .into_iter()
+            .chain(y)
+            .filter(|n| !skipped.contains(n) && !clash.contains(n))
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    };
+    let tables = names(
+        a_tables.keys().copied().collect(),
+        b_tables.keys().copied().collect(),
+    )
+    .into_iter()
+    .map(|n| (a_tables.get(n).copied(), b_tables.get(n).copied()))
+    .collect();
+    let views = names(
+        a_views.keys().copied().collect(),
+        b_views.keys().copied().collect(),
+    )
+    .into_iter()
+    .map(|n| (a_views.get(n).copied(), b_views.get(n).copied()))
+    .collect();
+    (tables, views)
+}
+
+/// The one pair to compare when a table (or view) is synced with another.
+fn pair_objects<'a>(
+    a: &'a SchemaDefs,
+    b: &'a SchemaDefs,
+    x: &str,
+    y: &str,
+) -> Result<(Vec<TablePair<'a>>, Vec<ViewPair<'a>>)> {
+    for (defs, name) in [(a, x), (b, y)] {
+        if let Some(s) = defs.skipped.iter().find(|s| s.name == name) {
+            return Err(invalid(format!(
+                "Table {name} cannot be synced: {}",
+                s.reason
+            )));
+        }
+    }
+    let table = |d: &'a SchemaDefs, n: &str| d.tables.iter().find(|t| t.name == n);
+    let view = |d: &'a SchemaDefs, n: &str| d.views.iter().find(|v| v.name == n);
+    match (table(a, x), table(b, y), view(a, x), view(b, y)) {
+        (Some(at), Some(bt), _, _) => Ok((vec![(Some(at), Some(bt))], Vec::new())),
+        (_, _, Some(av), Some(bv)) => Ok((Vec::new(), vec![(Some(av), Some(bv))])),
+        (None, _, None, _) => Err(AppError::NotFound(format!("{x} was not found in A"))),
+        (_, None, _, None) => Err(AppError::NotFound(format!("{y} was not found in B"))),
+        _ => Err(invalid(
+            "A table can only be synced with a table, and a view with a view",
+        )),
+    }
+}
+
+/// Every difference between A and B as items, with what the renames the user paired imply.
+pub fn plan(a: &SchemaDefs, b: &SchemaDefs, options: &SyncOptions) -> Result<SyncPlan> {
+    let mut out = SyncPlan {
+        items: Vec::new(),
+        renames: Vec::new(),
+        notes: Vec::new(),
+        database: b.database.clone(),
+        cyclic: false,
+    };
+    let (tables, views) = match &options.pair {
+        Some((x, y)) => pair_objects(a, b, x, y)?,
+        None => database_objects(a, b, &mut out.notes),
+    };
+
+    // The ALTER of every table both sides have, first: foreign keys need to know which columns
+    // of other tables it rewrites.
+    let mut ctx = Ctx {
+        db: &b.database,
+        renames: HashMap::new(),
+        rewritten: HashMap::new(),
+    };
+    let mut alters: HashMap<&str, alter::Plan> = HashMap::new();
+    for (x, y) in &tables {
+        let (Some(at), Some(bt)) = (x, y) else {
+            continue;
+        };
+        let pairs: Vec<&ColumnPair> = options
+            .renames
+            .iter()
+            .filter(|r| r.table == bt.name)
+            .collect();
+        match alter_plan(at, bt, &pairs) {
+            Ok(p) => {
+                ctx.rewritten.insert(
+                    bt.name.clone(),
+                    p.rewritten.iter().map(|c| key(c)).collect(),
+                );
+                ctx.renames.insert(
+                    bt.name.clone(),
+                    pairs.iter().map(|r| (key(&r.from), r.to.clone())).collect(),
+                );
+                alters.insert(&bt.name, p);
+            }
+            Err(e) => out
+                .notes
+                .push(format!("Table {} cannot be synced: {e}", bt.name)),
+        }
+    }
+
+    // Tables to create go referenced-first, tables to drop referencing-first.
+    let created: Vec<&TableSchema> = tables
+        .iter()
+        .filter_map(|(x, y)| y.is_none().then_some(*x).flatten())
+        .collect();
+    let dropped: Vec<&TableSchema> = tables
+        .iter()
+        .filter_map(|(x, y)| x.is_none().then_some(*y).flatten())
+        .collect();
+    let (create_rank, create_cycle) = fk_order(&created);
+    let (drop_rank, drop_cycle) = fk_order(&dropped);
+    out.cyclic = create_cycle || drop_cycle;
+    let create_rank: HashMap<&str, usize> = created
+        .iter()
+        .map(|t| t.name.as_str())
+        .zip(create_rank)
+        .collect();
+    let drop_rank: HashMap<&str, usize> = dropped
+        .iter()
+        .map(|t| t.name.as_str())
+        .zip(drop_rank.iter().map(|r| dropped.len() - 1 - r))
+        .collect();
+
+    for (n, (x, y)) in tables.iter().enumerate() {
+        match (x, y) {
+            (Some(at), None) => {
+                let sql = qualify_create(&at.create_sql, &b.database, &at.name)?;
+                out.items.push(whole_item(
+                    &at.name,
+                    false,
+                    ItemKind::Create,
+                    format!("CREATE TABLE {}", quote_ident(&at.name)),
+                    sql,
+                    None,
+                    (Phase::CreateTable, create_rank[at.name.as_str()]),
+                ));
+            }
+            (None, Some(bt)) => out.items.push(whole_item(
+                &bt.name,
+                false,
+                ItemKind::Drop,
+                format!("DROP TABLE {}", quote_ident(&bt.name)),
+                format!("DROP TABLE {};", table_ref(Some(&b.database), &bt.name)),
+                Some(format!("Dropping table {} deletes its data.", bt.name)),
+                (Phase::DropTable, drop_rank[bt.name.as_str()]),
+            )),
+            (Some(at), Some(bt)) => {
+                let Some(p) = alters.get(bt.name.as_str()) else {
+                    continue;
+                };
+                out.items.extend(alter_items(bt, p, &b.database, n));
+                out.items.extend(foreign_key_items(at, bt, &ctx, n)?);
+                out.renames.extend(choices(at, bt));
+            }
+            (None, None) => {}
+        }
+    }
+
+    // Views come last; one that selects from another view comes after it.
+    let a_rank: HashMap<&str, usize> = a
+        .views
+        .iter()
+        .enumerate()
+        .map(|(i, v)| (v.name.as_str(), i))
+        .collect();
+    let b_rank: HashMap<&str, usize> = b
+        .views
+        .iter()
+        .enumerate()
+        .map(|(i, v)| (v.name.as_str(), b.views.len() - 1 - i))
+        .collect();
+    for (x, y) in &views {
+        let statement = |view: &ViewSchema, name: &str| {
+            view_statement(&view.create_sql, &a.database, &b.database, name)
+        };
+        match (x, y) {
+            (Some(av), None) => match statement(av, &av.name) {
+                Ok(sql) => out.items.push(whole_item(
+                    &av.name,
+                    true,
+                    ItemKind::Create,
+                    format!("CREATE VIEW {}", quote_ident(&av.name)),
+                    create_or_replace(&sql),
+                    None,
+                    (
+                        Phase::CreateView,
+                        a_rank.get(av.name.as_str()).copied().unwrap_or(0),
+                    ),
+                )),
+                Err(e) => out.notes.push(format!("View {} left out: {e}", av.name)),
+            },
+            (None, Some(bv)) => out.items.push(whole_item(
+                &bv.name,
+                true,
+                ItemKind::Drop,
+                format!("DROP VIEW {}", quote_ident(&bv.name)),
+                format!("DROP VIEW {};", table_ref(Some(&b.database), &bv.name)),
+                Some(format!("Dropping view {}.", bv.name)),
+                (
+                    Phase::DropView,
+                    b_rank.get(bv.name.as_str()).copied().unwrap_or(0),
+                ),
+            )),
+            (Some(av), Some(bv)) => {
+                let same = matches!(
+                    (
+                        view_parts(&av.create_sql, &a.database, &b.database),
+                        view_parts(&bv.create_sql, &b.database, &b.database)
+                    ),
+                    (Ok(wanted), Ok(have)) if wanted == have
+                );
+                if !same {
+                    match statement(av, &bv.name) {
+                        Ok(sql) => out.items.push(whole_item(
+                            &bv.name,
+                            true,
+                            ItemKind::Replace,
+                            format!("CREATE OR REPLACE VIEW {}", quote_ident(&bv.name)),
+                            create_or_replace(&sql),
+                            None,
+                            (
+                                Phase::CreateView,
+                                a_rank.get(av.name.as_str()).copied().unwrap_or(0),
+                            ),
+                        )),
+                        Err(e) => out.notes.push(format!("View {} left out: {e}", bv.name)),
+                    }
+                }
+            }
+            (None, None) => {}
+        }
+    }
+    Ok(out)
+}
+
+/// `CREATE … VIEW …;` as `CREATE OR REPLACE … VIEW …;`.
+fn create_or_replace(sql: &str) -> String {
+    let body = sql.strip_prefix("CREATE ").unwrap_or(sql);
+    format!(
+        "CREATE OR REPLACE {};",
+        body.trim_end().trim_end_matches(';')
+    )
+}
+
+impl SyncPlan {
+    /// Warnings (and notes) and the statements of the items with these ids, in the order they can run.
+    fn statements(&self, selected: &[String]) -> (Vec<String>, Vec<String>) {
+        let chosen: HashSet<&str> = selected.iter().map(String::as_str).collect();
+        let items: Vec<&SyncItem> = self
+            .items
+            .iter()
+            .filter(|i| chosen.contains(i.id.as_str()))
+            .collect();
+        let mut warnings = self.notes.clone();
+        warnings.extend(items.iter().filter_map(|i| i.warning.clone()));
+
+        let mut steps: Vec<&Step> = items.iter().flat_map(|i| i.steps.iter()).collect();
+        // Stable: clauses of one table keep the order `alter::diff` gave them.
+        steps.sort_by_key(|s| (s.phase, s.rank));
+        let mut statements: Vec<(Phase, String)> = Vec::new();
+        let mut at = 0;
+        while at < steps.len() {
+            let s = steps[at];
+            if s.phase == Phase::Alter {
+                let run = steps[at..]
+                    .iter()
+                    .take_while(|n| n.phase == Phase::Alter && n.rank == s.rank)
+                    .count();
+                let clauses: Vec<&str> =
+                    steps[at..at + run].iter().map(|n| n.sql.as_str()).collect();
+                statements.extend(
+                    alter::alter_statement(&self.database, &s.table, &clauses)
+                        .map(|sql| (Phase::Alter, sql)),
+                );
+                at += run;
+            } else {
+                statements.push((s.phase, s.sql.clone()));
+                at += 1;
+            }
+        }
+        // A view's body names its tables without a qualifier when they are in the view's own
+        // database, and a statement reads those in the current one.
+        if let Some(first) = statements.iter().position(|(p, _)| *p == Phase::CreateView) {
+            statements.insert(
+                first,
+                (
+                    Phase::CreateView,
+                    format!("USE {};", quote_ident(&self.database)),
+                ),
+            );
+        }
+        if self.cyclic {
+            let whole = |p: &(Phase, String)| matches!(p.0, Phase::DropTable | Phase::CreateTable);
+            if let Some(last) = statements.iter().rposition(whole) {
+                statements.insert(
+                    last + 1,
+                    (Phase::CreateTable, "SET FOREIGN_KEY_CHECKS = 1;".into()),
+                );
+                if let Some(first) = statements.iter().position(whole) {
+                    statements.insert(
+                        first,
+                        (Phase::DropTable, "SET FOREIGN_KEY_CHECKS = 0;".into()),
+                    );
+                }
+                warnings.push(
+                    "Foreign keys between the tables to create or drop form a cycle, so foreign \
+                     key checks are off while they run."
+                        .into(),
+                );
+            }
+        }
+        (
+            warnings,
+            statements.into_iter().map(|(_, sql)| sql).collect(),
+        )
+    }
+
+    /// The script for the items with these ids: statements in the order they can run, warnings
+    /// and notes as comments above them.
+    pub fn script(&self, selected: &[String]) -> String {
+        let (warnings, mut statements) = self.statements(selected);
+        if statements.is_empty() {
+            statements.push(
+                if self.items.is_empty() {
+                    "-- Already identical: nothing to sync."
+                } else {
+                    "-- Nothing selected."
+                }
+                .into(),
+            );
+        }
+        alter::script(&warnings, &statements)
+    }
+
+    /// Runs the statements of the items with these ids on one connection, stopping at the first error.
+    async fn run(&self, pool: &Pool, selected: &[String]) -> Result<SyncReport> {
+        let (_, statements) = self.statements(selected);
+        let mut c = get_conn(pool).await?;
+        use_db(&mut c, &self.database).await?;
+        let mut done = 0;
+        let mut error = None;
+        for sql in &statements {
+            if let Err(e) = c.query_drop(sql).await {
+                error = Some(AppError::query(e).to_string());
+                break;
+            }
+            done += 1;
+        }
+        // A cycle turns foreign key checks off for this session; the connection goes back to the pool.
+        c.query_drop("SET FOREIGN_KEY_CHECKS = 1").await.ok();
+        Ok(SyncReport {
+            statements,
+            done,
+            error,
+        })
+    }
+}
+
+/// What `apply` did: the statements it meant to run, how many ran, and the server's error for
+/// statement `done + 1` when it stopped there. DDL commits per statement, so nothing is undone.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncReport {
+    pub statements: Vec<String>,
+    pub done: usize,
+    pub error: Option<String>,
+}
+
+/// Runs the chosen items on B (`pool`, database `db_b`) one statement at a time. B is read again
+/// first and must still be what `b` says, so the plan the user reviewed is the plan that runs.
+pub async fn apply(
+    pool: &Pool,
+    db_b: &str,
+    a: &SchemaDefs,
+    b: &SchemaDefs,
+    options: &SyncOptions,
+    selected: &[String],
+) -> Result<SyncReport> {
+    if b.database != db_b {
+        return Err(AppError::invalid(format!(
+            "The plan is for {}, not {db_b}",
+            b.database
+        )));
+    }
+    let plan = plan(a, b, options)?;
+    let only = options.pair.as_ref().map(|(_, y)| vec![y.clone()]);
+    if schema_defs(pool, db_b, only.as_deref(), false).await? != *b {
+        return Err(AppError::invalid(format!(
+            "{db_b} changed since it was compared. Reload the comparison and review again."
+        )));
+    }
+    plan.run(pool, selected).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::alter::{ColumnDef, ColumnDefault, TableOptions};
+    use super::*;
+
+    fn col(name: &str, column_type: &str) -> ColumnDef {
+        ColumnDef {
+            name: name.into(),
+            renamed_from: None,
+            column_type: column_type.into(),
+            nullable: true,
+            default: ColumnDefault::Null,
+            auto_increment: false,
+            on_update: None,
+            invisible: false,
+            generated: None,
+            comment: String::new(),
+            collation: None,
+        }
+    }
+
+    fn table(name: &str, columns: Vec<ColumnDef>) -> TableSchema {
+        TableSchema {
+            name: name.into(),
+            def: TableDef {
+                columns,
+                primary_key: Vec::new(),
+                indexes: Vec::new(),
+                options: TableOptions {
+                    engine: Some("InnoDB".into()),
+                    collation: Some("utf8mb4_0900_ai_ci".into()),
+                    comment: String::new(),
+                    auto_increment: None,
+                    convert: false,
+                },
+            },
+            foreign_keys: Vec::new(),
+            create_sql: format!("CREATE TABLE `{name}` (\n  `id` int\n) ENGINE=InnoDB"),
+        }
+    }
+
+    fn with_fk(mut t: TableSchema, fk: ForeignKeyDef) -> TableSchema {
+        t.foreign_keys.push(fk);
+        t
+    }
+
+    fn fk(name: &str, columns: &[&str], ref_table: &str, ref_columns: &[&str]) -> ForeignKeyDef {
+        let names = |l: &[&str]| l.iter().map(|n| n.to_string()).collect();
+        ForeignKeyDef {
+            name: name.into(),
+            columns: names(columns),
+            ref_schema: None,
+            ref_table: ref_table.into(),
+            ref_columns: names(ref_columns),
+            on_update: "NO ACTION".into(),
+            on_delete: "CASCADE".into(),
+        }
+    }
+
+    fn view(db: &str, name: &str, body: &str) -> ViewSchema {
+        ViewSchema {
+            name: name.into(),
+            create_sql: format!(
+                "CREATE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `{db}`.`{name}` AS {body}"
+            ),
+        }
+    }
+
+    fn defs(db: &str, tables: Vec<TableSchema>, views: Vec<ViewSchema>) -> SchemaDefs {
+        SchemaDefs {
+            database: db.into(),
+            tables,
+            views,
+            skipped: Vec::new(),
+        }
+    }
+
+    fn make(a: &SchemaDefs, b: &SchemaDefs) -> SyncPlan {
+        plan(a, b, &SyncOptions::default()).unwrap()
+    }
+
+    fn ids(plan: &SyncPlan) -> Vec<String> {
+        plan.items.iter().map(|i| i.id.clone()).collect()
+    }
+
+    /// The script for everything that is not destructive: what the dialog starts with.
+    fn safe(plan: &SyncPlan) -> String {
+        let ids: Vec<String> = plan
+            .items
+            .iter()
+            .filter(|i| !i.destructive)
+            .map(|i| i.id.clone())
+            .collect();
+        plan.script(&ids)
+    }
+
+    fn all(plan: &SyncPlan) -> String {
+        plan.script(&ids(plan))
+    }
+
+    /// Where `needle` is in `script`; fails the test when it is not there.
+    fn at(script: &str, needle: &str) -> usize {
+        script
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} is not in\n{script}"))
+    }
+
+    #[test]
+    fn identical_databases_give_an_empty_script() {
+        let t = table("t", vec![col("id", "int"), col("name", "varchar(50)")]);
+        let mut changed_counter = t.clone();
+        // The next AUTO_INCREMENT value is data, not structure.
+        changed_counter.def.options.auto_increment = Some(500);
+        let plan = make(
+            &defs("a", vec![changed_counter], Vec::new()),
+            &defs("b", vec![t], Vec::new()),
+        );
+        assert!(plan.items.is_empty() && plan.renames.is_empty());
+        assert_eq!(plan.script(&[]), "-- Already identical: nothing to sync.");
+    }
+
+    #[test]
+    fn tables_only_on_one_side_are_created_or_dropped_and_drops_start_unchecked() {
+        let a = defs(
+            "a",
+            vec![table("fresh", vec![col("id", "int")])],
+            Vec::new(),
+        );
+        let b = defs(
+            "b",
+            vec![table("stale", vec![col("id", "int")])],
+            Vec::new(),
+        );
+        let plan = make(&a, &b);
+        let by_id = |id: &str| plan.items.iter().find(|i| i.id == id).unwrap();
+        assert!(!by_id("create:fresh").destructive);
+        assert!(by_id("drop:stale").destructive);
+
+        let kept = safe(&plan);
+        assert!(kept.contains("CREATE TABLE `b`.`fresh` (\n  `id` int\n) ENGINE=InnoDB;"));
+        assert!(!kept.contains("DROP"), "{kept}");
+        let everything = all(&plan);
+        assert!(everything.contains("DROP TABLE `b`.`stale`;"));
+        assert!(everything.contains("-- WARNING: Dropping table stale deletes its data."));
+        // Only what was picked.
+        assert_eq!(
+            plan.script(&["drop:stale".into()]),
+            "-- WARNING: Dropping table stale deletes its data.\n\nDROP TABLE `b`.`stale`;"
+        );
+        assert_eq!(plan.script(&[]), "-- Nothing selected.");
+    }
+
+    #[test]
+    fn nothing_selected_runs_no_statements_not_even_the_placeholder_comment() {
+        let a = defs(
+            "a",
+            vec![table("fresh", vec![col("id", "int")])],
+            Vec::new(),
+        );
+        let b = defs("b", Vec::new(), Vec::new());
+        let plan = make(&a, &b);
+        assert_eq!(plan.script(&[]), "-- Nothing selected.");
+        let (warnings, statements) = plan.statements(&[]);
+        assert!(warnings.is_empty() && statements.is_empty());
+        let (_, statements) = plan.statements(&ids(&plan));
+        assert_eq!(statements.len(), 1);
+        assert!(statements[0].starts_with("CREATE TABLE `b`.`fresh`"));
+    }
+
+    #[test]
+    fn statements_run_in_dependency_order() {
+        let a = defs(
+            "a",
+            vec![
+                // Created after b_parent although its name comes first.
+                with_fk(
+                    table("a_child", vec![col("id", "int"), col("pid", "int")]),
+                    fk("fk_ac", &["pid"], "b_parent", &["id"]),
+                ),
+                table("b_parent", vec![col("id", "int")]),
+                with_fk(
+                    table(
+                        "m",
+                        vec![col("id", "int"), col("owner", "int"), col("note", "text")],
+                    ),
+                    fk("fk_m_new", &["owner"], "b_parent", &["id"]),
+                ),
+            ],
+            vec![view("a", "v_new", "select 1 AS `x`")],
+        );
+        let b = defs(
+            "b",
+            vec![
+                table("a_old", vec![col("id", "int")]),
+                // Dropped before a_old, which it points at.
+                with_fk(
+                    table("b_old_child", vec![col("id", "int"), col("pid", "int")]),
+                    fk("fk_old", &["pid"], "a_old", &["id"]),
+                ),
+                with_fk(
+                    table("m", vec![col("id", "int"), col("owner", "int")]),
+                    fk("fk_m_old", &["owner"], "a_old", &["id"]),
+                ),
+            ],
+            vec![view("b", "v_old", "select 2 AS `x`")],
+        );
+        let script = all(&make(&a, &b));
+        let order = [
+            "DROP VIEW `b`.`v_old`;",
+            "DROP FOREIGN KEY `fk_m_old`",
+            "DROP TABLE `b`.`b_old_child`;",
+            "DROP TABLE `b`.`a_old`;",
+            "CREATE TABLE `b`.`b_parent`",
+            "CREATE TABLE `b`.`a_child`",
+            "ALTER TABLE `b`.`m`\n  ADD COLUMN `note` text",
+            "ADD CONSTRAINT `fk_m_new` FOREIGN KEY (`owner`) REFERENCES `b`.`b_parent` (`id`) ON DELETE CASCADE;",
+            "CREATE OR REPLACE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `b`.`v_new` AS select 1 AS `x`;",
+        ];
+        let places: Vec<usize> = order.iter().map(|n| at(&script, n)).collect();
+        assert!(
+            places.windows(2).all(|w| w[0] < w[1]),
+            "{places:?} in\n{script}"
+        );
+    }
+
+    #[test]
+    fn tables_that_point_at_each_other_are_created_with_the_checks_off() {
+        let a = defs(
+            "a",
+            vec![
+                with_fk(
+                    table("x", vec![col("id", "int")]),
+                    fk("fk_x", &["id"], "y", &["id"]),
+                ),
+                with_fk(
+                    table("y", vec![col("id", "int")]),
+                    fk("fk_y", &["id"], "x", &["id"]),
+                ),
+                // A table pointing at itself is no cycle.
+                with_fk(
+                    table("z", vec![col("id", "int")]),
+                    fk("fk_z", &["id"], "z", &["id"]),
+                ),
+            ],
+            Vec::new(),
+        );
+        let plan = make(&a, &defs("b", Vec::new(), Vec::new()));
+        let script = all(&plan);
+        let off = at(&script, "SET FOREIGN_KEY_CHECKS = 0;");
+        let on = at(&script, "SET FOREIGN_KEY_CHECKS = 1;");
+        assert!(
+            off < at(&script, "CREATE TABLE `b`.`x`") && at(&script, "CREATE TABLE `b`.`z`") < on
+        );
+        assert!(script.contains("form a cycle"));
+
+        let a = defs(
+            "a",
+            vec![with_fk(
+                table("z", vec![col("id", "int")]),
+                fk("fk_z", &["id"], "z", &["id"]),
+            )],
+            Vec::new(),
+        );
+        assert!(!all(&make(&a, &defs("b", Vec::new(), Vec::new()))).contains("FOREIGN_KEY_CHECKS"));
+    }
+
+    #[test]
+    fn only_the_chosen_clauses_reach_the_alter() {
+        let a = defs(
+            "a",
+            vec![table(
+                "m",
+                vec![
+                    col("id", "int"),
+                    col("name", "varchar(50)"),
+                    col("note", "text"),
+                ],
+            )],
+            Vec::new(),
+        );
+        let b = defs(
+            "b",
+            vec![table(
+                "m",
+                vec![
+                    col("id", "int"),
+                    col("name", "varchar(20)"),
+                    col("qty", "int"),
+                ],
+            )],
+            Vec::new(),
+        );
+        let plan = make(&a, &b);
+        let flag = |needle: &str| {
+            plan.items
+                .iter()
+                .find(|i| i.label.contains(needle))
+                .map(|i| i.destructive)
+                .unwrap_or_else(|| panic!("no item {needle}"))
+        };
+        assert!(flag("DROP COLUMN `qty`"));
+        assert!(!flag("MODIFY COLUMN `name`"), "widening loses nothing");
+        assert!(!flag("ADD COLUMN `note`"));
+
+        let kept = safe(&plan);
+        assert_eq!(kept.matches("ALTER TABLE").count(), 1, "{kept}");
+        assert!(
+            kept.contains("MODIFY COLUMN `name` varchar(50)") && kept.contains("ADD COLUMN `note`")
+        );
+        assert!(
+            !kept.contains("DROP COLUMN") && !kept.contains("WARNING"),
+            "{kept}"
+        );
+        let dropped = plan.script(&[ids(&plan)
+            .into_iter()
+            .find(|i| i.contains("DROP COLUMN"))
+            .unwrap()]);
+        assert!(dropped.starts_with("-- WARNING: m: Dropping column qty deletes its data."));
+
+        // The other way round the same column narrows: that is a loss.
+        let narrowed = make(&b, &a);
+        assert!(
+            narrowed
+                .items
+                .iter()
+                .any(|i| i.label.contains("MODIFY COLUMN `name` varchar(20)") && i.destructive)
+        );
+    }
+
+    #[test]
+    fn a_dropped_and_added_column_can_be_paired_as_a_rename() {
+        let a = defs(
+            "a",
+            vec![table(
+                "m",
+                vec![col("id", "int"), col("full_name", "varchar(50)")],
+            )],
+            Vec::new(),
+        );
+        let b = defs(
+            "b",
+            vec![table(
+                "m",
+                vec![col("id", "int"), col("name", "varchar(50)")],
+            )],
+            Vec::new(),
+        );
+        let unpaired = make(&a, &b);
+        assert_eq!(unpaired.items.len(), 2);
+        assert!(
+            unpaired
+                .items
+                .iter()
+                .any(|i| i.label == "DROP COLUMN `name`" && i.destructive)
+        );
+        let choices = &unpaired.renames[0];
+        assert_eq!(choices.table, "m");
+        assert_eq!(choices.only_a[0].name, "full_name");
+        assert_eq!(choices.only_b[0].name, "name");
+        assert_eq!(choices.only_b[0].column_type, "varchar(50)");
+
+        let options = SyncOptions {
+            pair: None,
+            renames: vec![ColumnPair {
+                table: "m".into(),
+                from: "name".into(),
+                to: "full_name".into(),
+            }],
+        };
+        let paired = plan(&a, &b, &options).unwrap();
+        assert_eq!(paired.items.len(), 1, "{:?}", ids(&paired));
+        assert!(!paired.items[0].destructive);
+        let script = safe(&paired);
+        assert!(script.contains("RENAME COLUMN `name` TO `full_name`") && !script.contains("DROP"));
+        // The pairing stays on offer once made.
+        assert_eq!(paired.renames.len(), 1);
+
+        // A pairing the tables cannot honour leaves the table out with a note.
+        let bad = SyncOptions {
+            pair: None,
+            renames: vec![ColumnPair {
+                table: "m".into(),
+                from: "name".into(),
+                to: "nope".into(),
+            }],
+        };
+        let skipped = plan(&a, &b, &bad).unwrap();
+        assert!(skipped.items.is_empty() && skipped.notes[0].contains("nope"));
+    }
+
+    #[test]
+    fn foreign_keys_are_dropped_before_and_added_after_the_table_changes() {
+        let parent = |ty: &str| table("parent", vec![col("id", ty)]);
+        let child = |ty: &str, fk: ForeignKeyDef| {
+            with_fk(table("child", vec![col("id", "int"), col("pid", ty)]), fk)
+        };
+        let other = |fk: ForeignKeyDef| {
+            with_fk(
+                table("other", vec![col("id", "int"), col("ref_id", "int")]),
+                fk,
+            )
+        };
+        // `parent.id` and `child.pid` are widened; `other.ref_id` is not, but points at `parent.id`.
+        let a = defs(
+            "a",
+            vec![
+                child("bigint", fk("fk_child", &["pid"], "parent", &["id"])),
+                other(fk("fk_other", &["ref_id"], "parent", &["id"])),
+                parent("bigint"),
+            ],
+            Vec::new(),
+        );
+        let b = defs(
+            "b",
+            vec![
+                child("int", fk("fk_child", &["pid"], "parent", &["id"])),
+                other(fk("fk_other", &["ref_id"], "parent", &["id"])),
+                parent("int"),
+            ],
+            Vec::new(),
+        );
+        let plan = make(&a, &b);
+        let rebuilt: Vec<&str> = plan
+            .items
+            .iter()
+            .filter(|i| i.id.starts_with("fk:"))
+            .map(|i| i.id.as_str())
+            .collect();
+        assert_eq!(
+            rebuilt,
+            ["fk:child:change:fk_child", "fk:other:change:fk_other"]
+        );
+        assert!(plan.items.iter().all(|i| !i.destructive));
+        let script = all(&plan);
+        let last_drop = script.rfind("DROP FOREIGN KEY").unwrap();
+        let first_alter = at(&script, "MODIFY COLUMN");
+        let first_add = at(&script, "ADD CONSTRAINT");
+        assert!(
+            last_drop < first_alter && script.rfind("MODIFY COLUMN").unwrap() < first_add,
+            "{script}"
+        );
+    }
+
+    #[test]
+    fn foreign_keys_that_say_the_same_make_no_change_and_others_are_replaced() {
+        let child = |fk: ForeignKeyDef| {
+            with_fk(
+                table("child", vec![col("id", "int"), col("pid", "int")]),
+                fk,
+            )
+        };
+        let parent = table("parent", vec![col("id", "int")]);
+        let mut same = fk("fk", &["pid"], "parent", &["id"]);
+        let b = defs("b", vec![child(same.clone()), parent.clone()], Vec::new());
+        // RESTRICT and NO ACTION are one thing to InnoDB.
+        same.on_delete = "CASCADE".into();
+        same.on_update = "RESTRICT".into();
+        let a = defs("a", vec![child(same.clone()), parent.clone()], Vec::new());
+        assert!(make(&a, &b).items.is_empty());
+
+        // Another rule: dropped and added again, not left alone, and not unchecked.
+        same.on_delete = "SET NULL".into();
+        let a = defs("a", vec![child(same.clone()), parent.clone()], Vec::new());
+        let plan = make(&a, &b);
+        assert_eq!(plan.items.len(), 1);
+        assert!(!plan.items[0].destructive);
+        let script = all(&plan);
+        assert!(
+            at(&script, "DROP FOREIGN KEY `fk`")
+                < at(&script, "ON DELETE SET NULL ON UPDATE RESTRICT;")
+        );
+
+        // Only the name differs: still one replacement.
+        let mut renamed = fk("fk_new", &["pid"], "parent", &["id"]);
+        renamed.on_update = "NO ACTION".into();
+        let a = defs("a", vec![child(renamed), parent.clone()], Vec::new());
+        let plan = make(&a, &b);
+        assert_eq!(plan.items.len(), 1, "{:?}", ids(&plan));
+        assert!(
+            plan.items[0]
+                .label
+                .starts_with("RENAME FOREIGN KEY `fk_new`")
+        );
+
+        // A key only B has goes, unchecked; one only A has comes.
+        let a = defs(
+            "a",
+            vec![
+                table("child", vec![col("id", "int"), col("pid", "int")]),
+                parent.clone(),
+            ],
+            Vec::new(),
+        );
+        let plan = make(&a, &b);
+        assert!(plan.items.len() == 1 && plan.items[0].destructive);
+        assert_eq!(safe(&plan), "-- Nothing selected.");
+        // The other way round the key is new, and `a` is the target database.
+        let plan = make(&b, &a);
+        assert!(plan.items.len() == 1 && !plan.items[0].destructive);
+        assert!(safe(&plan).contains(
+            "ADD CONSTRAINT `fk` FOREIGN KEY (`pid`) REFERENCES `a`.`parent` (`id`) ON DELETE CASCADE;"
+        ));
+    }
+
+    #[test]
+    fn a_foreign_key_follows_the_column_it_stands_on_when_that_is_renamed() {
+        let a = defs(
+            "a",
+            vec![
+                with_fk(
+                    table("child", vec![col("id", "int"), col("owner_id", "int")]),
+                    fk("fk", &["owner_id"], "parent", &["id"]),
+                ),
+                table("parent", vec![col("id", "int")]),
+            ],
+            Vec::new(),
+        );
+        let b = defs(
+            "b",
+            vec![
+                with_fk(
+                    table("child", vec![col("id", "int"), col("parent_id", "int")]),
+                    fk("fk", &["parent_id"], "parent", &["id"]),
+                ),
+                table("parent", vec![col("id", "int")]),
+            ],
+            Vec::new(),
+        );
+        let options = SyncOptions {
+            pair: None,
+            renames: vec![ColumnPair {
+                table: "child".into(),
+                from: "parent_id".into(),
+                to: "owner_id".into(),
+            }],
+        };
+        let paired = plan(&a, &b, &options).unwrap();
+        assert_eq!(ids(&paired).len(), 1, "{:?}", ids(&paired));
+        assert!(paired.items[0].label.starts_with("RENAME COLUMN"));
+        // Without the pairing the key is replaced along with the column.
+        assert!(
+            make(&a, &b)
+                .items
+                .iter()
+                .any(|i| i.id.starts_with("fk:child:"))
+        );
+    }
+
+    #[test]
+    fn views_are_replaced_when_they_differ_and_read_from_the_target_database() {
+        let body = "select `a`.`t`.`id` AS `id` from `a`.`t`";
+        let a = defs(
+            "a",
+            vec![],
+            vec![view("a", "v", body), view("a", "w", "select 1 AS `x`")],
+        );
+        let same = view("b", "v", "select `b`.`t`.`id` AS `id` from `b`.`t`");
+        let b = defs(
+            "b",
+            vec![],
+            vec![same.clone(), view("b", "w", "select 2 AS `x`")],
+        );
+        let plan = make(&a, &b);
+        assert_eq!(
+            ids(&plan),
+            ["replace-view:w"],
+            "v reads the same once its database is B's"
+        );
+        assert!(!plan.items[0].destructive && plan.items[0].view);
+        assert!(safe(&plan).contains(
+            "CREATE OR REPLACE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `b`.`w` AS select 1 AS `x`;"
+        ));
+
+        // A new view is written for B's database too.
+        let b = defs("b", vec![], Vec::new());
+        let created = safe(&make(&a, &b));
+        assert!(
+            created.contains("VIEW `b`.`v` AS select `b`.`t`.`id` AS `id` from `b`.`t`;"),
+            "{created}"
+        );
+        assert!(
+            at(&created, "VIEW `b`.`v`") < at(&created, "VIEW `b`.`w`"),
+            "A's creation order"
+        );
+
+        // A view only B has is dropped, unchecked.
+        let plan = make(
+            &defs("a", vec![], Vec::new()),
+            &defs("b", vec![], vec![same]),
+        );
+        assert!(plan.items[0].destructive);
+        assert_eq!(
+            plan.script(&ids(&plan)),
+            "-- WARNING: Dropping view v.\n\nDROP VIEW `b`.`v`;"
+        );
+    }
+
+    #[test]
+    fn views_without_qualifiers_are_compared_and_created_in_the_target_database() {
+        // MySQL 8 leaves the database off the tables of the view's own database.
+        let plain = |name: &str, body: &str| ViewSchema {
+            name: name.into(),
+            create_sql: format!(
+                "CREATE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `{name}` AS {body}"
+            ),
+        };
+        let body = "select `t`.`id` AS `id` from `t`";
+        let a = defs("a", vec![], vec![plain("v", body)]);
+        assert!(
+            make(&a, &defs("b", vec![], vec![plain("v", body)]))
+                .items
+                .is_empty()
+        );
+
+        let b = defs("b", vec![], vec![plain("v", "select 1 AS `id`")]);
+        let script = safe(&make(&a, &b));
+        // Read in B, so the bare `t` is B's table: the statement says so first.
+        assert!(
+            at(&script, "USE `b`;") < at(&script, "CREATE OR REPLACE"),
+            "{script}"
+        );
+        assert!(
+            script.contains("VIEW `b`.`v` AS select `t`.`id` AS `id` from `t`;"),
+            "{script}"
+        );
+        // No view, no USE.
+        assert!(
+            !safe(&make(
+                &defs("a", vec![], vec![]),
+                &defs("b", vec![], vec![plain("v", body)])
+            ))
+            .contains("USE")
+        );
+    }
+
+    #[test]
+    fn a_table_and_a_view_with_one_name_are_left_out() {
+        let a = defs("a", vec![table("x", vec![col("id", "int")])], Vec::new());
+        let b = defs("b", vec![], vec![view("b", "x", "select 1 AS `id`")]);
+        let plan = make(&a, &b);
+        assert!(plan.items.is_empty());
+        assert!(plan.notes[0].contains("table in A but a view in B"));
+        assert!(plan.script(&[]).starts_with("-- WARNING:"));
+    }
+
+    #[test]
+    fn tables_that_could_not_be_read_are_not_dropped_or_created() {
+        let a = defs("a", vec![table("kept", vec![col("id", "int")])], Vec::new());
+        let mut b = defs("b", vec![table("kept", vec![col("id", "int")])], Vec::new());
+        b.skipped.push(Skipped {
+            name: "odd".into(),
+            reason: "prefix key".into(),
+        });
+        let mut a2 = a.clone();
+        a2.tables.push(table("odd", vec![col("id", "int")]));
+        let plan = make(&a2, &b);
+        assert!(plan.items.is_empty(), "{:?}", ids(&plan));
+        assert!(
+            plan.script(&[])
+                .contains("Table odd was left out: prefix key")
+        );
+    }
+
+    #[test]
+    fn two_tables_with_different_names_are_synced_by_pair() {
+        let a = defs(
+            "a",
+            vec![with_fk(
+                table(
+                    "users",
+                    vec![col("id", "int"), col("boss", "int"), col("email", "text")],
+                ),
+                fk("fk_boss", &["boss"], "users", &["id"]),
+            )],
+            Vec::new(),
+        );
+        let b = defs(
+            "b",
+            vec![with_fk(
+                table("users_v2", vec![col("id", "int"), col("boss", "int")]),
+                fk("fk_boss", &["boss"], "users_v2", &["id"]),
+            )],
+            Vec::new(),
+        );
+        let options = SyncOptions {
+            pair: Some(("users".into(), "users_v2".into())),
+            renames: Vec::new(),
+        };
+        let plan = plan(&a, &b, &options).unwrap();
+        // The key points at its own table on both sides, so it is the same key.
+        assert_eq!(plan.items.len(), 1);
+        assert_eq!(plan.items[0].table, "users_v2");
+        assert!(safe(&plan).starts_with("ALTER TABLE `b`.`users_v2`\n  ADD COLUMN `email` text"));
+
+        // A new key on a self-referencing table points at B's table.
+        let mut no_fk = b.clone();
+        no_fk.tables[0].foreign_keys.clear();
+        let plan = super::plan(&a, &no_fk, &options).unwrap();
+        assert!(safe(&plan).contains("REFERENCES `b`.`users_v2` (`id`)"));
+    }
+
+    #[test]
+    fn a_view_pair_replaces_the_view_and_a_table_view_pair_is_refused() {
+        let a = defs(
+            "a",
+            vec![table("t", vec![col("id", "int")])],
+            vec![view("a", "va", "select 1 AS `x`")],
+        );
+        let b = defs(
+            "b",
+            vec![table("t", vec![col("id", "int")])],
+            vec![view("b", "vb", "select 2 AS `x`")],
+        );
+        let pair = |x: &str, y: &str| SyncOptions {
+            pair: Some((x.into(), y.into())),
+            renames: Vec::new(),
+        };
+        let plan = plan(&a, &b, &pair("va", "vb")).unwrap();
+        assert!(safe(&plan).contains("VIEW `b`.`vb` AS select 1 AS `x`;"));
+        assert!(super::plan(&a, &b, &pair("t", "vb")).is_err());
+        assert!(matches!(
+            super::plan(&a, &b, &pair("nope", "vb")),
+            Err(AppError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn create_text_is_qualified_without_touching_odd_names() {
+        assert_eq!(
+            qualify_create(
+                "CREATE TABLE `we``ird` (\n  `id` int\n) ENGINE=InnoDB",
+                "b`d",
+                "we`ird"
+            )
+            .unwrap(),
+            "CREATE TABLE `b``d`.`we``ird` (\n  `id` int\n) ENGINE=InnoDB;"
+        );
+        assert!(qualify_create("", "b", "t").is_err());
+        assert_eq!(
+            view_statement(
+                "CREATE VIEW `a`.`v` AS select `a`.`t`.`x` AS `x` from `a`.`t` where `x` = '`a`.'",
+                "a",
+                "b",
+                "w"
+            )
+            .unwrap(),
+            "CREATE VIEW `b`.`w` AS select `b`.`t`.`x` AS `x` from `b`.`t` where `x` = '`b`.'"
+        );
+    }
+}

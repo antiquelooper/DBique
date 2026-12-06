@@ -1,0 +1,470 @@
+/* MySQL panels (server, process list, users, table info). Sizes follow --fs, set per panel. */
+
+.my-panel {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  font-size: var(--fs);
+}
+
+.my-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.my-title {
+  font-weight: 600;
+}
+
+.my-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.my-search {
+  width: calc(var(--fs) * 18);
+  max-width: 100%;
+}
+
+.my-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 12px;
+}
+
+.my-section h3 {
+  margin: 0 0 6px;
+  font-size: calc(var(--fs) * 13 / 13);
+  font-weight: 600;
+}
+
+.my-note {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.my-note.warn {
+  color: var(--warn);
+}
+
+.my-cards {
+  display: grid;
+  grid-template-columns: repeat(
+      auto-fill,
+      minmax(min(calc(var(--fs) * 15), 100%), 1fr)
+    );
+  gap: 8px;
+}
+
+.my-card {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-alt);
+}
+
+.my-card-label {
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
+}
+
+.my-card-value {
+  font-size: calc(var(--fs) * 16 / 13);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.my-card-sub {
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
+  overflow-wrap: anywhere;
+}
+
+.my-table {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-collapse: collapse;
+}
+
+.my-table th,
+.my-table td {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.my-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.my-table td {
+  user-select: text;
+}
+
+.my-table tbody tr:hover {
+  background: var(--hover);
+}
+
+.my-table .mono,
+.my-pre {
+  font-family: var(--font-mono);
+  font-size: calc(var(--fs) * 12 / 13);
+}
+
+.my-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  /* "16.0 KB" splits into two lines in a narrow panel otherwise. */
+  white-space: nowrap;
+}
+
+.my-table .clip {
+  max-width: calc(var(--fs) * 14);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The one column that takes what the others leave: a statement is cut with an ellipsis. */
+.my-table .info {
+  width: 100%;
+  max-width: 0;
+  min-width: calc(var(--fs) * 8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-table .actions {
+  white-space: nowrap;
+}
+
+.my-table td.actions .btn + .btn {
+  margin-left: 4px;
+}
+
+.my-table tr.own {
+  color: var(--faint);
+}
+
+.my-table td.empty {
+  padding: 14px 10px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.my-badge {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: calc(var(--fs) * 11 / 13);
+  white-space: nowrap;
+}
+
+.my-badge.warn {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.my-badge.key {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.my-pre {
+  margin: 0;
+  padding: 8px 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-alt);
+  white-space: pre;
+  user-select: text;
+}
+
+.my-kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 16px;
+  margin: 0;
+}
+
+.my-kv dt {
+  color: var(--muted);
+}
+
+.my-kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.my-split {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.my-list-pane {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: calc(var(--fs) * 24);
+  min-height: 0;
+  border-right: 1px solid var(--border);
+}
+
+.my-list-pane .my-search {
+  width: auto;
+  margin: 8px;
+}
+
+.my-list {
+  flex: 1 1 0;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.my-list button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 12px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.my-list button:hover {
+  background: var(--hover);
+}
+
+.my-list button[aria-pressed="true"] {
+  background: var(--accent-soft);
+}
+
+.my-list .name {
+  flex: 1 1 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-detail {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  overflow: auto;
+}
+
+.my-panel .error-box {
+  margin: 12px;
+}
+
+/* Table info edit mode and Database info */
+
+/* The bar and the edit bar stay together at the top. */
+.my-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  flex: none;
+}
+
+.my-head .my-bar {
+  position: static;
+}
+
+.my-in {
+  width: 100%;
+  min-width: calc(var(--fs) * 6);
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+}
+
+.my-in.mono {
+  font-family: var(--font-mono);
+  font-size: calc(var(--fs) * 12 / 13);
+}
+
+.my-in:disabled {
+  opacity: 0.6;
+}
+
+.my-table tbody tr.my-open {
+  cursor: pointer;
+}
+
+/* Double-clicking a row opens the table, so a double-click should not select a word. */
+.my-open td {
+  user-select: none;
+}
+
+.my-edit td {
+  vertical-align: middle;
+  padding: 2px 6px;
+}
+
+.my-edit td.center {
+  text-align: center;
+}
+
+.my-edit tbody tr.new {
+  background: var(--ok-soft);
+}
+
+.my-edit tbody tr.changed {
+  background: var(--edited);
+}
+
+.my-edit tbody tr.dropped {
+  background: var(--deleted-row);
+}
+
+.my-edit tbody tr.dropped td:not(.actions) {
+  text-decoration: line-through;
+}
+
+.my-default,
+.my-type,
+.my-extra {
+  display: flex;
+  gap: 4px;
+}
+
+.my-default select {
+  width: auto;
+  flex: none;
+}
+
+/* The type list is as wide as its longest name; the length box takes the rest. */
+.my-type select {
+  width: auto;
+  flex: none;
+}
+
+/* Enum and set values: a summary cut to the cell, and a box (one value per line) while editing. */
+.my-values {
+  /* A long list is cut with … (all of it shows on hover) instead of widening the whole table. */
+  max-width: calc(var(--fs) * 10);
+  overflow: hidden;
+  color: var(--text);
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+/* The comment box keeps a usable width however wide the other cells get. */
+.my-comment .my-in {
+  min-width: calc(var(--fs) * 10);
+}
+
+.my-values-box {
+  min-width: calc(var(--fs) * 12);
+  resize: vertical;
+}
+
+.my-extra {
+  flex-direction: column;
+  gap: 0;
+}
+
+.my-addrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.my-addrow .my-in {
+  width: auto;
+}
+
+.my-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-alt);
+}
+
+.my-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.my-form-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+}
+
+.my-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.my-kv dd .my-in {
+  max-width: calc(var(--fs) * 32);
+}
+
+.my-bar-inline {
+  margin-bottom: 6px;
+}
+
+.my-sort {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: inherit;
+  white-space: nowrap;
+}
+
+.my-kv {
+  align-items: baseline;
+}
+
+.my-extra .my-badge {
+  align-self: flex-start;
+  margin-top: 2px;
+}

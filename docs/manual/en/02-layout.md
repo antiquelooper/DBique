@@ -1,0 +1,188 @@
+# Screen layout
+
+The DBique window consists of a sidebar on the left, a workspace in the middle (tabs, editor, results), and an AI panel on the right.
+
+![The whole DBique window: connection tree on the left, query tab and result grid in the middle, AI panel on the right](../images/layout.png)
+
+## Sidebar
+
+On the left is the connection tree.
+
+- The `Connections` row at the top has three buttons: **New connection** (`+`), **New folder**, and **Refresh** (refresh everything).
+- Folders and connections appear as a tree. Each connection carries its engine logo (MySQL, MongoDB, Redis), and hovering over it shows `host:port`. The dot at the bottom right of a connection's logo shows its state: **green** means connected, **red** means the connection failed (the server stopped or the network dropped), and hovering adds `· Connected` / `· Connection failed`. Connected servers are checked every 30 seconds, and right away when an action fails. Using a red connection again reconnects, and it turns green once that works. DBique connects the first time you expand a connection or run a query on it, so there is no dot before that.
+- The path of the tab you are looking at (folders, connection, database, table) is shown in bold, its deepest row with a gray background, and the other rows are dimmed. A dimmed row turns clear again when you hover over it.
+- Clicking a connection makes it the current connection and expands its database list. Clicking a database expands its list of tables (or collections), and that database becomes the current DB.
+- Lists are loaded from the server only when you expand them. If loading fails, an error line appears below. **Refresh** reloads the lists while keeping the expanded state.
+- Hovering over a table, collection, or Redis key shows a ▶ button, which does the same as a double-click. Double-clicking a MySQL table or MongoDB collection opens a read-only default query and runs it immediately; double-clicking a Redis key opens a pinned key tab (a single click opens the key in the preview tab). See [Running queries](03-query.md) and [Redis key browser](05-redis.md) for details.
+- A Redis connection shows a dedicated key browser instead of the usual tree. See [Redis key browser](05-redis.md).
+- At the bottom left are the **Settings** and **Help** buttons. **Settings** opens the [Settings](10-settings.md) screen; **Help** (or `F1`) opens this user manual. See [Shortcuts and tips](11-tips.md).
+
+## Tab bar
+
+Tabs stack at the top right of the sidebar, like in a browser. Tabs of all connections are in one row, and picking a tab switches to that connection.
+
+| Tab type    | Shows                                                    | Contents                                                                                                                                                                                                                                                                  |
+| ----------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Query tab   | Engine logo, title, current DB                           | The query editor and its results. The title is the connection name; if you open more tabs on the same connection they are numbered `name 2`, `name 3`. A tab opened by double-clicking a table or collection is titled with that name. Redis tabs show the DB like `db3`. |
+| Key tab     | Type badge, `key name \| connection \| dbN`              | Views and edits the value of one Redis key. A preview tab has an italic title.                                                                                                                                                                                            |
+| Compare tab | `left ↔ right`                                           | The result of a MySQL schema comparison. See [MySQL tools](06-mysql-tools.md).                                                                                                                                                                                            |
+| Panel tab   | Engine logo, panel name, DB (or connection name if none) | Screens opened from the right-click menu, such as server status, process list, indexes, and schema analysis. See "Panel tabs" below.                                                                                                                                      |
+
+- **Closing a tab**: click the tab's `×` button, middle-click the tab, or press `Ctrl+W`. When you close the tab you are viewing, the tab to its right is shown, or the one to the left if there is none on the right. With no tabs at all, an empty screen with `No open tabs.` and a **New query tab** button appears. To close several tabs at once, see "Tab context menu" below.
+- **New query tab**: the `+` button (**New query tab**) at the end of the tab bar opens one more query tab on the current connection. It is disabled when no connection is selected.
+- When you click a connection and it already has tabs, you are taken to its most recently viewed query tab; otherwise a new one is opened.
+- Each query tab keeps its own editor content, results, and current DB. They stay as they are while you look at other tabs. Results disappear when you quit the app. The editor content and DB can be carried over to the next launch with **Restore tabs on startup** in [Settings](10-settings.md) (see "Saving and restoring tabs" below).
+- Opening the same table/collection or the same Redis key again takes you to the tab that is already open instead of creating a new one.
+- **Preview tab**: opening a Redis key with a single click puts it in the preview tab (italic title), one per connection; opening another key the same way replaces the key in that tab. Pin it with a double-click, a double-click on the tab title, editing the value/TTL/name, or the **Keep open** button, and it becomes a normal tab. Opening a key that is already open in a pinned tab takes you to that tab.
+- The DB of a Redis query tab moves independently of the sidebar's DB. A new query tab opens with the sidebar's DB. See "Query tab DB vs. sidebar DB" in [Redis key browser](05-redis.md).
+- When there are many tabs, they shrink in width and then scroll horizontally. You can also scroll the row sideways with the mouse wheel.
+- Deleting a connection also closes its tabs (including panel, key, and compare tabs).
+- A tab shows only its name (the table, collection, or key, or the connection when it has no name). For the query tab you are looking at, the connection and DB appear on the right of the run bar under the tab strip; for other tabs, hover to see them in a tooltip. When several tabs share a name, a dim DB (or connection) is added next to each to tell them apart. The tab list (`⌄`) shows the connection and DB for every entry.
+
+At the end of the tab bar (to the right of `+` and `▾`) there are two buttons.
+
+- **Run**: shown only on query tabs. Runs the query or the selected part (`Ctrl+Enter`).
+- **AI**: opens and closes the AI panel on the right. Its open state is remembered.
+
+### Tab context menu
+
+Right-clicking a tab opens a menu. The right-clicked tab does not become the active one (only **Reveal in sidebar** brings that tab into view). Items with no tab to close are dimmed. Item names are shown in the UI language.
+
+| Item                              | Action                                                                                                                                                                              |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Close** (`Ctrl+W`)              | Closes that tab.                                                                                                                                                                    |
+| **Close other tabs**              | Closes all tabs except that one.                                                                                                                                                    |
+| **Close tabs to the right**       | Closes everything to the right of that tab.                                                                                                                                         |
+| **Close tabs of connection-name** | Closes all tabs of that connection, including compare tabs that use that connection. Compare tabs do not have this item.                                                            |
+| **Close all tabs**                | Closes every tab.                                                                                                                                                                   |
+| **Pin tab** / **Unpin tab**       | Pins or unpins the tab.                                                                                                                                                             |
+| **Reveal in sidebar**             | Brings that tab into view, then finds and expands its connection, database, and table/collection in the sidebar. For a Redis key tab it finds the key. Compare tabs do not have it. |
+
+- **Pinned tabs**: they gather on the left, show only the engine logo (key tabs show the type badge), and have no `×` button. Pinning moves a tab to the right end of the pinned tabs; unpinning moves it to the left end of the normal tabs. **Close other tabs**, **Close tabs to the right**, **Close tabs of …**, and **Close all tabs** do not close pinned tabs. A pinned tab can still be closed with **Close**, `Ctrl+W`, or a middle-click. Pinning a preview key tab turns it into a normal (pinned-open) key tab.
+- Items specific to the tab type follow below a separator.
+
+| Tab type              | Items                                                                                                                                                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Query tab             | **Rename…** (rename the tab; empty restores the default name), **Duplicate** (copies the editor content and DB into a new tab right next to it; results are not copied), **Copy query** (copies the editor content) |
+| Panel tab             | **Refresh** (only appears when the panel supports refreshing)                                                                                                                                                       |
+| Redis preview key tab | **Keep open** (makes it a pinned tab)                                                                                                                                                                               |
+| Compare tab           | **Reload** (fetch again), **Swap sides** (swap left and right)                                                                                                                                                      |
+
+If any tab you are about to close has unapplied changes (result edits, Table info edits), you are asked once, along the lines of `N tabs have unapplied changes. They will be lost.`, and the tabs close only after you confirm.
+
+### Reopening closed tabs
+
+`Ctrl+Shift+T` reopens the most recently closed tab. A query tab returns with its editor content, DB, title, and pinned state (without results); key tabs, panel tabs, and compare tabs are reopened as well. The last 20 are remembered (they are lost when you quit the app), and tabs whose connection has been deleted are skipped. If the key/panel/compare tab is already open, you are taken to that tab. `Ctrl+W` and `Ctrl+Shift+T` do not work while Settings or Help is open or a dialog is showing.
+
+### All tabs list
+
+The `▾` button (**All tabs**) at the end of the tab bar (next to `+`) opens a list of every open tab. Type part of a title, connection, or DB in the input at the top to filter the list. Move with `↑` `↓` and go to the tab with `Enter` or a click. The tab you are viewing is marked; close the list with `Esc` or by clicking outside. Use it to find tabs that no longer fit in the row.
+
+### Saving and restoring tabs
+
+When you close the window, the open tabs can be saved and reopened the next time. In Appearance in [Settings](10-settings.md), choose **Restore tabs on startup**: **Always**, **Ask** (the default), or **Never**.
+
+- With **Ask**, closing the window while query tabs are open asks `Keep your tabs for next time?` once. **Never** means don't save from now on, **Not this time** means don't save just this once (tabs saved earlier are also removed), and **Always** means save from now on without asking. **Never** and **Always** are remembered in settings. Pressing `Esc` does not close the window. If there are no query tabs and only panel or key tabs, it does not ask and does not save.
+- What is saved: query tabs (connection, DB, title, editor content, pinned state, order, the tab you were viewing), panel tabs, Redis key tabs, and schema compare tabs. Results and unapplied edits are not saved.
+- On the next launch, once the connection list has been read, the saved tabs open in the same order, skipping tabs whose connection was deleted. Queries are not run.
+- Tab data goes into this computer's app storage (the WebView's localStorage). The editor content is stored as is, so be aware that if you wrote something like a password in a query, it stays too (connection passwords and the AI key are separate from tabs and live only in the OS keyring). Only up to 100,000 characters per tab and 1,000,000 in total are saved; anything beyond that is cut off.
+
+## Editor
+
+The upper part of a query tab is the query editor. You type SQL for MySQL, JSON for MongoDB, and plain text mode for Redis. How to write queries is described in [Running queries](03-query.md).
+
+## Results area
+
+Below the editor is the results area. MySQL and Redis show a table (grid), and MongoDB shows a document view. Before anything runs you see the hint `Press Ctrl+Enter to run the query, or the selected part of it.` How to read results is described in [Viewing results](04-results.md).
+
+## Status bar
+
+The line at the very bottom of a query tab.
+
+| Situation                | Shows                                                         |
+| ------------------------ | ------------------------------------------------------------- |
+| Not run yet              | `Ready`                                                       |
+| Running                  | `Running…`                                                    |
+| Failed                   | `Failed` (details are in the error box in the results area)   |
+| Query succeeded          | `N rows` (or `1 row`), and the elapsed time `N ms`            |
+| Change succeeded         | `N affected`, and the elapsed time                            |
+| Result exceeds 1000 rows | A yellow warning `Truncated: only the first N rows are shown` |
+
+The engine and `host:port` are shown at the right end.
+
+## AI panel
+
+You chat with the AI in the right-hand panel. It is tied to the connection of the tab you are viewing. Details are in [AI assistant](09-ai.md).
+
+## Resizing panels
+
+Drag the borders in three places to change sizes.
+
+- Between the sidebar and the workspace (sidebar width)
+- Between the editor and the results area (results height)
+- Between the workspace and the AI panel (AI panel width)
+
+| Action                   | How                                                   |
+| ------------------------ | ----------------------------------------------------- |
+| Change the size          | Drag the border. There are minimum and maximum sizes. |
+| Restore the default size | Double-click the border.                              |
+| Adjust with the keyboard | Focus the border and press the arrow keys.            |
+
+Sizes are remembered and kept the next time you launch. Font sizes are changed in [Settings](10-settings.md).
+
+## Right-click menus
+
+Right-clicking an item in the sidebar tree opens DBique's own menu. The menu opens at the cursor and never goes off screen. Choose with the arrow keys and `Enter`; close with `Esc` or by clicking outside. If the menu is taller than the screen, it scrolls.
+
+![Right-click menu of a MySQL table with a submenu](../images/tree-menu-mysql.png)
+
+Common items come first, followed below a separator by **engine-specific items** (different for MySQL, MongoDB, and Redis).
+
+| Target                                  | Common items                                               | Engine-specific items                                                                                                                                                              |
+| --------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Empty area (below the items)            | **New connection**, **New folder** (at the top level)      | None                                                                                                                                                                               |
+| Folder                                  | **New connection**, **New folder**, **Rename**, **Delete** | None                                                                                                                                                                               |
+| Connection                              | **New query tab**, **Edit**, **Delete**, **Refresh**       | Server status panel, create database                                                                                                                                               |
+| Database                                | **New query tab**, **Refresh**                             | MySQL: **Dump…**, **Restore…**, **Compare schema…**, **Database info**, **Drop database…**, etc. / MongoDB: **Create collection…**, **Database stats**, **Export database…**, etc. |
+| Table, collection, Redis key            | **Open in tab**, **Copy name**                             | Varies by engine                                                                                                                                                                   |
+| Redis DB selector row, Redis key folder | None                                                       | Redis-only items                                                                                                                                                                   |
+
+- **New query tab**: opens a new query tab on that connection (or on that database, if you right-clicked a database).
+- **Open in tab**: the same as a double-click. Tables/collections run the default query, and Redis keys open a key tab.
+- **Copy name**: copies the name to the clipboard.
+- Engine-specific items are described in [MySQL tools](06-mysql-tools.md), [MongoDB tools](07-mongodb-tools.md), and [Redis tools](08-redis-tools.md).
+
+### Submenus
+
+An item with `›` on its right is a submenu (for example **Generate** ›, **Export** ›, **Copy** ›).
+
+- Hovering, or pressing `Enter` or `→`, opens it to the side. At the right edge of the screen it opens to the left.
+- `←` goes back one level, and `Esc` closes the menu.
+- Submenus can go one level deeper (for example **Copy** › **1 row as** › **CSV**).
+- Dimmed items cannot be used right now. Sometimes the label says why.
+- Dangerous items such as delete are shown in red.
+
+### Right-click menus in the results area
+
+- Cells and column headers of a **MySQL result grid**: copy formats, filter by value, follow a foreign key, generate SQL, column statistics, and so on ([MySQL tools](06-mysql-tools.md))
+- Documents and fields of a **MongoDB result**: copy, filter and sort by field, generate queries ([MongoDB tools](07-mongodb-tools.md))
+- Table rows of a **Redis key tab**: copy, edit, delete, command templates ([Redis tools](08-redis-tools.md))
+
+**Write queries generated by a menu (`INSERT`, `UPDATE`, `DELETE`, etc.) are only placed in a new editor tab and are not run.** Only read-only lookups built by the app (filter by value, follow a foreign key) run immediately in the new tab.
+
+Text input fields and the query editor keep their own default menus (copy, paste, and so on).
+
+## Panel tabs
+
+Screens such as server status, process list, and collection info open as **panel tabs**, not query tabs. Choose the item from the right-click menu (for example **Server info**, **Process list**, **Collection info**).
+
+- The tab shows the engine logo, the panel name, and the database (or the connection name if there is none).
+- Opening the same panel of the same connection again takes you to the tab that is already open instead of creating a new one. For panels with several targets, such as table info, one tab opens per target.
+- While you look at another tab, the panel's content stays as is, but **auto-refresh and live streams (Pub/Sub, Monitor) pause.** This avoids putting needless load on the server. Auto-refresh exists only on monitoring panels (MySQL Server info and Process list, MongoDB Server status and Current operations, Redis Server info and Clients), and the interval is chosen from 10 s / 30 s / 1 min. Server info and Server status (MySQL, MongoDB) have it on by default; the others have it off.
+- Close a tab with the `×` button or a middle-click.
+
+| Engine  | Panels                                                                                                  |
+| ------- | ------------------------------------------------------------------------------------------------------- |
+| MySQL   | **Server info**, **Process list**, **Users & grants**, **Database info**, **Table info**                |
+| MongoDB | **Server status**, **Current operations**, **Users and roles**, **Database stats**, **Collection info** |
+| Redis   | **Server info**, **Slow log**, **Clients**, **Pub/Sub**, **Monitor**                                    |

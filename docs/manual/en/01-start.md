@@ -1,0 +1,131 @@
+# Getting started
+
+DBique is a desktop database client that lets you work with MySQL, MongoDB, and Redis in one window. This page covers installation and creating your first connection.
+
+## Installation
+
+Download the file for your operating system from the GitHub Releases page.
+
+| Operating system                         | File                                       | Description                                                                                                 |
+| ---------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| Windows 10/11 (64-bit)                   | `DBique_<version>_x64-setup.exe` or `.msi` | The installer. Afterwards start DBique from the Start menu or a shortcut.                                   |
+| macOS 11 or later (Apple Silicon, Intel) | `DBique_<version>_universal.dmg`           | Open it and drag DBique into the Applications folder.                                                       |
+| Linux (x86_64)                           | `.AppImage`, `.deb`, `.rpm`                | Make the AppImage executable with `chmod +x`, then run it. Install `.deb`/`.rpm` with your package manager. |
+
+- The downloads are not code-signed yet, so the operating system warns once. On Windows, click **More info › Run anyway** in the SmartScreen window. On macOS, when it says the developer cannot be verified, click **Open Anyway** at the bottom of **System Settings › Privacy & Security**.
+- On Windows, DBique uses WebView2 for rendering. WebView2 is included with Windows 11. On Windows 10, if the app does not open or shows a blank window, install Microsoft's WebView2 runtime.
+- On Linux, saving passwords needs a secret service such as GNOME Keyring or KWallet to be running.
+- The macOS and Linux builds are experimental (not yet tried much on real machines).
+- Only one DBique runs at a time. Starting it again brings the open window to the front.
+- The minimum window size is 800 × 500.
+
+## Creating your first connection
+
+When there are no connections, the sidebar shows `No connections yet.` and a **New connection** button. You can also create one with the `+` button (**New connection**) on the `Connections` row at the top of the sidebar.
+
+1. Click **New connection**.
+2. Fill in the fields using the table below.
+3. Click **Test** to check that the connection works. On success `Connection succeeded.` appears; on failure the reason is shown in a red error box.
+4. Click **Save**. The connection then appears in the sidebar.
+
+### Fields
+
+| Field                    | Description                                                                                                                                                                  |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Name                     | The name shown in the sidebar. Required. Example: `orders-primary`                                                                                                           |
+| Folder                   | The folder to put the connection in. The default is `(root)` (outside any folder).                                                                                           |
+| Engine                   | Choose MySQL, MongoDB, or Redis. Choosing one resets the port to its default (3306, 27017, 6379). A port you typed yourself is left alone.                                   |
+| Connect                  | **Direct** or **SSH tunnel**. An SSH tunnel cannot be combined with TLS or SRV. See "SSH tunnel" below.                                                                      |
+| Host / Port              | The server address and port. The default host is `127.0.0.1`.                                                                                                                |
+| Username                 | The user name. For Redis, enter one only when you use ACL users; it may be left empty.                                                                                       |
+| Password                 | The password. Leave it empty to connect without a password.                                                                                                                  |
+| Database                 | The default target. Optional. For MySQL it is the default schema, for MongoDB the default database, and for Redis the DB number (a number, e.g. `0`).                        |
+| Auth database            | Shown for MongoDB only. The database the user was created in (`authSource`). Empty means `admin`. If you created the user in a database other than `admin`, enter that name. |
+| Use TLS                  | When on, connects over TLS (encrypted). The server must support TLS.                                                                                                         |
+| SRV record (mongodb+srv) | Shown for MongoDB only. See the explanation below.                                                                                                                           |
+| Production / Read-only   | A marker that protects production servers, and a write restriction. See "Production protection" below.                                                                       |
+
+### MongoDB SRV (Atlas and similar)
+
+For services whose cluster address starts with `mongodb+srv://` (for example MongoDB Atlas), turn on **SRV record (mongodb+srv)**.
+
+- In Host, enter only the cluster host name. Example: `cluster0.example.net`
+- With SRV on, the port is not used.
+- MongoDB logins are authenticated against the `admin` database.
+
+### When does the connection happen?
+
+DBique does not connect when you save or click Test, but the first time you expand a connection or run a query. If the server does not respond within 10 seconds, the attempt counts as failed. When a connection fails, the error appears at that spot in the sidebar or in the results area. For fixes, see Troubleshooting in [Shortcuts and tips](11-tips.md).
+
+### Editing and deleting a connection
+
+- Edit: right-click the connection and choose **Edit**, or click the pencil button that appears when you hover over the row.
+- When editing, leaving Password empty keeps the stored password. To remove the password, check **Clear stored password**.
+- Delete: choose **Delete** from the right-click menu or click the trash button; a confirmation appears. The connection and its stored password are deleted together.
+
+## Organizing with folders
+
+If you have many connections you can group them in folders. Folders can be nested to as many levels as you like.
+
+1. Click the folder button (**New folder**) at the top of the sidebar. To create one inside an existing folder, right-click that folder and choose **New folder**.
+2. Enter a **Name** and, if needed, choose the parent folder in **Parent**.
+3. Right-click a folder and choose **New connection** to create a connection inside it.
+
+Things to remember:
+
+- Rename a folder with **Rename** in the right-click menu. Changing **Parent** in the same dialog moves the folder elsewhere. A folder cannot be moved into itself or into one of its own subfolders.
+- To move a connection to another folder, change **Folder** in the connection's edit dialog. There is no drag-and-drop.
+- A folder can be deleted only when it is empty. If it contains items you get the message `Folder is not empty; move or delete its items first`.
+- In the sidebar, folders come first, then connections sorted by name. Folders start out expanded.
+
+## Production protection
+
+To keep you from touching a production server by accident, you can turn on two options per connection. They are in the **Protection** section of the connection dialog.
+
+| Option         | When on                                                                                                                                                                                                                                                                                                                                                                                                         |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Production** | The sidebar row gets a `PROD` marker, and that connection's tabs and status bar turn red. A confirmation dialog appears before any **write statement** is run (MySQL `INSERT`/`UPDATE`/`DROP` etc., MongoDB `insert`/`update`/`drop` etc., Redis `SET`/`DEL` etc.). Statements that only read are not confirmed. Redis **Monitor** will not open. A panel's auto-refresh cannot be set shorter than 10 seconds. |
+| **Read-only**  | **Writes are refused** no matter how the app issues the request (`"name" is a read-only connection: writes are refused`). This applies not only to query tabs but also to the write items in menus (dropping a table, editing a key, and so on), which end with the same message. For MySQL the session is started in `READ ONLY` transaction mode, so the server refuses writes as well.                       |
+
+- The two are switched independently. For a production server, turning both on is the safest.
+- Whether a statement is a write is decided by reading the statement. Unknown commands are treated as writes, so you may see the confirmation more often than strictly necessary.
+- In the sidebar, the `RO` marker means read-only and the `SSH` marker means the connection goes through an SSH tunnel.
+
+## SSH tunnel
+
+If the database sits behind an SSH server (a bastion), choose **SSH tunnel** under **Connect** in the connection dialog. The SSH fields open right below the engine. Host/Port then become the database's address **as seen from the SSH server** (for example `mysql` or `10.0.0.5`).
+
+| Field                       | Description                                                                                                                                                                                                                                                    |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SSH host / port / user      | The SSH server address (default port 22) and the login user.                                                                                                                                                                                                   |
+| Login                       | Either **Password** (the SSH password) or **Private key** (choose the key file with **Choose…**, and enter the Key passphrase if the key is protected by one). Only the key file's path is stored, not the key's contents.                                     |
+| Check the server's host key | When on (the default), the server's host key fingerprint (`SHA256:…`) is shown on the first connection and you must click **Trust** to connect. The fingerprint is saved with the connection, and later the connection is refused if the server's key differs. |
+
+- The tunnel opens on the first connection and closes when you close or edit the connection. **Test** goes through the tunnel too.
+- The SSH password and key passphrase are stored only in the operating system keyring, like the connection password.
+- While a tunnel is in use, TLS and SRV (mongodb+srv) cannot be used (the tunnel encrypts the leg up to the SSH server).
+- The error saying the host key changed (`The SSH host key of … changed`) means the server was reinstalled or someone is intercepting the connection. Clear it with **Forget** and trust it again only when you are sure.
+
+## Exporting and importing connections
+
+Use the `…` button on the `Connections` row at the top of the sidebar. When there are no connections, an **Import connections…** button is also shown.
+
+- **Export connections…**: first asks twice for an export **passphrase** (at least 8 characters). Then it writes the folders and all connections to a JSON file (`{"dbique": 1, …}`) that you choose in a save dialog. The saved **database passwords, SSH passwords, and key passphrases are included, but encrypted with the passphrase you typed** (PBKDF2 + ChaCha20-Poly1305), so they cannot be read without it. DBique stores the passphrase nowhere, so if you forget it the passwords in the file cannot be recovered. For SSH keys only the file path is included, and the AI API key is never exported.
+- **Import connections…**: after you choose a file, a preview appears first (the number of new connections, a list of names and addresses, and the number of folders to be created). A connection with the same name, host, and port that already exists is **skipped** (`already exists`). Nothing is added until you click **Import**; the folder structure is recreated (a folder with the same name is reused). Every item gets a new ID.
+- If the file has saved passwords, the preview shows a **Passphrase** field. Enter the passphrase you typed when exporting and click **Import**, and the passwords of the newly added connections are saved in the operating system keyring. The passwords of skipped connections are not touched. If the passphrase is wrong, nothing is added and the dialog shows an error so you can try again. If you do not know the passphrase, **leave the field empty** and the connections are imported without passwords.
+- If a connection's server in the file (host, port, user, SSH settings, and so on) is no longer the one it had when exported (the file may have been edited on the way), that connection is imported without its password and a notice says how many. That notice stays until you dismiss it. Check that such a connection points at the right server before you enter a password.
+- A connection imported without a password needs it entered before connecting: edit the connection and type the password (the password field says `Password not set`).
+- If the file is not a DBique file or its folders are inconsistent, nothing is added and the reason is shown.
+
+## Where are passwords stored?
+
+- Connection passwords and SSH passwords/key passphrases are stored only in the operating system's secure storage (the keyring). On Windows this is Credential Manager.
+- The settings file that holds connection information (`connections.json`) contains only names, addresses, ports, user names, SSH server addresses, key file paths, and host key fingerprints. Passwords are not in it.
+- The one exception is a **connections export file**: it includes passwords, but encrypted with the passphrase you typed when exporting, and they are never written as plaintext anywhere (see "Exporting and importing connections" above).
+- Deleting a connection also removes its password from the keyring.
+- The API key used for OpenAI-compatible APIs in AI is also stored only in the keyring. See [AI assistant](09-ai.md) for details.
+
+## Next steps
+
+- To learn what the screen looks like, see [Screen layout](02-layout.md)
+- To try running a query, see [Running queries](03-query.md)

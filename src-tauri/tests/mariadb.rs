@@ -1,0 +1,582 @@
+//! The MySQL features against a MariaDB server. Skipped unless DBIQUE_MARIADB=host:port is set
+//! (`docker run -d -e MARIADB_ROOT_PASSWORD=dbique -p 33307:3306 mariadb:11.4`, then
+//! `DBIQUE_MARIADB=127.0.0.1:33307`). Every test works in its own `it_mariadb_<name>_a` / `_b`
+//! databases and `it_mariadb_<name>_*` accounts and drops them first and last.
+//!
+//! MariaDB differs from MySQL where this app reads the catalog: `uca1400` collations without a
+//! character set (a NULL where the code read a String, which used to abort the process), a ninth
+//! `Progress` column in the process list, column defaults that are SQL text, password hashes in
+//! `SHOW GRANTS`.
+
+use dbique_lib::db::mysql::{describe_table, list_databases, list_objects, list_tables};
+use dbique_lib::db::mysql_dump::{dump_plan, schema_ddl};
+use dbique_lib::db::mysql_tools::alter::{self, ColumnDefault};
+use dbique_lib::db::mysql_tools::sync::{self, SchemaDefs, SyncOptions};
+use dbique_lib::db::mysql_tools::{self as tools, Generate};
+use dbique_lib::db::schema_names;
+use dbique_lib::db::{QueryResult, Session};
+use dbique_lib::store::{Connection, Kind};
+use serde_json::Value;
+
+const PASSWORD: &str = "dbique";
+
+/// `host:port` of the MariaDB under test.
+fn server() -> Option<(String, u16)> {
+    let value = std::env::var("DBIQUE_MARIADB").ok()?;
+    let (host, port) = value.rsplit_once(':')?;
+    Some((host.to_string(), port.parse().ok()?))
+}
+
+struct Ctx {
+    session: Session,
+    conn: Connection,
+    a: String,
+    b: String,
+}
+
+impl Ctx {
+    async fn new(name: &str) -> Option<Self> {
+        let (host, port) = server()?;
+        let conn = Connection {
+            id: String::new(),
+            name: "it".into(),
+            folder_id: None,
+            kind: Kind::Mysql,
+            host,
+            port,
+            username: Some("root".into()),
+            database: Some("mysql".into()),
+            tls: false,
+            srv: false,
+            production: false,
+            read_only: false,
+            auth_database: None,
+            ssh: None,
+        };
+        let ctx = Self {
+            session: Session::connect(&conn, Some(PASSWORD)).await.unwrap(),
+            conn,
+            a: format!("it_mariadb_{name}_a"),
+            b: format!("it_mariadb_{name}_b"),
+        };
+        for db in [&ctx.a, &ctx.b] {
+            ctx.sql("mysql", &format!("DROP DATABASE IF EXISTS {db}"))
+                .await;
+            ctx.sql("mysql", &format!("CREATE DATABASE {db}")).await;
+        }
+        Some(ctx)
+    }
+
+    fn pool(&self) -> &mysql_async::Pool {
+        self.session.mysql().unwrap()
+    }
+
+    async fn sql(&self, db: &str, query: &str) -> QueryResult {
+        self.session
+            .execute(&self.conn, query, Some(db))
+            .await
+            .unwrap_or_else(|e| panic!("{query}: {e}"))
+    }
+
+    async fn many(&self, db: &str, statements: &[&str]) {
+        for statement in statements {
+            self.sql(db, statement).await;
+        }
+    }
+
+    async fn rows(&self, query: &str) -> Vec<Vec<Value>> {
+        self.sql("mysql", query).await.rows
+    }
+
+    async fn defs(&self, db: &str, with_create: bool) -> SchemaDefs {
+        sync::schema_defs(self.pool(), db, None, with_create)
+            .await
+            .unwrap_or_else(|e| panic!("{db}: {e}"))
+    }
+
+    /// The catalog rows that say how `table`'s columns are declared, in column order.
+    async fn columns(&self, db: &str, table: &str) -> Vec<Vec<Value>> {
+        self.rows(&format!(
+            "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA, \
+             GENERATION_EXPRESSION FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = '{db}' AND TABLE_NAME = '{table}' ORDER BY ORDINAL_POSITION"
+        ))
+        .await
+    }
+
+    /// Applies every item of the plan A → B to B; returns the statements that ran.
+    async fn sync_b(&self) -> Vec<String> {
+        let (a, b) = (
+            self.defs(&self.a, true).await,
+            self.defs(&self.b, false).await,
+        );
+        let options = SyncOptions::default();
+        let plan = sync::plan(&a, &b, &options).unwrap();
+        let ids: Vec<String> = plan.items.iter().map(|i| i.id.clone()).collect();
+        let report = sync::apply(self.pool(), &self.b, &a, &b, &options, &ids)
+            .await
+            .unwrap();
+        assert_eq!(report.error, None, "{:?}", report.statements);
+        report.statements
+    }
+
+    /// Comparing A with B again finds nothing to do.
+    async fn assert_clean(&self) {
+        let (a, b) = (
+            self.defs(&self.a, true).await,
+            self.defs(&self.b, false).await,
+        );
+        let plan = sync::plan(&a, &b, &SyncOptions::default()).unwrap();
+        assert!(
+            plan.items.is_empty(),
+            "still differs: {:#?}",
+            plan.items.iter().map(|i| &i.id).collect::<Vec<_>>()
+        );
+        assert_eq!(plan.script(&[]), "-- Already identical: nothing to sync.");
+    }
+
+    async fn done(self) {
+        for db in [&self.a, &self.b] {
+            self.sql("mysql", &format!("DROP DATABASE IF EXISTS {db}"))
+                .await;
+        }
+        self.session.close().await;
+    }
+}
+
+/// Every kind of default MariaDB reports in its own spelling.
+const DEFAULTS_TABLE: &str = "CREATE TABLE defaults_t (\
+    id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, \
+    plain VARCHAR(50) NULL DEFAULT 'x@y', \
+    unset VARCHAR(50) NULL, \
+    required VARCHAR(50) NOT NULL, \
+    empty VARCHAR(50) NOT NULL DEFAULT '', \
+    word VARCHAR(50) NULL DEFAULT 'NULL', \
+    zero INT NOT NULL DEFAULT 0, \
+    negative INT NULL DEFAULT -5, \
+    explicit_null INT NULL DEFAULT NULL, \
+    price DECIMAL(5,2) NOT NULL DEFAULT 1.50, \
+    awkward VARCHAR(30) NULL DEFAULT 'it''s \\\\ \"q\" \\n x', \
+    flags BIT(3) NULL DEFAULT b'101', \
+    kind ENUM('a','b') NULL DEFAULT 'b', \
+    made DATETIME NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, \
+    token VARCHAR(40) NULL DEFAULT (uuid()), \
+    two INT NULL DEFAULT (1 + 1), \
+    day DATE NULL DEFAULT (curdate()))";
+
+#[tokio::test]
+async fn mariadb_collations_without_a_character_set_do_not_abort_the_app() {
+    let Some(ctx) = Ctx::new("collations").await else {
+        return;
+    };
+    let without_charset = ctx
+        .rows("SELECT COUNT(*) FROM information_schema.COLLATIONS WHERE CHARACTER_SET_NAME IS NULL")
+        .await[0][0]
+        .as_i64()
+        .unwrap();
+
+    let sets = tools::charsets(ctx.pool()).await.unwrap();
+    let utf8mb4 = sets
+        .iter()
+        .find(|s| s.name == "utf8mb4")
+        .expect("utf8mb4 is listed");
+    assert!(
+        utf8mb4.collations.contains(&utf8mb4.default_collation),
+        "{utf8mb4:?}"
+    );
+    assert!(sets.iter().all(|s| !s.collations.is_empty()));
+    if without_charset > 0 {
+        // MariaDB 11.3+: the uca1400 collations come back under each character set they fit.
+        assert!(
+            utf8mb4
+                .collations
+                .iter()
+                .any(|c| c == "utf8mb4_uca1400_ai_ci"),
+            "{:?}",
+            utf8mb4.collations
+        );
+        let server_default = ctx
+            .rows("SELECT @@character_set_server, @@collation_server")
+            .await;
+        if server_default[0][0].as_str() == Some("utf8mb4") {
+            assert_eq!(
+                Value::from(utf8mb4.default_collation.clone()),
+                server_default[0][1]
+            );
+        }
+        // A database with such a collation is created as asked.
+        let name = format!("{}_uca", ctx.a);
+        ctx.sql("mysql", &format!("DROP DATABASE IF EXISTS {name}"))
+            .await;
+        tools::create_database(
+            ctx.pool(),
+            &name,
+            Some("utf8mb4"),
+            Some("utf8mb4_uca1400_ai_ci"),
+        )
+        .await
+        .unwrap();
+        let info = tools::database_info(ctx.pool(), &name).await.unwrap();
+        assert_eq!(info.collation, "utf8mb4_uca1400_ai_ci");
+        ctx.sql("mysql", &format!("DROP DATABASE {name}")).await;
+    }
+    ctx.done().await;
+}
+
+#[tokio::test]
+async fn mariadb_process_list_reads_its_nine_columns() {
+    let Some(ctx) = Ctx::new("processes").await else {
+        return;
+    };
+    let list = tools::processlist(ctx.pool()).await.unwrap();
+    let own = list
+        .rows
+        .iter()
+        .find(|p| p.id == list.own_id)
+        .expect("the listing connection is in the list");
+    assert_eq!(own.command, "Query");
+    assert_eq!(own.info.as_deref(), Some("SHOW FULL PROCESSLIST"));
+    ctx.done().await;
+}
+
+#[tokio::test]
+async fn mariadb_sync_converges_whatever_the_default_looks_like() {
+    let Some(ctx) = Ctx::new("sync").await else {
+        return;
+    };
+    // The case that was reported: a column with a string default added to B.
+    ctx.many(
+        &ctx.a,
+        &[
+            "CREATE TABLE users_t (id INT NOT NULL PRIMARY KEY, name VARCHAR(20) NOT NULL, \
+           email VARCHAR(50) NULL DEFAULT 'x@y')",
+        ],
+    )
+    .await;
+    ctx.many(
+        &ctx.b,
+        &[
+            "CREATE TABLE users_t (id INT NOT NULL PRIMARY KEY, name VARCHAR(20) NOT NULL, \
+           legacy INT NULL)",
+        ],
+    )
+    .await;
+    let (a, b) = (ctx.defs(&ctx.a, true).await, ctx.defs(&ctx.b, false).await);
+    let plan = sync::plan(&a, &b, &SyncOptions::default()).unwrap();
+    let ids: Vec<String> = plan.items.iter().map(|i| i.id.clone()).collect();
+    let script = plan.script(&ids);
+    assert!(
+        script.contains("ADD COLUMN `email` varchar(50) NULL DEFAULT 'x@y'"),
+        "{script}"
+    );
+    let statements = ctx.sync_b().await;
+    assert!(
+        statements.iter().all(|s| !s.contains("\\'x@y")),
+        "{statements:?}"
+    );
+    let created = ctx.sql(&ctx.b, "SHOW CREATE TABLE users_t").await.rows[0][1]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(created.contains("DEFAULT 'x@y'"), "{created}");
+    assert!(!created.contains("'''x@y'''"), "{created}");
+    ctx.assert_clean().await;
+
+    // Every other default: added to B, changed in B, and read back the same on both sides.
+    ctx.many(&ctx.a, &[DEFAULTS_TABLE]).await;
+    ctx.many(
+        &ctx.b,
+        &[
+            "CREATE TABLE defaults_t (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, \
+           plain VARCHAR(50) NOT NULL DEFAULT 'old', zero INT NOT NULL DEFAULT 7, \
+           price DECIMAL(5,2) NULL DEFAULT 9.99)",
+        ],
+    )
+    .await;
+    ctx.sync_b().await;
+    assert_eq!(
+        ctx.columns(&ctx.a, "defaults_t").await,
+        ctx.columns(&ctx.b, "defaults_t").await
+    );
+    ctx.assert_clean().await;
+
+    // The same table as the editor reads it: defaults are values, not SQL text.
+    let def = alter::table_def(ctx.pool(), &ctx.a, "defaults_t")
+        .await
+        .unwrap();
+    let default = |name: &str| {
+        def.columns
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap()
+            .default
+            .clone()
+    };
+    assert_eq!(default("plain"), ColumnDefault::Literal("x@y".into()));
+    assert_eq!(default("unset"), ColumnDefault::Null);
+    assert_eq!(default("required"), ColumnDefault::Absent);
+    assert_eq!(default("word"), ColumnDefault::Literal("NULL".into()));
+    assert_eq!(
+        default("awkward"),
+        ColumnDefault::Literal("it's \\ \"q\" \n x".into())
+    );
+    assert!(matches!(default("token"), ColumnDefault::Expr(_)));
+    // Saving the table as it was changes nothing; changing one default changes just that.
+    let same = alter::preview(ctx.pool(), &ctx.a, "defaults_t", &def, &def)
+        .await
+        .unwrap();
+    assert!(same.sql.is_empty(), "{}", same.sql);
+    let mut edited = def.clone();
+    edited
+        .columns
+        .iter_mut()
+        .find(|c| c.name == "plain")
+        .unwrap()
+        .default = ColumnDefault::Literal("a'b".into());
+    let preview = alter::preview(ctx.pool(), &ctx.a, "defaults_t", &def, &edited)
+        .await
+        .unwrap();
+    assert!(preview.sql.contains("DEFAULT 'a\\'b'"), "{}", preview.sql);
+    alter::apply(ctx.pool(), &ctx.a, "defaults_t", &def, &edited)
+        .await
+        .unwrap();
+    let after = alter::table_def(ctx.pool(), &ctx.a, "defaults_t")
+        .await
+        .unwrap();
+    assert_eq!(
+        after
+            .columns
+            .iter()
+            .find(|c| c.name == "plain")
+            .unwrap()
+            .default,
+        ColumnDefault::Literal("a'b".into())
+    );
+    ctx.done().await;
+}
+
+#[tokio::test]
+async fn mariadb_generated_user_script_carries_no_credentials() {
+    let Some(ctx) = Ctx::new("users").await else {
+        return;
+    };
+    let accounts = [
+        (
+            "it_mariadb_users_pw",
+            "localhost",
+            "IDENTIFIED BY 'secret-1'",
+        ),
+        (
+            "it_mariadb_users_ssl",
+            "%",
+            "IDENTIFIED BY 'secret-2' REQUIRE SSL",
+        ),
+        ("it_mariadb_users_sock", "%", "IDENTIFIED VIA unix_socket"),
+    ];
+    for (user, host, how) in accounts {
+        ctx.sql("mysql", &format!("DROP USER IF EXISTS '{user}'@'{host}'"))
+            .await;
+        ctx.sql("mysql", &format!("CREATE USER '{user}'@'{host}' {how}"))
+            .await;
+        ctx.sql(
+            "mysql",
+            &format!("GRANT SELECT ON {}.* TO '{user}'@'{host}'", ctx.a),
+        )
+        .await;
+    }
+    ctx.sql(
+        "mysql",
+        "GRANT USAGE ON *.* TO 'it_mariadb_users_ssl'@'%' WITH GRANT OPTION",
+    )
+    .await;
+
+    let listed = tools::users(ctx.pool()).await.unwrap();
+    for (user, ..) in accounts {
+        assert!(listed.items.iter().any(|u| u.user == user), "{user}");
+    }
+    for (user, host, how) in accounts {
+        // The server does put the credential into SHOW GRANTS, which is what this guards against.
+        let raw = ctx
+            .sql("mysql", &format!("SHOW GRANTS FOR '{user}'@'{host}'"))
+            .await;
+        let raw: Vec<String> = raw
+            .rows
+            .iter()
+            .map(|r| r[0].as_str().unwrap().to_string())
+            .collect();
+        assert!(
+            raw.iter().any(|g| g.contains("IDENTIFIED")),
+            "{user}: {raw:?}"
+        );
+
+        let grants = tools::grants(ctx.pool(), user, host).await.unwrap();
+        let everything = format!("{}\n{}", grants.grants.join("\n"), grants.script);
+        assert!(!everything.contains("PASSWORD '"), "{everything}");
+        assert!(!everything.contains("IDENTIFIED VIA"), "{everything}");
+        assert!(!everything.contains("secret-"), "{everything}");
+        assert!(
+            !everything
+                .as_bytes()
+                .windows(41)
+                .any(|w| w[0] == b'*' && w[1..].iter().all(u8::is_ascii_hexdigit)),
+            "a password hash is in:\n{everything}"
+        );
+        // The placeholder is the only credential, and the privileges are all there.
+        assert_eq!(
+            grants.script.matches("IDENTIFIED").count(),
+            1,
+            "{}",
+            grants.script
+        );
+        assert!(
+            grants.script.contains("IDENTIFIED BY '<password>';"),
+            "{}",
+            grants.script
+        );
+        assert!(
+            grants.script.contains(&format!(
+                "GRANT SELECT ON `{}`.* TO `{user}`@`{host}`;",
+                ctx.a
+            )),
+            "{}",
+            grants.script
+        );
+        if how.contains("REQUIRE SSL") {
+            assert!(
+                grants
+                    .script
+                    .contains("TO `it_mariadb_users_ssl`@`%` REQUIRE SSL WITH GRANT OPTION;"),
+                "{}",
+                grants.script
+            );
+        }
+    }
+    for (user, host, _) in accounts {
+        ctx.sql("mysql", &format!("DROP USER IF EXISTS '{user}'@'{host}'"))
+            .await;
+    }
+    ctx.done().await;
+}
+
+/// The panels and tree read information_schema in many places; none of them may fail or abort on
+/// what MariaDB answers.
+#[tokio::test]
+async fn mariadb_panels_read_their_catalogs() {
+    let Some(ctx) = Ctx::new("panels").await else {
+        return;
+    };
+    ctx.many(
+        &ctx.a,
+        &[
+            "CREATE TABLE parent (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, code VARCHAR(20) NOT NULL, \
+             UNIQUE KEY uq_code (code))",
+            "CREATE TABLE child (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, parent_id INT NOT NULL, \
+             note VARCHAR(40) NULL DEFAULT 'it''s', KEY idx_parent (parent_id), \
+             CONSTRAINT fk_child_parent FOREIGN KEY (parent_id) REFERENCES parent (id) ON DELETE CASCADE)",
+            "INSERT INTO parent (code) VALUES ('a'), ('b')",
+            "CREATE VIEW v_parent AS SELECT id, code FROM parent",
+            "CREATE TRIGGER trg_child BEFORE INSERT ON child FOR EACH ROW SET NEW.note = 'x'",
+            "CREATE PROCEDURE p_one() SELECT 1",
+            "CREATE FUNCTION f_one() RETURNS INT DETERMINISTIC RETURN 1",
+            "CREATE EVENT ev_never ON SCHEDULE EVERY 1 DAY DISABLE DO SELECT 1",
+        ],
+    )
+    .await;
+    let (pool, db) = (ctx.pool(), ctx.a.as_str());
+
+    let server = tools::server_info(pool, tools::PAIR_LIMIT).await.unwrap();
+    assert!(server.version.contains("MariaDB"), "{}", server.version);
+    assert!(!server.status.is_empty() && !server.variables.is_empty());
+    assert!(tools::users(pool).await.unwrap().items.len() >= 2);
+
+    let info = tools::database_info(pool, db).await.unwrap();
+    assert_eq!((info.tables, info.views), (2, 1));
+    assert_eq!(info.table_list.len(), 2);
+    assert_eq!(info.view_names, ["v_parent"]);
+    assert_eq!(info.triggers.len(), 1);
+    assert_eq!(info.routines.len(), 2);
+    assert_eq!(info.events.len(), 1);
+
+    let details = tools::table_details(pool, db, "child").await.unwrap();
+    let note = details.columns.iter().find(|c| c.name == "note").unwrap();
+    assert_eq!(note.default.as_deref(), Some("it's"));
+    let parent_id = details
+        .columns
+        .iter()
+        .find(|c| c.name == "parent_id")
+        .unwrap();
+    assert_eq!(parent_id.default, None);
+    assert_eq!(details.foreign_keys.len(), 1);
+    assert_eq!(
+        details
+            .indexes
+            .iter()
+            .filter(|i| i.name == "idx_parent")
+            .count(),
+        1
+    );
+    let keys = tools::table_keys(pool, db, "parent").await.unwrap();
+    assert_eq!(keys.primary_key, ["id"]);
+    assert_eq!(keys.referenced_by.len(), 1);
+    assert_eq!(tools::count_rows(pool, db, "parent").await.unwrap(), 2);
+    let stats = tools::column_stats(pool, db, "parent", "code")
+        .await
+        .unwrap();
+    assert_eq!((stats.total, stats.distinct, stats.nulls), (2, 2, 0));
+    for what in [
+        Generate::Select,
+        Generate::Insert,
+        Generate::Update,
+        Generate::Delete,
+        Generate::Create,
+    ] {
+        tools::generate(pool, db, "parent", what).await.unwrap();
+    }
+
+    let described = describe_table(pool, db, "child").await.unwrap();
+    let note = described
+        .columns
+        .items
+        .iter()
+        .find(|c| c.name == "note")
+        .unwrap();
+    assert_eq!(note.default.as_deref(), Some("it's"));
+    assert_eq!(described.foreign_keys.len(), 1);
+    assert_eq!(list_tables(pool, db).await.unwrap().items.len(), 3);
+    assert!(list_databases(pool).await.unwrap().contains(&ctx.a));
+    let top = list_objects(pool, &[]).await.unwrap();
+    assert!(top.iter().any(|n| n.name == ctx.a));
+    let inside = list_objects(pool, std::slice::from_ref(&ctx.a))
+        .await
+        .unwrap();
+    assert_eq!(inside.len(), 3);
+    let names = schema_names::mysql(pool, db).await.unwrap();
+    assert_eq!(names.tables.len(), 3);
+    let summary = pool_summary(&ctx).await;
+    assert!(
+        summary.contains(&format!("{db}.parent(id int(11), code varchar(20))")),
+        "{summary}"
+    );
+
+    let plan = dump_plan(pool, db).await.unwrap();
+    assert_eq!(
+        (
+            plan.tables.len(),
+            plan.views,
+            plan.triggers,
+            plan.routines,
+            plan.events
+        ),
+        (2, 1, 1, 2, 1)
+    );
+    let ddl = schema_ddl(pool, db, None).await.unwrap();
+    assert_eq!((ddl.shown, ddl.total), (3, 3));
+    assert!(ddl.ddl.contains("CREATE TABLE `parent`"));
+    ctx.done().await;
+}
+
+async fn pool_summary(ctx: &Ctx) -> String {
+    dbique_lib::db::mysql::schema_summary(ctx.pool(), Some(&ctx.a))
+        .await
+        .unwrap()
+}

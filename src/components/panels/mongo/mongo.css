@@ -1,0 +1,336 @@
+/* MongoDB panels. They follow the Results font like the key view does. */
+
+.mp {
+  --fs: var(--fs-results, 13px);
+  --font-ui: var(--ff-results, var(--ff-ui, var(--font-ui-base)));
+  --font-mono: var(--ffm-results, var(--font-mono-base));
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs);
+}
+
+.mp-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: calc(var(--fs) * 38 / 13);
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.mp-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.mp-bar input[type="number"] {
+  width: calc(var(--fs) * 6);
+}
+
+.mp-title {
+  font-weight: 600;
+}
+
+.mp-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+
+.mp-body .error-box {
+  margin: 0 0 10px;
+}
+
+.mp-note {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+
+.mp-cards {
+  display: grid;
+  grid-template-columns: repeat(
+      auto-fill,
+      minmax(min(calc(var(--fs) * 21), 100%), 1fr)
+    );
+  gap: 12px;
+}
+
+.mp-card {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-alt);
+}
+
+.mp-card h3 {
+  margin: 0 0 6px;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.mp-kv {
+  display: grid;
+  /* Labels wrap first; a value keeps its width unless it alone is wider than the card. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  gap: 2px 14px;
+  margin: 0;
+}
+
+.mp-kv dt {
+  color: var(--muted);
+}
+
+.mp-kv dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.mp-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.mp-table th,
+.mp-table td {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.mp-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mp-table .num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.mp-table .mono {
+  font-family: var(--font-mono);
+  font-size: calc(var(--fs) * 12 / 13);
+}
+
+.mp-table .wrap {
+  overflow-wrap: anywhere;
+}
+
+.mp-table .nowrap {
+  white-space: nowrap;
+}
+
+.mp-table .actions {
+  white-space: nowrap;
+}
+
+.mp-chip {
+  display: inline-block;
+  margin: 0 4px 2px 0;
+  padding: 0 7px;
+  border-radius: 10px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
+  white-space: nowrap;
+}
+
+.mp-chip.accent {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.mp-share {
+  display: inline-block;
+  width: calc(var(--fs) * 6);
+  height: 6px;
+  margin-right: 8px;
+  border-radius: 3px;
+  background: var(--hover);
+  vertical-align: middle;
+  overflow: hidden;
+}
+
+.mp-share > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+/* Server status, collection info and New user */
+
+.mp-head {
+  margin: 0 0 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.mp-card h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.mp-card-note {
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
+  font-weight: 400;
+}
+
+/* A card that needs attention: tinted, with a coloured edge (the text colour stays readable). */
+.mp-card.is-warn {
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, var(--bg-alt));
+}
+
+.mp-card.is-danger {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.mp-bar-fill {
+  height: 6px;
+  margin-top: 8px;
+  border-radius: 3px;
+  background: var(--hover);
+  overflow: hidden;
+}
+
+.mp-bar-fill > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.mp-card.is-warn .mp-bar-fill > span {
+  background: var(--warn);
+}
+
+.mp-card.is-danger .mp-bar-fill > span {
+  background: var(--danger);
+}
+
+.mp-spark {
+  display: block;
+  width: 100%;
+  height: calc(var(--fs) * 2);
+  margin-top: 8px;
+}
+
+.mp-spark polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.mp-section {
+  margin: 0 0 20px;
+}
+
+.mp-section h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.mp-section h3 label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.mp-section h3 input[type="number"] {
+  width: calc(var(--fs) * 6);
+}
+
+.mp-stats {
+  display: grid;
+  grid-template-columns: repeat(
+      auto-fill,
+      minmax(min(calc(var(--fs) * 11), 100%), 1fr)
+    );
+  gap: 8px 16px;
+  margin: 0;
+}
+
+.mp-stats dt {
+  color: var(--muted);
+}
+
+.mp-stats dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.mp-table tr.selected td {
+  background: var(--accent-soft);
+}
+
+/* Also used inside the confirm dialog, which is outside .mp. */
+.mp-pre {
+  display: block;
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-alt);
+  font-family: var(--font-mono-base);
+  white-space: pre;
+  user-select: text;
+}
+
+.mp-roles {
+  display: flex;
+  flex-direction: column;
+  grid-column: 1 / -1;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.mp-roles-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: stretch;
+  gap: 6px;
+}
+
+.mp-role-row {
+  display: flex;
+  align-self: stretch;
+  gap: 6px;
+}
+
+.mp-role-row select {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.mp-role-row input {
+  flex: 1 1 0;
+  min-width: 0;
+}

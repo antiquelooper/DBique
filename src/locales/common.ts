@@ -1,0 +1,61 @@
+// Words used all over the app: buttons, generic states, error kinds, clipboard notices.
+export const en = {
+  "common.ok": "OK",
+  "common.cancel": "Cancel",
+  "common.close": "Close",
+  "common.apply": "Apply",
+  "common.discard": "Discard",
+  "common.refresh": "Refresh",
+  "common.copy": "Copy",
+  "common.loading": "Loading…",
+  "common.delete": "Delete",
+  "common.edit": "Edit",
+  "common.rename": "Rename",
+  "common.save": "Save",
+  "common.saving": "Saving…",
+  "common.dismiss": "Dismiss",
+  "common.done": "Done",
+  "common.typeToConfirm": "Type {name} to confirm",
+
+  "common.copied": "Copied",
+  "common.copiedWhat": "Copied {what}",
+  "common.copyFailed": "Copy failed: {error}",
+
+  // Titles of an error box, by the kind of the error.
+  "common.err.connection": "Connection error",
+  "common.err.query": "Query error",
+  "common.err.notFound": "Not found",
+  "common.err.invalid": "Invalid input",
+  "common.err.ai": "AI error",
+  "common.err.internal": "Error",
+} as const;
+
+export const ko: Record<keyof typeof en, string> = {
+  "common.ok": "확인",
+  "common.cancel": "취소",
+  "common.close": "닫기",
+  "common.apply": "적용",
+  "common.discard": "버리기",
+  "common.refresh": "새로 고침",
+  "common.copy": "복사",
+  "common.loading": "불러오는 중…",
+  "common.delete": "삭제",
+  "common.edit": "수정",
+  "common.rename": "이름 바꾸기",
+  "common.save": "저장",
+  "common.saving": "저장 중…",
+  "common.dismiss": "닫기",
+  "common.done": "완료",
+  "common.typeToConfirm": "확인하려면 {name}을(를) 입력하세요",
+
+  "common.copied": "복사 완료",
+  "common.copiedWhat": "{what} 복사 완료",
+  "common.copyFailed": "복사하지 못했습니다: {error}",
+
+  "common.err.connection": "커넥션 오류",
+  "common.err.query": "쿼리 오류",
+  "common.err.notFound": "찾을 수 없음",
+  "common.err.invalid": "잘못된 입력",
+  "common.err.ai": "AI 오류",
+  "common.err.internal": "오류",
+};

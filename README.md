@@ -1,0 +1,62 @@
+<p align="center">
+  <img src="src-tauri/icons/128x128.png" width="96" alt="DBique icon">
+</p>
+
+<h1 align="center">DBique</h1>
+
+<p align="center">
+  <em>An antique compass for modern databases.</em><br>
+  A lightweight desktop client for <b>MySQL</b>, <b>MongoDB</b>, and <b>Redis</b>, with an AI assistant that never runs anything on its own.
+</p>
+
+<p align="center">
+  <a href="https://github.com/antiquelooper/DBique/releases"><img src="https://img.shields.io/github/v/release/antiquelooper/DBique?include_prereleases&label=release" alt="Latest release"></a>
+  <a href="https://github.com/antiquelooper/DBique/actions/workflows/ci.yml"><img src="https://github.com/antiquelooper/DBique/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-555" alt="Windows, macOS, Linux">
+</p>
+
+<p align="center"><b>English</b> · <a href="README.ko.md">한국어</a></p>
+
+![DBique: connection tree, MySQL query and results, and the AI panel with Claude](docs/images/screenshot.png)
+
+> **Status: pre-alpha (0.2.0).** Under active development. Organize connections in folders, run queries, browse and edit data, and let an AI assistant draft queries that you review and run yourself.
+
+## Install
+
+Download the file for your OS from [Releases](https://github.com/antiquelooper/DBique/releases). The installers are not code-signed yet, so the OS warns once on first launch.
+
+| OS                               | File                        | First launch                                                                                                                                                                                                                                |
+| -------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows 10/11 (64-bit)           | `…_x64-setup.exe` or `.msi` | If SmartScreen blocks it, choose **More info › Run anyway**. If Windows 10 shows a blank window, install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)                                                   |
+| macOS 11+ (Apple Silicon, Intel) | `…_universal.dmg`           | Move the app to Applications and open it; on the "unidentified developer" warning, go to **System Settings › Privacy & Security** and click **Open Anyway** at the bottom. Or run `xattr -dr com.apple.quarantine /Applications/DBique.app` |
+| Linux (x86_64, glibc 2.35+)      | `.AppImage`, `.deb`, `.rpm` | For the AppImage, `chmod +x DBique_*.AppImage` and run it. Saving passwords needs a running Secret Service (GNOME Keyring, KWallet)                                                                                                         |
+
+> The macOS and Linux builds have only passed CI builds and unit tests and have not been tried on real machines yet (experimental). Please report problems as issues.
+
+## Features
+
+- **Connections**: nested folders, SSH tunnels, production guard (confirmations before writes), encrypted export and import, live status dots
+- **MySQL**: SQL editor with autocomplete, paged result grid with in-place editing, dump and restore, schema compare and sync, table tools
+- **MongoDB**: `db.users.find({})`-style statements (JSON command documents work too), document view, schema view, export and import
+- **Redis**: CLI console, key tree grouped by `:` with `SCAN` (never `KEYS`), key tabs for every type, bulk operations by pattern
+- **AI assistant**: turns plain language into queries through a local coding agent (Codex, Claude, Grok, OMP, or any ACP command, no API key) or an OpenAI-compatible API (OpenAI, Ollama, LM Studio, OpenRouter). Nothing runs by itself: insert a query into the editor or approve each Run
+- **Secrets stay in the OS keyring** (Windows Credential Manager, macOS Keychain, Secret Service), never in plain files
+- Query history, per-panel fonts and colors, light and dark themes, English and Korean UI, built-in Help
+
+## Documentation
+
+- [User manual](docs/manual/en/01-start.md) ([한국어](docs/manual/01-start.md)), also in the app under **Help**
+- [Contributing](CONTRIBUTING.md): setup, checks, code rules, test databases, builds and releases
+
+## Development
+
+Needs Rust stable, Node.js LTS, and pnpm (platform prerequisites and checks are in [CONTRIBUTING.md](CONTRIBUTING.md)).
+
+```sh
+pnpm install
+pnpm tauri dev
+```
+
+## License
+
+Not decided yet.

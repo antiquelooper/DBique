@@ -1,0 +1,314 @@
+//! Query history: what ran in a query tab, per connection. One JSON line per
+//! statement in `<config>/history/<connection id>.jsonl`, appended and synced, trimmed to the
+//! newest `MAX_ENTRIES`. Whether a connection records at all is a preference kept beside the
+//! files (`enabled.json`); unset, it is on unless the connection is Production, whose statements
+//! often carry real data in their literals.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{AppError, Result};
+use crate::store::{Connection, read_json, write_atomic};
+
+/// Statements kept per connection; older ones are cut off the front.
+pub const MAX_ENTRIES: usize = 1000;
+/// Bytes of one statement that are kept, so one huge paste cannot fill the disk.
+const MAX_STATEMENT: usize = 20_000;
+const MAX_ERROR: usize = 500;
+const DIR: &str = "history";
+const PREFS_FILE: &str = "enabled.json";
+
+// ponytail: one lock for every connection's file; per-connection locks if recording ever contends.
+static LOCK: Mutex<()> = Mutex::new(());
+
+fn lock() -> MutexGuard<'static, ()> {
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One statement that ran.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    /// When it started: milliseconds since the Unix epoch.
+    pub at: i64,
+    /// The database it ran in (Redis: the db number).
+    pub db: Option<String>,
+    pub statement: String,
+    pub duration_ms: u64,
+    pub ok: bool,
+    /// First line of the error message; `ok` is false.
+    pub error: Option<String>,
+    /// Rows a row-returning statement returned.
+    pub rows: Option<u64>,
+    pub affected: Option<u64>,
+}
+
+impl Entry {
+    /// Cuts what the file must not grow without bound on.
+    fn tidy(&mut self) {
+        cut(&mut self.statement, MAX_STATEMENT);
+        if let Some(error) = &mut self.error {
+            *error = error.lines().next().unwrap_or_default().to_string();
+            cut(error, MAX_ERROR);
+        }
+    }
+}
+
+/// Does the statement set or send a password? The file is plain text, and passwords live in the
+/// keyring only, so such statements are not recorded.
+// ponytail: substring markers, not a parser; a statement that hides a password some other way is recorded.
+fn carries_secret(statement: &str) -> bool {
+    const MARKERS: [&str; 12] = [
+        // MySQL
+        "identified by",
+        "identified with",
+        "set password",
+        "password(",
+        "master_password",
+        "source_password",
+        // MongoDB
+        "createuser",
+        "updateuser",
+        "changeuserpassword",
+        // Redis
+        "requirepass",
+        "masterauth",
+        "acl setuser",
+    ];
+    let lower = statement.to_lowercase();
+    let first = lower.split_whitespace().next();
+    MARKERS.iter().any(|m| lower.contains(m))
+        || first == Some("auth")
+        || (matches!(first, Some("hello" | "migrate")) && lower.contains(" auth "))
+}
+
+/// Truncates to at most `max` bytes, on a character boundary.
+fn cut(text: &mut String, max: usize) {
+    if text.len() > max {
+        let mut end = max;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+    }
+}
+
+fn file(dir: &Path, conn_id: &str) -> Result<PathBuf> {
+    // Ids come from the store (UUIDs), but the name becomes a path: nothing else gets through.
+    if conn_id.is_empty()
+        || !conn_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(AppError::Invalid("Invalid connection id".into()));
+    }
+    Ok(dir.join(DIR).join(format!("{conn_id}.jsonl")))
+}
+
+fn prefs_file(dir: &Path) -> PathBuf {
+    dir.join(DIR).join(PREFS_FILE)
+}
+
+fn io_err(path: &Path, e: std::io::Error) -> AppError {
+    AppError::Internal(format!("{}: {e}", path.display()))
+}
+
+/// What the user chose for a connection: `None` = never chose, so the default applies.
+pub fn preference(dir: &Path, conn_id: &str) -> Result<Option<bool>> {
+    let prefs = read_json::<HashMap<String, bool>>(&prefs_file(dir))?;
+    Ok(prefs.and_then(|p| p.get(conn_id).copied()))
+}
+
+/// Remembers the user's choice; `None` goes back to the default.
+pub fn set_preference(dir: &Path, conn_id: &str, enabled: Option<bool>) -> Result<()> {
+    let _guard = lock();
+    let path = prefs_file(dir);
+    let mut prefs = read_json::<HashMap<String, bool>>(&path)?.unwrap_or_default();
+    let changed = match enabled {
+        Some(on) => prefs.insert(conn_id.to_string(), on) != Some(on),
+        None => prefs.remove(conn_id).is_some(),
+    };
+    if !changed {
+        return Ok(());
+    }
+    write_atomic(
+        &path,
+        &serde_json::to_vec_pretty(&prefs).map_err(AppError::internal)?,
+    )
+}
+
+/// Does this connection's history record: the user's choice, else on unless Production.
+pub fn records(dir: &Path, conn: &Connection) -> Result<bool> {
+    Ok(preference(dir, &conn.id)?.unwrap_or(!conn.production))
+}
+
+/// Records `entries` if the connection's history is on. Returns whether anything was written.
+pub fn record(dir: &Path, conn: &Connection, entries: Vec<Entry>) -> Result<bool> {
+    if !records(dir, conn)? {
+        return Ok(false);
+    }
+    append(dir, &conn.id, entries)
+}
+
+/// Appends the statements (blank ones are skipped) and trims the file to `MAX_ENTRIES`.
+fn append(dir: &Path, conn_id: &str, entries: Vec<Entry>) -> Result<bool> {
+    let path = file(dir, conn_id)?;
+    let mut lines = String::new();
+    for mut entry in entries {
+        if entry.statement.trim().is_empty() || carries_secret(&entry.statement) {
+            continue;
+        }
+        entry.tidy();
+        lines.push_str(&serde_json::to_string(&entry).map_err(AppError::internal)?);
+        lines.push('\n');
+    }
+    if lines.is_empty() {
+        return Ok(false);
+    }
+    let _guard = lock();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| io_err(parent, e))?;
+    }
+    let mut out = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| io_err(&path, e))?;
+    out.write_all(lines.as_bytes())
+        .and_then(|()| out.sync_data())
+        .map_err(|e| io_err(&path, e))?;
+    drop(out);
+    trim(&path)?;
+    Ok(true)
+}
+
+/// Rewrites the file with only its newest `MAX_ENTRIES` lines when it holds more.
+/// ponytail: reads the whole file per append (~200 KB at the cap); count in memory if that shows up.
+fn trim(path: &Path) -> Result<()> {
+    let text = fs::read_to_string(path).map_err(|e| io_err(path, e))?;
+    let count = text.lines().count();
+    if count <= MAX_ENTRIES {
+        return Ok(());
+    }
+    let mut kept = text
+        .lines()
+        .skip(count - MAX_ENTRIES)
+        .collect::<Vec<_>>()
+        .join("\n");
+    kept.push('\n');
+    write_atomic(path, kept.as_bytes())
+}
+
+/// The connection's history, newest first. A line a crash cut short is skipped.
+pub fn list(dir: &Path, conn_id: &str) -> Result<Vec<Entry>> {
+    let path = file(dir, conn_id)?;
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(io_err(&path, e)),
+    };
+    Ok(text
+        .lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .take(MAX_ENTRIES)
+        .collect())
+}
+
+/// Deletes the connection's recorded statements (not its on/off choice).
+pub fn clear(dir: &Path, conn_id: &str) -> Result<()> {
+    let path = file(dir, conn_id)?;
+    let _guard = lock();
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io_err(&path, e)),
+    }
+}
+
+/// Everything history keeps about a connection that is being deleted.
+pub fn forget(dir: &Path, conn_id: &str) -> Result<()> {
+    clear(dir, conn_id)?;
+    set_preference(dir, conn_id, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(statement: &str) -> Entry {
+        Entry {
+            at: 1,
+            db: Some("shop".into()),
+            statement: statement.into(),
+            duration_ms: 3,
+            ok: true,
+            error: None,
+            rows: Some(2),
+            affected: None,
+        }
+    }
+
+    #[test]
+    fn long_statements_are_cut_on_a_character_boundary() {
+        let mut e = entry(&"가".repeat(MAX_STATEMENT));
+        e.tidy();
+        assert!(e.statement.len() <= MAX_STATEMENT);
+        assert!(e.statement.chars().all(|c| c == '가'));
+    }
+
+    #[test]
+    fn errors_keep_only_their_first_line() {
+        let mut e = entry("x");
+        e.ok = false;
+        e.error = Some("first\nsecond".into());
+        e.tidy();
+        assert_eq!(e.error.as_deref(), Some("first"));
+    }
+
+    #[test]
+    fn statements_that_carry_a_password_are_recognized() {
+        for secret in [
+            "CREATE USER 'a'@'%' IDENTIFIED BY 'x'",
+            "alter user a identified with mysql_native_password by 'x'",
+            "SET PASSWORD FOR a = 'x'",
+            "SELECT PASSWORD('x')",
+            "CHANGE MASTER TO MASTER_PASSWORD='x'",
+            r#"{"createUser": "a", "pwd": "x", "roles": []}"#,
+            r#"db.updateUser("a", { pwd: "x" })"#,
+            "db.changeUserPassword('a', 'x')",
+            "AUTH x",
+            "auth user pass",
+            "HELLO 3 AUTH user pass",
+            "MIGRATE h 6379 k 0 5000 AUTH pass",
+            "CONFIG SET requirepass x",
+            "ACL SETUSER u on >x",
+        ] {
+            assert!(carries_secret(secret), "{secret}");
+        }
+        for fine in [
+            "SELECT * FROM users WHERE name = 'password'",
+            "SELECT author FROM books",
+            "GET auth",
+            "HGETALL user:1",
+            r#"{"find": "users", "filter": {}}"#,
+            "INSERT INTO t VALUES (1)",
+        ] {
+            assert!(!carries_secret(fine), "{fine}");
+        }
+    }
+
+    #[test]
+    fn ids_cannot_leave_the_history_folder() {
+        let dir = Path::new("cfg");
+        assert!(file(dir, "../connections").is_err());
+        assert!(file(dir, "a/b").is_err());
+        assert!(file(dir, "").is_err());
+        assert!(file(dir, "3f2a-77_b").is_ok());
+    }
+}

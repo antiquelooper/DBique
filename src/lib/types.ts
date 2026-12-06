@@ -1,0 +1,1413 @@
+// TS mirrors of the Rust IPC types (serde camelCase). Change both sides in the same commit.
+
+export type Kind = "mysql" | "mongodb" | "redis";
+
+export interface Folder {
+  /** Empty string = new folder; the backend assigns a UUID. */
+  id: string;
+  name: string;
+  parentId: string | null;
+}
+
+/** How the SSH tunnel logs in; the password or key passphrase is a keyring secret, not a field here. */
+export type SshAuth = "password" | "key";
+
+/** A connection reached through an SSH bastion. */
+export interface SshTunnel {
+  host: string;
+  port: number;
+  username: string;
+  auth: SshAuth;
+  /** Private key file for auth "key": only the path is stored. */
+  keyPath: string | null;
+  /** Refuse a server whose host key is not `hostKey`. */
+  verifyHostKey: boolean;
+  /** The trusted host key, `SHA256:<base64>`, set when the user trusts it. */
+  hostKey: string | null;
+}
+
+export interface Connection {
+  /** Empty string = new connection; the backend assigns a UUID. */
+  id: string;
+  name: string;
+  folderId: string | null;
+  kind: Kind;
+  host: string;
+  port: number;
+  username: string | null;
+  /** MySQL schema, MongoDB database, or Redis db index as a string. */
+  database: string | null;
+  tls: boolean;
+  /** MongoDB only: use mongodb+srv://. */
+  srv: boolean;
+  /** Writes ask first, tabs and the status bar turn red, MONITOR is refused. Panels refresh at most every 10 s. */
+  production: boolean;
+  /** The backend refuses writes. */
+  readOnly: boolean;
+  ssh: SshTunnel | null;
+  /** MongoDB only: the database the user was created in (the login's authSource). Empty or absent: `admin`. */
+  authDatabase?: string | null;
+}
+
+/** Which secrets of a connection are in the keyring. */
+export interface ConnectionSecrets {
+  password: boolean;
+  ssh: boolean;
+}
+
+/** The saved passwords of an export file, encrypted with the export passphrase. Opaque here: it only travels with the bundle. */
+export interface SealedSecrets {
+  kdf: string;
+  iterations: number;
+  salt: string;
+  nonce: string;
+  data: string;
+}
+
+/** The export/import file: secrets only as ciphertext in `secrets`. */
+export interface ConnectionBundle {
+  dbique: number;
+  folders: Folder[];
+  connections: Connection[];
+  secrets?: SealedSecrets;
+}
+
+export interface ConnectionsExport {
+  path: string;
+  folders: number;
+  connections: number;
+}
+
+export interface ImportItem {
+  name: string;
+  kind: Kind;
+  host: string;
+  port: number;
+  /** Same name, host and port as an existing connection: skipped. */
+  duplicate: boolean;
+}
+
+/** What importing a file would do; `bundle` goes back to `importConnections`. */
+export interface ImportPreview {
+  bundle: ConnectionBundle;
+  items: ImportItem[];
+  /** Folders that do not exist yet; the others are reused. */
+  newFolders: number;
+  /** The file carries encrypted passwords: ask for the passphrase. */
+  hasSecrets: boolean;
+}
+
+export interface ImportReport {
+  added: number;
+  skipped: number;
+  foldersAdded: number;
+  /** Created connections whose saved passwords came back from the file. */
+  secretsRestored: number;
+  /** Created connections imported without their saved passwords: the file's server for them is not the one the passwords were saved for. */
+  secretsRejected: number;
+}
+
+export interface Tree {
+  folders: Folder[];
+  connections: Connection[];
+}
+
+export type ObjectKind = "database" | "table" | "collection" | "key";
+
+/** Connection ids by session state (`SessionStatus` in lib.rs). `failed`: the last contact with the server failed. */
+export interface SessionStatus {
+  connected: string[];
+  failed: string[];
+}
+
+export interface ObjectNode {
+  name: string;
+  /** Path to pass back to listObjects to expand this node, e.g. ["app"] or ["app", "users"]. */
+  path: string[];
+  kind: ObjectKind;
+  /** True when the node has no children (tables, collections, keys). */
+  leaf: boolean;
+  /** MySQL: "view" for a view. Redis: a key's type ("hash", "ReJSON-RL", …) or a database's key count. */
+  meta: string | null;
+}
+
+export interface QueryResult {
+  columns: string[];
+  rows: unknown[][];
+  /** Rows affected by INSERT/UPDATE/DELETE, else null. */
+  affected: number | null;
+  /** True when the row cap was hit. */
+  truncated: boolean;
+  elapsedMs: number;
+  /** MongoDB only: result documents as canonical Extended JSON ({"$oid": …}, {"$numberLong": …}, …). */
+  documents: unknown[] | null;
+  /** MySQL only: where each column comes from (null for statements without a result set). */
+  sources: ColumnSource[] | null;
+  /** Set when the server fetched only one page of the statement's rows. */
+  paging: Paging | null;
+  /** MongoDB only: what the statement ran as. */
+  mongo?: MongoMeta | null;
+}
+
+/** What a MongoDB statement ran as, so the result tools read one query whatever syntax it was written in. */
+export interface MongoMeta {
+  /** The database it ran in. */
+  database: string;
+  /** A find or aggregate: its command document as canonical Extended JSON. */
+  command: unknown;
+  /** `use <db>`: the database the tab continues in. */
+  select: string | null;
+}
+
+/** Which page of a statement's rows a result holds; `rows` is that page only. */
+export interface Paging {
+  /** 0-based. */
+  page: number;
+  pageSize: number;
+  /** Rows exist after this page. */
+  hasMore: boolean;
+  /** All rows, once the server knows (the last page; `Count` asks for it). */
+  total: number | null;
+  /** MongoDB: `estimate` is `~N`, `atLeast` is `N+`. Absent: exact. */
+  totalKind?: "estimate" | "atLeast";
+}
+
+// Running the editor's text
+
+export interface ScriptOptions {
+  /** After a failed statement go on instead of stopping. */
+  continueOnError: boolean;
+  /** Rows per page of a row-returning statement. */
+  pageSize: number;
+  /** 0-based page of every statement of the call. */
+  page: number;
+}
+
+/** What one statement of a run did. */
+export interface StatementOutcome {
+  status: "ok" | "error" | "cancelled";
+  elapsedMs: number;
+  /** `ok` only; past the cap of kept result sets its rows are dropped (`dropped`). */
+  result: QueryResult | null;
+  /** Rows the statement returned, for the log. */
+  rows: number;
+  dropped: boolean;
+  /** `error` only. */
+  error: AppError | null;
+}
+
+export interface ScriptResult {
+  /** The statements that ran, in order; fewer than asked when the run stopped early. */
+  outcomes: StatementOutcome[];
+  /** Stop was pressed. */
+  cancelled: boolean;
+}
+
+// MySQL tools
+
+/** What a dump holds. */
+export type DumpContent = "both" | "structure" | "data";
+
+/** The statement a dump writes rows with. */
+export type InsertMode = "insert" | "ignore" | "replace";
+
+/** What the Dump dialog sends to `mysqlDump`. */
+export interface DumpOptions {
+  content: DumpContent;
+  /** Only these base tables (and the triggers on them); null is every table and the views. */
+  tables: string[] | null;
+  /** DROP … IF EXISTS before each object. */
+  dropObjects: boolean;
+  /** CREATE DATABASE IF NOT EXISTS and USE first. */
+  createDatabase: boolean;
+  triggers: boolean;
+  /** Procedures and functions. */
+  routines: boolean;
+  events: boolean;
+  insert: InsertMode;
+}
+
+/** A base table of the Dump dialog's list; rows and bytes are the server's estimates. */
+export interface DumpTable {
+  name: string;
+  rows: number;
+  bytes: number;
+}
+
+/** What a database holds, for the Dump dialog. */
+export interface DumpPlan {
+  tables: DumpTable[];
+  views: number;
+  triggers: number;
+  /** Procedures and functions. */
+  routines: number;
+  events: number;
+}
+
+/** What `mysqlDump` wrote. */
+export interface DumpReport {
+  path: string;
+  tables: number;
+  views: number;
+  triggers: number;
+  /** Procedures and functions. */
+  routines: number;
+  events: number;
+  rows: number;
+  bytes: number;
+  elapsedMs: number;
+}
+
+/** The first `names` of something a restore scan found, and how many there were in all. */
+export interface NameList {
+  total: number;
+  names: string[];
+}
+
+/** What a .sql file would do, found without running it. */
+export interface RestoreScan {
+  fileName: string;
+  bytes: number;
+  /** Statements in the file, numbered as the restore numbers them. */
+  statements: number;
+  /** Tables a DROP TABLE removes. */
+  dropped: NameList;
+  /** Tables a CREATE TABLE makes. */
+  created: NameList;
+  /** Triggers, procedures, functions and events the file creates, as "TRIGGER name". */
+  routines: NameList;
+  /** USE and CREATE/DROP/ALTER DATABASE statements, as "USE name". */
+  databaseStatements: NameList;
+}
+
+/** A scanned file; `token` stands for it in `mysqlRestoreRun`. */
+export interface RestorePick extends RestoreScan {
+  token: string;
+}
+
+/** What the Restore dialog sends to `mysqlRestoreRun`. */
+export interface RestoreOptions {
+  /** Create this database first and restore into it; null restores into the chosen database. */
+  newDatabase: string | null;
+  /** Skip USE and CREATE/DROP/ALTER DATABASE statements in the file. */
+  ignoreDatabaseStatements: boolean;
+  /** Record statements the server refuses and carry on, instead of stopping at the first. */
+  continueOnErrors: boolean;
+}
+
+export interface RestoreFailure {
+  /** 1-based position in the file. */
+  number: number;
+  /** The server's error and the start of the statement. */
+  message: string;
+}
+
+/** What `mysqlRestoreRun` ran. */
+export interface RestoreReport {
+  path: string;
+  /** The database the file ran in. */
+  database: string;
+  /** Statements in the file, the skipped and failed ones included. */
+  statements: number;
+  /** USE and DATABASE statements left out. */
+  skipped: number;
+  failed: number;
+  /** The first 100 failures. */
+  failures: RestoreFailure[];
+  elapsedMs: number;
+}
+
+/** How a result cell is written as a SQL literal: numbers bare, `0x…` cells as X'…', the rest quoted. */
+export type ColumnKind = "number" | "binary" | "text";
+
+/** The base table column behind a result column; db/table/column are null for computed columns. */
+export interface ColumnSource {
+  db: string | null;
+  table: string | null;
+  /** The table's name in the query; tells two uses of one table (a self join) apart. */
+  alias: string | null;
+  column: string | null;
+  kind: ColumnKind;
+}
+
+export interface Pair {
+  name: string;
+  value: string;
+}
+
+export interface ServerInfo {
+  version: string;
+  versionComment: string;
+  status: Pair[];
+  variables: Pair[];
+  /** Status or variables were cut at the backend's cap. */
+  truncated: boolean;
+}
+
+export interface Process {
+  id: number;
+  user: string;
+  host: string;
+  db: string | null;
+  command: string;
+  /** Seconds in the current state. */
+  time: number;
+  state: string | null;
+  /** The statement, cut at 4000 characters. */
+  info: string | null;
+}
+
+export interface ProcessList {
+  rows: Process[];
+  truncated: boolean;
+  /** The connection that listed them. */
+  ownId: number;
+}
+
+export interface UserAccount {
+  user: string;
+  host: string;
+  /** Null on servers without the column (MariaDB). */
+  locked: boolean | null;
+  expired: boolean | null;
+  plugin: string | null;
+}
+
+export interface Users {
+  items: UserAccount[];
+  truncated: boolean;
+}
+
+export interface Grants {
+  grants: string[];
+  /** CREATE USER + the grants, as an editor template. */
+  script: string;
+}
+
+/** Where a new account's privileges apply. */
+export type MysqlGrantScope =
+  | { kind: "global" }
+  | { kind: "database"; database: string }
+  | { kind: "table"; database: string; table: string };
+
+export interface MysqlNewUser {
+  user: string;
+  host: string;
+  /** Empty creates an account without a password. */
+  password: string;
+  scope: MysqlGrantScope;
+  privileges: string[];
+  grantOption: boolean;
+  locked: boolean;
+}
+
+export interface Charset {
+  name: string;
+  defaultCollation: string;
+  collations: string[];
+}
+
+export interface DatabaseInfo {
+  name: string;
+  charset: string;
+  collation: string;
+  tables: number;
+  views: number;
+  /** The server's estimate over all tables. */
+  rows: number;
+  dataBytes: number;
+  indexBytes: number;
+  /** The lists below hold at most 1000 entries each. */
+  tableList: MysqlDbTable[];
+  viewNames: string[];
+  triggers: MysqlDbTrigger[];
+  routines: MysqlDbRoutine[];
+  events: MysqlDbEvent[];
+  /** One of the lists was cut. */
+  truncated: boolean;
+}
+
+export interface MysqlDbTable {
+  name: string;
+  engine: string | null;
+  /** The server's estimate. */
+  rows: number | null;
+  dataBytes: number | null;
+  indexBytes: number | null;
+  collation: string | null;
+  updated: string | null;
+  comment: string;
+}
+
+export interface MysqlDbTrigger {
+  name: string;
+  table: string;
+  /** "BEFORE" or "AFTER". */
+  timing: string;
+  /** "INSERT", "UPDATE" or "DELETE". */
+  event: string;
+}
+
+export interface MysqlDbRoutine {
+  name: string;
+  /** "PROCEDURE" or "FUNCTION". */
+  kind: string;
+}
+
+export interface MysqlDbEvent {
+  name: string;
+  status: string;
+  /** "every 1 DAY" or "at 2030-01-01 00:00:00". */
+  schedule: string;
+}
+
+export type SqlTemplate = "select" | "insert" | "update" | "delete" | "create";
+
+export interface ForeignKeyRef {
+  name: string;
+  columns: string[];
+  refSchema: string;
+  refTable: string;
+  refColumns: string[];
+  onUpdate: string;
+  onDelete: string;
+}
+
+/** A foreign key of another table that points at the table. */
+export interface Referrer {
+  name: string;
+  schema: string;
+  table: string;
+  /** Columns of the referencing table… */
+  columns: string[];
+  /** …and the columns of the table they point at. */
+  refColumns: string[];
+  onUpdate: string;
+  onDelete: string;
+}
+
+export interface TableKeys {
+  primaryKey: string[];
+  foreignKeys: ForeignKeyRef[];
+  referencedBy: Referrer[];
+}
+
+export interface ColumnDetail {
+  name: string;
+  columnType: string;
+  nullable: boolean;
+  default: string | null;
+  /** "PRI", "UNI", "MUL" or "". */
+  key: string;
+  extra: string;
+  comment: string;
+}
+
+export interface IndexDetail {
+  name: string;
+  unique: boolean;
+  indexType: string;
+  /** In index order; a prefix index shows its length: "title(20)". */
+  columns: string[];
+  comment: string;
+}
+
+export interface TableDetails {
+  schema: string;
+  name: string;
+  /** "BASE TABLE" or "VIEW". */
+  kind: string;
+  engine: string | null;
+  collation: string | null;
+  /** The server's estimate. */
+  rowsEstimate: number | null;
+  dataBytes: number | null;
+  indexBytes: number | null;
+  autoIncrement: number | null;
+  comment: string;
+  created: string | null;
+  updated: string | null;
+  columns: ColumnDetail[];
+  columnsTruncated: boolean;
+  indexes: IndexDetail[];
+  foreignKeys: ForeignKeyRef[];
+  referencedBy: Referrer[];
+  ddl: string;
+}
+
+export interface ColumnStats {
+  total: number;
+  distinct: number;
+  nulls: number;
+  min: string | null;
+  max: string | null;
+  /** Numeric columns only. */
+  avg: string | null;
+}
+
+export type ExportFormat = "csv" | "json" | "sql";
+
+/** What `mysqlExportTable` wrote. */
+export interface MysqlExportReport {
+  path: string;
+  rows: number;
+  bytes: number;
+  elapsedMs: number;
+}
+
+/** Formats of a whole-result export. */
+export type ResultFormat = "csv" | "json" | "xlsx";
+
+/** What `mysqlExportQuery` and `mongoExportQuery` wrote. */
+export interface ResultExportReport {
+  path: string;
+  rows: number;
+  bytes: number;
+  elapsedMs: number;
+  /** The result had more rows than an export holds; the file has the first `rows`. */
+  capped: boolean;
+  /** Excel: cells cut to the 32,767 characters a cell holds. */
+  clippedCells: number;
+}
+
+/** A CSV field: null when empty and unquoted. */
+export type CsvField = string | null;
+
+/** A picked CSV file as the mapping prompt needs it; the file itself stays on the backend. */
+export interface ImportPick {
+  /** Pass back to `mysqlImportRun`. */
+  token: string;
+  fileName: string;
+  delimiter: string;
+  /** The first record (a header, if the file has one). */
+  header: CsvField[];
+  sample: CsvField[][];
+  /** The table's writable columns. */
+  columns: { name: string; columnType: string }[];
+}
+
+export interface ImportOptions {
+  delimiter: string;
+  /** The first record is column names, not data. */
+  hasHeader: boolean;
+  /** Per CSV field the table column it goes to; null skips the field. */
+  mapping: (string | null)[];
+  /** Unquoted empty fields become NULL instead of an empty string. */
+  emptyAsNull: boolean;
+}
+
+export interface MysqlImportReport {
+  rows: number;
+  elapsedMs: number;
+}
+
+export type RowStatement = "insert" | "update" | "delete";
+
+/** A result column as the SQL builders need it: the base table's column name and cell kind. */
+export interface RowColumn {
+  name: string;
+  kind: ColumnKind;
+}
+
+/** One WHERE term: `column = value`, or `<>` when negate. */
+export interface Condition {
+  column: string;
+  kind: ColumnKind;
+  value: unknown;
+  negate: boolean;
+}
+
+/** One cell of a row's primary key, as the result showed it. */
+export interface MysqlKeyValue {
+  column: string;
+  kind: ColumnKind;
+  value: unknown;
+}
+
+/** A column's new value: text the server converts (`0x…` for binary columns), null for NULL. */
+export interface MysqlChange {
+  column: string;
+  kind: ColumnKind;
+  value: string | null;
+}
+
+/** One row of an applied edit: found by its original key, deleted or updated. */
+export interface MysqlRowEdit {
+  key: MysqlKeyValue[];
+  delete: boolean;
+  set: MysqlChange[];
+}
+
+export interface MysqlEditReport {
+  updated: number;
+  deleted: number;
+}
+
+// Table structure edits
+
+/** What a column's DEFAULT says. "none" and "null" are the same on a nullable column. */
+export type MysqlColumnDefault =
+  | { kind: "none" }
+  | { kind: "null" }
+  /** A string literal; an empty string is a value. */
+  | { kind: "literal"; value: string }
+  /** Written without quotes: CURRENT_TIMESTAMP, UUID(), (1+1). */
+  | { kind: "expr"; value: string };
+
+export interface MysqlGenerated {
+  expression: string;
+  stored: boolean;
+}
+
+export interface MysqlColumnDef {
+  name: string;
+  /** Desired side only: the name the column has now, when it is renamed. */
+  renamedFrom?: string | null;
+  /** As COLUMN_TYPE spells it: "varchar(255)", "int unsigned", "enum('a','b')". */
+  columnType: string;
+  nullable: boolean;
+  default: MysqlColumnDefault;
+  autoIncrement: boolean;
+  /** "CURRENT_TIMESTAMP[(n)]" of ON UPDATE. */
+  onUpdate: string | null;
+  invisible: boolean;
+  generated: MysqlGenerated | null;
+  comment: string;
+  /** Character columns only; a new column without one takes the table's collation. */
+  collation: string | null;
+}
+
+export type MysqlIndexKind = "index" | "unique" | "fulltext" | "spatial";
+
+export interface MysqlIndexColumn {
+  /** Empty for a functional part, which has an expression. */
+  name: string;
+  prefix: number | null;
+  desc: boolean;
+  expression: string | null;
+}
+
+export interface MysqlIndexDef {
+  name: string;
+  kind: MysqlIndexKind;
+  columns: MysqlIndexColumn[];
+  comment: string;
+}
+
+export interface MysqlTableOptions {
+  engine: string | null;
+  /** The table's default collation. */
+  collation: string | null;
+  comment: string;
+  /** The next AUTO_INCREMENT value; null leaves it alone. */
+  autoIncrement: number | null;
+  /** Desired side only: change the collation with CONVERT TO, which rewrites the data. */
+  convert: boolean;
+}
+
+export interface MysqlTableDef {
+  columns: MysqlColumnDef[];
+  /** Column names in key order. */
+  primaryKey: string[];
+  /** Every index but the primary key. */
+  indexes: MysqlIndexDef[];
+  options: MysqlTableOptions;
+}
+
+export interface MysqlAlterPreview {
+  /** Warnings (as SQL comments) and statements; empty when nothing changes. */
+  sql: string;
+  /** Something is dropped or rewritten: ask for the table's name first. */
+  destructive: boolean;
+}
+
+// Schema sync A → B
+
+export interface MysqlForeignKeyDef {
+  name: string;
+  columns: string[];
+  /** Null for the table's own database. */
+  refSchema: string | null;
+  refTable: string;
+  refColumns: string[];
+  onUpdate: string;
+  onDelete: string;
+}
+
+export interface MysqlTableSchema {
+  name: string;
+  def: MysqlTableDef;
+  foreignKeys: MysqlForeignKeyDef[];
+  /** SHOW CREATE TABLE; only read for the side new tables come from. */
+  createSql: string;
+}
+
+export interface MysqlViewSchema {
+  name: string;
+  createSql: string;
+}
+
+/** A table the sync cannot model; both sides leave it alone. */
+export interface MysqlSkippedTable {
+  name: string;
+  reason: string;
+}
+
+/** The CREATE statements `mysql_schema_ddl` read, and how much of the database they cover. */
+export interface MysqlSchemaDdl {
+  ddl: string;
+  /** Tables and views in `ddl`. */
+  shown: number;
+  /** Tables and views the database has; more than `shown` when the list was cut. */
+  total: number;
+}
+
+/** What a database (or the picked tables of it) holds. Sent back to the sync commands as read. */
+export interface MysqlSchemaDefs {
+  database: string;
+  tables: MysqlTableSchema[];
+  /** In creation order. */
+  views: MysqlViewSchema[];
+  skipped: MysqlSkippedTable[];
+}
+
+/** B's column `from` is A's column `to`, renamed. */
+export interface MysqlColumnPair {
+  /** By B's name. */
+  table: string;
+  from: string;
+  to: string;
+}
+
+export interface MysqlSyncOptions {
+  /** Compare this table (or view) of A with this one of B; null compares whole databases. */
+  pair: [string, string] | null;
+  renames: MysqlColumnPair[];
+}
+
+export interface MysqlSyncItem {
+  /** Stable across plans of the same two sides. */
+  id: string;
+  /** The table or view it belongs to. */
+  table: string;
+  view: boolean;
+  kind: "create" | "drop" | "alter" | "replace";
+  label: string;
+  /** The statement as the script will have it. */
+  sql: string;
+  /** Data or a schema object goes away: unchecked until asked for. */
+  destructive: boolean;
+  warning: string | null;
+}
+
+export interface MysqlColumnBrief {
+  name: string;
+  columnType: string;
+}
+
+/** A table with columns only in A and columns only in B: some pair may be one column renamed. */
+export interface MysqlRenameChoices {
+  table: string;
+  onlyA: MysqlColumnBrief[];
+  onlyB: MysqlColumnBrief[];
+}
+
+export interface MysqlSyncPlan {
+  items: MysqlSyncItem[];
+  renames: MysqlRenameChoices[];
+  /** What the sync could not handle. */
+  notes: string[];
+}
+
+/** What applying a sync did. DDL commits per statement: those before `done` stay applied. */
+export interface MysqlSyncReport {
+  /** Every statement the apply meant to run, in order. */
+  statements: string[];
+  /** How many ran. When `error` is set, `statements[done]` is the one that failed. */
+  done: number;
+  error: string | null;
+}
+
+// MongoDB tools
+
+/** Ordered name/value pairs, in the order the panels show them. */
+export type MongoPairs = [string, number][];
+
+export interface MongoServerStatus {
+  version: string;
+  /** "mongod" or "mongos". */
+  process: string;
+  host: string;
+  uptimeSecs: number;
+  storageEngine: string | null;
+  /** current, available, active. */
+  connections: MongoPairs;
+  /** Counters since the server started; the panel turns two samples into rates. */
+  opcounters: MongoPairs;
+  /** Megabytes: resident. */
+  memory: MongoPairs;
+  /** Bytes since the server started: bytesIn, bytesOut. */
+  network: MongoPairs;
+  /** Per kind (reads, writes, commands): total microseconds and operations since the start. */
+  opLatencies: { name: string; micros: number; ops: number }[];
+  /** Operations waiting for a lock: readers, writers. */
+  queued: MongoPairs;
+  /** Clients running operations: readers, writers. */
+  activeClients: MongoPairs;
+  /** WiredTiger only; bytes. */
+  cache: { used: number; max: number; dirty: number } | null;
+  /** Replica set members only. */
+  repl: MongoRepl | null;
+}
+
+export interface MongoRepl {
+  set: string;
+  /** The queried member's state: PRIMARY, SECONDARY, ... */
+  state: string;
+  members: number;
+  /** Seconds the slowest secondary is behind; null without a primary. */
+  maxLagSecs: number | null;
+}
+
+/** The machine behind the server; the fields the server did not give are null. */
+export interface MongoHostInfo {
+  os: string | null;
+  cores: number | null;
+  memoryMb: number | null;
+}
+
+export interface MongoOp {
+  /** A number on a single server, a string like "shard:123" behind mongos. */
+  opid: number | string;
+  op: string;
+  ns: string;
+  active: boolean;
+  secsRunning: number | null;
+  client: string | null;
+  desc: string | null;
+  appName: string | null;
+  waitingForLock: boolean;
+  planSummary: string | null;
+  /** The command as compact Extended JSON, cut. */
+  command: string | null;
+  /** The whole operation as indented Extended JSON. */
+  raw: string;
+}
+
+export interface MongoCurrentOps {
+  ops: MongoOp[];
+  truncated: boolean;
+}
+
+export interface MongoRoleRef {
+  role: string;
+  db: string;
+}
+
+export interface MongoUser {
+  user: string;
+  db: string;
+  roles: MongoRoleRef[];
+  mechanisms: string[];
+}
+
+/** createUser input. The password only travels to the backend; it is never kept after that. */
+export interface MongoNewUser {
+  /** Authentication database: where the user lives, and what clients name as authSource. */
+  db: string;
+  user: string;
+  password: string;
+  roles: MongoRoleRef[];
+}
+
+export interface MongoCollectionOptions {
+  /** Bytes; makes the collection capped. */
+  cappedSize: number | null;
+  cappedMax: number | null;
+  /** Extended JSON object text; null or blank for none. */
+  validator: string | null;
+}
+
+/** Server statistics: sizes are bytes. */
+export interface MongoStats {
+  entries: [string, number][];
+  /** Collection stats only. */
+  indexSizes: [string, number][];
+  /** Collection stats only. */
+  capped: boolean;
+}
+
+export interface MongoIndex {
+  name: string;
+  /** The key spec in order, e.g. {"userId": 1, "createdAt": -1}. */
+  keys: Record<string, unknown>;
+  unique: boolean;
+  sparse: boolean;
+  hidden: boolean;
+  ttlSeconds: number | null;
+  partialFilter: Record<string, unknown> | null;
+  sizeBytes: number | null;
+}
+
+export interface MongoIndexSpec {
+  /** Extended JSON object text: field → 1, -1 or "text", "2dsphere", … */
+  keys: string;
+  /** Blank derives the usual name (email_1). */
+  name: string | null;
+  unique: boolean;
+  sparse: boolean;
+  ttlSeconds: number | null;
+  /** Extended JSON object text; null for none. */
+  partialFilter: string | null;
+}
+
+export interface MongoSchemaField {
+  /** Dotted path; "[]" marks array elements (items[].sku). */
+  path: string;
+  /** Sampled documents that have this path. */
+  docs: number;
+  /** BSON type name and the sampled documents with that type here, most common first. */
+  types: [string, number][];
+}
+
+export interface MongoSchema {
+  sampled: number;
+  fields: MongoSchemaField[];
+  /** More distinct paths than the list holds. */
+  truncated: boolean;
+}
+
+export interface MongoValidation {
+  /** Indented Extended JSON; "{}" means none. */
+  validator: string;
+  /** "off", "moderate" or "strict". */
+  level: string;
+  /** "error" or "warn". */
+  action: string;
+}
+
+export interface MongoDuplicateReport {
+  documents: number;
+  indexes: number;
+}
+
+export type MongoExportFormat = "json" | "jsonl" | "csv";
+/** "json" reads a JSON array or JSON lines. */
+export type MongoImportFormat = "json" | "csv";
+
+/** What an export wrote. */
+export interface MongoExportReport {
+  path: string;
+  collections: number;
+  documents: number;
+  bytes: number;
+  elapsedMs: number;
+}
+
+/** What an import did; refused documents are counted, the rest went in. */
+export interface MongoImportReport {
+  path: string;
+  inserted: number;
+  skipped: number;
+  /** The first refusal's message. */
+  firstError: string | null;
+  elapsedMs: number;
+}
+
+/** What to do to the document with one `_id`: set fields, replace it, or delete it. */
+export interface MongoDocumentEdit {
+  /** The document's `_id` as canonical Extended JSON. */
+  id: unknown;
+  /** Dotted field path → new value (canonical Extended JSON). */
+  set?: Record<string, unknown>;
+  replace?: unknown;
+  delete?: boolean;
+}
+
+/** Documents changed per kind. */
+export interface MongoEditReport {
+  updated: number;
+  replaced: number;
+  deleted: number;
+}
+
+// Redis keys and tools
+
+/** Header of a Redis key view. */
+export interface KeyInfo {
+  /** TYPE: "string", "hash", "list", "set", "zset", "stream", "ReJSON-RL", … */
+  type: string;
+  /** PTTL: -1 when the key does not expire. */
+  ttlMs: number;
+  /** Elements, or bytes for a string; null for JSON and module types. */
+  size: number | null;
+}
+
+export interface KeyItem {
+  /** Hash field, list index or stream entry id; null for (sorted) set members and whole values. */
+  key: string | null;
+  /** Hash/list value, (sorted) set member, stream fields as a JSON object, or a whole string/JSON value. */
+  value: string;
+  /** Sorted sets only, as Redis prints it ("1500", "inf"). */
+  score: string | null;
+  /** Not valid UTF-8: shown lossily, and the backend refuses to edit it. */
+  binary: boolean;
+}
+
+export interface KeyPage {
+  items: KeyItem[];
+  /** Pass back for the next page; "0" starts over. */
+  cursor: string;
+  done: boolean;
+  /** Strings and JSON only: cut at 1 MiB. */
+  truncated: boolean;
+}
+
+/** One change to a key. Adding ops without old* also serve as a new key's first value. */
+export type KeyEdit =
+  | { op: "hashSet"; field: string; value: string; oldField: string | null }
+  | { op: "hashDel"; field: string }
+  | { op: "listPush"; value: string; head: boolean }
+  | { op: "listSet"; index: number; old: string; value: string }
+  | { op: "listRem"; index: number; value: string }
+  | { op: "setAdd"; member: string; oldMember: string | null }
+  | { op: "setRem"; member: string }
+  | { op: "zsetAdd"; member: string; score: string; oldMember: string | null }
+  | { op: "zsetRem"; member: string }
+  | { op: "streamAdd"; id: string | null; fields: [string, string][] }
+  | { op: "streamDel"; id: string }
+  | { op: "stringSet"; value: string }
+  | { op: "jsonSet"; value: string }
+  | { op: "expire"; ttlMs: number }
+  | { op: "persist" }
+  | { op: "rename"; to: string }
+  | { op: "delete" };
+
+/** What a Redis command line does to keys and the database (`redis_command_info`). */
+export interface CommandInfo {
+  /** `SELECT n`: the database the tab moves to. */
+  select: string | null;
+  /** First key argument; null for commands without one and for DEL/UNLINK. */
+  key: string | null;
+  /** TYPE the command leaves `key` as, for commands that can create it. */
+  creates: string | null;
+  /** Keys DEL and UNLINK remove. */
+  removes: string[];
+  /** Keys change in ways not described here (RENAME, FLUSHDB, …): refetch them. */
+  refresh: boolean;
+}
+
+/**
+ * A Redis reply with its RESP type kept, so the CLI prints it like redis-cli. Integers
+ * are decimal text. `bulk.bin`: not UTF-8, `v` is already the escaped form (`\x80`); `cut`: the
+ * string had that many bytes and `v` holds the first part.
+ */
+export type Reply =
+  | { t: "nil" }
+  | { t: "int"; v: string }
+  | { t: "double"; v: string }
+  | { t: "bool"; v: boolean }
+  | { t: "big"; v: string }
+  | { t: "status"; v: string }
+  | { t: "bulk"; v: string; bin: boolean; cut?: number }
+  | { t: "error"; v: string }
+  | { t: "array"; v: Reply[] }
+  | { t: "set"; v: Reply[] }
+  | { t: "map"; v: [Reply, Reply][] };
+
+/** How a command's pages combine under "Load more". */
+export type CliJoin =
+  /** A page of its own (a SCAN the user typed). */
+  | "alone"
+  /** The next page's elements follow this page's. */
+  | "append"
+  /** Like append, minus elements already shown (SCAN may repeat one). */
+  | "union";
+
+/** What `redis_cli` returns for one command line. */
+export interface CliOutput {
+  reply: Reply;
+  /** What was sent when that differs from the typed line (a translated page, a SCAN continued from a cursor). */
+  executed: string | null;
+  /** Pass back with the same line to fetch the next page; null when there is none. */
+  more: string | null;
+  join: CliJoin;
+  /** The top-level collection was cut at 1000 elements. */
+  truncated: boolean;
+  elapsedMs: number;
+}
+
+// Redis tools
+
+/** One `# Section` of INFO; entries keep the server's order. */
+export interface InfoSection {
+  name: string;
+  entries: [string, string][];
+}
+
+export interface SlowlogEntry {
+  id: number;
+  /** Unix seconds. */
+  atSecs: number;
+  micros: number;
+  /** Arguments cut to 128 characters each, 512 overall. */
+  command: string;
+  client: string;
+  name: string;
+}
+
+export interface SlowlogPage {
+  entries: SlowlogEntry[];
+  /** Entries the server holds; only the newest 128 are listed. */
+  total: number;
+}
+
+export interface ClientInfo {
+  id: number;
+  addr: string;
+  name: string;
+  user: string;
+  ageSecs: number;
+  idleSecs: number;
+  db: string;
+  /** The last command, e.g. "client|list". */
+  cmd: string;
+  flags: string;
+}
+
+export interface ClientsPage {
+  clients: ClientInfo[];
+  /** More than 1000 clients are connected. */
+  truncated: boolean;
+  /** The app's own shared connection. */
+  currentId: number | null;
+}
+
+export interface ChannelInfo {
+  name: string;
+  subscribers: number;
+}
+
+export interface PubsubChannels {
+  /** At most 500, by name. */
+  channels: ChannelInfo[];
+  /** Active channels, of which `channels` lists the first ones. */
+  total: number;
+  /** Pattern subscriptions across all clients. */
+  patterns: number;
+}
+
+/** A SUBSCRIBE message or a MONITOR line. */
+export interface StreamLine {
+  seq: number;
+  /** Milliseconds since the Unix epoch when it reached the app. */
+  atMs: number;
+  channel: string | null;
+  /** The pattern subscription that matched. */
+  pattern: string | null;
+  /** The payload, or a whole MONITOR line. */
+  text: string;
+}
+
+export interface StreamStart {
+  stream: string;
+  /** Lines kept at most. */
+  maxLines: number;
+  /** The stream stops by itself after this many seconds. */
+  maxSeconds: number;
+}
+
+export interface StreamPoll {
+  lines: StreamLine[];
+  /** Pass back as `since`. */
+  next: number;
+  /** Lines lost to the buffer cap since `since`. */
+  dropped: number;
+  /** Why the stream ended; every line has been delivered by then. */
+  stopped: string | null;
+}
+
+export interface KeyCount {
+  count: number;
+  /** False: counting stopped at its cap, so there are at least `count`. */
+  complete: boolean;
+  /** The first few keys found. */
+  sample: string[];
+}
+
+export interface BulkReport {
+  matched: number;
+  /** Keys deleted, or whose TTL was set or removed. */
+  changed: number;
+  /** False: the time limit stopped it; run it again for the rest. */
+  complete: boolean;
+}
+
+export interface MemoryReport {
+  keys: number;
+  bytes: number;
+  /** False: only the first 10000 keys were summed. */
+  complete: boolean;
+}
+
+/** Redis memory analysis. */
+export interface RedisMemStart {
+  job: string;
+  total: number;
+}
+
+export interface RedisMemKey {
+  key: string;
+  type: string;
+  bytes: number;
+  /** Entries (fields, items, members) or string length; null for types without a count. */
+  elements: number | null;
+  /** Null when the key does not expire. */
+  ttlMs: number | null;
+}
+
+export interface RedisMemGroup {
+  name: string;
+  keys: number;
+  bytes: number;
+}
+
+export interface RedisMemReport {
+  dbSize: number;
+  sampled: number;
+  bytes: number;
+  /** The scan went through the whole database. */
+  complete: boolean;
+  cancelled: boolean;
+  estimatedBytes: number;
+  usedMemory: number | null;
+  top: RedisMemKey[];
+  types: RedisMemGroup[];
+  /** Index 0 is prefix depth 1. */
+  prefixes: RedisMemGroup[][];
+  prefixesTruncated: boolean;
+}
+
+export interface RedisMemPoll {
+  scanned: number;
+  bytes: number;
+  total: number;
+  running: boolean;
+  error: string | null;
+  report: RedisMemReport | null;
+}
+
+export interface RedisExportReport {
+  path: string;
+  keys: number;
+  skipped: number;
+  /** The first few reasons keys were skipped. */
+  errors: string[];
+  bytes: number;
+  complete: boolean;
+}
+
+export interface RedisImportReport {
+  path: string;
+  /** Keys the file holds. */
+  keys: number;
+  written: number;
+  /** Left alone because they exist. */
+  existing: number;
+  failed: number;
+  errors: string[];
+  bytes: number;
+}
+
+export interface KeyStats {
+  memoryBytes: number | null;
+  encoding: string | null;
+  refcount: number | null;
+  idleSecs: number | null;
+}
+
+export interface KeyScript {
+  /** One command per line, in the syntax of the Redis query tab. */
+  text: string;
+  /** The value has more elements than the commands hold. */
+  truncated: boolean;
+}
+
+/** Where `redisKeyCopyTo` puts the copy. */
+export interface CopyTarget {
+  /** May be the source connection (another database of the same server). */
+  connId: string;
+  db: string;
+  name: string;
+  replace: boolean;
+}
+
+export type AiProvider = "openai" | "acp";
+
+/** Which ACP agent `acpCommand` launches; "custom" is any other command. */
+export type AcpAgent = "codex" | "claude" | "grok" | "omp" | "custom";
+
+export interface AiSettings {
+  /** "openai": OpenAI-compatible HTTP API. "acp": local coding agent over the Agent Client Protocol. */
+  provider: AiProvider;
+  /** OpenAI-compatible base URL, e.g. https://api.openai.com/v1 or http://localhost:11434/v1 */
+  baseUrl: string;
+  model: string;
+  /** ACP agent command line, e.g. npx -y @agentclientprotocol/claude-agent-acp */
+  acpCommand: string;
+  acpAgent: AcpAgent;
+  /** The ACP agent's model option value; "" is the agent's own default. Set with `api.aiSetModel`, kept as is by `saveAiSettings`. */
+  acpModel: string;
+  /** Read-only: whether an API key is stored in the keyring. Ignored on save. */
+  hasApiKey: boolean;
+}
+
+/** The models an ACP agent offers. */
+export interface AcpModelChoice {
+  /** The agent's own default: what a new session starts with and what "" means. */
+  default: string;
+  options: { value: string; name: string; description: string }[];
+}
+
+export type ErrorKind =
+  | "connection"
+  | "query"
+  | "notFound"
+  | "invalid"
+  | "ai"
+  | "internal";
+
+/** Shape of every rejected invoke(). */
+export interface AppError {
+  kind: ErrorKind;
+  message: string;
+}
+
+// Query history and completion names
+
+/** One statement that ran in a query tab, as the backend keeps it per connection. */
+export interface HistoryEntry {
+  /** When it started: ms since the Unix epoch. */
+  at: number;
+  /** The database it ran in (Redis: the db number). */
+  db: string | null;
+  statement: string;
+  durationMs: number;
+  ok: boolean;
+  /** First line of the error message when `ok` is false. */
+  error: string | null;
+  /** Rows a row-returning statement returned. */
+  rows: number | null;
+  affected: number | null;
+}
+
+/** Tables, views and column types of one MySQL database; no data. */
+export interface SchemaNames {
+  tables: {
+    name: string;
+    kind: "table" | "view";
+    columns: { name: string; type: string }[];
+  }[];
+  /** The database has more tables or columns than the caps (2000 tables, 50000 columns). */
+  truncated: boolean;
+}

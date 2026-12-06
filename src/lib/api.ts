@@ -1,0 +1,794 @@
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type {
+  AcpModelChoice,
+  AiSettings,
+  BulkReport,
+  Charset,
+  ClientsPage,
+  CliOutput,
+  ColumnStats,
+  CommandInfo,
+  Condition,
+  Connection,
+  ConnectionBundle,
+  ConnectionSecrets,
+  ConnectionsExport,
+  CopyTarget,
+  DatabaseInfo,
+  DumpOptions,
+  DumpPlan,
+  DumpReport,
+  ExportFormat,
+  Folder,
+  Grants,
+  HistoryEntry,
+  ImportOptions,
+  ImportPick,
+  ImportPreview,
+  ImportReport,
+  InfoSection,
+  KeyCount,
+  KeyEdit,
+  KeyInfo,
+  KeyPage,
+  KeyScript,
+  KeyStats,
+  Kind,
+  MemoryReport,
+  MongoCollectionOptions,
+  MongoCurrentOps,
+  MongoDocumentEdit,
+  MongoDuplicateReport,
+  MongoEditReport,
+  MongoExportFormat,
+  MongoExportReport,
+  MongoHostInfo,
+  MongoImportFormat,
+  MongoImportReport,
+  MongoIndex,
+  MongoIndexSpec,
+  MongoNewUser,
+  MongoSchema,
+  MongoServerStatus,
+  MongoStats,
+  MongoUser,
+  MongoValidation,
+  MysqlAlterPreview,
+  MysqlEditReport,
+  MysqlExportReport,
+  MysqlImportReport,
+  MysqlNewUser,
+  MysqlRowEdit,
+  MysqlSchemaDdl,
+  MysqlSchemaDefs,
+  MysqlSyncOptions,
+  MysqlSyncPlan,
+  MysqlSyncReport,
+  MysqlTableDef,
+  ObjectNode,
+  ProcessList,
+  PubsubChannels,
+  QueryResult,
+  RedisExportReport,
+  RedisImportReport,
+  RedisMemPoll,
+  RedisMemStart,
+  RestoreOptions,
+  RestorePick,
+  RestoreReport,
+  ResultExportReport,
+  ResultFormat,
+  RowColumn,
+  RowStatement,
+  SchemaNames,
+  ScriptOptions,
+  ScriptResult,
+  ServerInfo,
+  SessionStatus,
+  SlowlogPage,
+  SqlTemplate,
+  SshTunnel,
+  StreamPoll,
+  StreamStart,
+  TableDetails,
+  TableKeys,
+  Tree,
+  Users,
+} from "./types";
+
+/**
+ * Every command goes through here. When a call on a connection (`id`) fails, the backend pings
+ * that connection's session and drops it if the server is gone, so the tree's "connected" dot
+ * goes out. The check runs on its own; the caller gets the original error at once.
+ */
+async function invoke<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  try {
+    return await tauriInvoke<T>(cmd, args);
+  } catch (e) {
+    const id = args?.id;
+    if (typeof id === "string" && cmd !== "check_session")
+      // Only the dot depends on it; a failed check leaves it as it was.
+      tauriInvoke("check_session", { id }).catch(() => {});
+    throw e;
+  }
+}
+
+// The only module that calls invoke(). Rust command params are snake_case; Tauri maps them to camelCase keys.
+
+export const api = {
+  listTree: () => invoke<Tree>("list_tree"),
+  /** Installed font family names, sorted. */
+  listFonts: () => invoke<string[]>("list_fonts"),
+
+  saveFolder: (folder: Folder) => invoke<Folder>("save_folder", { folder }),
+  /** Rejects with kind "invalid" when the folder is not empty. */
+  deleteFolder: (id: string) => invoke<void>("delete_folder", { id }),
+
+  /** password / sshSecret: null keeps the stored one, "" clears it. sshSecret is the SSH password or the key's passphrase. */
+  saveConnection: (
+    conn: Connection,
+    password: string | null,
+    sshSecret: string | null = null,
+  ) => invoke<Connection>("save_connection", { conn, password, sshSecret }),
+  /** Moves a connection into `folderId` (null: the root), in front of `before` (null: last); secrets and the open session stay. */
+  moveConnection: (
+    id: string,
+    folderId: string | null,
+    before: string | null,
+  ) => invoke<void>("move_connection", { id, folderId, before }),
+  /** Moves a folder under `parentId` (null: the root), in front of `before` (null: last). */
+  moveFolder: (id: string, parentId: string | null, before: string | null) =>
+    invoke<void>("move_folder", { id, parentId, before }),
+  deleteConnection: (id: string) => invoke<void>("delete_connection", { id }),
+  /** password / sshSecret: null uses the stored one of conn.id. Goes through the SSH tunnel when conn has one. */
+  testConnection: (
+    conn: Connection,
+    password: string | null,
+    sshSecret: string | null = null,
+  ) => invoke<void>("test_connection", { conn, password, sshSecret }),
+  /** Whether the keyring holds the connection's password and SSH secret. */
+  connectionSecrets: (id: string) =>
+    invoke<ConnectionSecrets>("connection_secrets", { id }),
+  /** Native file dialog for an SSH private key; the path, or null when the user cancels. */
+  pickSshKey: () => invoke<string | null>("pick_ssh_key"),
+  /** The SSH server's host key fingerprint (SHA256:…), for the trust question. Nothing is trusted or logged in. */
+  sshHostKey: (ssh: SshTunnel) => invoke<string>("ssh_host_key", { ssh }),
+  /** Passphrase first (at least 8 characters), then a native save dialog and every folder and connection as JSON; the saved passwords go in encrypted with it. null when the user cancels. */
+  exportConnections: (passphrase: string) =>
+    invoke<ConnectionsExport | null>("export_connections", { passphrase }),
+  /** Native open dialog; the checked file as a preview (nothing is added), null when the user cancels. */
+  importConnectionsPick: () =>
+    invoke<ImportPreview | null>("import_connections_pick"),
+  /** Adds what the preview showed; duplicates are skipped. With the file's passphrase the saved passwords go to the keyring too (a wrong one fails and adds nothing); null imports without passwords. */
+  importConnections: (bundle: ConnectionBundle, passphrase: string | null) =>
+    invoke<ImportReport>("import_connections", { bundle, passphrase }),
+  /** Does the query write? Read from its text. */
+  classifyWrite: (kind: Kind, query: string) =>
+    invoke<boolean>("classify_write", { kind, query }),
+
+  /** Sessions open lazily on first use; this drops the cached one. */
+  closeSession: (id: string) => invoke<void>("close_session", { id }),
+  /** Connections by session state (the tree marks them green or red). */
+  openSessions: () => invoke<SessionStatus>("open_sessions"),
+  /** Every change to the session states; resolves to the unsubscribe. */
+  onSessions: (handler: (status: SessionStatus) => void) =>
+    listen<SessionStatus>("sessions", (e) => handler(e.payload)),
+  /** Query history. Recording is skipped on the backend while the connection's history is off. */
+  historyRecord: (id: string, entries: HistoryEntry[]) =>
+    invoke<void>("history_record", { id, entries }),
+  /** Newest first, at most 1000. */
+  historyList: (id: string) => invoke<HistoryEntry[]>("history_list", { id }),
+  historyClear: (id: string) => invoke<void>("history_clear", { id }),
+  /** The user's choice; null = never chose (default: on, off for Production). */
+  historyEnabled: (id: string) =>
+    invoke<boolean | null>("history_enabled", { id }),
+  historySetEnabled: (id: string, enabled: boolean | null) =>
+    invoke<void>("history_set_enabled", { id, enabled }),
+  /** MySQL tables, views and column types of a database, for completion. */
+  schemaNames: (id: string, db: string) =>
+    invoke<SchemaNames>("schema_names", { id, db }),
+  /** filter: Redis glob or substring for keys; elsewhere a case-insensitive name substring. */
+  listObjects: (id: string, path: string[], filter: string | null) =>
+    invoke<ObjectNode[]>("list_objects", { id, path, filter }),
+  execute: (id: string, query: string, database: string | null) =>
+    invoke<QueryResult>("execute", { id, query, database }),
+  /** MySQL: runs the statements in order on one connection. A failed statement is an outcome, not a rejection. `requestId` names the run for `cancelQuery`. */
+  executeScript: (
+    id: string,
+    requestId: string,
+    statements: string[],
+    database: string | null,
+    options: ScriptOptions,
+  ) =>
+    invoke<ScriptResult>("execute_script", {
+      id,
+      requestId,
+      statements,
+      database,
+      options,
+    }),
+  /** Stops the run `requestId` (KILL QUERY); false when it already finished. */
+  cancelQuery: (id: string, requestId: string) =>
+    invoke<boolean>("cancel_query", { id, requestId }),
+  /** How many rows one MySQL SELECT returns in all (30 s limit on the server). */
+  mysqlCountResult: (id: string, query: string, database: string | null) =>
+    invoke<number>("mysql_count_result", { id, query, database }),
+
+  // MySQL tools
+
+  /** Tables (with size estimates) and object counts of a database, for the dump options dialog. */
+  mysqlDumpPlan: (id: string, database: string) =>
+    invoke<DumpPlan>("mysql_dump_plan", { id, database }),
+  /** Opens a native save dialog and dumps `database` there as `options` say; null when the user cancels. */
+  mysqlDump: (id: string, database: string, options: DumpOptions) =>
+    invoke<DumpReport | null>("mysql_dump", { id, database, options }),
+  /** Opens a native file dialog and scans the chosen .sql file (nothing runs); null when the user cancels. */
+  mysqlRestorePick: () => invoke<RestorePick | null>("mysql_restore_pick"),
+  /** Runs the picked file (by `token`) in `database`, or in a new database created first. Confirm with the user first. */
+  mysqlRestoreRun: (
+    id: string,
+    database: string,
+    token: string,
+    options: RestoreOptions,
+  ) =>
+    invoke<RestoreReport>("mysql_restore_run", {
+      id,
+      database,
+      token,
+      options,
+    }),
+  /** CREATE statements of a database's tables and views, or of the one table or view `table` names, for the schema diff. */
+  mysqlSchemaDdl: (id: string, database: string, table: string | null = null) =>
+    invoke<MysqlSchemaDdl>("mysql_schema_ddl", { id, database, table }),
+  /** A database's tables (columns, keys, foreign keys) and views as the schema sync reads them, or just `tables` of it. `withCreate` also reads each table's CREATE text: only the side new tables come from needs it. */
+  mysqlSchemaDefs: (
+    id: string,
+    database: string,
+    tables: string[] | null,
+    withCreate: boolean,
+  ) =>
+    invoke<MysqlSchemaDefs>("mysql_schema_defs", {
+      id,
+      database,
+      tables,
+      withCreate,
+    }),
+  /** Every difference between A and B as items to tick, and the column pairs that could be renames. Needs no connection; runs nothing. */
+  mysqlSyncPlan: (
+    a: MysqlSchemaDefs,
+    b: MysqlSchemaDefs,
+    options: MysqlSyncOptions,
+  ) => invoke<MysqlSyncPlan>("mysql_sync_plan", { a, b, options }),
+  /** The script that makes B like A for the items with these ids. Put it in an editor tab; never run it from here. */
+  mysqlSyncSql: (
+    a: MysqlSchemaDefs,
+    b: MysqlSchemaDefs,
+    options: MysqlSyncOptions,
+    selected: string[],
+  ) => invoke<string>("mysql_sync_sql", { a, b, options, selected }),
+  /** Runs those items on B (id, database) one statement at a time, after reading B again: refuses when B is no longer what `b` says. Confirm the script with the user first; the report says how far it got. */
+  mysqlSyncApply: (
+    id: string,
+    database: string,
+    a: MysqlSchemaDefs,
+    b: MysqlSchemaDefs,
+    options: MysqlSyncOptions,
+    selected: string[],
+  ) =>
+    invoke<MysqlSyncReport>("mysql_sync_apply", {
+      id,
+      database,
+      a,
+      b,
+      options,
+      selected,
+    }),
+
+  mysqlServerInfo: (id: string) =>
+    invoke<ServerInfo>("mysql_server_info", { id }),
+  mysqlProcesslist: (id: string) =>
+    invoke<ProcessList>("mysql_processlist", { id }),
+  /** connection: KILL CONNECTION (closes it) instead of KILL QUERY. Confirm with the user first. */
+  mysqlKill: (id: string, processId: number, connection: boolean) =>
+    invoke<void>("mysql_kill", { id, processId, connection }),
+  /** Rejects when the account may not read mysql.user. */
+  mysqlUsers: (id: string) => invoke<Users>("mysql_users", { id }),
+  mysqlGrants: (id: string, user: string, host: string) =>
+    invoke<Grants>("mysql_grants", { id, user, host }),
+  /** The CREATE USER / GRANT statements `mysqlCreateUser` runs, password masked. Needs no connection. */
+  mysqlCreateUserPreview: (spec: MysqlNewUser) =>
+    invoke<string>("mysql_create_user_preview", { spec }),
+  /** Creates the account and its grants; a failed GRANT removes the account again. */
+  mysqlCreateUser: (id: string, spec: MysqlNewUser) =>
+    invoke<void>("mysql_create_user", { id, spec }),
+  mysqlCharsets: (id: string) => invoke<Charset[]>("mysql_charsets", { id }),
+  mysqlCreateDatabase: (
+    id: string,
+    name: string,
+    charset: string | null,
+    collation: string | null,
+  ) => invoke<void>("mysql_create_database", { id, name, charset, collation }),
+  mysqlDatabaseInfo: (id: string, database: string) =>
+    invoke<DatabaseInfo>("mysql_database_info", { id, database }),
+  /** Confirm with the user (typed name) first. System schemas are refused. */
+  mysqlDropDatabase: (id: string, database: string) =>
+    invoke<void>("mysql_drop_database", { id, database }),
+  /** The CREATE TABLE text `mysqlCreateTable` would run. Runs nothing. */
+  mysqlCreateTablePreview: (
+    id: string,
+    database: string,
+    table: string,
+    def: MysqlTableDef,
+  ) =>
+    invoke<string>("mysql_create_table_preview", {
+      id,
+      database,
+      table,
+      def,
+    }),
+  /** Creates the table; one that exists already is the server's error. Confirm with the user (the preview) first. */
+  mysqlCreateTable: (
+    id: string,
+    database: string,
+    table: string,
+    def: MysqlTableDef,
+  ) => invoke<void>("mysql_create_table", { id, database, table, def }),
+  /** A statement for the editor; `?` marks the values to fill in. */
+  mysqlGenerate: (
+    id: string,
+    database: string,
+    table: string,
+    what: SqlTemplate,
+  ) => invoke<string>("mysql_generate", { id, database, table, what }),
+  mysqlTableDetails: (id: string, database: string, table: string) =>
+    invoke<TableDetails>("mysql_table_details", { id, database, table }),
+  mysqlTableKeys: (id: string, database: string, table: string) =>
+    invoke<TableKeys>("mysql_table_keys", { id, database, table }),
+  /** The table's structure as the edit mode of Table info works on it. Rejects for views and system schemas. */
+  mysqlTableDef: (id: string, database: string, table: string) =>
+    invoke<MysqlTableDef>("mysql_table_def", { id, database, table }),
+  /** The ALTER TABLE text `mysqlAlterApply` would run (warnings as SQL comments); empty `sql` when nothing changes. Runs nothing. */
+  mysqlAlterPreview: (
+    id: string,
+    database: string,
+    table: string,
+    current: MysqlTableDef,
+    desired: MysqlTableDef,
+  ) =>
+    invoke<MysqlAlterPreview>("mysql_alter_preview", {
+      id,
+      database,
+      table,
+      current,
+      desired,
+    }),
+  /** Alters the table; rejects when it changed since `current` was read. Confirm with the user (the preview, typed name for destructive changes) first. */
+  mysqlAlterApply: (
+    id: string,
+    database: string,
+    table: string,
+    current: MysqlTableDef,
+    desired: MysqlTableDef,
+  ) =>
+    invoke<void>("mysql_alter_apply", {
+      id,
+      database,
+      table,
+      current,
+      desired,
+    }),
+  /** Exact COUNT(*); a full scan. */
+  mysqlCountRows: (id: string, database: string, table: string) =>
+    invoke<number>("mysql_count_rows", { id, database, table }),
+  /** Confirm with the user (typed name) first. */
+  mysqlTruncateTable: (id: string, database: string, table: string) =>
+    invoke<void>("mysql_truncate_table", { id, database, table }),
+  /** Drops a table or a view. Confirm with the user (typed name) first. */
+  mysqlDropTable: (id: string, database: string, table: string) =>
+    invoke<void>("mysql_drop_table", { id, database, table }),
+  mysqlRenameTable: (
+    id: string,
+    database: string,
+    table: string,
+    newName: string,
+  ) => invoke<void>("mysql_rename_table", { id, database, table, newName }),
+  /** Opens a native save dialog and streams the table there; null when the user cancels. */
+  mysqlExportTable: (
+    id: string,
+    database: string,
+    table: string,
+    format: ExportFormat,
+  ) =>
+    invoke<MysqlExportReport | null>("mysql_export_table", {
+      id,
+      database,
+      table,
+      format,
+    }),
+  /** Runs the statement of a result again and streams all its rows to a native save dialog's file; null when the user cancels. */
+  mysqlExportQuery: (
+    id: string,
+    database: string | null,
+    query: string,
+    format: ResultFormat,
+  ) =>
+    invoke<ResultExportReport | null>("mysql_export_query", {
+      id,
+      database,
+      query,
+      format,
+    }),
+  /** Opens a native file dialog; null when the user cancels. Step one of a CSV import. */
+  mysqlImportPick: (id: string, database: string, table: string) =>
+    invoke<ImportPick | null>("mysql_import_pick", { id, database, table }),
+  /** Step two: inserts the picked file (by token) in one transaction. Confirm with the user first. */
+  mysqlImportRun: (
+    id: string,
+    database: string,
+    table: string,
+    token: string,
+    options: ImportOptions,
+  ) =>
+    invoke<MysqlImportReport>("mysql_import_run", {
+      id,
+      database,
+      table,
+      token,
+      options,
+    }),
+  mysqlColumnStats: (
+    id: string,
+    database: string,
+    table: string,
+    column: string,
+  ) =>
+    invoke<ColumnStats>("mysql_column_stats", { id, database, table, column }),
+  /**
+   * INSERT/UPDATE/DELETE text for result rows. database/table: the result's one origin table, or
+   * null (INSERT then uses a placeholder table name; UPDATE and DELETE reject).
+   */
+  mysqlRowSql: (
+    id: string,
+    statement: RowStatement,
+    database: string | null,
+    table: string | null,
+    columns: RowColumn[],
+    rows: unknown[][],
+  ) =>
+    invoke<string>("mysql_row_sql", {
+      id,
+      statement,
+      database,
+      table,
+      columns,
+      rows,
+    }),
+  /** `SELECT * FROM database.table WHERE … LIMIT n;` for filters and foreign key lookups. */
+  mysqlWhereSql: (
+    database: string,
+    table: string,
+    conditions: Condition[],
+    limit: number,
+  ) =>
+    invoke<string>("mysql_where_sql", { database, table, conditions, limit }),
+  /** The UPDATE/DELETE statements `mysqlApplyEdits` runs, as text to review. Needs no connection. */
+  mysqlEditPreview: (database: string, table: string, edits: MysqlRowEdit[]) =>
+    invoke<string>("mysql_edit_preview", { database, table, edits }),
+  /** Applies edits of a result grid in one transaction; rejects, changing nothing, naming the failed row. */
+  mysqlApplyEdits: (
+    id: string,
+    database: string,
+    table: string,
+    edits: MysqlRowEdit[],
+  ) =>
+    invoke<MysqlEditReport>("mysql_apply_edits", {
+      id,
+      database,
+      table,
+      edits,
+    }),
+
+  // MongoDB tools
+
+  mongoServerStatus: (id: string) =>
+    invoke<MongoServerStatus>("mongo_server_status", { id }),
+  /** The machine behind the server; null without the hostInfo privilege. Does not change while the server runs. */
+  mongoHostInfo: (id: string) =>
+    invoke<MongoHostInfo | null>("mongo_host_info", { id }),
+  /** all: include idle connections, idle sessions and system operations. */
+  mongoCurrentOp: (id: string, all: boolean) =>
+    invoke<MongoCurrentOps>("mongo_current_op", { id, all }),
+  /** op: an opid from mongoCurrentOp. */
+  mongoKillOp: (id: string, op: number | string) =>
+    invoke<void>("mongo_kill_op", { id, op }),
+  mongoUsers: (id: string, db: string) =>
+    invoke<MongoUser[]>("mongo_users", { id, db }),
+  /** Names of the custom roles defined in `db`. */
+  mongoRoles: (id: string, db: string) =>
+    invoke<string[]>("mongo_roles", { id, db }),
+  /** The createUser command mongoCreateUser runs, with the password masked. Needs no connection. */
+  mongoCreateUserPreview: (spec: MongoNewUser) =>
+    invoke<string>("mongo_create_user_preview", { spec }),
+  /** Rejects with kind "invalid" when the user exists. */
+  mongoCreateUser: (id: string, spec: MongoNewUser) =>
+    invoke<void>("mongo_create_user", { id, spec }),
+  /** MongoDB makes the database with its first collection. */
+  mongoCreateDatabase: (id: string, db: string, collection: string) =>
+    invoke<void>("mongo_create_database", { id, db, collection }),
+  mongoCreateCollection: (
+    id: string,
+    db: string,
+    name: string,
+    options: MongoCollectionOptions,
+  ) => invoke<void>("mongo_create_collection", { id, db, name, options }),
+  mongoDbStats: (id: string, db: string) =>
+    invoke<MongoStats>("mongo_db_stats", { id, db }),
+  /** Rejects with kind "invalid" for admin, local and config. */
+  mongoDropDatabase: (id: string, db: string) =>
+    invoke<void>("mongo_drop_database", { id, db }),
+  mongoDropCollection: (id: string, db: string, collection: string) =>
+    invoke<void>("mongo_drop_collection", { id, db, collection }),
+  /** Deletes every document, keeping indexes and validator; resolves to how many were deleted. */
+  mongoEmptyCollection: (id: string, db: string, collection: string) =>
+    invoke<number>("mongo_empty_collection", { id, db, collection }),
+  /** Fails when `to` exists. */
+  mongoRenameCollection: (id: string, db: string, from: string, to: string) =>
+    invoke<void>("mongo_rename_collection", { id, db, from, to }),
+  /** Copies documents, indexes and create-time options; fails when `to` exists. */
+  mongoDuplicateCollection: (
+    id: string,
+    db: string,
+    from: string,
+    to: string,
+  ) =>
+    invoke<MongoDuplicateReport>("mongo_duplicate_collection", {
+      id,
+      db,
+      from,
+      to,
+    }),
+  mongoCollectionStats: (id: string, db: string, collection: string) =>
+    invoke<MongoStats>("mongo_collection_stats", { id, db, collection }),
+  mongoListIndexes: (id: string, db: string, collection: string) =>
+    invoke<MongoIndex[]>("mongo_list_indexes", { id, db, collection }),
+  /** Resolves to the new index's name. */
+  mongoCreateIndex: (
+    id: string,
+    db: string,
+    collection: string,
+    spec: MongoIndexSpec,
+  ) => invoke<string>("mongo_create_index", { id, db, collection, spec }),
+  /** Rejects with kind "invalid" for the _id index. */
+  mongoDropIndex: (id: string, db: string, collection: string, name: string) =>
+    invoke<void>("mongo_drop_index", { id, db, collection, name }),
+  /** sample: documents to inspect; null = 1000 (at most 10000). Paths and types only, never values. */
+  mongoSchemaAnalysis: (
+    id: string,
+    db: string,
+    collection: string,
+    sample: number | null,
+  ) =>
+    invoke<MongoSchema>("mongo_schema_analysis", {
+      id,
+      db,
+      collection,
+      sample,
+    }),
+  mongoGetValidation: (id: string, db: string, collection: string) =>
+    invoke<MongoValidation>("mongo_get_validation", { id, db, collection }),
+  mongoSetValidation: (
+    id: string,
+    db: string,
+    collection: string,
+    validation: MongoValidation,
+  ) => invoke<void>("mongo_set_validation", { id, db, collection, validation }),
+  /** Opens a native save dialog and streams the collection there; null when the user cancels. */
+  mongoExportCollection: (
+    id: string,
+    db: string,
+    collection: string,
+    format: MongoExportFormat,
+  ) =>
+    invoke<MongoExportReport | null>("mongo_export_collection", {
+      id,
+      db,
+      collection,
+      format,
+    }),
+  /** Runs the find/aggregate of a result again and streams all its documents to a native save dialog's file; null when the user cancels. */
+  mongoExportQuery: (
+    id: string,
+    db: string,
+    query: string,
+    format: ResultFormat,
+  ) =>
+    invoke<ResultExportReport | null>("mongo_export_query", {
+      id,
+      db,
+      query,
+      format,
+    }),
+  /** Opens a native save dialog and streams every collection into one JSON file; null when the user cancels. */
+  mongoExportDatabase: (id: string, db: string) =>
+    invoke<MongoExportReport | null>("mongo_export_database", { id, db }),
+  /** Opens a native file dialog and inserts its documents into `collection`; null when the user cancels. */
+  mongoImport: (
+    id: string,
+    db: string,
+    collection: string,
+    format: MongoImportFormat,
+  ) =>
+    invoke<MongoImportReport | null>("mongo_import", {
+      id,
+      db,
+      collection,
+      format,
+    }),
+  /**
+   * Applies edits of a find result one document at a time, by `_id`. Nothing changes when an `_id`
+   * is gone; a failing edit stops the rest, and the error says how many went in.
+   */
+  mongoApplyEdits: (
+    id: string,
+    db: string,
+    collection: string,
+    edits: MongoDocumentEdit[],
+  ) =>
+    invoke<MongoEditReport>("mongo_apply_edits", {
+      id,
+      db,
+      collection,
+      edits,
+    }),
+  /** Extended JSON text, relaxed or canonical, as one canonical Extended JSON document. */
+  mongoParseDocument: (text: string) =>
+    invoke<Record<string, unknown>>("mongo_parse_document", { text }),
+
+  // Redis keys and tools
+
+  /** Rejects with kind "notFound" when the key is gone. */
+  redisKeyInfo: (id: string, db: string, key: string) =>
+    invoke<KeyInfo>("redis_key_info", { id, db, key }),
+  /** cursor "0" starts over. filter: substring or glob, applied by the server to hash fields and (sorted) set members. */
+  redisKeyPage: (
+    id: string,
+    db: string,
+    key: string,
+    cursor: string,
+    count: number,
+    filter: string | null,
+  ) =>
+    invoke<KeyPage>("redis_key_page", { id, db, key, cursor, count, filter }),
+  redisKeyEdit: (id: string, db: string, key: string, edit: KeyEdit) =>
+    invoke<void>("redis_key_edit", { id, db, key, edit }),
+  /** values: one stringSet/jsonSet/streamAdd, or rows of one adding edit (hashSet, listPush, setAdd, zsetAdd) written by one command. Rejects with kind "invalid" when the key exists. */
+  redisKeyCreate: (
+    id: string,
+    db: string,
+    key: string,
+    values: KeyEdit[],
+    ttlMs: number | null,
+  ) => invoke<void>("redis_key_create", { id, db, key, values, ttlMs }),
+  /** Reads a command line like `execute` does, without running it. */
+  redisCommandInfo: (query: string) =>
+    invoke<CommandInfo>("redis_command_info", { query }),
+  /**
+   * One command line of the Redis CLI, the reply with its RESP type. Whole-collection
+   * reads come back a page at a time; `cursor` (a page's `more`) fetches the next.
+   */
+  redisCli: (
+    id: string,
+    line: string,
+    db: string | null,
+    cursor: string | null = null,
+  ) => invoke<CliOutput>("redis_cli", { id, line, db, cursor }),
+
+  // Redis tools. Every `db` is the database number as a string.
+
+  redisInfo: (id: string) => invoke<InfoSection[]>("redis_info", { id }),
+  redisSlowlog: (id: string) => invoke<SlowlogPage>("redis_slowlog", { id }),
+  redisSlowlogReset: (id: string) =>
+    invoke<void>("redis_slowlog_reset", { id }),
+  redisClients: (id: string) => invoke<ClientsPage>("redis_clients", { id }),
+  /** Returns how many connections were closed. */
+  redisClientKill: (id: string, clientId: number) =>
+    invoke<number>("redis_client_kill", { id, clientId }),
+  redisPubsubChannels: (id: string, pattern: string | null) =>
+    invoke<PubsubChannels>("redis_pubsub_channels", { id, pattern }),
+  /** Returns how many subscribers received the message. */
+  redisPublish: (id: string, channel: string, message: string) =>
+    invoke<number>("redis_publish", { id, channel, message }),
+  /** MONITOR on its own connection; stops itself at 5000 lines or 30 s. Read it with redisStreamPoll. */
+  redisMonitorStart: (id: string) =>
+    invoke<StreamStart>("redis_monitor_start", { id }),
+  /** SUBSCRIBE / PSUBSCRIBE on its own connection. Read it with redisStreamPoll. */
+  redisSubscribeStart: (id: string, channels: string[], patterns: string[]) =>
+    invoke<StreamStart>("redis_subscribe_start", { id, channels, patterns }),
+  /** Lines after `since`; rejects with kind "notFound" once the stream was stopped. Not polling for 15 s ends the stream. */
+  redisStreamPoll: (stream: string, since: number) =>
+    invoke<StreamPoll>("redis_stream_poll", { stream, since }),
+  redisStreamStop: (stream: string) =>
+    invoke<void>("redis_stream_stop", { stream }),
+  redisDbSize: (id: string, db: string) =>
+    invoke<number>("redis_db_size", { id, db }),
+  redisFlushDb: (id: string, db: string) =>
+    invoke<void>("redis_flush_db", { id, db }),
+  /** Opens a native save dialog and writes the keys under `prefix` (all when null) there; null when the user cancels. */
+  redisExport: (id: string, db: string, prefix: string | null) =>
+    invoke<RedisExportReport | null>("redis_export", { id, db, prefix }),
+  /** Opens a native file dialog and loads the chosen export; null when the user cancels. */
+  redisImport: (id: string, db: string, overwrite: boolean) =>
+    invoke<RedisImportReport | null>("redis_import", { id, db, overwrite }),
+  /** `prefix` ends with ":" (a folder); "" counts the whole database. */
+  redisCountKeys: (id: string, db: string, prefix: string) =>
+    invoke<KeyCount>("redis_count_keys", { id, db, prefix }),
+  redisDeleteKeys: (id: string, db: string, prefix: string) =>
+    invoke<BulkReport>("redis_delete_keys", { id, db, prefix }),
+  /** ttlSecs null removes the TTL (PERSIST). */
+  redisExpireKeys: (
+    id: string,
+    db: string,
+    prefix: string,
+    ttlSecs: number | null,
+  ) => invoke<BulkReport>("redis_expire_keys", { id, db, prefix, ttlSecs }),
+  redisMemoryKeys: (id: string, db: string, prefix: string) =>
+    invoke<MemoryReport>("redis_memory_keys", { id, db, prefix }),
+  /** Starts a sampled memory scan of one database; read it with redisMemPoll. */
+  redisMemStart: (id: string, db: string, sample: number) =>
+    invoke<RedisMemStart>("redis_mem_start", { id, db, sample }),
+  /** Progress, and the report once the scan ended. Reading keeps the scan alive. */
+  redisMemPoll: (job: string) =>
+    invoke<RedisMemPoll>("redis_mem_poll", { job }),
+  /** The scan ends after its current page; poll for what it found. */
+  redisMemStop: (job: string) => invoke<void>("redis_mem_stop", { job }),
+  /** Rejects with kind "invalid" when `to` exists and `overwrite` is false. */
+  redisKeyRename: (
+    id: string,
+    db: string,
+    key: string,
+    to: string,
+    overwrite: boolean,
+  ) => invoke<void>("redis_key_rename", { id, db, key, to, overwrite }),
+  redisKeyCopy: (
+    id: string,
+    db: string,
+    key: string,
+    toDb: string,
+    to: string,
+    replace: boolean,
+  ) => invoke<void>("redis_key_copy", { id, db, key, toDb, to, replace }),
+  redisKeyMove: (id: string, db: string, key: string, toDb: string) =>
+    invoke<void>("redis_key_move", { id, db, key, toDb }),
+  redisKeyStats: (id: string, db: string, key: string) =>
+    invoke<KeyStats>("redis_key_stats", { id, db, key }),
+  /** Commands that recreate the key; nothing is written. */
+  redisKeyScript: (id: string, db: string, key: string) =>
+    invoke<KeyScript>("redis_key_script", { id, db, key }),
+  /** DUMP here, RESTORE on `target.connId` (may be this connection). */
+  redisKeyCopyTo: (id: string, db: string, key: string, target: CopyTarget) =>
+    invoke<void>("redis_key_copy_to", { id, db, key, target }),
+
+  getAiSettings: () => invoke<AiSettings>("get_ai_settings"),
+  /** apiKey: null keeps the stored key, "" clears it. */
+  saveAiSettings: (settings: AiSettings, apiKey: string | null) =>
+    invoke<void>("save_ai_settings", { settings, apiKey }),
+  /** One chat turn; the answer is text with queries in fenced code blocks. */
+  aiChat: (id: string, message: string, database: string | null) =>
+    invoke<string>("ai_chat", { id, message, database }),
+  /** Forgets the connection's chat on the backend and in the agent. */
+  aiReset: (id: string) => invoke<void>("ai_reset", { id }),
+  /** Runs a query the user approved on a Run card; the result also goes to the AI next turn. */
+  aiRun: (id: string, query: string, database: string | null) =>
+    invoke<QueryResult>("ai_run", { id, query, database }),
+  /** Checks unsaved settings without spending tokens; resolves to a status line. apiKey: null uses the stored key. */
+  aiTest: (settings: AiSettings, apiKey: string | null) =>
+    invoke<string>("ai_test", { settings, apiKey }),
+  /** The ACP agent's models; null for the HTTP API or an agent without a model option. Starts the agent without prompting it. */
+  aiModels: () => invoke<AcpModelChoice | null>("ai_models"),
+  /** Picks the ACP agent's model ("" = its default); open chats switch to it. */
+  aiSetModel: (model: string) => invoke<void>("ai_set_model", { model }),
+};

@@ -1,0 +1,15 @@
+/* Auto refresh control shared by the monitoring panels. */
+
+.rf-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rf-auto label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

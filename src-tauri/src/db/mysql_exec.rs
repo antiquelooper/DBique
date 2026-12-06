@@ -1,0 +1,663 @@
+//! Running the editor's SQL: a script of statements on one
+//! connection, one page of a statement's rows, counting its rows, and cancelling it. The frontend
+//! cuts the editor text into statements; nothing here splits a script.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use mysql_async::{Conn, Error as MyError, Pool, prelude::Queryable};
+use serde::{Deserialize, Serialize};
+
+use super::mysql::{execute, get_conn, run_on, use_db};
+use super::{Paging, QueryResult, ROW_LIMIT, TotalKind, protect};
+use crate::error::{AppError, Result};
+use crate::store::{Connection, Kind as Engine};
+
+/// Result sets one script keeps; the rows of later ones are dropped and only its log shows them.
+pub const MAX_RESULT_SETS: usize = 20;
+/// The server's "query execution was interrupted", which `KILL QUERY` makes a statement fail with.
+const ER_QUERY_INTERRUPTED: u16 = 1317;
+/// Server-side limit for `Count`, so a count over a huge table gives up instead of hanging.
+const COUNT_TIMEOUT_MS: u32 = 30_000;
+
+/// The executions in flight by request id, so `cancel` can find the connection to `KILL QUERY`.
+#[derive(Default)]
+pub struct Runs(Mutex<HashMap<String, Arc<Running>>>);
+
+#[derive(Default)]
+struct Running {
+    /// Server connection id once the run holds its connection; 0 before.
+    conn_id: AtomicU32,
+    /// Set by `cancel`; checked between statements so a `Stop` that lands between two
+    /// statements (when `KILL QUERY` finds nothing to kill) still ends the script.
+    cancelled: AtomicBool,
+}
+
+impl Runs {
+    fn map(&self) -> MutexGuard<'_, HashMap<String, Arc<Running>>> {
+        // The map stays consistent whatever a panicking holder did, so poisoning is ignored.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Registers a run before it connects, so a `Stop` pressed early is not lost.
+    fn start<'a>(&'a self, id: &'a str) -> Registered<'a> {
+        let running = Arc::new(Running::default());
+        self.map().insert(id.to_string(), running.clone());
+        Registered {
+            runs: self,
+            id,
+            running,
+        }
+    }
+}
+
+struct Registered<'a> {
+    runs: &'a Runs,
+    id: &'a str,
+    running: Arc<Running>,
+}
+
+impl Drop for Registered<'_> {
+    fn drop(&mut self) {
+        let mut map = self.runs.map();
+        // A newer run may have reused the id.
+        if map
+            .get(self.id)
+            .is_some_and(|r| Arc::ptr_eq(r, &self.running))
+        {
+            map.remove(self.id);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptOptions {
+    /// After a failed statement go on with the next one instead of stopping.
+    pub continue_on_error: bool,
+    /// Rows per page of a row-returning statement.
+    pub page_size: usize,
+    /// 0-based page of every statement; a script runs with 0, a single statement may ask for more.
+    pub page: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Ok,
+    Error,
+    Cancelled,
+}
+
+/// What one statement of a script did.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementOutcome {
+    pub status: Status,
+    pub elapsed_ms: u64,
+    /// `Ok` only. Past `MAX_RESULT_SETS` the rows are dropped (`dropped`), the columns stay.
+    pub result: Option<QueryResult>,
+    /// Rows the statement returned, for the log.
+    pub rows: usize,
+    pub dropped: bool,
+    /// `Error` only.
+    pub error: Option<AppError>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptResult {
+    /// The statements that ran, in order. Fewer than asked when the script stopped early.
+    pub outcomes: Vec<StatementOutcome>,
+    /// `Stop` was pressed.
+    pub cancelled: bool,
+}
+
+/// Runs `statements` in order on one connection (so `SET @x` and temporary tables carry over),
+/// stopping at the first failure unless `continue_on_error`. Failures of single statements are
+/// outcomes; only not getting a connection (or the database) fails the whole call. On a
+/// read-only connection a script with any write runs nothing at all.
+pub async fn run_script(
+    pool: &Pool,
+    runs: &Runs,
+    conn: &Connection,
+    request_id: &str,
+    db: Option<&str>,
+    statements: &[String],
+    options: ScriptOptions,
+) -> Result<ScriptResult> {
+    if conn.read_only
+        && statements
+            .iter()
+            .any(|s| protect::is_write(Engine::Mysql, s))
+    {
+        return Err(protect::refused(conn));
+    }
+    let registered = runs.start(request_id);
+    let running = &registered.running;
+    let mut c = get_conn(pool).await?;
+    running.conn_id.store(c.id(), Ordering::SeqCst);
+    use_db(&mut c, db).await?;
+    // One extra row tells whether another page exists, and the whole stays within the row cap.
+    let size = options.page_size.clamp(1, ROW_LIMIT - 1);
+    let mut outcomes = Vec::with_capacity(statements.len());
+    let mut kept = 0;
+    for sql in statements {
+        if running.cancelled.load(Ordering::SeqCst) {
+            break;
+        }
+        let started = Instant::now();
+        let ran = run_page(&mut c, sql, options.page, size).await;
+        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let stopping = running.cancelled.load(Ordering::SeqCst);
+        let (outcome, go_on) = match ran {
+            Ok(result) if stopping && slept_through_kill(&result) => (
+                StatementOutcome {
+                    status: Status::Cancelled,
+                    elapsed_ms,
+                    result: None,
+                    rows: 0,
+                    dropped: false,
+                    error: None,
+                },
+                false,
+            ),
+            Ok(mut result) => {
+                result.elapsed_ms = elapsed_ms;
+                let rows = result.rows.len();
+                let dropped = !result.columns.is_empty() && kept >= MAX_RESULT_SETS;
+                if dropped {
+                    result.rows.clear();
+                    result.sources = None;
+                } else if !result.columns.is_empty() {
+                    kept += 1;
+                }
+                let outcome = StatementOutcome {
+                    status: Status::Ok,
+                    elapsed_ms,
+                    result: Some(result),
+                    rows,
+                    dropped,
+                    error: None,
+                };
+                (outcome, true)
+            }
+            Err(e) => {
+                let interrupted =
+                    stopping && matches!(&e, MyError::Server(s) if s.code == ER_QUERY_INTERRUPTED);
+                // An ordinary failure leaves the connection usable; anything else (the server went
+                // away) would fail every following statement the same way.
+                let go_on = options.continue_on_error && matches!(e, MyError::Server(_));
+                let outcome = StatementOutcome {
+                    status: if interrupted {
+                        Status::Cancelled
+                    } else {
+                        Status::Error
+                    },
+                    elapsed_ms,
+                    result: None,
+                    rows: 0,
+                    dropped: false,
+                    error: (!interrupted).then(|| AppError::query(e)),
+                };
+                (outcome, go_on && !interrupted)
+            }
+        };
+        outcomes.push(outcome);
+        if !go_on {
+            break;
+        }
+    }
+    Ok(ScriptResult {
+        outcomes,
+        cancelled: running.cancelled.load(Ordering::SeqCst),
+    })
+}
+
+/// `SELECT SLEEP(n)` that `KILL QUERY` cut short does not fail: the server returns the row `1`
+/// (otherwise `SLEEP` returns 0). Only that exact shape is taken for a stopped statement, so a
+/// finished statement is never reported as stopped.
+fn slept_through_kill(result: &QueryResult) -> bool {
+    matches!(result.columns.as_slice(), [name] if name.to_ascii_lowercase().starts_with("sleep("))
+        && result.rows == [[serde_json::json!(1)]]
+}
+
+/// One statement, as page `page` of `size` rows when it is a plain SELECT (`page_sql`), else
+/// whole up to the row cap.
+async fn run_page(
+    c: &mut Conn,
+    sql: &str,
+    page: usize,
+    size: usize,
+) -> std::result::Result<QueryResult, MyError> {
+    let Some(paged) = page_sql(sql, page, size) else {
+        return run_on(c, sql, ROW_LIMIT).await;
+    };
+    let mut result = run_on(c, &paged, size + 1).await?;
+    let has_more = result.rows.len() > size;
+    result.rows.truncate(size);
+    result.truncated = false;
+    let before = page.saturating_mul(size);
+    // The last page knows the total (an empty page far past the end does not).
+    let total = (!has_more && (page == 0 || !result.rows.is_empty()))
+        .then(|| (before + result.rows.len()) as u64);
+    result.paging = Some(Paging {
+        page,
+        page_size: size,
+        has_more,
+        total,
+        total_kind: TotalKind::Exact,
+    });
+    Ok(result)
+}
+
+/// Stops what `request_id` is running: `KILL QUERY` from a second connection, which ends the
+/// statement with error 1317 and leaves the first connection usable. `false`: nothing runs
+/// under that id (it just finished). A `Stop` that lands between two statements only sets the
+/// flag the script checks; one that lands in the instant before a statement starts can miss
+/// it, and pressing `Stop` again works.
+pub async fn cancel(pool: &Pool, runs: &Runs, request_id: &str) -> Result<bool> {
+    let Some(running) = runs.map().get(request_id).cloned() else {
+        return Ok(false);
+    };
+    running.cancelled.store(true, Ordering::SeqCst);
+    let id = running.conn_id.load(Ordering::SeqCst);
+    if id != 0 {
+        let mut killer = get_conn(pool).await?;
+        killer
+            .query_drop(format!("KILL QUERY {id}"))
+            .await
+            .map_err(AppError::query)?;
+    }
+    Ok(true)
+}
+
+/// How many rows `sql` returns in all, by `SELECT COUNT(*)` over it, within 30 s.
+pub async fn count_rows(pool: &Pool, db: Option<&str>, sql: &str) -> Result<u64> {
+    let query = count_sql(sql)
+        .ok_or_else(|| AppError::Invalid("Only a plain SELECT statement can be counted".into()))?;
+    let result = execute(pool, &query, db).await?;
+    result
+        .rows
+        .first()
+        .and_then(|row| row.first())
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| AppError::internal("The server returned no count"))
+}
+
+// --- Paging: rewriting a statement into one page of its rows ---
+
+/// `sql` as page `page` (0-based) of `size` rows, or `None` when it cannot be paged and runs as
+/// it is. One row more than a page is asked for, so the caller sees whether another page exists.
+///
+/// A plain SELECT (also `WITH … SELECT`, `TABLE`, `VALUES`, unions) without its own top-level
+/// `LIMIT` gets `LIMIT size+1 OFFSET page*size` appended. One that ends in a literal
+/// `LIMIT n [OFFSET m]` / `LIMIT m, n` has that clause rewritten in place to the page's slice of
+/// it, so the user's limit still bounds the rows and the result columns keep their origin
+/// (`sources`), which a `SELECT * FROM (…) AS _q` wrapper would hide. Everything else is not
+/// paged: other statements (`SHOW`, `EXPLAIN`, `CALL`, writes), `INTO`, `FOR UPDATE`/`SHARE`,
+/// `LOCK IN SHARE MODE` (a clause appended after them would be a syntax error or change what
+/// locks), a `LIMIT` that is not literal numbers, and text with several statements.
+pub fn page_sql(sql: &str, page: usize, size: usize) -> Option<String> {
+    let a = analyze(sql)?;
+    let start = u64::try_from(page.saturating_mul(size)).unwrap_or(u64::MAX);
+    let ask = u64::try_from(size).unwrap_or(u64::MAX).saturating_add(1);
+    Some(match a.limit {
+        // The newline keeps a trailing `-- comment` from swallowing the clause.
+        None => format!("{}\nLIMIT {ask} OFFSET {start}", &sql[..a.body_end]),
+        Some(l) => {
+            let take = l.count.saturating_sub(start).min(ask);
+            format!(
+                "{}LIMIT {take} OFFSET {}",
+                &sql[..l.start],
+                l.offset.saturating_add(start)
+            )
+        }
+    })
+}
+
+/// `SELECT COUNT(*)` over a pageable statement (see `page_sql`), with the server-side timeout.
+pub fn count_sql(sql: &str) -> Option<String> {
+    let a = analyze(sql)?;
+    Some(format!(
+        "SELECT /*+ MAX_EXECUTION_TIME({COUNT_TIMEOUT_MS}) */ COUNT(*) FROM (\n{}\n) AS _q",
+        &sql[..a.body_end]
+    ))
+}
+
+struct Analysis {
+    /// End of the last token before a trailing `;`: where a clause can be appended.
+    body_end: usize,
+    limit: Option<LimitClause>,
+}
+
+/// A top-level `LIMIT` that ends the statement, in numbers.
+struct LimitClause {
+    /// Where the `LIMIT` keyword starts; the clause runs to the end of the statement.
+    start: usize,
+    count: u64,
+    offset: u64,
+}
+
+/// `None` when the statement is not something `page_sql` and `count_sql` handle.
+fn analyze(sql: &str) -> Option<Analysis> {
+    let mut toks = tokenize(sql);
+    if toks.last().is_some_and(|t| t.kind == Kind::Sym(b';')) {
+        toks.pop();
+    }
+    if toks.iter().any(|t| t.kind == Kind::Sym(b';')) {
+        return None;
+    }
+    let body_end = toks.last()?.end;
+    let word = |t: &Token| (t.kind == Kind::Word).then(|| &sql[t.start..t.end]);
+    let is = |w: &str, keyword: &str| w.eq_ignore_ascii_case(keyword);
+    // The words outside parentheses carry the statement's shape.
+    let top: Vec<&str> = toks
+        .iter()
+        .filter(|t| t.depth == 0)
+        .filter_map(word)
+        .collect();
+    let lead = word(toks.iter().find(|t| t.kind != Kind::Sym(b'('))?)?;
+    let reads = ["select", "table", "values"].iter().any(|k| is(lead, k))
+        || (is(lead, "with")
+            && top.iter().any(|w| is(w, "select"))
+            && !top.iter().any(|w| is(w, "update") || is(w, "delete")));
+    if !reads {
+        return None;
+    }
+    for (i, w) in top.iter().enumerate() {
+        let locks = is(w, "for")
+            && top
+                .get(i + 1)
+                .is_some_and(|n| is(n, "update") || is(n, "share"));
+        if locks || is(w, "into") || is(w, "lock") || is(w, "procedure") {
+            return None;
+        }
+    }
+    let limit = match toks
+        .iter()
+        .rposition(|t| t.depth == 0 && word(t).is_some_and(|w| is(w, "limit")))
+    {
+        None => None,
+        Some(i) => {
+            let num = |k: usize| {
+                let t = toks.get(k)?;
+                (t.kind == Kind::Num)
+                    .then(|| sql[t.start..t.end].parse::<u64>().ok())
+                    .flatten()
+            };
+            let first = num(i + 1)?;
+            let (count, offset, used) = match toks.get(i + 2) {
+                None => (first, 0, 1),
+                Some(t) if t.kind == Kind::Sym(b',') => (num(i + 3)?, first, 3),
+                Some(t) if word(t).is_some_and(|w| is(w, "offset")) => (first, num(i + 3)?, 3),
+                Some(_) => return None,
+            };
+            // Anything after the numbers (a second clause) is not a shape this handles.
+            if toks.len() != i + 1 + used {
+                return None;
+            }
+            Some(LimitClause {
+                start: toks[i].start,
+                count,
+                offset,
+            })
+        }
+    };
+    Some(Analysis { body_end, limit })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Word,
+    /// Digits only.
+    Num,
+    /// A string or quoted identifier.
+    Quoted,
+    Sym(u8),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Token {
+    kind: Kind,
+    start: usize,
+    end: usize,
+    /// Parentheses open around it; a `(` and its `)` both sit at the outer level.
+    depth: usize,
+}
+
+/// Cuts SQL into tokens, skipping whitespace and comments (`/*+ hints */` included: nothing
+/// here needs them). Not a parser: just enough to find top-level keywords.
+fn tokenize(sql: &str) -> Vec<Token> {
+    let b = sql.as_bytes();
+    let mut out = Vec::new();
+    let (mut i, mut depth) = (0, 0usize);
+    let line_end = |from: usize| {
+        b[from..]
+            .iter()
+            .position(|&c| c == b'\n')
+            .map_or(b.len(), |p| from + p)
+    };
+    let is_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c >= 0x80;
+    while i < b.len() {
+        let c = b[i];
+        let start = i;
+        match c {
+            _ if c.is_ascii_whitespace() => i += 1,
+            b'#' => i = line_end(i),
+            b'-' if b.get(i + 1) == Some(&b'-')
+                && b.get(i + 2)
+                    .is_none_or(|n| n.is_ascii_whitespace() || n.is_ascii_control()) =>
+            {
+                i = line_end(i);
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i = sql[i + 2..].find("*/").map_or(b.len(), |p| i + 2 + p + 2);
+            }
+            b'\'' | b'"' | b'`' => {
+                i += 1;
+                while i < b.len() {
+                    if b[i] == b'\\' && c != b'`' {
+                        i += 2;
+                    } else if b[i] == c {
+                        i += 1;
+                        // A doubled quote stays inside the literal.
+                        if b.get(i) != Some(&c) {
+                            break;
+                        }
+                        i += 1;
+                    } else {
+                        i += 1;
+                    }
+                }
+                i = i.min(b.len());
+                out.push(Token {
+                    kind: Kind::Quoted,
+                    start,
+                    end: i,
+                    depth,
+                });
+            }
+            b'(' => {
+                out.push(Token {
+                    kind: Kind::Sym(c),
+                    start,
+                    end: i + 1,
+                    depth,
+                });
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                out.push(Token {
+                    kind: Kind::Sym(c),
+                    start,
+                    end: i + 1,
+                    depth,
+                });
+                i += 1;
+            }
+            _ if is_word(c) => {
+                while i < b.len() && is_word(b[i]) {
+                    i += 1;
+                }
+                let digits = b[start..i].iter().all(u8::is_ascii_digit);
+                out.push(Token {
+                    kind: if digits { Kind::Num } else { Kind::Word },
+                    start,
+                    end: i,
+                    depth,
+                });
+            }
+            _ => {
+                out.push(Token {
+                    kind: Kind::Sym(c),
+                    start,
+                    end: i + 1,
+                    depth,
+                });
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(sql: &str, page: usize, size: usize) -> String {
+        page_sql(sql, page, size).unwrap_or_else(|| panic!("not pageable: {sql}"))
+    }
+
+    #[test]
+    fn appends_limit_to_a_plain_select() {
+        assert_eq!(
+            page("SELECT * FROM t ORDER BY id;", 0, 100),
+            "SELECT * FROM t ORDER BY id\nLIMIT 101 OFFSET 0"
+        );
+        assert_eq!(
+            page("select a from t where b = 'x;y'", 2, 50),
+            "select a from t where b = 'x;y'\nLIMIT 51 OFFSET 100"
+        );
+        // A trailing comment must not swallow the clause, and goes away with it.
+        assert_eq!(
+            page("SELECT 1 -- why\n;  -- bye", 0, 10),
+            "SELECT 1\nLIMIT 11 OFFSET 0"
+        );
+        assert_eq!(
+            page("WITH x AS (SELECT 1 LIMIT 5) SELECT * FROM x", 1, 10),
+            "WITH x AS (SELECT 1 LIMIT 5) SELECT * FROM x\nLIMIT 11 OFFSET 10"
+        );
+        assert_eq!(
+            page("(SELECT 1) UNION (SELECT 2 LIMIT 1)", 0, 10),
+            "(SELECT 1) UNION (SELECT 2 LIMIT 1)\nLIMIT 11 OFFSET 0"
+        );
+        assert_eq!(page("TABLE t", 0, 10), "TABLE t\nLIMIT 11 OFFSET 0");
+        // LIMIT inside a subquery or a string is not the statement's own.
+        assert_eq!(
+            page(
+                "SELECT * FROM (SELECT * FROM t LIMIT 5) q WHERE note = 'limit 3'",
+                0,
+                10
+            ),
+            "SELECT * FROM (SELECT * FROM t LIMIT 5) q WHERE note = 'limit 3'\nLIMIT 11 OFFSET 0"
+        );
+    }
+
+    #[test]
+    fn rewrites_the_statements_own_limit_in_place() {
+        // LIMIT 250 over pages of 100: 100, 100, then the last 50, then nothing.
+        let sql = "SELECT * FROM t ORDER BY id LIMIT 250";
+        assert_eq!(
+            page(sql, 0, 100),
+            "SELECT * FROM t ORDER BY id LIMIT 101 OFFSET 0"
+        );
+        assert_eq!(
+            page(sql, 1, 100),
+            "SELECT * FROM t ORDER BY id LIMIT 101 OFFSET 100"
+        );
+        assert_eq!(
+            page(sql, 2, 100),
+            "SELECT * FROM t ORDER BY id LIMIT 50 OFFSET 200"
+        );
+        assert_eq!(
+            page(sql, 3, 100),
+            "SELECT * FROM t ORDER BY id LIMIT 0 OFFSET 300"
+        );
+        // Both spellings of an offset start from it; its page 1 holds the last 10 of 20.
+        assert_eq!(
+            page("SELECT 1 FROM t LIMIT 20 OFFSET 5;", 0, 10),
+            "SELECT 1 FROM t LIMIT 11 OFFSET 5"
+        );
+        assert_eq!(
+            page("SELECT 1 FROM t LIMIT 20 OFFSET 5;", 1, 10),
+            "SELECT 1 FROM t LIMIT 10 OFFSET 15"
+        );
+        assert_eq!(
+            page("select 1 from t limit 5, 20", 1, 10),
+            "select 1 from t LIMIT 10 OFFSET 15"
+        );
+        // The statement keeps its own union and ORDER BY.
+        assert_eq!(
+            page("(SELECT 1) UNION (SELECT 2) ORDER BY 1 LIMIT 3", 0, 2),
+            "(SELECT 1) UNION (SELECT 2) ORDER BY 1 LIMIT 3 OFFSET 0"
+        );
+    }
+
+    #[test]
+    fn leaves_other_statements_alone() {
+        for sql in [
+            "SHOW TABLES",
+            "EXPLAIN SELECT 1",
+            "DESCRIBE t",
+            "CALL p()",
+            "INSERT INTO t SELECT * FROM u",
+            "UPDATE t SET a = 1",
+            "WITH x AS (SELECT 1) DELETE FROM t",
+            "SELECT * FROM t INTO OUTFILE '/tmp/x'",
+            "SELECT a INTO @v FROM t",
+            "SELECT * FROM t WHERE id = 1 FOR UPDATE",
+            "SELECT * FROM t LOCK IN SHARE MODE",
+            "SELECT * FROM t LIMIT 5 FOR SHARE",
+            "SELECT * FROM t LIMIT @n",
+            "SELECT * FROM t LIMIT 5, 10, 2",
+            "SELECT 1; SELECT 2",
+            "SELECT 1;;",
+            "",
+            "  -- only a comment",
+            ";",
+        ] {
+            assert_eq!(page_sql(sql, 0, 100), None, "{sql}");
+            assert_eq!(count_sql(sql), None, "{sql}");
+        }
+    }
+
+    #[test]
+    fn counts_through_a_derived_table() {
+        assert_eq!(
+            count_sql("SELECT * FROM t WHERE a = 1; -- done").as_deref(),
+            Some(
+                "SELECT /*+ MAX_EXECUTION_TIME(30000) */ COUNT(*) FROM (\nSELECT * FROM t WHERE a = 1\n) AS _q"
+            )
+        );
+        // A LIMIT of its own bounds the count, so it stays.
+        assert!(
+            count_sql("SELECT * FROM t LIMIT 10")
+                .unwrap()
+                .contains("LIMIT 10\n) AS _q")
+        );
+    }
+
+    #[test]
+    fn quotes_comments_and_unicode_do_not_confuse_the_scan() {
+        // The quote in the identifier, the escaped quote and the `limit` in the comment are all inert.
+        let sql =
+            "SELECT `it's`, 'a\\'b', \"한글\" FROM t /* limit 9 */ # limit 8\nWHERE x = 'y''z'";
+        assert_eq!(page(sql, 0, 5), format!("{sql}\nLIMIT 6 OFFSET 0"));
+    }
+}

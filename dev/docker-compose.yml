@@ -1,0 +1,63 @@
+# Test databases for development and integration tests. Dev-only credentials.
+# Non-default host ports avoid clashing with locally installed servers.
+# Seed data (dev/seed/*) loads only into empty volumes; reset with `down -v`.
+name: dbique-dev
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: dbique
+      MYSQL_DATABASE: dbique
+    ports: ["127.0.0.1:33306:3306"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./seed/mysql:/docker-entrypoint-initdb.d:ro
+
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: dbique
+    ports: ["127.0.0.1:37017:27017"]
+    volumes:
+      - mongo-data:/data/db
+      - ./seed/mongo:/docker-entrypoint-initdb.d:ro
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "dbique", "--appendonly", "yes"]
+    ports: ["127.0.0.1:36379:6379"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "dbique", "--no-auth-warning", "ping"]
+      interval: 2s
+      retries: 15
+
+  # One-shot: Redis has no init-script hook, so seed it from a sidecar.
+  redis-seed:
+    image: redis:8-alpine
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./seed/redis:/seed:ro
+    entrypoint: ["sh", "/seed/seed.sh"]
+
+  # SSH bastion for the tunnel tests: user dbique, password dbique, or one of the keys
+  # in dev/sshd-keys. It reaches the databases above by service name (mysql:3306, ...).
+  sshd:
+    build: ./sshd
+    restart: unless-stopped
+    ports: ["127.0.0.1:32222:22"]
+    volumes:
+      - ./sshd-keys:/keys
+
+volumes:
+  mysql-data:
+  mongo-data:
+  redis-data:

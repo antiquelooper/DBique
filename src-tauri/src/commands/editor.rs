@@ -1,0 +1,64 @@
+//! Editor support commands: query history and the names behind completion
+//!. Thin: find the connection, then call `history` or `db::schema_names`.
+
+use tauri::State;
+
+use super::required;
+use crate::AppState;
+use crate::db::schema_names::{self, SchemaNames};
+use crate::error::Result;
+use crate::history::{self, Entry};
+
+/// Records statements that ran, unless the connection's history is off.
+#[tauri::command]
+pub async fn history_record(
+    state: State<'_, AppState>,
+    id: String,
+    entries: Vec<Entry>,
+) -> Result<()> {
+    let conn = state.connection(&id)?;
+    history::record(&state.config_dir, &conn, entries).map(|_| ())
+}
+
+/// The connection's recorded statements, newest first (at most 1000).
+#[tauri::command]
+pub async fn history_list(state: State<'_, AppState>, id: String) -> Result<Vec<Entry>> {
+    state.connection(&id)?;
+    history::list(&state.config_dir, &id)
+}
+
+#[tauri::command]
+pub async fn history_clear(state: State<'_, AppState>, id: String) -> Result<()> {
+    state.connection(&id)?;
+    history::clear(&state.config_dir, &id)
+}
+
+/// What the user chose for the connection; `None` = the default (on, off for Production).
+#[tauri::command]
+pub async fn history_enabled(state: State<'_, AppState>, id: String) -> Result<Option<bool>> {
+    state.connection(&id)?;
+    history::preference(&state.config_dir, &id)
+}
+
+#[tauri::command]
+pub async fn history_set_enabled(
+    state: State<'_, AppState>,
+    id: String,
+    enabled: Option<bool>,
+) -> Result<()> {
+    state.connection(&id)?;
+    history::set_preference(&state.config_dir, &id, enabled)
+}
+
+/// Tables, views and column types of a MySQL database, for completion.
+#[tauri::command]
+pub async fn schema_names(
+    state: State<'_, AppState>,
+    id: String,
+    db: String,
+) -> Result<SchemaNames> {
+    required(&db, "Database")?;
+    let conn = state.connection(&id)?;
+    let session = state.session(&conn).await?;
+    schema_names::mysql(session.mysql()?, &db).await
+}

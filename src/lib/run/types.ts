@@ -1,0 +1,52 @@
+import type { ScriptOptions, ScriptResult } from "../types";
+
+/** A span of the editor text: UTF-16 offsets (Monaco's), `end` exclusive. */
+export interface Range {
+  start: number;
+  end: number;
+}
+
+/** Where a run goes: a connection and the database it runs in. */
+export interface RunTarget {
+  connId: string;
+  db: string | null;
+}
+
+/**
+ * What one engine does when the user runs the editor's text. The
+ * workspace asks the runner of the tab's connection for everything engine specific: which text is
+ * one statement, how to run statements, explain, count, stop: `mysql.ts`, `mongo.ts`, and
+ * `redis.ts` (one command per line, run by the Redis CLI).
+ */
+export interface EngineRunner {
+  /**
+   * The editor text is a script of statements. False: the whole text is one command, so Run all,
+   * Continue on errors, Explain and the highlight of the current statement do not apply.
+   */
+  scripts: boolean;
+  /**
+   * The statement the caret at `offset` belongs to (what Ctrl+Enter runs); `null` when the text
+   * holds none. The caret in the blank space after a statement still means that statement.
+   */
+  statementAt(text: string, offset: number): Range | null;
+  /** Every statement of the text, in order (what Run all runs). */
+  split(text: string): Range[];
+  /** The text that explains `statement`, or `null` when it cannot be explained. Absent: no explain. */
+  explain?: (statement: string) => string | null;
+  /**
+   * Runs the statements in order. A script shares one connection where the engine pins one, and
+   * a failed statement is an outcome, not a rejection; the promise rejects only when nothing ran
+   * (no connection). `requestId` names the run for `cancel`. Row-returning statements come back
+   * as pages of `options.pageSize` rows when the engine can page (`result.paging`).
+   */
+  run(
+    target: RunTarget,
+    requestId: string,
+    statements: string[],
+    options: ScriptOptions,
+  ): Promise<ScriptResult>;
+  /** Stops the run `requestId`. Absent: it cannot be stopped, so there is no Stop button. */
+  cancel?: (connId: string, requestId: string) => Promise<unknown>;
+  /** All rows a paged statement returns, for the result's Count. Absent: no Count button. */
+  count?: (target: RunTarget, statement: string) => Promise<number>;
+}

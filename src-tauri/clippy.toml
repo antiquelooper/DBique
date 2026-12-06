@@ -1,0 +1,23 @@
+# mysql_async converts rows with `FromRow::from_row`, which panics on a NULL or a type the code did
+# not expect, and the release profile aborts on a panic: one odd row from a MariaDB server would
+# close the whole app. Read rows through the helpers in `db/mysql.rs` (`query_rows`, `exec_rows`,
+# `query_row`, `exec_row`, `row_as`, `field`), which return an `AppError` instead.
+disallowed-methods = [
+    { path = "mysql_async::prelude::Queryable::query", reason = "panics on rows that do not convert; use db::mysql::query_rows" },
+    { path = "mysql_async::prelude::Queryable::query_first", reason = "panics on rows that do not convert; use db::mysql::query_row" },
+    { path = "mysql_async::prelude::Queryable::query_map", reason = "panics on rows that do not convert; use db::mysql::query_rows" },
+    { path = "mysql_async::prelude::Queryable::query_fold", reason = "panics on rows that do not convert; use db::mysql::query_rows" },
+    { path = "mysql_async::prelude::Queryable::exec", reason = "panics on rows that do not convert; use db::mysql::exec_rows" },
+    { path = "mysql_async::prelude::Queryable::exec_first", reason = "panics on rows that do not convert; use db::mysql::exec_row" },
+    { path = "mysql_async::prelude::Queryable::exec_map", reason = "panics on rows that do not convert; use db::mysql::exec_rows" },
+    { path = "mysql_async::prelude::Queryable::exec_fold", reason = "panics on rows that do not convert; use db::mysql::exec_rows" },
+    { path = "mysql_async::QueryResult::collect", reason = "panics on rows that do not convert; use db::mysql::row_as" },
+    { path = "mysql_async::QueryResult::collect_and_drop", reason = "panics on rows that do not convert; use db::mysql::row_as" },
+    { path = "mysql_async::QueryResult::map", reason = "panics on rows that do not convert; use db::mysql::row_as" },
+    { path = "mysql_async::QueryResult::map_and_drop", reason = "panics on rows that do not convert; use db::mysql::row_as" },
+    { path = "mysql_async::QueryResult::reduce", reason = "panics on rows that do not convert; use db::mysql::row_as" },
+    { path = "mysql_async::QueryResult::reduce_and_drop", reason = "panics on rows that do not convert; use db::mysql::row_as" },
+    { path = "mysql_async::from_row", reason = "panics on a row that does not convert; use db::mysql::row_as" },
+    { path = "mysql_async::Row::get", reason = "panics on a value that does not convert; use db::mysql::field" },
+    { path = "mysql_async::Row::take", reason = "panics on a value that does not convert; use db::mysql::field" },
+]
