@@ -14,6 +14,7 @@ The shortcuts in the table are the defaults and can be changed in **Settings →
 | Show the execution plan    | `Ctrl+Shift+E` or **Explain current** in the **▾** menu                           |
 | Keep going after errors    | Turn on **Continue on errors** in the **▾** menu. The setting is remembered       |
 | Stop a running query       | The **■ Stop** button that appears in place of **Run** while running, or `Ctrl+.` |
+| Format the query (MySQL)   | `Alt+Shift+F` or **Format query** in the editor's right-click menu                |
 | Open/close history         | The **History** button in the toolbar or `Ctrl+H` (see "Query history" below)     |
 
 - **MySQL** runs the editor text one statement at a time, split on `;`. A `;` inside strings (`'…'`, `"…"`), backticks, and comments (`-- `, `#`, `/* */`) does not split statements, and you can change the delimiter with a line such as `DELIMITER $$`, so you can paste procedures as they are.
@@ -22,6 +23,7 @@ The shortcuts in the table are the defaults and can be changed in **Settings →
   - **Run all** runs the statements top to bottom on the same connection, so after `SET @x = 1;` you can use `@x` on the next line. Results appear in **Result 1, 2…** tabs, one per statement, and the execution record in the **Log** tab ([Viewing results](04-results.md)). By default it stops at the first error, and the rest are marked `Skipped`.
   - **Explain current** runs the statement with `EXPLAIN` in front (it does not use `EXPLAIN ANALYZE`, because that actually executes the statement). If the statement already starts with `EXPLAIN` or `DESCRIBE`, it runs as is.
   - **Stop** aborts the query running on the server (`KILL QUERY`). The aborted statement is recorded as `Cancelled` in the Log, and later statements do not run. The same connection can still be used.
+  - **Format query** lays out the selection, or the whole editor text when nothing is selected, for reading: upper-case keywords, 2-space indents, and a blank line between statements. Strings, comments, backtick names, and `?` placeholders stay as they are. One `Ctrl+Z` undoes it. Text it cannot parse (an unclosed quote, for example) and text with `DELIMITER` lines are left unchanged, and a notice says why. You can still select the statements between `DELIMITER` lines and format those. MongoDB tabs do not have this action.
 - **MongoDB** also runs statement by statement. Statements are separated by `;` or a **blank line** (a `;` or blank line inside brackets, strings, or comments does not separate). `Ctrl+Enter`, selection, `Run all`, `Continue on errors`, `Explain current`, and `Stop` work the same way as with MySQL. Details are in [MongoDB](#mongodb) below.
 - **Redis** has no editor. The query tab is a command line (CLI) and there is no Run button. See the "Redis" section below.
 - While running, the status bar shows `Running…` and the **Run** button turns into **Stop**.

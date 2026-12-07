@@ -75,8 +75,8 @@
 | 탭      | 어디서 동작하나   | 동작 (기본 키)                                                                                                                                                      |
 | ------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 공통    | 모든 탭           | 탭 닫기 `Ctrl+W`, 닫은 탭 다시 열기 `Ctrl+Shift+T`, 쿼리 히스토리 열기/닫기 `Ctrl+H`, 결과에서 찾기 `Ctrl+F`, 고친 내용 검토 후 적용 `Ctrl+S`, 사용설명서 열기 `F1` |
-| MySQL   | MySQL 쿼리 탭     | 현재 문장(선택한 부분) 실행 `Ctrl+Enter`, 모두 실행 `Ctrl+Shift+Enter`, Explain `Ctrl+Shift+E`, 중지 `Ctrl+.`                                                       |
-| MongoDB | MongoDB 쿼리 탭   | MySQL과 같은 네 가지, 기본 키도 같습니다.                                                                                                                           |
+| MySQL   | MySQL 쿼리 탭     | 현재 문장(선택한 부분) 실행 `Ctrl+Enter`, 모두 실행 `Ctrl+Shift+Enter`, Explain `Ctrl+Shift+E`, 중지 `Ctrl+.`, 쿼리 정렬 `Alt+Shift+F`                              |
+| MongoDB | MongoDB 쿼리 탭   | 쿼리 정렬을 뺀 MySQL의 네 가지, 기본 키도 같습니다.                                                                                                                 |
 | Redis   | Redis CLI 입력 줄 | 한 줄 실행 `Enter`, 줄바꿈 `Shift+Enter`, 이전 명령 `↑`, 다음 명령 `↓`, 명령 기록 검색 `Ctrl+R`, 자동 완성 `Tab`, 화면 지우기 `Ctrl+L`                              |
 
 ### 단축키 바꾸기

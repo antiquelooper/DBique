@@ -75,8 +75,8 @@ Change shortcuts per action. Changes apply immediately, so there is no save butt
 | Tab     | Where it works       | Actions (default keys)                                                                                                                                                          |
 | ------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Common  | All tabs             | Close tab `Ctrl+W`, reopen closed tab `Ctrl+Shift+T`, open/close query history `Ctrl+H`, search in results `Ctrl+F`, review and apply edits `Ctrl+S`, open the user manual `F1` |
-| MySQL   | MySQL query tabs     | Run the current statement (or selection) `Ctrl+Enter`, run all `Ctrl+Shift+Enter`, Explain `Ctrl+Shift+E`, stop `Ctrl+.`                                                        |
-| MongoDB | MongoDB query tabs   | The same four as MySQL, with the same default keys.                                                                                                                             |
+| MySQL   | MySQL query tabs     | Run the current statement (or selection) `Ctrl+Enter`, run all `Ctrl+Shift+Enter`, Explain `Ctrl+Shift+E`, stop `Ctrl+.`, format query `Alt+Shift+F`                           |
+| MongoDB | MongoDB query tabs   | The same as MySQL without format query, with the same default keys.                                                                                                             |
 | Redis   | Redis CLI input line | Run a line `Enter`, new line `Shift+Enter`, previous command `↑`, next command `↓`, search command history `Ctrl+R`, autocomplete `Tab`, clear the screen `Ctrl+L`              |
 
 ### Changing a shortcut

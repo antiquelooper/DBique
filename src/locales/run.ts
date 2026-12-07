@@ -9,6 +9,9 @@ export const en = {
   "run.explainOne": "Select a single statement to explain.",
   "run.explainNo":
     "Only SELECT, INSERT, UPDATE, DELETE, REPLACE and similar statements can be explained.",
+  "run.formatFailed": "The query was left as it is: {error}",
+  "run.formatDelimiter":
+    "Text with DELIMITER lines cannot be formatted. Select the statements between them and format those.",
 
   "run.discardTitle": "Discard changes?",
   "run.discardMessage":
@@ -74,6 +77,9 @@ export const ko: Record<keyof typeof en, string> = {
   "run.explainOne": "EXPLAIN할 문장 하나만 선택하세요.",
   "run.explainNo":
     "SELECT, INSERT, UPDATE, DELETE, REPLACE 같은 문장만 EXPLAIN할 수 있습니다.",
+  "run.formatFailed": "정렬하지 못해 그대로 두었습니다: {error}",
+  "run.formatDelimiter":
+    "DELIMITER 줄이 있는 글은 정렬할 수 없습니다. 그 사이의 문장만 선택해 정렬하세요.",
 
   "run.discardTitle": "변경을 버릴까요?",
   "run.discardMessage":

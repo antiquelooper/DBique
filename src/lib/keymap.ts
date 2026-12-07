@@ -43,6 +43,7 @@ export const ACTIONS = {
   "mysql.runAll": act("mysql", "keymap.act.runAll", "Ctrl+Shift+Enter"),
   "mysql.explain": act("mysql", "keymap.act.explain", "Ctrl+Shift+E"),
   "mysql.stop": act("mysql", "keymap.act.stop", "Ctrl+."),
+  "mysql.format": act("mysql", "keymap.act.format", "Alt+Shift+F"),
 
   "mongodb.run": act("mongodb", "keymap.act.run", "Ctrl+Enter"),
   "mongodb.runAll": act("mongodb", "keymap.act.runAll", "Ctrl+Shift+Enter"),

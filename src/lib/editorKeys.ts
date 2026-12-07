@@ -21,7 +21,13 @@ const COMMON: ActionId[] = [
 const ENGINE = (kind: Kind): ActionId[] =>
   kind === "redis"
     ? []
-    : [`${kind}.run`, `${kind}.runAll`, `${kind}.explain`, `${kind}.stop`];
+    : [
+        `${kind}.run`,
+        `${kind}.runAll`,
+        `${kind}.explain`,
+        `${kind}.stop`,
+        ...(kind === "mysql" ? (["mysql.format"] as const) : []),
+      ];
 
 /**
  * Gives a query editor the shortcuts the keymap says, and keeps them in step when the user
@@ -50,6 +56,10 @@ export function bindEditorKeys(
           id: `dbique.${id}`,
           label: t(ACTIONS[id].label),
           keybindings: keybinding === null ? [] : [keybinding],
+          // Format is in the right-click menu, beside Monaco's Cut/Copy/Paste; the rest are on the editor bar.
+          ...(id === "mysql.format" && {
+            contextMenuGroupId: "1_modification",
+          }),
           run: () => run(id),
         }),
       );

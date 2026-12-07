@@ -16,6 +16,7 @@ import { changesSchema } from "../lib/complete/ddl";
 import type { Editing } from "../lib/editing";
 import { bindEditorKeys } from "../lib/editorKeys";
 import type { PanelFont } from "../lib/fonts";
+import { formatSql } from "../lib/format";
 import { historyEntries, recordHistory } from "../lib/history";
 import type { Host, PanelSpec } from "../lib/host";
 import { type Label, labelText, t, useT } from "../lib/i18n";
@@ -824,6 +825,29 @@ export function Workspace({
     }
   };
 
+  /** Lays out the selection, or the whole editor, as one undoable edit; text it cannot parse stays. */
+  const format = (tabId: string) => {
+    const ed = editors.current.get(tabId);
+    const model = ed?.getModel();
+    if (!ed || !model) return;
+    const selection = ed.getSelection();
+    const range =
+      selection && !selection.isEmpty() ? selection : model.getFullModelRange();
+    const out = formatSql(model.getValueInRange(range));
+    if ("text" in out) {
+      ed.pushUndoStop();
+      ed.executeEdits("format", [{ range, text: out.text }]);
+      ed.pushUndoStop();
+    } else {
+      host.notify(
+        "error" in out
+          ? t("run.formatFailed", { error: out.error })
+          : t("run.formatDelimiter"),
+        "error",
+      );
+    }
+  };
+
   /**
    * Fetches page `page` of one result again: another page, another page size, or the same page
    * after edits were applied (`force`: they were just applied). The other results stay.
@@ -933,6 +957,7 @@ export function Workspace({
     execute,
     executeAll,
     explain,
+    format,
     stop,
     loadPage,
     showSet,
@@ -944,6 +969,7 @@ export function Workspace({
       execute,
       executeAll,
       explain,
+      format,
       stop,
       loadPage,
       showSet,
@@ -1033,6 +1059,8 @@ export function Workspace({
           case "mysql.explain":
           case "mongodb.explain":
             return commands.current.explain(tabId);
+          case "mysql.format":
+            return commands.current.format(tabId);
           case "mysql.stop":
           case "mongodb.stop":
             return commands.current.stop(tabId);
