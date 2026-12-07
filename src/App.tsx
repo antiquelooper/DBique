@@ -107,6 +107,8 @@ export default function App() {
   const [epoch, setEpoch] = useState(0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [activeObject, setActiveObject] = useState<string | null>(null);
+  // The shown tab's database (undefined: the connection's default), for the tree's path.
+  const [tabDb, setTabDb] = useState<string | undefined>(undefined);
   // The shown workspace tab: the sidebar brings its row into view when another tab is shown.
   const [shownTab, setShownTab] = useState<string | null>(null);
   // Database picked in the tree per connection; unset falls back to the connection's default.
@@ -271,6 +273,7 @@ export default function App() {
     ) => {
       setActiveId(id);
       setActiveObject(object);
+      setTabDb(name);
       setShownTab(tabId);
       if (!keepDb) setDbs((d) => (d[id] === name ? d : { ...d, [id]: name }));
     },
@@ -493,7 +496,7 @@ export default function App() {
     const name = databaseOf(node);
     if (name === undefined) return;
     setDbs((d) => ({ ...d, [conn.id]: name }));
-    // Redis tabs keep their own database; the others follow the tree.
+    // Redis tabs keep their own database; a tab opened from a table keeps it too (Workspace `setDb`).
     if (conn.kind !== "redis") workspace.current?.setDb(conn.id, name);
   };
 
@@ -691,7 +694,11 @@ export default function App() {
             activeId={activeId}
             activeObject={activeObject}
             shownTab={shownTab}
-            activeDb={db}
+            activeDb={
+              active?.kind === "redis"
+                ? db
+                : (tabDb ?? active?.database ?? null)
+            }
             dbs={dbs}
             keyEvent={keyEvent}
             reveal={reveal}

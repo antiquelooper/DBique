@@ -117,7 +117,7 @@ export interface DiffSide {
 export interface WorkspaceHandle {
   /** Shows a connection's most recent query tab, or opens one (in `newDb`). No-op while a tab of it is shown. */
   focusConnection: (connId: string, newDb?: string) => void;
-  /** Makes `db` the current database of the connection's query tab (shown, else most recent, else a new one). */
+  /** Picks `db` in the tree. The shown query tab of the connection stays shown and moves to `db`, unless it was opened from a table or collection (it keeps its database). From another connection's tab: its most recent plain query tab moves to `db` and is shown, else a new one opens in `db`. */
   setDb: (connId: string, db: string) => void;
   /** Always opens a new query tab. */
   newQuery: (connId: string, db?: string) => void;
@@ -1151,7 +1151,22 @@ export function Workspace({
       else openQuery(connId, newDb);
     },
     setDb: (connId, name) => {
-      queryTabFor(connId, name);
+      const s = live.current;
+      const cur = find(s, s.active);
+      if (cur?.kind === "query" && cur.connId === connId) {
+        if (cur.object === null)
+          update((s) => patchQuery(s, cur.id, { db: name }));
+        return;
+      }
+      const plain = s.recent
+        .map((id) => find(s, id))
+        .find(
+          (t): t is QueryTab =>
+            t?.kind === "query" && t.connId === connId && t.object === null,
+        );
+      if (plain)
+        update((s) => show(patchQuery(s, plain.id, { db: name }), plain.id));
+      else openQuery(connId, name);
     },
     newQuery: (connId, newDb) => {
       openQuery(connId, newDb);

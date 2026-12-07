@@ -1237,7 +1237,7 @@ function ObjectItem({
             : undefined
         }
         onClick={() => {
-          // Leaves open on double-click (a Redis key also previews on a click); only databases become the current one.
+          // Leaves open on double-click (a Redis key also previews on a click); databases become the current one.
           if (node.leaf) {
             if (ref) {
               ctx.selectKey(ref);
@@ -1246,7 +1246,14 @@ function ObjectItem({
             return;
           }
           on.selectObject(conn, node);
-          if (!open || current) flip(ctx, key);
+          // An open database closes when it already is the current one, or cannot become it (the shown tab came from a table and keeps its database).
+          if (
+            !open ||
+            current ||
+            (conn.id === ctx.activeId && ctx.activeObject !== null)
+          ) {
+            flip(ctx, key);
+          }
         }}
         onDoubleClick={node.leaf ? () => on.openObject(conn, node) : undefined}
         onContextMenu={(e) =>
