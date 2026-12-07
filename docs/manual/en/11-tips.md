@@ -4,41 +4,41 @@
 
 Keys marked `(default)` are defaults you can change in **Settings → Keyboard**. For how to reassign a key per action and the conflict rules, see "Keyboard section" in [Settings](10-settings.md). When you change one, the keys in this table and in button tooltips change.
 
-| Action                                        | Where                                            | How                                                                    |
-| --------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------- |
-| Run a query                                   | Query editor                                     | `Ctrl+Enter` (default; only the selected part if there is a selection) |
-| Run all statements                            | Query editor (MySQL, MongoDB)                    | `Ctrl+Shift+Enter` (default)                                           |
-| Explain the statement to run                  | Query editor (MySQL)                             | `Ctrl+Shift+E` (default)                                               |
-| Stop a running query                          | Query tab (MySQL, MongoDB)                       | `Ctrl+.` (default)                                                     |
-| Open/close query history                      | Query tab                                        | `Ctrl+H` (default, [Running queries](03-query.md))                     |
-| Undo an AI query put into the editor          | Query editor                                     | `Ctrl+Z`                                                               |
-| Send a message to the AI                      | AI panel input box                               | `Enter`                                                                |
-| New line in the AI input box                  | AI panel input box                               | `Shift+Enter`                                                          |
-| Copy a cell                                   | Result grid                                      | Select the cell and press `Ctrl+C`                                     |
-| Search in results                             | Result grid, Mongo document view                 | `Ctrl+F` (default)                                                     |
-| View a cell's whole value                     | Result grid                                      | Double-click the cell                                                  |
-| Edit a result value / mark a row for deletion | Result grid, Mongo document view                 | Double-click a cell / `Delete` ([Viewing results](04-results.md))      |
-| Review and apply edits                        | Result grid, Mongo document view                 | `Ctrl+S` (default)                                                     |
-| Close a tab                                   | Tab bar                                          | The tab's `×`, a middle-click, `Ctrl+W` (default)                      |
-| Reopen a closed tab                           | Workspace                                        | `Ctrl+Shift+T` (default)                                               |
-| Tidy up tabs (close others, pin, etc.)        | Tab bar                                          | Right-click a tab ([Screen layout](02-layout.md))                      |
-| List of all tabs, find a tab                  | End of the tab bar                               | The `▾` button                                                         |
-| Scroll the tab bar sideways                   | Tab bar                                          | Mouse wheel                                                            |
-| Open a table or collection                    | Sidebar                                          | Double-click (or the ▶ button, or right-click → **Open in tab**)       |
-| Open a Redis key                              | Sidebar                                          | Double-click (or the ▶ button)                                         |
+| Action                                        | Where                                            | How                                                                                                      |
+| --------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| Run a query                                   | Query editor                                     | `Ctrl+Enter` (default; only the selected part if there is a selection)                                   |
+| Run all statements                            | Query editor (MySQL, MongoDB)                    | `Ctrl+Shift+Enter` (default)                                                                             |
+| Explain the statement to run                  | Query editor (MySQL)                             | `Ctrl+Shift+E` (default)                                                                                 |
+| Stop a running query                          | Query tab (MySQL, MongoDB)                       | `Ctrl+.` (default)                                                                                       |
+| Open/close query history                      | Query tab                                        | `Ctrl+H` (default, [Running queries](03-query.md))                                                       |
+| Undo an AI query put into the editor          | Query editor                                     | `Ctrl+Z`                                                                                                 |
+| Send a message to the AI                      | AI panel input box                               | `Enter`                                                                                                  |
+| New line in the AI input box                  | AI panel input box                               | `Shift+Enter`                                                                                            |
+| Copy a cell                                   | Result grid                                      | Select the cell and press `Ctrl+C`                                                                       |
+| Search in results                             | Result grid, Mongo document view                 | `Ctrl+F` (default)                                                                                       |
+| View a cell's whole value                     | Result grid                                      | Double-click the cell                                                                                    |
+| Edit a result value / mark a row for deletion | Result grid, Mongo document view                 | Double-click a cell / `Delete` ([Viewing results](04-results.md))                                        |
+| Review and apply edits                        | Result grid, Mongo document view                 | `Ctrl+S` (default)                                                                                       |
+| Close a tab                                   | Tab bar                                          | The tab's `×`, a middle-click, `Ctrl+W` (default)                                                        |
+| Reopen a closed tab                           | Workspace                                        | `Ctrl+Shift+T` (default)                                                                                 |
+| Tidy up tabs (close others, pin, etc.)        | Tab bar                                          | Right-click a tab ([Screen layout](02-layout.md))                                                        |
+| List of all tabs, find a tab                  | End of the tab bar                               | The `▾` button                                                                                           |
+| Scroll the tab bar sideways                   | Tab bar                                          | Mouse wheel                                                                                              |
+| Open a table or collection                    | Sidebar                                          | Double-click (or the ▶ button, or right-click → **Open in tab**)                                         |
+| Open a Redis key                              | Sidebar                                          | Double-click (or the ▶ button)                                                                           |
 | Filter the connection tree                    | Sidebar                                          | `Ctrl+P` (default) to the box, `Esc` to clear it and go back to the tree ([Screen layout](02-layout.md)) |
-| Run / clear a key search                      | Redis key search box, a key tab's row search box | `Enter` / `Esc`                                                        |
-| Apply a name or TTL immediately               | Top row of a key tab                             | `Enter` in the box                                                     |
-| Choose from / close a right-click menu        | Menu                                             | Arrow keys and `Enter` / `Esc`                                         |
-| Resize panels                                 | Borders                                          | Drag, or focus and use the arrow keys                                  |
-| Restore the default panel size                | Borders                                          | Double-click                                                           |
-| Close a dialog or the Settings screen         | Dialog, Settings screen                          | `Esc`                                                                  |
-| Open the user manual                          | Anywhere                                         | `F1` (default) or the **Help** button at the bottom of the sidebar     |
-| Close the user manual                         | User manual screen                               | The **Back** button or `Esc`                                           |
-| Run a line / new line in the Redis CLI        | Redis tab input line                             | `Enter` / `Shift+Enter` (default, [Redis](05-redis.md))                |
-| Previous / next command in the Redis CLI      | Redis tab input line                             | `↑` / `↓` (default)                                                    |
-| Search command history in the Redis CLI       | Redis tab input line                             | `Ctrl+R` (default)                                                     |
-| Autocomplete / clear screen in the Redis CLI  | Redis tab input line                             | `Tab` / `Ctrl+L` (default)                                             |
+| Run / clear a key search                      | Redis key search box, a key tab's row search box | `Enter` / `Esc`                                                                                          |
+| Apply a name or TTL immediately               | Top row of a key tab                             | `Enter` in the box                                                                                       |
+| Choose from / close a right-click menu        | Menu                                             | Arrow keys and `Enter` / `Esc`                                                                           |
+| Resize panels                                 | Borders                                          | Drag, or focus and use the arrow keys                                                                    |
+| Restore the default panel size                | Borders                                          | Double-click                                                                                             |
+| Close a dialog or the Settings screen         | Dialog, Settings screen                          | `Esc`                                                                                                    |
+| Open the user manual                          | Anywhere                                         | `F1` (default) or the **Help** button at the bottom of the sidebar                                       |
+| Close the user manual                         | User manual screen                               | The **Back** button or `Esc`                                                                             |
+| Run a line / new line in the Redis CLI        | Redis tab input line                             | `Enter` / `Shift+Enter` (default, [Redis](05-redis.md))                                                  |
+| Previous / next command in the Redis CLI      | Redis tab input line                             | `↑` / `↓` (default)                                                                                      |
+| Search command history in the Redis CLI       | Redis tab input line                             | `Ctrl+R` (default)                                                                                       |
+| Autocomplete / clear screen in the Redis CLI  | Redis tab input line                             | `Tab` / `Ctrl+L` (default)                                                                               |
 
 ## Handy tips
 
