@@ -33,6 +33,8 @@ export interface ResultSet {
   total?: number;
   /** MongoDB: `total` is an estimate or a lower bound; absent: exact. */
   totalKind?: Paging["totalKind"];
+  /** The database it ran in, for its next page and Count: the script may have moved on with `use`. */
+  db?: string | null;
 }
 
 /** What a query tab shows: the outcome of its last run. */

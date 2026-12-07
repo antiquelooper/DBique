@@ -732,7 +732,7 @@ export function Workspace({
     );
     let run: Run;
     const startedAt = Date.now();
-    // MongoDB `use <db>`: the tab goes on in that database.
+    // `use <db>`: the tab goes on in that database.
     let moved: string | undefined;
     try {
       const res = await runner.run(
@@ -755,7 +755,15 @@ export function Workspace({
         invalidateSchema(c.id);
       }
       run = buildRun(statements, res);
-      moved = res.outcomes.flatMap((o) => o.result?.mongo?.select ?? []).pop();
+      // Where each statement ran: MongoDB reports a `use`, MySQL's is read from its text.
+      const dbs = [tab.db ?? c.database ?? null];
+      res.outcomes.forEach((o, i) => {
+        const used = o.status === "ok" ? runner.selects?.(statements[i]) : null;
+        dbs.push(o.result?.mongo?.select ?? used ?? dbs[i]);
+      });
+      run.sets = run.sets.map((set) => ({ ...set, db: dbs[set.statement] }));
+      const last = dbs[dbs.length - 1];
+      if (last && last !== dbs[0]) moved = last;
     } catch (e) {
       // Nothing ran (no connection, no such database).
       run = { ...IDLE, error: toAppError(e) };
@@ -892,7 +900,12 @@ export function Workspace({
         // A result remembers its database: a script may have moved on with `use`.
         {
           connId: c.id,
-          db: set.result.mongo?.database ?? tab.db ?? c.database ?? null,
+          db:
+            set.result.mongo?.database ??
+            set.db ??
+            tab.db ??
+            c.database ??
+            null,
         },
         requestId,
         [set.sql],
@@ -940,7 +953,10 @@ export function Workspace({
     if (tab?.kind !== "query" || !set || !target?.runner.count) return;
     try {
       const total = await target.runner.count(
-        { connId: target.c.id, db: tab.db ?? target.c.database ?? null },
+        {
+          connId: target.c.id,
+          db: set.db ?? tab.db ?? target.c.database ?? null,
+        },
         set.sql,
       );
       update((s) => {

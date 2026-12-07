@@ -1,5 +1,5 @@
 import { api } from "../api";
-import { splitSql, statementAt } from "./split";
+import { splitSql, statementAt, usedDb } from "./split";
 import type { EngineRunner } from "./types";
 
 /** Statements MySQL can `EXPLAIN` (8.0 takes DML, not only SELECT). */
@@ -24,6 +24,7 @@ export const mysqlRunner: EngineRunner = {
   statementAt,
   split: splitSql,
   explain,
+  selects: usedDb,
   run: ({ connId, db }, requestId, statements, options) =>
     api.executeScript(connId, requestId, statements, db, options),
   cancel: (connId, requestId) => api.cancelQuery(connId, requestId),

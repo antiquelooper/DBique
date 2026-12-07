@@ -106,3 +106,10 @@ export function statementIn(ranges: Range[], offset: number): Range | null {
 
 export const statementAt = (text: string, offset: number) =>
   statementIn(splitSql(text), offset);
+
+/** The database a `USE db` statement switches to (backticks allowed); `null` for any other statement. */
+export function usedDb(statement: string): string | null {
+  const m = /^use\s+(?:`((?:[^`]|``)+)`|([^\s`]+))$/i.exec(statement);
+  if (!m) return null;
+  return m[1] !== undefined ? m[1].replace(/``/g, "`") : m[2];
+}

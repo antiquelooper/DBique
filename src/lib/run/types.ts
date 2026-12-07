@@ -34,6 +34,11 @@ export interface EngineRunner {
   /** The text that explains `statement`, or `null` when it cannot be explained. Absent: no explain. */
   explain?: (statement: string) => string | null;
   /**
+   * The database `statement` switches the session to when it succeeds (MySQL `USE db`): what runs
+   * after it runs there, and the tab goes on in it. Absent: the engine reports it (MongoDB).
+   */
+  selects?: (statement: string) => string | null;
+  /**
    * Runs the statements in order. A script shares one connection where the engine pins one, and
    * a failed statement is an outcome, not a rejection; the promise rejects only when nothing ran
    * (no connection). `requestId` names the run for `cancel`. Row-returning statements come back

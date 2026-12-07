@@ -55,6 +55,7 @@ LIMIT 50;
 ```
 
 - You can write several statements at once and run them one at a time or all together using the methods above. With two or more statements, each gets its own result tab.
+- **`USE <db>` changes this tab's database.** When it succeeds, the database name next to the tab title changes, and later statements in the same script and later runs use that database. The name may be in backticks (`` `my db` ``). A result remembers the database it ran in, so paging and Count use that database even if a `USE` came later.
 - If a statement such as `SELECT` produces a result table, it is shown as a grid; statements such as `INSERT`, `UPDATE`, and `DELETE` show `Statement executed, N rows affected.`
 - Statements that change data run immediately without confirmation. Always check the condition (`WHERE`) before running.
 - How values are displayed is described in [Viewing results](04-results.md).

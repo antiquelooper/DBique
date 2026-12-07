@@ -1,7 +1,7 @@
 // Run with `pnpm test` (Node's built-in runner; no test dependency).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { splitSql, statementAt } from "./split.ts";
+import { splitSql, statementAt, usedDb } from "./split.ts";
 
 const texts = (sql: string) =>
   splitSql(sql).map((r) => sql.slice(r.start, r.end));
@@ -110,4 +110,14 @@ test("a caret between statements that touch picks the next one", () => {
   assert.equal(r && sql.slice(r.start, r.end), "SELECT 2");
   const before = statementAt(sql, 8);
   assert.equal(before && sql.slice(before.start, before.end), "SELECT 1");
+});
+
+test("USE names the database, plain or in backticks", () => {
+  assert.equal(usedDb("use sys"), "sys");
+  assert.equal(usedDb("USE\n  shop_v2"), "shop_v2");
+  assert.equal(usedDb("use `my db`"), "my db");
+  assert.equal(usedDb("use `a``b`"), "a`b");
+  assert.equal(usedDb("select 1"), null);
+  assert.equal(usedDb("user_list"), null);
+  assert.equal(usedDb("use"), null);
 });
