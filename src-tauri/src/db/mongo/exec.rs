@@ -424,8 +424,9 @@ pub(crate) fn page_command(command: &Document, page: usize, size: usize) -> Opti
                 Some(limit) => (limit as u64).saturating_sub(offset).min(want),
                 None => want,
             };
-            let sort = stable_sort(command.get("sort"));
-            command.insert("sort", sort);
+            if needs_default_sort(&command) {
+                command.insert("sort", doc! { "_id": 1 });
+            }
             let start = skip.unwrap_or(0) as u64 + offset;
             if start > 0 {
                 command.insert("skip", start as i64);
@@ -451,18 +452,12 @@ pub(crate) fn page_command(command: &Document, page: usize, size: usize) -> Opti
             {
                 return None;
             }
-            if pipeline.last().and_then(stage_name) == Some("$sort") {
-                // The query ends sorted: `_id` breaks its ties.
-                if let Some(Bson::Document(last)) = pipeline.last_mut()
-                    && let Ok(sort) = last.get_document_mut("$sort")
-                    && !sort.contains_key("_id")
-                    && !sort.contains_key("$natural")
-                {
-                    sort.insert("_id", 1);
-                }
-            } else if !pipeline
-                .iter()
-                .any(|s| stage_name(s).is_some_and(|n| ORDERED_STAGES.contains(&n)))
+            // As for a `find` (see `needs_default_sort`): a pipeline that orders its output keeps
+            // its order as written.
+            if !natural_hint(&command)
+                && !pipeline
+                    .iter()
+                    .any(|s| stage_name(s).is_some_and(|n| ORDERED_STAGES.contains(&n)))
             {
                 pipeline.push(Bson::Document(doc! { "$sort": { "_id": 1 } }));
             }
@@ -492,18 +487,35 @@ fn stage_name(stage: &Bson) -> Option<&str> {
         .map(String::as_str)
 }
 
-/// The sort a paged `find` runs with: the user's with `_id` as the last key, or `_id` alone.
-fn stable_sort(sort: Option<&Bson>) -> Bson {
-    match sort {
-        Some(Bson::Document(sort)) if !sort.is_empty() => {
-            let mut sort = sort.clone();
-            if !sort.contains_key("_id") && !sort.contains_key("$natural") {
-                sort.insert("_id", 1);
-            }
-            Bson::Document(sort)
-        }
-        Some(other) if !matches!(other, Bson::Document(_)) => other.clone(),
-        _ => Bson::Document(doc! { "_id": 1 }),
+/// Whether a paged `find` gets `{_id: 1}` as its sort. Each page is a query of its own, and
+/// without an order the server may return the documents differently each time, so pages could
+/// overlap or miss some. A sort of the user's own is kept exactly as given so an index can serve
+/// it; on a field with ties the pages may overlap at the ties, but that is the order asked for.
+/// Nothing is added where the order already means something: nearest first for
+/// `$near`/`$nearSphere`, storage order for a `$natural` hint.
+fn needs_default_sort(find: &Document) -> bool {
+    let sorted = match find.get("sort") {
+        Some(Bson::Document(sort)) => !sort.is_empty(),
+        other => other.is_some(),
+    };
+    !sorted && !natural_hint(find) && !find.get("filter").is_some_and(uses_near)
+}
+
+/// Whether the command is hinted to storage order.
+fn natural_hint(command: &Document) -> bool {
+    command
+        .get_document("hint")
+        .is_ok_and(|hint| hint.contains_key("$natural"))
+}
+
+/// Whether a filter uses `$near` or `$nearSphere`, at any depth.
+fn uses_near(filter: &Bson) -> bool {
+    match filter {
+        Bson::Document(d) => d
+            .iter()
+            .any(|(k, v)| k == "$near" || k == "$nearSphere" || uses_near(v)),
+        Bson::Array(items) => items.iter().any(uses_near),
+        _ => false,
     }
 }
 
@@ -733,18 +745,35 @@ mod tests {
     }
 
     #[test]
-    fn a_user_sort_gets_id_as_its_last_key_unless_it_has_one() {
-        let sorted = |sort: Document| {
-            page(doc! { "find": "c", "sort": sort }, 0, 10)
-                .command
-                .get_document("sort")
-                .unwrap()
-                .clone()
-        };
-        assert_eq!(sorted(doc! { "b": -1 }), doc! { "b": -1, "_id": 1 });
-        assert_eq!(sorted(doc! { "_id": -1 }), doc! { "_id": -1 });
-        assert_eq!(sorted(doc! { "$natural": -1 }), doc! { "$natural": -1 });
-        assert_eq!(sorted(doc! {}), doc! { "_id": 1 });
+    fn only_a_find_without_an_order_of_its_own_gets_the_id_order() {
+        let sort = |find: Document| page(find, 0, 10).command.get_document("sort").ok().cloned();
+        // The user's sort runs as given, so an index on it can serve the page.
+        assert_eq!(
+            sort(doc! { "find": "c", "sort": { "ts": -1 } }),
+            Some(doc! { "ts": -1 })
+        );
+        assert_eq!(
+            sort(doc! { "find": "c", "sort": { "$natural": -1 } }),
+            Some(doc! { "$natural": -1 })
+        );
+        assert_eq!(sort(doc! { "find": "c" }), Some(doc! { "_id": 1 }));
+        assert_eq!(
+            sort(doc! { "find": "c", "sort": {} }),
+            Some(doc! { "_id": 1 })
+        );
+        // Nearest first and storage order are orders already.
+        assert_eq!(
+            sort(doc! { "find": "c", "filter": { "loc": { "$near": [0, 0] } } }),
+            None
+        );
+        assert_eq!(
+            sort(doc! { "find": "c", "filter": { "$and": [
+                { "a": 1 },
+                { "loc": { "$nearSphere": { "$geometry": { "type": "Point", "coordinates": [0, 0] } } } },
+            ] } }),
+            None
+        );
+        assert_eq!(sort(doc! { "find": "c", "hint": { "$natural": 1 } }), None);
     }
 
     #[test]
@@ -790,15 +819,18 @@ mod tests {
                 .get_i64("batchSize"),
             Ok(51)
         );
-        // A trailing $sort gets the tie-breaker; a $sort earlier is the user's order, kept as it is.
+        // A trailing $sort is the user's order, kept as it is.
         let q = page(
             doc! { "aggregate": "c", "pipeline": [{ "$sort": { "n": -1 } }], "cursor": {} },
             0,
             10,
         );
         assert_eq!(
-            q.command.get_array("pipeline").unwrap()[0],
-            Bson::Document(doc! { "$sort": { "n": -1, "_id": 1 } })
+            q.command.get_array("pipeline").unwrap(),
+            &vec![
+                Bson::Document(doc! { "$sort": { "n": -1 } }),
+                Bson::Document(doc! { "$limit": 11_i64 }),
+            ]
         );
         let q = page(
             doc! { "aggregate": "c", "pipeline": [{ "$sort": { "n": -1 } }, { "$limit": 5 }], "cursor": {} },
@@ -806,9 +838,15 @@ mod tests {
             10,
         );
         assert_eq!(q.command.get_array("pipeline").unwrap().len(), 3);
-        // Stages with a meaningful order are not re-sorted.
+        // Stages with a meaningful order, and a `$natural` hint, are not re-sorted.
         let q = page(
             doc! { "aggregate": "c", "pipeline": [{ "$geoNear": {} }], "cursor": {} },
+            0,
+            10,
+        );
+        assert_eq!(q.command.get_array("pipeline").unwrap().len(), 2);
+        let q = page(
+            doc! { "aggregate": "c", "pipeline": [{ "$match": {} }], "hint": { "$natural": 1 }, "cursor": {} },
             0,
             10,
         );

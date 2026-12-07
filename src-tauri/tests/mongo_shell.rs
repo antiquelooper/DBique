@@ -472,11 +472,11 @@ async fn pages_of_a_thousand_documents_neither_overlap_nor_skip() {
         assert_eq!(seen, (0..1000).collect::<Vec<_>>(), "page size {size}");
     }
 
-    // A sort on a field with ties: `_id` breaks them, so pages still tile the result.
+    // A sort of the user's own runs as given; with `_id` breaking its ties, pages tile the result.
     let mut seen = Vec::new();
     for page in 0..10 {
         seen.extend(ids(&fx
-            .page("db.n.find().sort({grp: -1})", page, 100)
+            .page("db.n.find().sort({grp: -1, _id: 1})", page, 100)
             .await));
     }
     let mut expected: Vec<i64> = (0..1000).collect();
