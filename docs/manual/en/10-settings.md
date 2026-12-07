@@ -1,11 +1,11 @@
 # Settings
 
-In the Settings screen you change the AI, the look of the screen (Appearance), colors (Colors), and shortcuts (Keyboard).
+In the Settings screen you change the AI, the look of the screen (Appearance), and shortcuts (Keyboard).
 
 ## Opening and closing the Settings screen
 
 - **Open**: click the gear-shaped **Settings** button at the bottom left of the sidebar. The gear button at the top of the AI panel (**AI settings**) opens the AI section of the Settings screen directly.
-- When the Settings screen is open it takes up the whole app. A **Back** button and the section list (**AI**, **Appearance**, **Colors**, **Keyboard**) appear where the sidebar was, and the chosen section appears in the remaining space.
+- When the Settings screen is open it takes up the whole app. A **Back** button and the section list (**AI**, **Appearance**, **Keyboard**) appear where the sidebar was, and the chosen section appears in the remaining space.
 - **Close**: click the **Back** button or press `Esc` to return to the original screen. The queries you wrote in the editor, results, open key tabs, AI conversations, and the tree's expanded state stay as they are.
 
 ## AI section
@@ -67,15 +67,6 @@ One font name is set for the whole app, and sizes are set separately per area.
 - When you enlarge the text, tree rows, buttons, tabs, and table row heights grow with it so text is not cut off. Dialogs also widen to fit the font size.
 - If you had set different fonts per panel in an older version, on first reading only the one font you had set for Interface remains and the other font names are dropped (sizes are carried over as they are).
 - **Reset all fonts** returns the font name and all sizes to their defaults (name empty, 13px). Theme and tab settings are not changed.
-
-## Colors section
-
-Change the app's colors for each theme. Changes apply right away to the app, the editors, and result grids, so there is no Save button, and they are remembered the next time you run the app.
-
-- Each row is one color, each column one theme (**Light**, **Dark**). The theme you are looking at has `(now)` next to it. You can also set the other theme's colors ahead of time.
-- Colors you can change: **Text**, **Secondary text**, **Faint text**, **Background**, **Panels**, **Hover**, **Lines and borders**, **Accent**, **Primary button**. Changing the accent also changes the light accent tint used for selection and focus.
-- Clicking a color box opens the system color picker. The current value (`#rrggbb`) is shown next to it, and a color that is not the default gets a reset button. **Reset all colors** returns both themes to their defaults.
-- Code syntax colors, the change and status colors (red, green, amber), and the engine logos keep their colors.
 
 ## Keyboard section
 

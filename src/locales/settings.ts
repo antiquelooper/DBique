@@ -5,7 +5,6 @@ export const en = {
   "settings.ai": "AI",
   "settings.appearance": "Appearance",
   "settings.keyboard": "Keyboard",
-  "settings.colors": "Colors",
 
   "settings.language": "Language",
   "settings.languageHint":
@@ -15,24 +14,6 @@ export const en = {
   "settings.themeLight": "Light",
   "settings.themeDark": "Dark",
   "settings.themeHint": "System follows the OS setting and changes with it.",
-
-  // Settings > Colors
-  "colors.lead":
-    "Change the app's colors for each theme. Changes apply right away; a color you leave alone keeps the default.",
-  "colors.current": "(now)",
-  "colors.token.text": "Text",
-  "colors.token.muted": "Secondary text",
-  "colors.token.faint": "Faint text (placeholders, hints)",
-  "colors.token.bg": "Background (editor, results, dialogs)",
-  "colors.token.panel": "Panels (sidebar, headers, status bar)",
-  "colors.token.hover": "Hover",
-  "colors.token.border": "Lines and borders",
-  "colors.token.accent": "Accent (links, selection, focus)",
-  "colors.token.accentFill": "Primary button",
-  "colors.reset": "Reset {name}",
-  "colors.untouched":
-    "Code syntax, the change and status colors (red, green, amber) and the engine logos keep their colors.",
-  "colors.resetAll": "Reset all colors",
 
   // Settings > AI
   "ai.provider": "Provider",
@@ -98,7 +79,6 @@ export const ko: Record<keyof typeof en, string> = {
   "settings.ai": "AI",
   "settings.appearance": "화면 모양",
   "settings.keyboard": "단축키",
-  "settings.colors": "색",
 
   "settings.language": "언어",
   "settings.languageHint":
@@ -109,23 +89,6 @@ export const ko: Record<keyof typeof en, string> = {
   "settings.themeDark": "어둡게",
   "settings.themeHint":
     "시스템은 OS 설정을 따르고, OS 설정이 바뀌면 함께 바뀝니다.",
-
-  "colors.lead":
-    "테마마다 앱의 색을 바꿉니다. 바로 적용되고, 바꾸지 않은 색은 기본값을 씁니다.",
-  "colors.current": "(지금)",
-  "colors.token.text": "글자",
-  "colors.token.muted": "보조 글자",
-  "colors.token.faint": "흐린 글자 (자리 표시, 안내)",
-  "colors.token.bg": "바탕 (에디터, 결과, 창)",
-  "colors.token.panel": "패널 (사이드바, 머리 줄, 상태 줄)",
-  "colors.token.hover": "마우스 올림",
-  "colors.token.border": "선과 테두리",
-  "colors.token.accent": "강조 (링크, 선택, 포커스)",
-  "colors.token.accentFill": "주 버튼",
-  "colors.reset": "{name} 되돌리기",
-  "colors.untouched":
-    "코드 문법 색, 변경과 상태 색(빨강, 초록, 호박), 엔진 로고는 바꾸지 않습니다.",
-  "colors.resetAll": "모든 색 되돌리기",
 
   "ai.provider": "제공자",
   "ai.or": "또는",

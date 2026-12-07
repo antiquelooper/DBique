@@ -28,7 +28,6 @@ import {
   useState,
   type WheelEvent,
 } from "react";
-import { useColors } from "../lib/colors";
 import {
   type EditTarget,
   type Pending,
@@ -277,12 +276,8 @@ export function ResultGrid({
     if (items.length > 0) setMenuAt({ x, y, items });
   };
   const dark = useDark();
-  const [colors] = useColors();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: readTheme reads CSS variables that change with the color scheme and Settings > Colors.
-  const theme = useMemo(
-    () => readTheme(font),
-    [dark, colors, font.family, font.size],
-  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: readTheme reads CSS variables that change with the color scheme.
+  const theme = useMemo(() => readTheme(font), [dark, font.family, font.size]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the colors follow the color scheme.
   const marks = useMemo(() => {
     const css = getComputedStyle(document.documentElement);

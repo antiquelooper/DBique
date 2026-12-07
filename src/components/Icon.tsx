@@ -53,9 +53,6 @@ const PATHS = {
   arrowRight: "M3 8h10M9.5 4.5L13 8l-3.5 3.5",
   // Double chevron: merge tools' "copy to the right" (schema sync). Not ▶, which means Run here.
   push: "M3.5 3.5 8 8l-4.5 4.5M8.5 3.5 13 8l-4.5 4.5",
-  // A painter's palette: Settings > Colors.
-  palette:
-    "M8 1.75a6.25 6.25 0 1 0 0 12.5c.85 0 1.3-.55 1.3-1.2 0-.75-.6-1-.6-1.65 0-.6.5-1.1 1.1-1.1h1.2a3.25 3.25 0 0 0 3.25-3.25C14.25 4.3 11.45 1.75 8 1.75zM4.9 7.3h.01M6.6 4.7h.01M9.6 4.6h.01",
   done: "M8 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM5.4 8.2l1.8 1.8 3.4-3.8",
   failed:
     "M8 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2",

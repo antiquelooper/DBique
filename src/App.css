@@ -20,7 +20,7 @@
   /* The palette follows GitHub's review screens (Primer): cool neutral panels around a white
      content area. Green, red and amber mean change state and outcome only. */
   --bg: #ffffff;
-  /* Insets (code blocks, card footers) follow the panel color, also when Settings > Colors changes it. */
+  /* Insets (code blocks, card footers) follow the panel color. */
   --bg-alt: var(--panel);
   --panel: #f6f8fa;
   --hover: #eaeef2;
@@ -1742,65 +1742,6 @@ input[type="radio"] {
   grid-column: 1 / -1;
   gap: 8px;
   margin-top: 8px;
-}
-
-/* Settings > Colors: a token per row, a column per theme. */
-
-.color-grid {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: max-content repeat(
-      2,
-      minmax(calc(var(--fs) * 170 / 13), max-content)
-    );
-  align-items: center;
-  gap: calc(var(--fs) * 8 / 13) calc(var(--fs) * 24 / 13);
-}
-
-.color-row {
-  display: contents;
-}
-
-.color-scheme {
-  font-size: calc(var(--fs) * 12 / 13);
-  font-weight: 600;
-}
-
-.color-name {
-  color: var(--muted);
-}
-
-.color-cell {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: calc(var(--fs) * 26 / 13);
-}
-
-.color-hex {
-  font-family: var(--font-mono);
-  font-size: calc(var(--fs) * 12 / 13);
-}
-
-/* The native swatch, framed like the other inputs; its button opens the system color picker. */
-.color-cell input[type="color"] {
-  flex: none;
-  width: calc(var(--fs) * 36 / 13);
-  height: calc(var(--fs) * 24 / 13);
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
-  cursor: pointer;
-}
-
-.color-cell input[type="color"]::-webkit-color-swatch-wrapper {
-  padding: 0;
-}
-
-.color-cell input[type="color"]::-webkit-color-swatch {
-  border: 0;
-  border-radius: 2px;
 }
 
 /* Settings > Keyboard */

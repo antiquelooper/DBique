@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { useT } from "../lib/i18n";
 import { AiSection } from "./AiSection";
 import { AppearanceSection } from "./AppearanceSection";
-import { ColorsSection } from "./ColorsSection";
 import { Icon } from "./Icon";
 import { KeymapSection } from "./KeymapSection";
 
@@ -14,12 +13,6 @@ const SECTIONS = [
     label: "settings.appearance",
     icon: "font",
     Component: AppearanceSection,
-  },
-  {
-    id: "colors",
-    label: "settings.colors",
-    icon: "palette",
-    Component: ColorsSection,
   },
   {
     id: "keyboard",

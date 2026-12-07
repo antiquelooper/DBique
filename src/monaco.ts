@@ -7,12 +7,6 @@ import "monaco-editor/languages/features/json/register";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import JsonWorker from "monaco-editor/language/json/json.worker?worker";
 import {
-  type Colors,
-  currentColors,
-  type Scheme,
-  subscribeColors,
-} from "./lib/colors";
-import {
   type CompletionTarget,
   registerCompletion,
 } from "./lib/complete/provider";
@@ -100,39 +94,8 @@ const DARK: Theme = {
   },
 };
 
-/** A theme with Settings > Colors' overrides on the colors the editor shares with App.css. */
-function withColors(theme: Theme, c: Colors[Scheme]): Theme {
-  const text = c.text;
-  // Plain text tokens are drawn in the editor's text color, so they follow a custom one.
-  const plain = theme.colors["editor.foreground"].slice(1);
-  return {
-    ...theme,
-    rules: text
-      ? theme.rules.map((r) =>
-          r.foreground === plain ? { ...r, foreground: text.slice(1) } : r,
-        )
-      : theme.rules,
-    colors: {
-      ...theme.colors,
-      ...(c.bg && { "editor.background": c.bg }),
-      ...(text && {
-        "editor.foreground": text,
-        "editorLineNumber.activeForeground": text,
-        "editorCursor.foreground": text,
-      }),
-      ...(c.panel && { "editor.lineHighlightBackground": c.panel }),
-    },
-  };
-}
-
-function defineThemes() {
-  const c = currentColors();
-  monaco.editor.defineTheme("dbique-light", withColors(LIGHT, c.light));
-  monaco.editor.defineTheme("dbique-dark", withColors(DARK, c.dark));
-}
-defineThemes();
-// Redefining the active theme re-applies it, so open editors follow a change right away.
-subscribeColors(defineThemes);
+monaco.editor.defineTheme("dbique-light", LIGHT);
+monaco.editor.defineTheme("dbique-dark", DARK);
 
 /** The Monaco theme for the app's color scheme. */
 export const editorTheme = (dark: boolean) =>
