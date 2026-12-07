@@ -122,7 +122,7 @@ pub fn refuse(tokens: &[Vec<u8>]) -> Result<()> {
         )),
         "MULTI" | "EXEC" | "DISCARD" | "WATCH" | "UNWATCH" | "HELLO" | "RESET" | "QUIT"
         | "BLPOP" | "BRPOP" | "BLMOVE" | "BRPOPLPUSH" | "BLMPOP" | "BZPOPMIN" | "BZPOPMAX"
-        | "BZMPOP" | "WAIT" | "WAITAOF" => Err(shared(&name)),
+        | "BZMPOP" | "WAIT" | "WAITAOF" | "SYNC" | "PSYNC" => Err(shared(&name)),
         "CLIENT" if has("REPLY") => Err(shared(&name)),
         "XREAD" | "XREADGROUP" if has("BLOCK") => Err(shared(&name)),
         _ => Ok(()),
@@ -793,6 +793,8 @@ mod tests {
             "XREADGROUP GROUP g c COUNT 1 block 10 STREAMS s >",
             "AUTH wrong",
             "auth user pw",
+            "SYNC",
+            "psync ? -1",
         ] {
             let e = refuse(&tokens(line)).unwrap_err().to_string();
             assert!(e.contains("shares between tabs"), "{line}: {e}");

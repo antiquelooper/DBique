@@ -75,6 +75,8 @@ pub async fn redis_publish(
     channel: String,
     message: String,
 ) -> Result<u64> {
+    // PUBLISH counts as a write, as it does when typed in the CLI.
+    state.writable(&id)?;
     required(&channel, "Channel")?;
     redis_tools::publish(&manager(&state, &id).await?, &channel, &message).await
 }
