@@ -7,7 +7,7 @@ use std::fmt::Write;
 
 use mysql_async::consts::ColumnType;
 use mysql_async::prelude::*;
-use mysql_async::{Column, Conn, OptsBuilder, Params, Pool, Row, SslOpts};
+use mysql_async::{ChangeUserOpts, Column, Conn, OptsBuilder, Params, Pool, Row, SslOpts};
 use serde::Serialize;
 use serde_json::Value as Json;
 
@@ -358,16 +358,15 @@ pub(super) fn column_kind(ty: ColumnType, charset: u16) -> ColumnKind {
     }
 }
 
-/// Pooled connections keep the schema of their last `USE`, so always select the target.
-/// shortcut: with neither a target nor a connection default, a prior `USE` may linger on a
-/// pooled connection; acceptable until sessions pin a single connection.
+/// Pooled connections keep the schema of their last `USE`, and the pool's reset on return
+/// (COM_RESET_CONNECTION) keeps it too, so always select the target. With no target, changing to
+/// the same user goes back to the connection's own database (none) instead of a leftover `USE`.
 pub(super) async fn use_db(c: &mut Conn, db: Option<&str>) -> Result<()> {
-    if let Some(db) = db {
-        c.query_drop(format!("USE {}", quote_ident(db)))
-            .await
-            .map_err(AppError::query)?;
+    match db {
+        Some(db) => c.query_drop(format!("USE {}", quote_ident(db))).await,
+        None => c.change_user(ChangeUserOpts::default()).await,
     }
-    Ok(())
+    .map_err(AppError::query)
 }
 
 /// Runs one statement over the text protocol and returns the first result set.

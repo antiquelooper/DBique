@@ -144,6 +144,31 @@ async fn read_only_mysql_refuses_writes_in_the_app_and_in_the_server() {
     run(&setup, &writable, "DROP TABLE it_conn_ro").await;
 }
 
+/// The pool keeps a connection's `USE` when it takes it back, so a query with no database must
+/// not land in the one a previous query picked, and the session setup must survive the reset.
+#[tokio::test]
+async fn a_query_with_no_database_does_not_run_in_a_previous_use() {
+    if !enabled() {
+        return;
+    }
+    let conn = Connection {
+        database: None,
+        read_only: true,
+        ..mysql_conn()
+    };
+    let session = Session::connect(&conn, Some(PASSWORD)).await.unwrap();
+    let probe = "SELECT DATABASE(), @@transaction_read_only";
+    for _ in 0..3 {
+        run(&session, &conn, "USE mysql").await;
+        // Let the pool finish resetting that connection so the probe gets it back.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let r = run(&session, &conn, probe).await;
+        assert_eq!(r.rows[0], [serde_json::Value::Null, serde_json::json!(1)]);
+    }
+    let r = session.execute(&conn, probe, Some("dbique")).await.unwrap();
+    assert_eq!(r.rows[0][0], serde_json::json!("dbique"));
+}
+
 #[tokio::test]
 async fn read_only_mongo_refuses_writes() {
     if !enabled() {
