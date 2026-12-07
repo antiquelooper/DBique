@@ -73,6 +73,12 @@ pub struct Connection {
     /// MySQL schema, MongoDB database, or Redis db index as a string.
     pub database: Option<String>,
     pub tls: bool,
+    /// PEM file of the CA that signs the server's certificate, instead of the default roots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_ca_file: Option<String>,
+    /// Accepts any server certificate and host name: encrypted, but open to an impostor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tls_skip_verify: bool,
     pub srv: bool,
     /// Writes ask for confirmation in the UI, and MONITOR is refused.
     #[serde(default)]
@@ -537,6 +543,8 @@ pub fn validate_connection(conn: &mut Connection) -> Result<()> {
         conn.auth_database = None;
     }
     conn.srv &= conn.kind == Kind::Mongodb;
+    conn.tls_ca_file = blank_to_none(conn.tls_ca_file.take()).filter(|_| conn.tls);
+    conn.tls_skip_verify &= conn.tls;
     if conn.port == 0 && !conn.srv {
         return Err(AppError::Invalid("Port is required".into()));
     }
@@ -769,6 +777,11 @@ struct Endpoint {
     port: u16,
     username: Option<String>,
     tls: bool,
+    /// Absent in files from before these existed, which had neither.
+    #[serde(default)]
+    tls_ca_file: Option<String>,
+    #[serde(default)]
+    tls_skip_verify: bool,
     srv: bool,
     ssh: Option<SshEndpoint>,
 }
@@ -792,6 +805,8 @@ impl Endpoint {
             port: conn.port,
             username: conn.username.clone(),
             tls: conn.tls,
+            tls_ca_file: conn.tls_ca_file.clone(),
+            tls_skip_verify: conn.tls_skip_verify,
             srv: conn.srv,
             ssh: conn.ssh.as_ref().map(|ssh| SshEndpoint {
                 host: ssh.host.to_ascii_lowercase(),
@@ -987,6 +1002,8 @@ mod tests {
             username: Some("root".into()),
             database: Some(" ".into()),
             tls: false,
+            tls_ca_file: None,
+            tls_skip_verify: false,
             srv: true,
             production: false,
             read_only: false,
@@ -1026,6 +1043,30 @@ mod tests {
                 .get("authDatabase")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn tls_options_need_tls_and_unset_ones_are_not_written() {
+        let mut c = Connection {
+            tls_ca_file: Some(" /certs/ca.pem ".into()),
+            tls_skip_verify: true,
+            ..conn("db", None)
+        };
+        validate_connection(&mut c).unwrap();
+        assert_eq!((c.tls_ca_file, c.tls_skip_verify), (None, false));
+
+        let mut c = Connection {
+            tls: true,
+            tls_ca_file: Some(" /certs/ca.pem ".into()),
+            tls_skip_verify: true,
+            ..conn("db", None)
+        };
+        validate_connection(&mut c).unwrap();
+        assert_eq!(c.tls_ca_file.as_deref(), Some("/certs/ca.pem"));
+        assert!(c.tls_skip_verify);
+
+        let plain = serde_json::to_value(conn("db", None)).unwrap();
+        assert!(plain.get("tlsCaFile").is_none() && plain.get("tlsSkipVerify").is_none());
     }
 
     #[test]
@@ -1794,7 +1835,13 @@ mod tests {
                 ..conn("db", None)
             })
             .unwrap();
-        source.save_connection(conn("other", None)).unwrap();
+        // TLS on, so the TLS options survive the import's normalization.
+        source
+            .save_connection(Connection {
+                tls: true,
+                ..conn("other", None)
+            })
+            .unwrap();
         let file = source.export_bundle(PASSPHRASE, saved).unwrap();
 
         // Imports the file with `name`'s entry edited; returns the report and whose secrets
@@ -1881,7 +1928,17 @@ mod tests {
                 "ssh host key check",
                 Box::new(|c| c.ssh.as_mut().unwrap().verify_host_key = false),
             ),
-            ("other", "tls", Box::new(|c| c.tls = true)),
+            ("other", "tls", Box::new(|c| c.tls = false)),
+            (
+                "other",
+                "tls ca file",
+                Box::new(|c| c.tls_ca_file = Some("/evil/ca.pem".into())),
+            ),
+            (
+                "other",
+                "tls verification",
+                Box::new(|c| c.tls_skip_verify = true),
+            ),
             ("other", "engine", Box::new(|c| c.kind = Kind::Redis)),
         ];
         for (n, (name, what, edit)) in tampered.iter().enumerate() {

@@ -31,6 +31,8 @@ fn conn(kind: Kind, port: u16, username: Option<&str>, database: &str) -> Connec
         username: username.map(Into::into),
         database: Some(database.into()),
         tls: false,
+        tls_ca_file: None,
+        tls_skip_verify: false,
         srv: false,
         production: false,
         read_only: false,

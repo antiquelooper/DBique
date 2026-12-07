@@ -5,14 +5,14 @@ use std::time::Duration;
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use redis::{
     Cmd, ConnectionAddr, FromRedisValue, IntoConnectionInfo, Pipeline, ProtocolVersion,
-    RedisConnectionInfo, RedisError, RedisResult, ServerError, Value,
+    RedisConnectionInfo, RedisError, RedisResult, ServerError, TlsCertificates, Value,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use super::{
     CONNECT_TIMEOUT, ObjectKind, ObjectNode, QueryResult, ROW_LIMIT, bytes_value, float_value,
-    int_value,
+    int_value, tls_ca_pem,
 };
 use crate::error::{AppError, Result};
 use crate::store::Connection;
@@ -63,7 +63,7 @@ pub fn client(
         ConnectionAddr::TcpTls {
             host: conn.host.clone(),
             port: conn.port,
-            insecure: false,
+            insecure: conn.tls_skip_verify,
             tls_params: None,
         }
     } else {
@@ -80,7 +80,18 @@ pub fn client(
         .into_connection_info()
         .map_err(AppError::connection)?
         .set_redis_settings(settings);
-    redis::Client::open(info).map_err(AppError::connection)
+    match tls_ca_pem(conn)? {
+        // Replaces the OS roots: only this CA is trusted.
+        Some(ca) => redis::Client::build_with_tls(
+            info,
+            TlsCertificates {
+                client_tls: None,
+                root_cert: Some(ca),
+            },
+        ),
+        None => redis::Client::open(info),
+    }
+    .map_err(AppError::connection)
 }
 
 /// `[]` lists the databases with key counts; `[db]` lists that database's keys with their

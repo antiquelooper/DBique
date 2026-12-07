@@ -89,7 +89,7 @@ You can also read this user manual inside the app.
 1. Check that **Host and Port** are correct. The port may not be the engine default (MySQL 3306, MongoDB 27017, Redis 6379).
 2. Check that the server is running and reachable from this computer. Check firewalls, VPNs, and Docker port mappings too.
 3. Check that **Username and Password** are correct. Leaving Password empty in the edit dialog keeps the stored password, so if the password changed, enter it again.
-4. Check that the **Use TLS** setting matches the server. Connections fail if the server requires TLS and it is off, or if it is on for a server that does not support TLS.
+4. Check that the **Use TLS** setting matches the server. Connections fail if the server requires TLS and it is off, or if it is on for a server that does not support TLS. If a certificate error appears (for example `UnknownIssuer`), choose the file of the CA that signed the server certificate in **CA certificate**.
 5. If the MongoDB cluster address is `mongodb+srv://`, check that **SRV record (mongodb+srv)** is on and that you entered only the host name in Host.
 6. `Timed out connecting to MySQL` means the server did not respond within 10 seconds. Check the address, port, and network.
 

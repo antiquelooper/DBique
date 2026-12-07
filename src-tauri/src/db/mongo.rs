@@ -10,7 +10,7 @@ use serde_json::Value as Json;
 use super::mongo_shell::{self, Statement};
 use super::{
     CONNECT_TIMEOUT, Capped, FIELD_LIMIT, LIST_LIMIT, ObjectKind, ObjectNode, QueryResult,
-    ROW_LIMIT, int_value, mongo_exec, single_level,
+    ROW_LIMIT, int_value, mongo_exec, single_level, tls_ca_pem,
 };
 use crate::error::{AppError, Result};
 use crate::store::Connection;
@@ -47,7 +47,15 @@ pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Client
         );
     }
     if conn.tls {
-        opts.tls = Some(Tls::Enabled(TlsOptions::default()));
+        // The driver reads the file itself; reading it here first only reports a bad one early.
+        let ca = tls_ca_pem(conn)?.and(conn.tls_ca_file.as_ref());
+        // Under rustls this also stops the host name check: the driver has no separate switch.
+        opts.tls = Some(Tls::Enabled(
+            TlsOptions::builder()
+                .ca_file_path(ca.map(std::path::PathBuf::from))
+                .allow_invalid_certificates(conn.tls_skip_verify.then_some(true))
+                .build(),
+        ));
     }
     opts.app_name = Some("DBique".into());
     // Behind an SSH tunnel only the tunnel's address is reachable, not the members the server

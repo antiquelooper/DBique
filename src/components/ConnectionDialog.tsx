@@ -250,6 +250,15 @@ export function ConnectionDialog({
     }
   };
 
+  const chooseCa = async () => {
+    try {
+      const path = await api.pickTlsCa();
+      if (path) set("tlsCaFile", path);
+    } catch (e) {
+      setError(toAppError(e));
+    }
+  };
+
   const ssh = form.ssh;
   // What the SSH tab shows: the live tunnel, else the one switched off, else empty fields.
   const sv = ssh ?? lastSsh ?? NEW_SSH;
@@ -492,6 +501,53 @@ export function ConnectionDialog({
                 )}
               </div>
             </div>
+            {form.tls && !ssh && (
+              <>
+                <div className="field">
+                  <span>{t("conn.tls.ca")}</span>
+                  <div className="field-row">
+                    <input
+                      type="text"
+                      readOnly
+                      disabled={form.tlsSkipVerify}
+                      value={form.tlsCaFile ?? ""}
+                      placeholder={t("conn.tls.caNone")}
+                      aria-label={t("conn.tls.ca")}
+                      title={form.tlsCaFile ?? undefined}
+                    />
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={form.tlsSkipVerify}
+                      onClick={chooseCa}
+                    >
+                      {t("conn.ssh.choose")}
+                    </button>
+                    {form.tlsCaFile && (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={form.tlsSkipVerify}
+                        onClick={() => set("tlsCaFile", null)}
+                      >
+                        {t("conn.tls.caClear")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={form.tlsSkipVerify ?? false}
+                    onChange={(e) => set("tlsSkipVerify", e.target.checked)}
+                  />
+                  <span className="danger">{t("conn.tls.skipVerify")}</span>
+                </label>
+                {form.tlsSkipVerify && (
+                  <p className="hint">{t("conn.tls.skipVerifyHint")}</p>
+                )}
+              </>
+            )}
             {form.kind === "mongodb" && (
               <label className="field" title={t("mongoshell.authDbTip")}>
                 <span>{t("mongoshell.authDb")}</span>

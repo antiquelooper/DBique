@@ -38,6 +38,10 @@ export interface Connection {
   /** MySQL schema, MongoDB database, or Redis db index as a string. */
   database: string | null;
   tls: boolean;
+  /** PEM file of the CA that signs the server certificate; absent or null: the default roots. */
+  tlsCaFile?: string | null;
+  /** Accept any server certificate and host name. Absent: false. */
+  tlsSkipVerify?: boolean;
   /** MongoDB only: use mongodb+srv://. */
   srv: boolean;
   /** Writes ask first, tabs and the status bar turn red, MONITOR is refused. Panels refresh at most every 10 s. */

@@ -57,6 +57,61 @@ services:
     volumes:
       - ./sshd-keys:/keys
 
+  # TLS-only servers for the TLS tests, with the test CA and certificate from dev/tls (see
+  # gen.sh there). No data and no seed: the tests only connect.
+  mysql-tls:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: dbique
+    command:
+      - --ssl-ca=/tls/test-ca.pem
+      - --ssl-cert=/tls/test-server.pem
+      - --ssl-key=/tls/test-server-key.pem
+      - --require-secure-transport=ON
+    ports: ["127.0.0.1:33307:3306"]
+    volumes:
+      - ./tls:/tls:ro
+
+  mongo-tls:
+    image: mongo:8
+    restart: unless-stopped
+    # The CA file is required by mongod; clients need no certificate of their own.
+    command:
+      - --tlsMode
+      - requireTLS
+      - --tlsCertificateKeyFile
+      - /tls/test-server-combined.pem
+      - --tlsCAFile
+      - /tls/test-ca.pem
+      - --tlsAllowConnectionsWithoutCertificates
+    ports: ["127.0.0.1:37018:27017"]
+    volumes:
+      - ./tls:/tls:ro
+
+  redis-tls:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --port
+      - "0"
+      - --tls-port
+      - "6379"
+      - --tls-cert-file
+      - /tls/test-server.pem
+      - --tls-key-file
+      - /tls/test-server-key.pem
+      - --tls-ca-cert-file
+      - /tls/test-ca.pem
+      - --tls-auth-clients
+      - "no"
+      - --requirepass
+      - dbique
+    ports: ["127.0.0.1:36380:6379"]
+    volumes:
+      - ./tls:/tls:ro
+
 volumes:
   mysql-data:
   mongo-data:

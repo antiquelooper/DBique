@@ -27,6 +27,30 @@ use crate::store::{Connection, Kind};
 /// Maximum rows (or keys) returned by one call.
 pub const ROW_LIMIT: usize = 1000;
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The PEM text of the connection's CA file, when the server's certificate is to be verified
+/// with it. Read and checked before connecting: the drivers would drop what they cannot parse,
+/// trust nothing, and report a failed handshake instead of the wrong file.
+pub(crate) fn tls_ca_pem(conn: &Connection) -> Result<Option<Vec<u8>>> {
+    use rustls_pki_types::{CertificateDer, pem::PemObject};
+    let Some(path) = conn.tls_ca_file.as_deref() else {
+        return Ok(None);
+    };
+    if !conn.tls || conn.tls_skip_verify {
+        return Ok(None);
+    }
+    let pem = std::fs::read(path).map_err(|e| {
+        AppError::Invalid(format!("Cannot read the CA certificate file {path}: {e}"))
+    })?;
+    let mut certs = CertificateDer::pem_slice_iter(&pem);
+    match certs.next() {
+        Some(Ok(_)) if certs.all(|c| c.is_ok()) => Ok(Some(pem)),
+        _ => Err(AppError::Invalid(format!(
+            "The CA certificate file {path} holds no PEM certificate"
+        ))),
+    }
+}
+
 /// Tables or collections an MCP schema listing shows at most.
 pub const LIST_LIMIT: usize = 500;
 /// Fields (columns or document paths) an MCP table or collection description shows at most.
@@ -388,6 +412,8 @@ mod tests {
             username: None,
             database: Some("app".into()),
             tls: false,
+            tls_ca_file: None,
+            tls_skip_verify: false,
             srv: false,
             production: false,
             read_only: false,
@@ -397,6 +423,44 @@ mod tests {
         assert_eq!(target_db(&conn, Some("other")), Some("other"));
         assert_eq!(target_db(&conn, None), Some("app"));
         assert_eq!(target_db(&conn, Some(" ")), Some("app"));
+    }
+
+    #[test]
+    fn ca_file_must_exist_and_hold_pem_certificates() {
+        let dir = tempfile::tempdir().unwrap();
+        let ca = concat!(env!("CARGO_MANIFEST_DIR"), "/../dev/tls/test-ca.pem");
+        let garbage = dir.path().join("garbage.pem");
+        std::fs::write(&garbage, "not a certificate").unwrap();
+        let with = |path: &str, skip: bool| Connection {
+            id: String::new(),
+            name: "c".into(),
+            folder_id: None,
+            kind: Kind::Mysql,
+            host: "h".into(),
+            port: 1,
+            username: None,
+            database: None,
+            tls: true,
+            tls_ca_file: Some(path.into()),
+            tls_skip_verify: skip,
+            srv: false,
+            production: false,
+            read_only: false,
+            auth_database: None,
+            ssh: None,
+        };
+        assert!(tls_ca_pem(&with(ca, false)).unwrap().is_some());
+        for bad in [
+            garbage.to_str().unwrap(),
+            dir.path().join("missing.pem").to_str().unwrap(),
+        ] {
+            assert!(matches!(
+                tls_ca_pem(&with(bad, false)),
+                Err(AppError::Invalid(_))
+            ));
+            // Nothing is verified, so the file is not needed.
+            assert_eq!(tls_ca_pem(&with(bad, true)).unwrap(), None);
+        }
     }
 
     #[test]

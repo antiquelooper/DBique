@@ -43,6 +43,8 @@ fn conn() -> Connection {
         username: None,
         database: Some(DB.into()),
         tls: false,
+        tls_ca_file: None,
+        tls_skip_verify: false,
         srv: false,
         production: false,
         read_only: false,

@@ -29,7 +29,10 @@ keyring = { version = "3", features = ["windows-native", "apple-native", "linux-
 # All TLS stacks use rustls with the ring provider so rustls can pick its default provider unambiguously.
 mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "rustls-tls", "ring", "tls12"] }
 mongodb = "3"
-redis = { version = "1", default-features = false, features = ["tokio-comp", "tokio-rustls-comp", "connection-manager"] }
+# tls-rustls-insecure: the per-connection "skip certificate verification" option; it adds no crate.
+redis = { version = "1", default-features = false, features = ["tokio-comp", "tokio-rustls-comp", "tls-rustls-insecure", "connection-manager"] }
+# Checks a connection's CA file is PEM before connecting; already in the tree through rustls.
+rustls-pki-types = "1"
 # Already in the lockfile through redis; its Stream trait is what MONITOR and SUBSCRIBE read from.
 futures-util = { version = "0.3", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

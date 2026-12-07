@@ -312,6 +312,7 @@ pub fn run() {
             // Connection features: SSH tunnel, import/export, write protection
             commands::connection_secrets,
             commands::pick_ssh_key,
+            commands::pick_tls_ca,
             commands::ssh_host_key,
             commands::export_connections,
             commands::import_connections_pick,

@@ -183,12 +183,24 @@ pub async fn connection_secrets(
 /// connection; the key itself is read only when the tunnel opens.
 #[tauri::command]
 pub async fn pick_ssh_key(window: WebviewWindow) -> Result<Option<String>> {
+    pick_any_file(&window, "SSH private key").await
+}
+
+/// Native open dialog for a TLS CA certificate (PEM, any file name). Only the path is stored;
+/// the file is read and checked when the connection opens.
+#[tauri::command]
+pub async fn pick_tls_ca(window: WebviewWindow) -> Result<Option<String>> {
+    pick_any_file(&window, "CA certificate (PEM)").await
+}
+
+/// Open dialog without a file type filter: keys and certificates come with any extension.
+async fn pick_any_file(window: &WebviewWindow, title: &str) -> Result<Option<String>> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     window
         .dialog()
         .file()
-        .set_parent(&window)
-        .set_title("SSH private key")
+        .set_parent(window)
+        .set_title(title)
         .pick_file(move |path| drop(tx.send(path)));
     rx.await
         .map_err(AppError::internal)?

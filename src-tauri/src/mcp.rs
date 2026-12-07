@@ -531,6 +531,8 @@ mod tests {
                 username: None,
                 database: None,
                 tls: false,
+                tls_ca_file: None,
+                tls_skip_verify: false,
                 srv: false,
                 production: false,
                 read_only: false,

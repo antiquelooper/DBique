@@ -8,7 +8,7 @@ use serde_json::Value as Json;
 
 use super::{
     CONNECT_TIMEOUT, Capped, FIELD_LIMIT, LIST_LIMIT, ObjectKind, ObjectNode, QueryResult,
-    ROW_LIMIT, bytes_value, float_value, hex_value, int_value, single_level,
+    ROW_LIMIT, bytes_value, float_value, hex_value, int_value, single_level, tls_ca_pem,
 };
 use crate::error::{AppError, Result};
 use crate::store::Connection;
@@ -30,7 +30,16 @@ pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Pool> 
         .db_name(conn.database.clone())
         .prefer_socket(false);
     if conn.tls {
-        opts = opts.ssl_opts(SslOpts::default());
+        let mut ssl = SslOpts::default()
+            .with_danger_accept_invalid_certs(conn.tls_skip_verify)
+            .with_danger_skip_domain_validation(conn.tls_skip_verify);
+        if let Some(ca) = tls_ca_pem(conn)? {
+            // Only the given CA, as the other engines do.
+            ssl = ssl
+                .with_root_certs(vec![ca.into()])
+                .with_disable_built_in_roots(true);
+        }
+        opts = opts.ssl_opts(ssl);
     }
     if conn.read_only {
         // `setup`, not `init`: the pool resets a connection when it takes it back, which drops

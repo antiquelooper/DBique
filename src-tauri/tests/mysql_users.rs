@@ -25,6 +25,8 @@ fn conn(username: &str, database: &str) -> Connection {
         username: Some(username.into()),
         database: Some(database.into()),
         tls: false,
+        tls_ca_file: None,
+        tls_skip_verify: false,
         srv: false,
         production: false,
         read_only: false,

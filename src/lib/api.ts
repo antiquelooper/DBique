@@ -155,6 +155,8 @@ export const api = {
     invoke<ConnectionSecrets>("connection_secrets", { id }),
   /** Native file dialog for an SSH private key; the path, or null when the user cancels. */
   pickSshKey: () => invoke<string | null>("pick_ssh_key"),
+  /** Native file dialog for a TLS CA certificate (PEM); the path, or null when the user cancels. */
+  pickTlsCa: () => invoke<string | null>("pick_tls_ca"),
   /** The SSH server's host key fingerprint (SHA256:…), for the trust question. Nothing is trusted or logged in. */
   sshHostKey: (ssh: SshTunnel) => invoke<string>("ssh_host_key", { ssh }),
   /** Passphrase first (at least 8 characters), then a native save dialog and every folder and connection as JSON; the saved passwords go in encrypted with it. null when the user cancels. */

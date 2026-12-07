@@ -32,6 +32,8 @@ fn conn(kind: Kind, port: u16, database: &str) -> Connection {
         username: Some("root".into()),
         database: Some(database.into()),
         tls: false,
+        tls_ca_file: None,
+        tls_skip_verify: false,
         srv: false,
         production: false,
         read_only: false,

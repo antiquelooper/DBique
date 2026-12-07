@@ -32,6 +32,8 @@ async fn root() -> Session {
         username: Some("root".into()),
         database: Some("admin".into()),
         tls: false,
+        tls_ca_file: None,
+        tls_skip_verify: false,
         srv: false,
         production: false,
         read_only: false,
