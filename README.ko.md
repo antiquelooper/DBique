@@ -59,4 +59,11 @@ pnpm tauri dev
 
 ## 라이선스
 
-미정.
+다음 중 하나를 골라 쓸 수 있다.
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT 라이선스 ([LICENSE-MIT](LICENSE-MIT))
+
+따로 밝히지 않는 한, DBique에 포함되도록 의도적으로 제출한 기여(Apache-2.0 라이선스의 정의에 따름)는 추가 조건 없이 위와 같은 이중 라이선스로 제공된다.
+
+DBique 이름과 로고는 이 라이선스에 포함되지 않는다.
