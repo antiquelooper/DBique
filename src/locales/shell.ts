@@ -76,6 +76,7 @@ export const en = {
   "tree.searchTip":
     "Substring, or a glob like user:*. Enter searches, Esc clears.",
   "tree.clearSearch": "Clear search",
+  "tree.collapseAll": "Collapse all",
 } as const;
 
 export const ko: Record<keyof typeof en, string> = {
@@ -154,4 +155,5 @@ export const ko: Record<keyof typeof en, string> = {
   "tree.searchTip":
     "부분 문자열이나 user:* 같은 glob. Enter로 검색하고 Esc로 지웁니다.",
   "tree.clearSearch": "검색 지우기",
+  "tree.collapseAll": "모두 접기",
 };

@@ -20,6 +20,7 @@ import {
   matcher,
   type TreeFilter,
 } from "../lib/treeFilter";
+import { closeOtherDbs } from "../lib/treeOpen";
 import {
   type Hit,
   type Place,
@@ -354,9 +355,17 @@ export function ConnectionTree({
     setToggled((s) => {
       const next = new Set(s);
       if (next.has(key)) next.delete(key);
-      else next.add(key);
+      else {
+        next.add(key);
+        closeOtherDbs(next, key);
+      }
       return next;
     });
+  const collapseAll = () => {
+    search("");
+    // Folders are open unless toggled; everything else is closed unless toggled.
+    setToggled(new Set(tree.folders.map((f) => `f:${f.id}`)));
+  };
   // The name filter keeps its own open/closed rows, so clearing it brings back the tree as it was.
   const [query, setQuery] = useState("");
   const [overrides, setOverrides] = useState<ReadonlyMap<string, boolean>>(
@@ -461,7 +470,9 @@ export function ConnectionTree({
       for (const f of closed) next.delete(f);
       next.add(`c:${reveal.connId}`);
       for (let n = 1; n < reveal.path.length; n++) {
-        next.add(`o:${reveal.connId}\0${reveal.path.slice(0, n).join("\0")}`);
+        const key = `o:${reveal.connId}\0${reveal.path.slice(0, n).join("\0")}`;
+        next.add(key);
+        closeOtherDbs(next, key);
       }
       return next;
     });
@@ -624,6 +635,11 @@ export function ConnectionTree({
               />
             )}
           </span>
+          <IconButton
+            icon="collapse"
+            label={t("tree.collapseAll")}
+            onClick={collapseAll}
+          />
         </search>
       )}
       <nav

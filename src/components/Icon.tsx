@@ -46,6 +46,7 @@ const PATHS = {
   pin: "M6 2.5h4l-.5 4 2 2.5H4.5l2-2.5zM8 9v4.5",
   up: "M4 10l4-4 4 4",
   down: "M4 6l4 4 4-4",
+  collapse: "M4 8l4-4 4 4M4 12l4-4 4 4",
   stop: "M4.5 4.5h7v7h-7z",
   // Filled 2.6px dots: drawn as strokes they were 1.3px specks that vanished on the panel.
   more: "M2.2 8a1.3 1.3 0 1 0 2.6 0 1.3 1.3 0 1 0-2.6 0zM6.7 8a1.3 1.3 0 1 0 2.6 0 1.3 1.3 0 1 0-2.6 0zM11.2 8a1.3 1.3 0 1 0 2.6 0 1.3 1.3 0 1 0-2.6 0z",
