@@ -4,9 +4,10 @@
 //! inserter over a small channel (import), so memory stays bounded by a batch whatever the size.
 //! JSON is relaxed Extended JSON, so ObjectIds and dates survive the trip.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fmt;
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -25,6 +26,10 @@ use crate::error::{AppError, Result};
 
 /// Documents per `insertMany`.
 const IMPORT_BATCH: usize = 500;
+/// Bytes of the file one JSON document may take. The parser holds a whole value in memory, so a
+/// file that is one huge value would otherwise take it all. Twice BSON's 16 MiB limit, since
+/// Extended JSON runs larger than the BSON it stands for (base64 binary by a third).
+const MAX_DOCUMENT: u64 = 32 << 20;
 /// Distinct top-level fields a CSV export keeps as columns.
 pub(super) const CSV_COLUMN_LIMIT: usize = 5000;
 
@@ -499,8 +504,9 @@ impl Batcher<'_> {
     }
 }
 
-/// Feeds the elements of a JSON array to the batcher one at a time.
-struct Elements<'a, 'b>(&'a mut Batcher<'b>);
+/// Feeds the elements of a JSON array to the batcher one at a time, restarting the byte count of
+/// the `Capped` reader for each.
+struct Elements<'a, 'b>(&'a mut Batcher<'b>, &'a Cell<u64>);
 
 impl<'de> Visitor<'de> for Elements<'_, '_> {
     type Value = ();
@@ -511,6 +517,7 @@ impl<'de> Visitor<'de> for Elements<'_, '_> {
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<(), A::Error> {
         while let Some(value) = seq.next_element::<Json>()? {
+            self.1.set(0);
             match self.0.push_json(value) {
                 Ok(true) => {}
                 // The consumer is gone; the caller ignores the resulting syntax error.
@@ -520,6 +527,36 @@ impl<'de> Visitor<'de> for Elements<'_, '_> {
         }
         Ok(())
     }
+}
+
+/// Reads through `inner`, counting into `used`, and fails once more than `max` bytes went by
+/// since `used` was last reset.
+struct Capped<'a, R> {
+    inner: R,
+    used: &'a Cell<u64>,
+    max: u64,
+}
+
+impl<R: Read> Read for Capped<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.used.set(self.used.get() + n as u64);
+        if self.used.get() > self.max {
+            return Err(invalid_data("A document is too large"));
+        }
+        Ok(n)
+    }
+}
+
+/// The shape `export_database` writes: one object of collections, each an array of documents.
+fn is_database_export(value: &Json) -> bool {
+    value.as_object().is_some_and(|collections| {
+        !collections.is_empty()
+            && collections.values().all(|docs| {
+                docs.as_array()
+                    .is_some_and(|docs| docs.iter().all(Json::is_object))
+            })
+    })
 }
 
 /// Skips a UTF-8 byte order mark.
@@ -553,10 +590,12 @@ fn syntax_error(e: impl fmt::Display) -> AppError {
 }
 
 /// Parses `reader` into batches of at most `IMPORT_BATCH` documents for `emit`. Returns how many
-/// documents were read. Stops quietly once `emit` says nobody listens any more.
+/// documents were read. Stops quietly once `emit` says nobody listens any more. A JSON document
+/// may take at most `max_document` bytes of the file.
 pub(crate) fn read_documents(
     mut reader: impl BufRead,
     format: ImportFormat,
+    max_document: u64,
     emit: &mut dyn FnMut(Vec<Document>) -> bool,
 ) -> Result<u64> {
     skip_bom(&mut reader).map_err(read_error)?;
@@ -567,7 +606,7 @@ pub(crate) fn read_documents(
         stopped: false,
     };
     let outcome = match format {
-        ImportFormat::Json => read_json(&mut reader, &mut batcher),
+        ImportFormat::Json => read_json(&mut reader, &mut batcher, max_document),
         ImportFormat::Csv => read_csv(&mut reader, &mut batcher),
     };
     if batcher.stopped {
@@ -582,20 +621,45 @@ fn read_error(e: io::Error) -> AppError {
     AppError::Invalid(format!("Cannot read the file: {e}"))
 }
 
-fn read_json(reader: &mut impl BufRead, batcher: &mut Batcher) -> Result<()> {
-    match peek_non_blank(reader).map_err(read_error)? {
+fn read_json(reader: &mut impl BufRead, batcher: &mut Batcher, max_document: u64) -> Result<()> {
+    let first = peek_non_blank(reader).map_err(read_error)?;
+    let used = Cell::new(0);
+    let reader = Capped {
+        inner: reader,
+        used: &used,
+        max: max_document,
+    };
+    let error = |e: serde_json::Error| {
+        if used.get() > max_document {
+            AppError::Invalid(format!(
+                "A document is larger than {} MiB: the file is not a list of documents",
+                max_document >> 20
+            ))
+        } else {
+            syntax_error(e)
+        }
+    };
+    match first {
         None => Err(AppError::Invalid("The file is empty".into())),
         Some(b'[') => {
             let mut de = serde_json::Deserializer::from_reader(reader);
             (&mut de)
-                .deserialize_seq(Elements(batcher))
-                .map_err(syntax_error)?;
-            de.end().map_err(syntax_error)
+                .deserialize_seq(Elements(batcher, &used))
+                .map_err(error)?;
+            de.end().map_err(error)
         }
         Some(_) => {
             let values = serde_json::Deserializer::from_reader(reader).into_iter::<Json>();
-            for value in values {
-                if !batcher.push_json(value.map_err(syntax_error)?)? {
+            for (i, value) in values.enumerate() {
+                let value = value.map_err(error)?;
+                if i == 0 && is_database_export(&value) {
+                    return Err(AppError::Invalid(
+                        "The file is a database export: export and import one collection at a time"
+                            .into(),
+                    ));
+                }
+                used.set(0);
+                if !batcher.push_json(value)? {
                     break;
                 }
             }
@@ -700,7 +764,7 @@ pub async fn import_file(
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Vec<Document>>>(2);
     let reader = tokio::task::spawn_blocking(move || {
         let mut emit = |batch| tx.blocking_send(Ok(batch)).is_ok();
-        if let Err(e) = read_documents(BufReader::new(file), format, &mut emit) {
+        if let Err(e) = read_documents(BufReader::new(file), format, MAX_DOCUMENT, &mut emit) {
             let _ = tx.blocking_send(Err(e));
         }
     });
@@ -741,10 +805,15 @@ mod tests {
 
     fn read(text: &str, format: ImportFormat) -> Result<Vec<Document>> {
         let mut docs = Vec::new();
-        read_documents(Cursor::new(text.as_bytes()), format, &mut |batch| {
-            docs.extend(batch);
-            true
-        })?;
+        read_documents(
+            Cursor::new(text.as_bytes()),
+            format,
+            MAX_DOCUMENT,
+            &mut |batch| {
+                docs.extend(batch);
+                true
+            },
+        )?;
         Ok(docs)
     }
 
@@ -891,6 +960,42 @@ mod tests {
     }
 
     #[test]
+    fn refuses_json_that_is_not_a_list_of_documents() {
+        let read_capped = |text: &str| {
+            read_documents(
+                Cursor::new(text.as_bytes()),
+                ImportFormat::Json,
+                64,
+                &mut |_| true,
+            )
+        };
+        // The cap is per document: many small ones add up to far more than it.
+        let small = [r#"{"a": 1}"#; 50];
+        assert_eq!(read_capped(&format!("[{}]", small.join(", "))).unwrap(), 50);
+        assert_eq!(read_capped(&small.join("\n")).unwrap(), 50);
+        // One larger than the cap, in an array or on a line of its own, stops the import.
+        let big = format!(r#"{{"a": "{}"}}"#, "x".repeat(100));
+        for text in [
+            format!(r#"[{{"a": 1}}, {big}]"#),
+            format!("{{\"a\": 1}}\n{big}"),
+        ] {
+            let err = read_capped(&text).unwrap_err();
+            assert!(
+                matches!(&err, AppError::Invalid(m) if m.contains("not a list of documents")),
+                "{err}"
+            );
+        }
+
+        // A small database export is not imported as one document.
+        let err = read(r#"{"users": [{"a": 1}], "logs": []}"#, ImportFormat::Json).unwrap_err();
+        assert!(err.to_string().contains("database export"), "{err}");
+        // Array fields among others, or of plain values, still make a document.
+        for doc in [r#"{"tags": ["x"]}"#, r#"{"n": 1, "items": [{"a": 1}]}"#] {
+            assert_eq!(read(doc, ImportFormat::Json).unwrap().len(), 1, "{doc}");
+        }
+    }
+
+    #[test]
     fn batches_are_bounded_and_stop_when_the_consumer_leaves() {
         let text = format!(
             "[{}]",
@@ -900,10 +1005,15 @@ mod tests {
                 .join(",")
         );
         let mut sizes = Vec::new();
-        let count = read_documents(Cursor::new(text.as_bytes()), ImportFormat::Json, &mut |b| {
-            sizes.push(b.len());
-            true
-        })
+        let count = read_documents(
+            Cursor::new(text.as_bytes()),
+            ImportFormat::Json,
+            MAX_DOCUMENT,
+            &mut |b| {
+                sizes.push(b.len());
+                true
+            },
+        )
         .unwrap();
         assert_eq!(count as usize, IMPORT_BATCH * 2 + 3);
         assert_eq!(sizes, [IMPORT_BATCH, IMPORT_BATCH, 3]);
@@ -913,6 +1023,7 @@ mod tests {
         let count = read_documents(
             Cursor::new(text.as_bytes()),
             ImportFormat::Json,
+            MAX_DOCUMENT,
             &mut |_| {
                 calls += 1;
                 false
