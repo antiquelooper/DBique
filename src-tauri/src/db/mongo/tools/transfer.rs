@@ -21,6 +21,7 @@ use serde_json::Value as Json;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
 use super::validate_collection_name;
+use crate::db::elapsed_ms;
 use crate::db::result_export::part_path;
 use crate::error::{AppError, Result};
 
@@ -71,10 +72,6 @@ pub struct ImportReport {
     /// The first refusal's message.
     pub first_error: Option<String>,
     pub elapsed_ms: u64,
-}
-
-fn elapsed_ms(started: Instant) -> u64 {
-    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 fn write_error(e: io::Error) -> AppError {
@@ -353,7 +350,10 @@ fn invalid_data(message: impl Into<String>) -> io::Error {
 
 /// Reads one CSV record (RFC 4180: quoted cells may hold commas, quotes and line breaks).
 /// `None` at the end of the input; a blank line comes back as a single empty cell.
-pub(crate) fn read_record(reader: &mut impl BufRead) -> io::Result<Option<Vec<String>>> {
+pub(crate) fn read_record(
+    reader: &mut impl BufRead,
+    max_record: u64,
+) -> io::Result<Option<Vec<String>>> {
     #[derive(PartialEq)]
     enum State {
         Plain,
@@ -365,6 +365,7 @@ pub(crate) fn read_record(reader: &mut impl BufRead) -> io::Result<Option<Vec<St
     let mut cell: Vec<u8> = Vec::new();
     let mut state = State::Plain;
     let mut seen = false;
+    let mut size = 0u64;
     loop {
         let buf = reader.fill_buf()?;
         if buf.is_empty() {
@@ -378,6 +379,11 @@ pub(crate) fn read_record(reader: &mut impl BufRead) -> io::Result<Option<Vec<St
         for &byte in buf {
             used += 1;
             seen = true;
+            // An unclosed quote would otherwise buffer the rest of the file.
+            size += 1;
+            if size > max_record {
+                return Err(invalid_data("A CSV record is too large"));
+            }
             state = match (state, byte) {
                 (State::Quoted, b'"') => State::QuoteInQuoted,
                 (State::Quoted, b) => {
@@ -669,7 +675,7 @@ fn read_json(reader: &mut impl BufRead, batcher: &mut Batcher, max_document: u64
 }
 
 fn read_csv(reader: &mut impl BufRead, batcher: &mut Batcher) -> Result<()> {
-    let header = read_record(reader)
+    let header = read_record(reader, MAX_DOCUMENT)
         .map_err(read_error)?
         .ok_or_else(|| AppError::Invalid("The file is empty".into()))?;
     if header.iter().any(|name| name.is_empty()) {
@@ -678,7 +684,7 @@ fn read_csv(reader: &mut impl BufRead, batcher: &mut Batcher) -> Result<()> {
         ));
     }
     let mut row = 1;
-    while let Some(cells) = read_record(reader).map_err(read_error)? {
+    while let Some(cells) = read_record(reader, MAX_DOCUMENT).map_err(read_error)? {
         row += 1;
         // A blank line is one empty cell.
         if cells.len() == 1 && cells[0].is_empty() {
@@ -797,7 +803,7 @@ mod tests {
     fn records(text: &str) -> Vec<Vec<String>> {
         let mut reader = Cursor::new(text.as_bytes());
         let mut out = Vec::new();
-        while let Some(record) = read_record(&mut reader).unwrap() {
+        while let Some(record) = read_record(&mut reader, MAX_DOCUMENT).unwrap() {
             out.push(record);
         }
         out
@@ -852,9 +858,13 @@ mod tests {
         );
         assert!(records("").is_empty());
         let mut unclosed = Cursor::new(b"a,\"b".as_slice());
-        assert!(read_record(&mut unclosed).is_err());
+        assert!(read_record(&mut unclosed, MAX_DOCUMENT).is_err());
+        let mut huge = Cursor::new(b"a,\"bbbbbbbb".as_slice());
+        assert!(read_record(&mut huge, 8).is_err());
+        let mut fits = Cursor::new(b"a,bbbbbb\n".as_slice());
+        assert_eq!(read_record(&mut fits, 9).unwrap().unwrap(), ["a", "bbbbbb"]);
         let mut bad = Cursor::new([b'a', 0xFF, b'\n'].as_slice());
-        assert!(read_record(&mut bad).is_err());
+        assert!(read_record(&mut bad, MAX_DOCUMENT).is_err());
     }
 
     #[test]

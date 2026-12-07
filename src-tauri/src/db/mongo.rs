@@ -462,6 +462,25 @@ pub(super) fn docs_to_table(
 }
 
 /// Canonical Extended JSON keeps every BSON type ($numberLong, $date, $binary…) distinguishable.
+/// `insert`/`update`/`delete`/`findAndModify` report per-document failures and unmet write
+/// concerns inside an `ok: 1` reply, which the driver does not turn into an error.
+pub(crate) fn check_write_reply(reply: &Document) -> Result<()> {
+    if let Ok(errors) = reply.get_array("writeErrors")
+        && let Some(Bson::Document(first)) = errors.first()
+    {
+        let message = first.get_str("errmsg").unwrap_or("Write failed");
+        return Err(AppError::Query(match errors.len() {
+            1 => message.to_string(),
+            n => format!("{message} ({n} write errors)"),
+        }));
+    }
+    if let Ok(concern) = reply.get_document("writeConcernError") {
+        let message = concern.get_str("errmsg").unwrap_or("Write concern not met");
+        return Err(AppError::Query(message.to_string()));
+    }
+    Ok(())
+}
+
 pub(crate) fn canonical(doc: &Document) -> Json {
     Bson::Document(doc.clone()).into_canonical_extjson()
 }

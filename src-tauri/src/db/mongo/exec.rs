@@ -18,7 +18,7 @@ use mongodb::error::ErrorKind;
 use mongodb::{Client, Database};
 
 use super::shell::{self, Statement};
-use super::{canonical, default_batch_size, docs_to_table, kill_cursor};
+use super::{canonical, check_write_reply, default_batch_size, docs_to_table, kill_cursor};
 use crate::db::mysql::exec::{
     MAX_RESULT_SETS, ScriptOptions, ScriptResult, StatementOutcome, Status,
 };
@@ -155,7 +155,7 @@ pub async fn run_script(
         }
         let started = Instant::now();
         let ran = run_text(client, conn, &mut db, text, request_id, options.page, size).await;
-        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let elapsed_ms = crate::db::elapsed_ms(started);
         let (outcome, go_on) = match ran {
             Ok(mut result) => {
                 result.elapsed_ms = elapsed_ms;
@@ -334,6 +334,7 @@ async fn run_command(
 async fn run_unpaged(database: &Database, name: &str, mut command: Document) -> Ran<QueryResult> {
     default_batch_size(name, &mut command);
     let mut reply = database.run_command(command).await?;
+    check_write_reply(&reply)?;
 
     if let Ok(cursor) = reply.get_document_mut("cursor")
         && let Some(Bson::Array(batch)) = cursor.remove("firstBatch")
@@ -446,10 +447,7 @@ pub(crate) fn page_command(command: &Document, page: usize, size: usize) -> Opti
                 return None;
             }
             let mut pipeline = command.get_array("pipeline").ok()?.clone();
-            if pipeline
-                .iter()
-                .any(|s| matches!(stage_name(s), Some("$out" | "$merge")))
-            {
+            if protect::pipeline_writes(&pipeline) {
                 return None;
             }
             // As for a `find` (see `needs_default_sort`): a pipeline that orders its output keeps

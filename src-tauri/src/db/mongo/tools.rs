@@ -18,7 +18,7 @@ pub use self::transfer::{
     import_file,
 };
 pub use self::users::{NewUser, create_user, create_user_preview, custom_roles};
-use super::{FieldInfo, bson_to_json, sample_fields};
+use super::{FieldInfo, bson_to_json, check_write_reply, sample_fields};
 use crate::db::ROW_LIMIT;
 use crate::error::{AppError, Result};
 
@@ -53,16 +53,16 @@ pub fn validate_collection_name(name: &str) -> Result<()> {
             "\"{name}\" is not a valid collection name: use at most 200 bytes and no $"
         )));
     }
-    if name.starts_with("system.") {
-        return Err(AppError::Invalid(
-            "Collection names starting with \"system.\" are reserved".into(),
-        ));
-    }
-    Ok(())
+    refuse_system(name)
 }
 
 async fn run(database: &Database, command: Document) -> Result<Document> {
-    database.run_command(command).await.map_err(AppError::mongo)
+    let reply = database
+        .run_command(command)
+        .await
+        .map_err(AppError::mongo)?;
+    check_write_reply(&reply)?;
+    Ok(reply)
 }
 
 /// Parses an Extended JSON object typed by the user.
@@ -557,7 +557,19 @@ pub async fn drop_database(client: &Client, db: &str) -> Result<()> {
     client.database(db).drop().await.map_err(AppError::mongo)
 }
 
+/// Dropping accepts any other name (even with a `$` or a long one); `system.*` is refused as
+/// `admin.system.users` would take every user with it.
+fn refuse_system(name: &str) -> Result<()> {
+    if name.starts_with("system.") {
+        return Err(AppError::Invalid(
+            "Collection names starting with \"system.\" are reserved".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn drop_collection(client: &Client, db: &str, collection: &str) -> Result<()> {
+    refuse_system(collection)?;
     client
         .database(db)
         .collection::<Document>(collection)
@@ -1047,6 +1059,23 @@ mod tests {
         for bad in ["", "a$b", "system.users"] {
             assert!(validate_collection_name(bad).is_err(), "{bad:?}");
         }
+        assert!(refuse_system("system.users").is_err());
+        assert!(refuse_system("a$b").is_ok());
+    }
+
+    #[test]
+    fn write_replies_with_errors_fail() {
+        assert!(check_write_reply(&doc! { "ok": 1, "n": 1 }).is_ok());
+        let duplicate = doc! { "ok": 1, "n": 0, "writeErrors": [
+            { "index": 0, "code": 11000, "errmsg": "E11000 duplicate key" },
+            { "index": 1, "code": 11000, "errmsg": "second" },
+        ] };
+        let AppError::Query(message) = check_write_reply(&duplicate).unwrap_err() else {
+            panic!("not a query error");
+        };
+        assert_eq!(message, "E11000 duplicate key (2 write errors)");
+        let concern = doc! { "ok": 1, "writeConcernError": { "code": 64, "errmsg": "waiting for replication timed out" } };
+        assert!(check_write_reply(&concern).is_err());
     }
 
     #[test]

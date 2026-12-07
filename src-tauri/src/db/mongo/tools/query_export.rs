@@ -30,13 +30,9 @@ pub fn read_command(query: &str) -> Result<(Document, String)> {
     match name.as_str() {
         "find" => {}
         "aggregate" => {
-            let writes = command.get_array("pipeline").is_ok_and(|stages| {
-                stages.iter().any(|stage| {
-                    stage
-                        .as_document()
-                        .is_some_and(|s| s.contains_key("$out") || s.contains_key("$merge"))
-                })
-            });
+            let writes = command
+                .get_array("pipeline")
+                .is_ok_and(|stages| crate::db::protect::pipeline_writes(stages));
             if writes {
                 return Err(AppError::Invalid(
                     "A pipeline with $out or $merge writes, so it cannot be run again to export"

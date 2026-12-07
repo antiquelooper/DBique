@@ -1533,8 +1533,12 @@ async fn mongo_tools_collection_lifecycle() {
             Some(&db),
         )
         .await
-        .unwrap();
-    assert_eq!(refused.affected, Some(0));
+        .unwrap_err();
+    // The server answers a refused write with ok: 1 and writeErrors; that is a failure.
+    assert!(
+        refused.to_string().contains("failed validation"),
+        "{refused}"
+    );
     let kept = session
         .execute(&conn, r#"{"find": "log", "filter": {}}"#, Some(&db))
         .await
@@ -1803,8 +1807,8 @@ async fn mongo_tools_validation_rules_apply_and_clear() {
     let bad = session
         .execute(&conn, &insert(r#"{"other": 1}"#), Some(&db))
         .await
-        .unwrap();
-    assert_eq!(bad.affected, Some(0));
+        .unwrap_err();
+    assert!(bad.to_string().contains("failed validation"), "{bad}");
     let good = session
         .execute(&conn, &insert(r#"{"name": "ok"}"#), Some(&db))
         .await
