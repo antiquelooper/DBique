@@ -30,10 +30,17 @@ const INSERT_TARGET: usize = 1 << 20;
 pub const SCHEMA_OBJECT_LIMIT: usize = 2000;
 const WRITE_BUFFER: usize = 256 << 10;
 
+/// TIMESTAMP values are read in UTC (`UTC_SESSION` on the reading connection) and loaded back in
+/// UTC (`UTC_HEADER` … `UTC_FOOTER` in the file), so a server in another zone does not shift them;
+/// what `mysqldump` does.
+pub(super) const UTC_SESSION: &str = "SET SESSION time_zone = '+00:00'";
+pub(super) const UTC_HEADER: &str = "/*!40103 SET @OLD_TIME_ZONE=@@TIME_ZONE */;\n\
+    /*!40103 SET TIME_ZONE='+00:00' */;\n";
+pub(super) const UTC_FOOTER: &str = "/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;\n";
+
 /// `NO_AUTO_VALUE_ON_ZERO` keeps a 0 in an AUTO_INCREMENT column as 0, and dropping the strict
 /// modes lets zero dates load; both are what `mysqldump` does.
-const HEADER: &str = "SET NAMES utf8mb4;\n\
-    SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\n\
+const HEADER: &str = "SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\n\
     SET FOREIGN_KEY_CHECKS=0;\n\n";
 const FOOTER: &str = "SET FOREIGN_KEY_CHECKS=1;\nSET SQL_MODE=@OLD_SQL_MODE;\n";
 
@@ -348,8 +355,10 @@ pub async fn dump_with(
 }
 
 async fn dump_to(c: &mut Conn, db: &str, path: &Path, options: &DumpOptions) -> Result<DumpReport> {
-    // One consistent view of every table without locking them (InnoDB).
+    // One consistent view of every table without locking them (InnoDB), with TIMESTAMPs in the
+    // UTC the header loads them in.
     for setup in [
+        UTC_SESSION,
         "SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ",
         "START TRANSACTION WITH CONSISTENT SNAPSHOT",
     ] {
@@ -441,7 +450,10 @@ async fn write_dump(
     };
     put(
         &mut w,
-        format!("-- DBique dump {} UTC\n{HEADER}", utc_stamp(now_secs())),
+        format!(
+            "-- DBique dump {} UTC\nSET NAMES utf8mb4;\n{UTC_HEADER}{HEADER}",
+            utc_stamp(now_secs())
+        ),
     )
     .await?;
     if options.create_database {
@@ -485,6 +497,7 @@ async fn write_dump(
             }
         }
     }
+    put(&mut w, UTC_FOOTER).await?;
     put(&mut w, FOOTER).await?;
     w.flush().await.map_err(write_error)?;
     Ok(report)

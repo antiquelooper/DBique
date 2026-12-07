@@ -805,3 +805,39 @@ async fn raw_binary_bytes_in_a_dump_round_trip() {
 
     ctx.drop_db(dst).await;
 }
+
+#[tokio::test]
+async fn timestamps_are_dumped_in_utc_and_restore_to_the_same_instant() {
+    let Some(ctx) = Ctx::new().await else { return };
+    let (src, dst) = ("it_dopt_tz_src", "it_dopt_tz_dst");
+    ctx.fresh(src).await;
+    ctx.fresh(dst).await;
+    ctx.sql(src, "CREATE TABLE ts (at TIMESTAMP NULL)").await;
+    // 2023-11-14 22:13:20 UTC, whatever zone the session is in.
+    ctx.sql(src, "INSERT INTO ts VALUES (FROM_UNIXTIME(1700000000))")
+        .await;
+    // Sessions that start at +02:00, as on a server set to that zone; dump and restore both.
+    let plus_two = mysql_async::Pool::new(
+        mysql_async::OptsBuilder::default()
+            .ip_or_hostname(ctx.conn.host.clone())
+            .tcp_port(ctx.conn.port)
+            .user(ctx.conn.username.clone())
+            .pass(Some(PASSWORD))
+            .prefer_socket(false)
+            .setup(vec!["SET SESSION time_zone = '+02:00'"]),
+    );
+
+    let path = ctx.file("tz.sql");
+    mysql_dump::dump(&plus_two, src, &path).await.unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("'2023-11-14 22:13:20'"), "{text}");
+    mysql_dump::restore(&plus_two, dst, &path).await.unwrap();
+    assert_eq!(
+        ctx.scalar(dst, "SELECT UNIX_TIMESTAMP(at) FROM ts").await,
+        json!(1_700_000_000)
+    );
+
+    plus_two.disconnect().await.unwrap();
+    ctx.drop_db(src).await;
+    ctx.drop_db(dst).await;
+}

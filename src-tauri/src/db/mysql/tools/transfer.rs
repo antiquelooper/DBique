@@ -15,7 +15,9 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, BufWrit
 
 use super::csv::{self, Record, RecordParser};
 use super::sql::{quote_str, table_ref};
-use crate::db::mysql::dump::{dump_rows, file_safe, millis, put, use_db, write_error};
+use crate::db::mysql::dump::{
+    UTC_FOOTER, UTC_HEADER, UTC_SESSION, dump_rows, file_safe, millis, put, use_db, write_error,
+};
 use crate::db::mysql::{ColumnKind, cell, column_kind, exec_rows, get_conn, quote_ident};
 use crate::db::result_export::{part_path, settle_part};
 use crate::error::{AppError, Result};
@@ -106,7 +108,9 @@ pub async fn export_table(
     })
 }
 
-/// Takes the writer by value so the file is closed (and renamable) when this returns.
+/// Takes the writer by value so the file is closed (and renamable) when this returns. SQL is read
+/// and loaded back in UTC, as a dump is; CSV and JSON keep the server's zone, the one the grid
+/// shows and a CSV import reads them back in.
 async fn write_export(
     c: &mut Conn,
     db: &str,
@@ -116,8 +120,11 @@ async fn write_export(
 ) -> Result<u64> {
     let rows = match format {
         ExportFormat::Sql => {
-            put(&mut w, "SET NAMES utf8mb4;\n\n").await?;
-            dump_rows(c, db, table, &mut w).await?
+            c.query_drop(UTC_SESSION).await.map_err(AppError::query)?;
+            put(&mut w, format!("SET NAMES utf8mb4;\n{UTC_HEADER}\n")).await?;
+            let rows = dump_rows(c, db, table, &mut w).await?;
+            put(&mut w, UTC_FOOTER).await?;
+            rows
         }
         ExportFormat::Csv | ExportFormat::Json => stream_rows(c, db, table, format, &mut w).await?,
     };

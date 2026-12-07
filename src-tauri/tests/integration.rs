@@ -4148,6 +4148,13 @@ mod mysql_tools_it {
             "{sql}"
         );
         assert!(sql.contains("X'00FF10'"), "{sql}");
+        // Loads in the UTC it was read in, then gives the session its zone back.
+        assert!(sql.contains("/*!40103 SET TIME_ZONE='+00:00' */;"), "{sql}");
+        assert!(
+            sql.trim_end()
+                .ends_with("/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;"),
+            "{sql}"
+        );
         run(&session, &conn, &format!("CREATE DATABASE {db}_b")).await;
         run(
             &session,
