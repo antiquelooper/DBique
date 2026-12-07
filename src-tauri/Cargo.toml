@@ -1,6 +1,6 @@
 [package]
 name = "dbique"
-version = "0.2.0"
+version = "0.3.0"
 description = "Desktop database client for MySQL, MongoDB, and Redis"
 authors = ["antiquelooper"]
 license = "MIT OR Apache-2.0"

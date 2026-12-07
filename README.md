@@ -19,7 +19,7 @@
 
 ![DBique: connection tree, MySQL query and results, and the AI panel with Claude](docs/images/screenshot.png)
 
-> **Status: pre-alpha (0.2.0).** Under active development. Organize connections in folders, run queries, browse and edit data, and let an AI assistant draft queries that you review and run yourself.
+> **Status: beta (0.3.0).** Under active development. Organize connections in folders, run queries, browse and edit data, and let an AI assistant draft queries that you review and run yourself.
 
 ## Install
 
