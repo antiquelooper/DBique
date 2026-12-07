@@ -8,6 +8,8 @@ export interface Notice {
   /** busy: still working; ok/error: finished. */
   tone: "busy" | "ok" | "error";
   text: string;
+  /** A button after the text, e.g. "Install and restart". */
+  action?: { label: string; onClick: () => void };
 }
 
 // Where notices go: the AI panel's dock while that panel is shown (it sets this), else the corner.
@@ -66,6 +68,15 @@ export function Notices({
             <Icon name={n.tone === "ok" ? "done" : "failed"} />
           )}
           <span className="notice-text">{n.text}</span>
+          {n.action && (
+            <button
+              type="button"
+              className="btn compact"
+              onClick={n.action.onClick}
+            >
+              {n.action.label}
+            </button>
+          )}
           <IconButton
             icon="close"
             label={t("common.dismiss")}

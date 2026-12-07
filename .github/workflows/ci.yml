@@ -74,6 +74,8 @@ jobs:
   # (arm64 + x86_64) .dmg and .app, ad-hoc signed (bundle.macOS.signingIdentity "-"): without an
   # Apple Developer ID Gatekeeper still asks once ("Open Anyway"), but the app is not "damaged".
   # Linux: .AppImage, .deb and .rpm, built on the oldest runner for the oldest glibc.
+  # Every bundle also gets its updater artifact and .sig, signed with the key in the repository
+  # secrets; the release gets latest.json, which installed apps read once it is published.
   bundle:
     name: bundle (${{ matrix.os }})
     needs: check
@@ -117,11 +119,22 @@ jobs:
         env:
           # Creates the draft release and uploads to it; unused without a tag.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The updater signing key; its public half is plugins.updater.pubkey in tauri.conf.json.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          args: ${{ matrix.args }}
+          # Forks' PRs see no secrets: build them without updater artifacts rather than fail.
+          # A tag without the key fails on purpose, so no release goes out without latest.json.
+          args: >-
+            ${{ matrix.args }}
+            ${{ github.ref_type != 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY == '' && '--config ''{"bundle":{"createUpdaterArtifacts":false}}''' || '' }}
           uploadWorkflowArtifacts: true
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: DBique ${{ github.ref_name }}
           releaseBody: "How to install, and the first-launch steps for the unsigned builds: see the README's Install section."
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+          # latest.json for the updater; a draft or prerelease is never "latest", so installs
+          # update only once the release is published as a full release.
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true

@@ -94,7 +94,7 @@ export const en = {
   "conn.ssh.trustFailed": "Could not read the SSH host key",
 
   // Import and export
-  "conn.menu.title": "Import and export connections",
+  "conn.menu.title": "More",
   "conn.menu.export": "Export connections…",
   "conn.menu.import": "Import connections…",
   "conn.export.busy": "Exporting connections…",
@@ -228,7 +228,7 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.ssh.trustTitle": "{host}의 SSH 호스트 키를 신뢰할까요?",
   "conn.ssh.trustFailed": "SSH 호스트 키를 읽지 못했습니다",
 
-  "conn.menu.title": "커넥션 가져오기/내보내기",
+  "conn.menu.title": "더 보기",
   "conn.menu.export": "커넥션 내보내기…",
   "conn.menu.import": "커넥션 가져오기…",
   "conn.export.busy": "커넥션을 내보내는 중…",

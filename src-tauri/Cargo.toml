@@ -54,6 +54,9 @@ russh = { version = "0.65", default-features = false, features = ["ring", "rsa",
 ring = "0.17"
 # One app instance at a time: connections.json is rewritten whole by each instance.
 tauri-plugin-single-instance = "2"
+# Auto-update: checks the GitHub release's latest.json, verifies the minisign signature against the
+# public key in tauri.conf.json, runs the installer. Called from Rust only; no frontend capability.
+tauri-plugin-updater = "2"
 
 # The OS theme before the window exists: already in the lockfile through tauri.
 [target.'cfg(windows)'.dependencies]

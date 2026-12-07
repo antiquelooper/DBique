@@ -19,6 +19,13 @@ Download the file for your operating system from the GitHub Releases page.
 - Only one DBique runs at a time. Starting it again brings the open window to the front.
 - The minimum window size is 800 × 500.
 
+## Updates
+
+- An installed DBique checks GitHub Releases for a newer version once, a few seconds after it starts. If the check fails (for example, when offline), nothing is shown.
+- When there is a newer version, a notification in the bottom-right corner shows it with an **Install and restart** button. Clicking it shows the download progress, verifies the download's signature, installs it, and restarts DBique. If the signature does not match or the download fails, nothing is installed and an error notification appears. Open tabs come back after the restart unless **Restore tabs on startup** in [Settings](10-settings.md) is **Never**.
+- To check yourself, use the `…` button on the `Connections` row at the top of the sidebar and choose **Check for updates**. If you already have the newest version, it says `DBique X.Y.Z is up to date`.
+- On Windows the installer shows a short progress window. `.deb`/`.rpm` installs on Linux may ask for an administrator password.
+
 ## Creating your first connection
 
 When there are no connections, the sidebar shows `No connections yet.` and a **New connection** button. You can also create one with the `+` button (**New connection**) on the `Connections` row at the top of the sidebar.

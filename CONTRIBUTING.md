@@ -98,11 +98,11 @@ The backend is Rust (`src-tauri/`), the frontend React + TypeScript (`src/`).
 
 ## Builds, CI and releases
 
-`pnpm tauri build` writes installers for the OS you are on to `src-tauri/target/release/bundle/`: NSIS `.exe` and `.msi` on Windows, `.app` and `.dmg` on macOS, `.AppImage`, `.deb` and `.rpm` on Linux. Other platforms' installers have to be built on those platforms.
+`pnpm tauri build` writes installers for the OS you are on to `src-tauri/target/release/bundle/`: NSIS `.exe` and `.msi` on Windows, `.app` and `.dmg` on macOS, `.AppImage`, `.deb` and `.rpm` on Linux. Other platforms' installers have to be built on those platforms. The build also signs the updater artifacts, so it needs the updater key in `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`); without it, build with `pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'`.
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push to `main` and every pull request. On Ubuntu 22.04, macOS and Windows it runs the frontend checks, `cargo fmt`, `cargo clippy` and the unit tests, then builds the three platforms' bundles (macOS: arm64 + x86_64 universal, ad-hoc signed) and uploads them as workflow artifacts.
 
-To release, bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`, commit, then `git tag v0.3.0 && git push origin v0.3.0`. The same workflow attaches the installers to a **draft release**, which is published by hand from GitHub's Releases page after a look. A tag with a `-` (`v0.3.0-rc.1`) is marked as a pre-release. Signing and notarizing with an Apple Developer ID would remove the macOS first-launch warning (not done yet).
+To release, bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`, commit, then `git tag v0.3.0 && git push origin v0.3.0`. The same workflow attaches the installers, their updater `.sig` files and `latest.json` to a **draft release**, which is published by hand from GitHub's Releases page after a look. A tag with a `-` (`v0.3.0-rc.1`) is marked as a pre-release. Installed apps update from the latest published full release (`releases/latest/download/latest.json`), so drafts and pre-releases never reach them. The updater signing key lives only in the repository secrets `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; its public half is `plugins.updater.pubkey` in `tauri.conf.json`. Losing the private key means installed apps can no longer update. Signing and notarizing with an Apple Developer ID would remove the macOS first-launch warning (not done yet).
 
 ## Stack
 

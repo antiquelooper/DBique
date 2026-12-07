@@ -258,6 +258,8 @@ pub fn run() {
         }))
         // Rust-side native dialogs only; no capability lets the frontend call the plugin.
         .plugin(tauri_plugin_dialog::init())
+        // Rust-side only as well: the commands below check and install, nothing else can.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             // The window is built here rather than in tauri.conf.json so that its WebView starts
             // with the OS theme's background (App.css's --bg). Set later, WebView2's default white
@@ -289,6 +291,8 @@ pub fn run() {
                 config_dir,
             });
             tauri::async_runtime::spawn(ping_sessions(app.handle().clone()));
+            #[cfg(not(debug_assertions))]
+            tauri::async_runtime::spawn(commands::update::check_on_start(app.handle().clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -443,6 +447,9 @@ pub fn run() {
             commands::ai_set_model,
             commands::ai_run,
             commands::ai_test,
+            // Auto-update
+            commands::update::update_check,
+            commands::update::update_install,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -7,6 +7,7 @@ pub mod mysql_tools;
 pub mod redis_cli;
 pub mod redis_mem;
 pub mod redis_tools;
+pub mod update;
 
 use std::path::PathBuf;
 

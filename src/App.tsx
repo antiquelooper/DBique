@@ -116,7 +116,7 @@ export default function App() {
   // Bumped per connection when keys are created, renamed or deleted, so the tree refetches them.
   const [keyEpochs, setKeyEpochs] = useState<Record<string, number>>({});
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  // The sidebar header's import/export menu, opened under its button.
+  // The sidebar header's "…" menu (import/export, updates), opened under its button.
   const [connMenu, setConnMenu] = useState<{ x: number; y: number } | null>(
     null,
   );
@@ -299,18 +299,18 @@ export default function App() {
     });
   };
 
-  /** Runs a long job under a notice that shows it is working, then how it ended. `work` returns the success text, or null when the user backed out. */
+  /** Runs a long job under a notice that shows it is working, then how it ended. `work` returns the success text, or null when the user backed out; `progress` replaces the working text. */
   const background = async (
     busy: string,
     failed: string,
-    work: () => Promise<string | null>,
+    work: (progress: (text: string) => void) => Promise<string | null>,
   ) => {
     const id = nextNotice++;
     const settle = (tone: Notice["tone"], text: string) =>
       setNotices((n) => n.map((x) => (x.id === id ? { ...x, tone, text } : x)));
     setNotices((n) => [...n, { id, tone: "busy", text: busy }]);
     try {
-      const done = await work();
+      const done = await work((text) => settle("busy", text));
       const drop = () => setNotices((n) => n.filter((x) => x.id !== id));
       if (done === null) drop();
       else {
@@ -322,6 +322,76 @@ export default function App() {
       settle("error", `${failed}: ${toAppError(e).message}`);
     }
   };
+
+  /** Downloads and installs the newest release under a notice; on success the app restarts. */
+  const installUpdate = (version: string) =>
+    background(
+      t("shell.updateDownloading", { version, percent: 0 }),
+      t("shell.updateFailed"),
+      async (progress) => {
+        // The restart skips the close handler; keep the tabs unless the user never wants them back.
+        saveTabs(
+          restoreMode() === "never"
+            ? null
+            : (workspace.current?.snapshot() ?? null),
+        );
+        await api.updateInstall((percent) =>
+          progress(
+            percent < 100
+              ? t("shell.updateDownloading", { version, percent })
+              : t("shell.updateInstalling", { version }),
+          ),
+        );
+        return null;
+      },
+    );
+
+  /** A newer release: a notice with an install button that stays until the user acts on it. */
+  const offerUpdate = (version: string) => {
+    const id = nextNotice++;
+    const text = t("shell.updateAvailable", { version });
+    setNotices((n) =>
+      // The start check and a manual check can find the same release.
+      n.some((x) => x.text === text)
+        ? n
+        : [
+            ...n,
+            {
+              id,
+              tone: "ok",
+              text,
+              action: {
+                label: t("shell.updateInstall"),
+                onClick: () => {
+                  setNotices((n) => n.filter((x) => x.id !== id));
+                  installUpdate(version);
+                },
+              },
+            },
+          ],
+    );
+  };
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: offerUpdate only calls state setters; the backend sends at most one event.
+  useEffect(() => {
+    const unlisten = api.onUpdate(offerUpdate);
+    return () => {
+      unlisten.then((off) => off());
+    };
+  }, []);
+
+  const checkForUpdates = () =>
+    background(
+      t("shell.updateChecking"),
+      t("shell.updateCheckFailed"),
+      async () => {
+        const r = await api.updateCheck();
+        if (r.available === null)
+          return t("shell.updateUpToDate", { version: r.current });
+        offerUpdate(r.available);
+        return null;
+      },
+    );
 
   // Stable per connection list, so memoized panes do not re-render on every App render.
   // biome-ignore lint/correctness/useExhaustiveDependencies: background and keysChanged only call state setters, which are stable.
@@ -888,6 +958,8 @@ export default function App() {
           items={[
             { label: t("conn.menu.export"), onSelect: exportConnections },
             { label: t("conn.menu.import"), onSelect: importConnections },
+            "separator",
+            { label: t("shell.updateCheck"), onSelect: checkForUpdates },
           ]}
           onClose={closeConnMenu}
         />

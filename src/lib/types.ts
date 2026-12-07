@@ -124,6 +124,12 @@ export interface SessionStatus {
   failed: string[];
 }
 
+/** `update_check`: `available` is a newer release's version, null when this one is the newest. */
+export interface UpdateCheck {
+  current: string;
+  available: string | null;
+}
+
 export interface ObjectNode {
   name: string;
   /** Path to pass back to listObjects to expand this node, e.g. ["app"] or ["app", "users"]. */

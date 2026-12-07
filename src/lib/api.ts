@@ -1,4 +1,4 @@
-import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   AcpModelChoice,
@@ -96,6 +96,7 @@ import type {
   TableDetails,
   TableKeys,
   Tree,
+  UpdateCheck,
   Users,
 } from "./types";
 
@@ -812,4 +813,16 @@ export const api = {
   aiModels: () => invoke<AcpModelChoice | null>("ai_models"),
   /** Picks the ACP agent's model ("" = its default); open chats switch to it. */
   aiSetModel: (model: string) => invoke<void>("ai_set_model", { model }),
+
+  /** The running version, and a newer release's if there is one. */
+  updateCheck: () => invoke<UpdateCheck>("update_check"),
+  /** Downloads, verifies and installs the newest release, then restarts the app: it settles only on failure. */
+  updateInstall: (onProgress: (percent: number) => void) => {
+    const channel = new Channel<number>();
+    channel.onmessage = onProgress;
+    return invoke<void>("update_install", { onProgress: channel });
+  },
+  /** Release builds check once after start; this hears the newer version it found. */
+  onUpdate: (handler: (version: string) => void) =>
+    listen<string>("update", (e) => handler(e.payload)),
 };

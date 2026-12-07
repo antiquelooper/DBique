@@ -26,6 +26,16 @@ export const en = {
   "shell.noticesOne": "1 notification",
   "shell.noticesClear": "Clear all",
 
+  "shell.updateCheck": "Check for updates",
+  "shell.updateChecking": "Checking for updates…",
+  "shell.updateCheckFailed": "Could not check for updates",
+  "shell.updateUpToDate": "DBique {version} is up to date",
+  "shell.updateAvailable": "DBique {version} is available",
+  "shell.updateInstall": "Install and restart",
+  "shell.updateDownloading": "Downloading DBique {version}… {percent}%",
+  "shell.updateInstalling": "Installing DBique {version}…",
+  "shell.updateFailed": "Update failed",
+
   // Connection tree
   "tree.noConnections": "No connections yet.",
   "tree.openInTab": "Open in tab",
@@ -95,6 +105,16 @@ export const ko: Record<keyof typeof en, string> = {
   "shell.notices": "알림 {n}개",
   "shell.noticesOne": "알림 1개",
   "shell.noticesClear": "모두 지우기",
+
+  "shell.updateCheck": "업데이트 확인",
+  "shell.updateChecking": "업데이트 확인 중…",
+  "shell.updateCheckFailed": "업데이트를 확인하지 못했습니다",
+  "shell.updateUpToDate": "최신 버전입니다 (DBique {version})",
+  "shell.updateAvailable": "새 버전이 있습니다: DBique {version}",
+  "shell.updateInstall": "설치 후 다시 시작",
+  "shell.updateDownloading": "DBique {version} 받는 중… {percent}%",
+  "shell.updateInstalling": "DBique {version} 설치 중…",
+  "shell.updateFailed": "업데이트 실패",
 
   "tree.noConnections": "커넥션이 아직 없습니다.",
   "tree.openInTab": "탭에서 열기",
