@@ -19,6 +19,7 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 
 use self::routines::Kind;
 use super::mysql::{BINARY_CHARSET, exec_rows, get_conn, query_row, quote_ident};
+use super::result_export::{part_path, settle_part};
 use crate::error::{AppError, Result};
 
 use self::restore::{RestoreOptions, RestoreReport};
@@ -270,8 +271,8 @@ async fn insertable_columns(c: &mut Conn, db: &str, table: &str) -> Result<(Stri
     Ok((names.join(","), selects.join(",")))
 }
 
-/// Writes `database` to `path` as SQL with the default options. The partial file is removed when
-/// anything fails.
+/// Writes `database` to `path` as SQL with the default options. A failure leaves any earlier
+/// file at `path` untouched.
 pub async fn dump(pool: &Pool, db: &str, path: &Path) -> Result<DumpReport> {
     dump_with(pool, db, path, &DumpOptions::default()).await
 }
@@ -321,7 +322,7 @@ pub async fn dump_plan(pool: &Pool, db: &str) -> Result<DumpPlan> {
     })
 }
 
-/// Writes `database` to `path` as SQL. The partial file is removed when anything fails.
+/// Writes `database` to `path` as SQL. A failure leaves any earlier file at `path` untouched.
 pub async fn dump_with(
     pool: &Pool,
     db: &str,
@@ -357,15 +358,14 @@ async fn dump_to(c: &mut Conn, db: &str, path: &Path, options: &DumpOptions) -> 
     // Before the file exists, so a table that is gone does not truncate the user's file either.
     let (tables, views) = list_names(c, db).await?;
     let plan = select_objects(tables, views, options)?;
-    let file = File::create(path)
+    let tmp = part_path(path);
+    let file = File::create(&tmp)
         .await
         .map_err(|e| AppError::Internal(format!("Cannot create {}: {e}", path.display())))?;
     let w = BufWriter::with_capacity(WRITE_BUFFER, file);
+    // Written beside the target and renamed when complete, so a failure keeps the previous backup.
     let outcome = write_dump(c, db, options, &plan, w).await;
-    if outcome.is_err() {
-        let _ = tokio::fs::remove_file(path).await;
-    }
-    outcome
+    settle_part(&tmp, path, outcome).await
 }
 
 /// What a dump writes, resolved against what the database holds.
@@ -426,7 +426,7 @@ fn create_database_header(statement: &str, db: &str) -> String {
     )
 }
 
-/// Takes the writer by value so the file is closed (and removable) when this returns.
+/// Takes the writer by value so the file is closed (and renamable) when this returns.
 async fn write_dump(
     c: &mut Conn,
     db: &str,

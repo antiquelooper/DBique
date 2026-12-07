@@ -19,6 +19,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, BufWrit
 
 use super::CONNECT_TIMEOUT;
 use super::redis::{SCAN_COUNT, client, db_index, missing, on_db, optional, pairs, query};
+use crate::db::result_export::{part_path, settle_part};
 use crate::error::{AppError, Result};
 use crate::store::Connection;
 
@@ -1366,8 +1367,8 @@ impl ExportReport {
     }
 }
 
-/// Writes the keys under `prefix` ("" = all) of one database to `path`; the partial file is
-/// removed when the export fails.
+/// Writes the keys under `prefix` ("" = all) of one database to `path`; the file is written
+/// beside it and only replaces `path` once complete, so a failed export leaves it untouched.
 pub async fn export_keys(
     manager: &ConnectionManager,
     db: &str,
@@ -1375,20 +1376,16 @@ pub async fn export_keys(
     path: &Path,
 ) -> Result<ExportReport> {
     let db = db_index(Some(db))?;
-    let file = File::create(path)
+    let tmp = part_path(path);
+    let file = File::create(&tmp)
         .await
         .map_err(|e| AppError::Internal(format!("Cannot create {}: {e}", path.display())))?;
     let w = BufWriter::with_capacity(WRITE_BUFFER, file);
-    match write_export(&mut manager.clone(), db, prefix, w).await {
-        Ok(mut report) => {
-            report.path = path.display().to_string();
-            Ok(report)
-        }
-        Err(e) => {
-            let _ = tokio::fs::remove_file(path).await;
-            Err(e)
-        }
-    }
+    // write_export owns the writer, so the file is closed before the rename.
+    let outcome = write_export(&mut manager.clone(), db, prefix, w).await;
+    let mut report = settle_part(&tmp, path, outcome).await?;
+    report.path = path.display().to_string();
+    Ok(report)
 }
 
 fn write_error(e: std::io::Error) -> AppError {

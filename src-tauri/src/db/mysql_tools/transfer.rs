@@ -17,6 +17,7 @@ use super::csv::{self, Record, RecordParser};
 use super::sql::{quote_str, table_ref};
 use crate::db::mysql::{ColumnKind, cell, column_kind, exec_rows, get_conn, quote_ident};
 use crate::db::mysql_dump::{dump_rows, file_safe, millis, put, use_db, write_error};
+use crate::db::result_export::{part_path, settle_part};
 use crate::error::{AppError, Result};
 
 const WRITE_BUFFER: usize = 256 << 10;
@@ -74,7 +75,8 @@ pub fn export_file_name(table: &str, format: ExportFormat) -> String {
     format!("{}.{}", file_safe(table), format.extension())
 }
 
-/// Writes every row of `db.table` to `path`. The partial file is removed when anything fails.
+/// Writes every row of `db.table` to `path`. The rows go to a part file beside it, renamed over
+/// `path` only when complete, so a failure leaves any earlier file untouched.
 pub async fn export_table(
     pool: &Pool,
     db: &str,
@@ -89,17 +91,13 @@ pub async fn export_table(
     c.query_drop(format!("SELECT 1 FROM {} LIMIT 0", table_ref(None, table)))
         .await
         .map_err(AppError::query)?;
-    let file = File::create(path)
+    let tmp = part_path(path);
+    let file = File::create(&tmp)
         .await
         .map_err(|e| AppError::Internal(format!("Cannot create {}: {e}", path.display())))?;
     let w = BufWriter::with_capacity(WRITE_BUFFER, file);
-    let rows = match write_export(&mut c, db, table, format, w).await {
-        Ok(rows) => rows,
-        Err(e) => {
-            let _ = tokio::fs::remove_file(path).await;
-            return Err(e);
-        }
-    };
+    let outcome = write_export(&mut c, db, table, format, w).await;
+    let rows = settle_part(&tmp, path, outcome).await?;
     Ok(ExportReport {
         path: path.display().to_string(),
         rows,
@@ -108,7 +106,7 @@ pub async fn export_table(
     })
 }
 
-/// Takes the writer by value so the file is closed (and removable) when this returns.
+/// Takes the writer by value so the file is closed (and renamable) when this returns.
 async fn write_export(
     c: &mut Conn,
     db: &str,

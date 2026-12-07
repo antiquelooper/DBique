@@ -30,6 +30,30 @@ const WRITE_BUFFER: usize = 256 << 10;
 // The cap is what keeps an Excel export under the sheet limit; `xlsx_room` stays as the guard.
 const _: () = assert!(ROW_CAP <= XLSX_MAX_ROWS);
 
+/// Where an export is written before it is complete: beside `path`, renamed over it by
+/// `settle_part`, so a failed export leaves an existing file at `path` as it was.
+pub fn part_path(path: &Path) -> PathBuf {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".dbique-part");
+    PathBuf::from(tmp)
+}
+
+/// Renames the finished part file over `path`, or removes it when the export failed. The
+/// writer must be flushed and dropped before this runs (Windows cannot rename an open file).
+pub async fn settle_part<T>(tmp: &Path, path: &Path, outcome: Result<T>) -> Result<T> {
+    let outcome = match outcome {
+        Ok(value) => tokio::fs::rename(tmp, path)
+            .await
+            .map(|()| value)
+            .map_err(write_error),
+        Err(e) => Err(e),
+    };
+    if outcome.is_err() {
+        let _ = tokio::fs::remove_file(tmp).await;
+    }
+    outcome
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ResultFormat {
@@ -152,9 +176,7 @@ fn wrong_format() -> AppError {
 
 impl ResultWriter {
     pub async fn create(path: &Path, format: ResultFormat) -> Result<Self> {
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".dbique-part");
-        let tmp = PathBuf::from(tmp);
+        let tmp = part_path(path);
         let sink = if format == ResultFormat::Xlsx {
             let mut book = Workbook::new();
             let sheet = book

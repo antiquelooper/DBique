@@ -20,6 +20,7 @@ use serde_json::Value as Json;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
 use super::validate_collection_name;
+use crate::db::result_export::part_path;
 use crate::error::{AppError, Result};
 
 /// Documents per `insertMany`.
@@ -88,9 +89,7 @@ struct Output {
 
 impl Output {
     async fn create(path: &Path) -> Result<Self> {
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".dbique-part");
-        let tmp = PathBuf::from(tmp);
+        let tmp = part_path(path);
         let file = tokio::fs::File::create(&tmp)
             .await
             .map_err(|e| AppError::Internal(format!("Cannot create {}: {e}", path.display())))?;
