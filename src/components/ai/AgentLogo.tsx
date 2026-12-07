@@ -14,19 +14,19 @@ export const AGENTS: {
   {
     id: "codex",
     name: "ChatGPT (Codex)",
-    command: "npx -y @agentclientprotocol/codex-acp",
+    command: "npx -y @agentclientprotocol/codex-acp@2.13.0",
     signIn: "ai.signInCodex",
   },
   {
     id: "claude",
     name: "Claude",
-    command: "npx -y @agentclientprotocol/claude-agent-acp",
+    command: "npx -y @agentclientprotocol/claude-agent-acp@0.115.0",
     signIn: "ai.signInClaude",
   },
   {
     id: "grok",
     name: "Grok",
-    command: "npx -y @xai-official/grok agent stdio",
+    command: "npx -y @xai-official/grok@1.0.104 agent stdio",
     signIn: "ai.signInGrok",
   },
   {

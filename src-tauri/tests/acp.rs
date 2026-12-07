@@ -9,7 +9,7 @@ use tokio::sync::watch;
 
 fn agent_command() -> String {
     std::env::var("DBIQUE_ACP_COMMAND")
-        .unwrap_or_else(|_| "npx -y @agentclientprotocol/claude-agent-acp".into())
+        .unwrap_or_else(|_| "npx -y @agentclientprotocol/claude-agent-acp@0.115.0".into())
 }
 
 /// One turn nobody stops, without looking at the stream.

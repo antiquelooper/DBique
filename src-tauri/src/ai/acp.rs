@@ -150,10 +150,11 @@ impl Agent {
     /// Runs one turn of the chat `key` (a connection id), streaming the answer to `on_chunk`.
     /// Stop cancels the turn, and the reply is then the answer so far. The chat's session stays
     /// open for the next turn. A chat without a session (first turn, or the agent was
-    /// restarted) gets the system prompt (`system`, awaited only then) and `history` first,
-    /// so context survives, and is switched to `model` (empty: the agent's default) when the
-    /// agent offers it. Turns are serialized; the process is (re)started when missing, dead or
-    /// reconfigured.
+    /// restarted) gets the system prompt (`system`, awaited only then, and before the agent
+    /// is locked so a slow schema read blocks neither Stop nor other chats) and `history`
+    /// first, so context survives, and is switched to `model` (empty: the agent's default)
+    /// when the agent offers it. Turns are serialized; the process is (re)started when
+    /// missing, dead or reconfigured.
     #[allow(clippy::too_many_arguments)]
     pub async fn chat(
         &self,
@@ -168,15 +169,22 @@ impl Agent {
         stop: &mut watch::Receiver<bool>,
         on_chunk: &mut (dyn FnMut(Chunk) + Send),
     ) -> Result<Reply> {
+        let mut system = pin!(system);
         // Another chat's turn may hold the agent; Stop need not wait for it.
-        let mut slot = match select(pin!(self.process.lock()), pin!(stopped(stop))).await {
-            Either::Left((slot, _)) => slot,
-            Either::Right(_) => {
-                return Ok(Reply {
-                    text: String::new(),
-                    stopped: true,
-                });
+        let Some(slot) = unless_stopped(self.process.lock(), stop).await else {
+            return Ok(stopped_reply());
+        };
+        let known = slot.as_ref().is_some_and(|p| p.sessions.contains_key(key));
+        drop(slot);
+        let mut prompt = None;
+        if !known {
+            match unless_stopped(system.as_mut(), stop).await {
+                Some(system) => prompt = Some(system?),
+                None => return Ok(stopped_reply()),
             }
+        }
+        let Some(mut slot) = unless_stopped(self.process.lock(), stop).await else {
+            return Ok(stopped_reply());
         };
         let deadline = Instant::now() + GENERATE_TIMEOUT;
         let process = running(&mut slot, command, agent, &self.workspace, deadline).await?;
@@ -187,28 +195,32 @@ impl Agent {
                     .prompt(session, text, deadline, stop, on_chunk)
                     .await
             }
-            // Before the session opens, so a session never goes without the system prompt.
-            None => match system.await {
-                Ok(system) => {
-                    let servers =
-                        json!(mcp.into_iter().map(McpServer::to_json).collect::<Vec<_>>());
-                    match process
-                        .open(&self.workspace, servers, model, deadline)
-                        .await
-                    {
-                        Ok(session) => {
-                            process.sessions.insert(key.to_string(), session.clone());
-                            let first = first_turn(&system, history, text, mcp.is_some());
-                            process
-                                .rpc
-                                .prompt(&session, &first, deadline, stop, on_chunk)
-                                .await
-                        }
-                        Err(e) => Err(e),
+            // Before the session opens, so a session never goes without the system prompt. The
+            // session may be gone since the check above (agent restarted): then read it now.
+            None => {
+                let system = match prompt {
+                    Some(system) => system,
+                    None => match unless_stopped(system.as_mut(), stop).await {
+                        Some(system) => system?,
+                        None => return Ok(stopped_reply()),
+                    },
+                };
+                let servers = json!(mcp.into_iter().map(McpServer::to_json).collect::<Vec<_>>());
+                match process
+                    .open(&self.workspace, servers, model, deadline)
+                    .await
+                {
+                    Ok(session) => {
+                        process.sessions.insert(key.to_string(), session.clone());
+                        let first = first_turn(&system, history, text, mcp.is_some());
+                        process
+                            .rpc
+                            .prompt(&session, &first, deadline, stop, on_chunk)
+                            .await
                     }
+                    Err(e) => Err(e),
                 }
-                Err(e) => Err(e),
-            },
+            }
         };
         settle(&mut slot, result).await
     }
@@ -294,6 +306,24 @@ impl Agent {
         if let Ok(mut slot) = self.process.try_lock() {
             *slot = None;
         }
+    }
+}
+
+/// What `work` returns, or None when the user pressed Stop first.
+async fn unless_stopped<T>(
+    work: impl Future<Output = T>,
+    stop: &mut watch::Receiver<bool>,
+) -> Option<T> {
+    match select(pin!(work), pin!(stopped(stop))).await {
+        Either::Left((done, _)) => Some(done),
+        Either::Right(_) => None,
+    }
+}
+
+fn stopped_reply() -> Reply {
+    Reply {
+        text: String::new(),
+        stopped: true,
     }
 }
 
@@ -442,7 +472,8 @@ impl Process {
         model: &str,
         deadline: Instant,
     ) -> Result<String> {
-        let (session, choice) = self.rpc.new_session(cwd, mcp_servers, deadline).await?;
+        let (session, created) = self.rpc.create_session(cwd, mcp_servers, deadline).await?;
+        let choice = ModelChoice::from_session(&created);
         if let Some(choice) = &choice
             && let Some(value) = choice.value_for(model)
             && value != choice.default
@@ -450,6 +481,13 @@ impl Process {
             self.rpc
                 .set_config_option(&session, &choice.config_id, value, deadline)
                 .await?;
+        }
+        // claude-agent-acp has no built-in tools to restrict, and its plan mode would get its
+        // MCP calls refused; every other agent is only asked to be read-only, best effort.
+        if self.agent != AcpAgent::Claude
+            && let Some(mode) = read_only_mode(&created)
+        {
+            let _ = self.rpc.set_mode(&session, mode, deadline).await;
         }
         self.model = Some(choice);
         Ok(session)
@@ -655,17 +693,28 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
         mcp_servers: Value,
         deadline: Instant,
     ) -> Result<(String, Option<ModelChoice>)> {
+        let (session, created) = self.create_session(cwd, mcp_servers, deadline).await?;
+        Ok((session, ModelChoice::from_session(&created)))
+    }
+
+    /// `session/new`: the session id and the agent's whole result.
+    async fn create_session(
+        &mut self,
+        cwd: &Path,
+        mcp_servers: Value,
+        deadline: Instant,
+    ) -> Result<(String, Value)> {
         let params = json!({
             "cwd": cwd,
             "mcpServers": mcp_servers,
             // claude-agent-acp then exposes no built-in tools, only MCP ones; others ignore it.
             "_meta": { "disableBuiltInTools": true },
         });
-        let session = self.call("session/new", params, deadline).await?;
-        let Some(session_id) = session["sessionId"].as_str() else {
+        let created = self.call("session/new", params, deadline).await?;
+        let Some(session_id) = created["sessionId"].as_str() else {
             return Err(AppError::Ai("AI agent did not return a session id".into()));
         };
-        Ok((session_id.to_string(), ModelChoice::from_session(&session)))
+        Ok((session_id.to_string(), created))
     }
 
     async fn set_config_option(
@@ -677,6 +726,13 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
     ) -> Result<()> {
         let params = json!({ "sessionId": session, "configId": config_id, "value": value });
         self.call("session/set_config_option", params, deadline)
+            .await
+            .map(drop)
+    }
+
+    async fn set_mode(&mut self, session: &str, mode: &str, deadline: Instant) -> Result<()> {
+        let params = json!({ "sessionId": session, "modeId": mode });
+        self.call("session/set_mode", params, deadline)
             .await
             .map(drop)
     }
@@ -965,6 +1021,19 @@ fn reject(params: &Value) -> Value {
         Some(id) if !id.is_null() => json!({ "outcome": "selected", "optionId": id }),
         _ => json!({ "outcome": "cancelled" }),
     }
+}
+
+/// The id of a read-only or plan-style mode among the `modes` a `session/new` result
+/// advertises, safest first. Only claude-agent-acp honours `disableBuiltInTools`, so this is
+/// the one other lever DBique has over an agent's own tools.
+fn read_only_mode(created: &Value) -> Option<&str> {
+    let modes = created["modes"]["availableModes"].as_array()?;
+    ["read-only", "readonly", "plan"].iter().find_map(|want| {
+        modes
+            .iter()
+            .filter_map(|m| m["id"].as_str())
+            .find(|id| id.eq_ignore_ascii_case(want))
+    })
 }
 
 #[cfg(test)]
@@ -1470,5 +1539,34 @@ mod tests {
         assert_eq!(marked_path(&out), Some("/opt/homebrew/bin:/usr/bin"));
         assert_eq!(marked_path("no marks"), None);
         assert_eq!(marked_path(&format!("{PATH_MARK}{PATH_MARK}")), None);
+    }
+
+    #[test]
+    fn picks_the_read_only_mode_an_agent_offers() {
+        let modes = |ids: &[&str]| {
+            let list: Vec<_> = ids.iter().map(|id| json!({ "id": id })).collect();
+            json!({ "modes": { "availableModes": list } })
+        };
+        assert_eq!(
+            read_only_mode(&modes(&["auto", "Read-Only", "full-access"])),
+            Some("Read-Only")
+        );
+        assert_eq!(read_only_mode(&modes(&["default", "plan"])), Some("plan"));
+        assert_eq!(
+            read_only_mode(&modes(&["plan", "read-only"])),
+            Some("read-only")
+        );
+        assert_eq!(read_only_mode(&modes(&["default", "yolo"])), None);
+        assert_eq!(read_only_mode(&json!({ "sessionId": "s" })), None);
+    }
+
+    #[tokio::test]
+    async fn stop_beats_slow_work() {
+        let (sender, mut stop) = watch::channel(false);
+        let pending = std::future::pending::<()>();
+        sender.send(true).unwrap();
+        assert_eq!(unless_stopped(pending, &mut stop).await, None);
+        let (_sender, mut stop) = watch::channel(false);
+        assert_eq!(unless_stopped(async { 7 }, &mut stop).await, Some(7));
     }
 }

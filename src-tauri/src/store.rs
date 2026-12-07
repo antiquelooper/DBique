@@ -131,20 +131,47 @@ pub enum AcpAgent {
 }
 
 impl AcpAgent {
-    /// Preset command lines; the settings dialog offers the same ones.
+    /// Preset command lines; the settings dialog offers the same ones. Versions are pinned so
+    /// `npx` runs the release that was tried, not whatever is published next; bump them together
+    /// with `AGENTS` in AgentLogo.tsx.
     const PRESETS: [(Self, &str); 4] = [
-        (Self::Codex, "npx -y @agentclientprotocol/codex-acp"),
-        (Self::Claude, "npx -y @agentclientprotocol/claude-agent-acp"),
-        (Self::Grok, "npx -y @xai-official/grok agent stdio"),
+        (Self::Codex, "npx -y @agentclientprotocol/codex-acp@2.13.0"),
+        (
+            Self::Claude,
+            "npx -y @agentclientprotocol/claude-agent-acp@0.115.0",
+        ),
+        (Self::Grok, "npx -y @xai-official/grok@1.0.104 agent stdio"),
         (Self::Omp, "omp acp"),
     ];
 
-    /// The preset whose command line is exactly `command`, else `Custom`.
+    /// The preset `command` runs, else `Custom`. A settings file written before the versions were
+    /// pinned (or with another version, or `@latest`) still names its preset, so the match
+    /// ignores the `@version` of the pinned npm package.
     pub fn from_command(command: &str) -> Self {
         Self::PRESETS
             .into_iter()
-            .find(|(_, preset)| command.split_whitespace().eq(preset.split_whitespace()))
+            .find(|(_, preset)| runs_preset(command, preset))
             .map_or(Self::Custom, |(agent, _)| agent)
+    }
+}
+
+/// `command` and `preset` are the same words, except that a pinned `@scope/pkg@1.2` word of the
+/// preset also matches `@scope/pkg` at any version.
+fn runs_preset(command: &str, preset: &str) -> bool {
+    // A leading `@` is the scope, not a version.
+    fn unversioned(word: &str) -> &str {
+        word.rfind('@')
+            .filter(|&at| at > 0)
+            .map_or(word, |at| &word[..at])
+    }
+    let (mut command, mut preset) = (command.split_whitespace(), preset.split_whitespace());
+    loop {
+        match (command.next(), preset.next()) {
+            (None, None) => return true,
+            (Some(c), Some(p))
+                if c == p || (unversioned(p) != p && unversioned(c) == unversioned(p)) => {}
+            _ => return false,
+        }
     }
 }
 
@@ -155,7 +182,7 @@ pub struct AiSettings {
     pub provider: Provider,
     pub base_url: String,
     pub model: String,
-    /// Agent command line for `Provider::Acp`, e.g. `npx -y @agentclientprotocol/claude-agent-acp`.
+    /// Agent command line for `Provider::Acp`, e.g. `npx -y @agentclientprotocol/claude-agent-acp@0.115.0`.
     pub acp_command: String,
     pub acp_agent: AcpAgent,
     /// The agent's model option value; empty is the agent's own default. Set from the
@@ -1508,7 +1535,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
             dir.path().join(SETTINGS_FILE),
-            r#"{"provider":"acp","acpCommand":"npx  -y @agentclientprotocol/claude-agent-acp"}"#,
+            r#"{"provider":"acp","acpCommand":"npx  -y @agentclientprotocol/claude-agent-acp@0.115.0"}"#,
         )
         .unwrap();
         let store = Store::load(dir.path().to_path_buf()).unwrap();
@@ -1518,6 +1545,62 @@ mod tests {
             AcpAgent::from_command("npx -y @google/gemini-cli --acp"),
             AcpAgent::Custom
         );
+    }
+
+    #[test]
+    fn a_preset_is_recognized_at_any_version_of_its_package() {
+        for (agent, command) in [
+            (
+                AcpAgent::Claude,
+                "npx -y @agentclientprotocol/claude-agent-acp",
+            ),
+            (
+                AcpAgent::Claude,
+                "npx -y @agentclientprotocol/claude-agent-acp@0.115.0",
+            ),
+            (
+                AcpAgent::Claude,
+                "npx  -y @agentclientprotocol/claude-agent-acp@0.99.1",
+            ),
+            (
+                AcpAgent::Claude,
+                "npx -y @agentclientprotocol/claude-agent-acp@latest",
+            ),
+            (AcpAgent::Codex, "npx -y @agentclientprotocol/codex-acp"),
+            (AcpAgent::Grok, "npx -y @xai-official/grok agent stdio"),
+            (
+                AcpAgent::Grok,
+                "npx -y @xai-official/grok@0.9.0 agent stdio",
+            ),
+            (AcpAgent::Omp, "omp acp"),
+            // Another package, other arguments or another runner is a different command.
+            (AcpAgent::Custom, "npx -y @agentclientprotocol/other-acp"),
+            (AcpAgent::Custom, "npx -y @other/claude-agent-acp@0.115.0"),
+            (AcpAgent::Custom, "npx -y claude-agent-acp@0.115.0"),
+            (
+                AcpAgent::Custom,
+                "npx @agentclientprotocol/claude-agent-acp",
+            ),
+            (
+                AcpAgent::Custom,
+                "npx -y @agentclientprotocol/claude-agent-acp@0.115.0 --verbose",
+            ),
+            (AcpAgent::Custom, "npx -y @xai-official/grok agent"),
+            (AcpAgent::Custom, "omp@1 acp"),
+            (AcpAgent::Custom, ""),
+        ] {
+            assert_eq!(AcpAgent::from_command(command), agent, "{command}");
+        }
+
+        // A file saved while the presets were unpinned keeps its card.
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(SETTINGS_FILE),
+            r#"{"provider":"acp","acpCommand":"npx -y @agentclientprotocol/codex-acp"}"#,
+        )
+        .unwrap();
+        let store = Store::load(dir.path().to_path_buf()).unwrap();
+        assert_eq!(store.ai_settings().acp_agent, AcpAgent::Codex);
     }
 
     #[test]

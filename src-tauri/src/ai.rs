@@ -3,7 +3,7 @@ pub mod acp;
 use std::collections::HashMap;
 use std::pin::pin;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::future::{Either, select};
 use reqwest::header::CONTENT_TYPE;
@@ -27,6 +27,9 @@ const RESULT_CELL_CHARS: usize = 200;
 const RESULT_CHARS: usize = 8000;
 /// Ends what the chat keeps of a stopped answer, so the model knows it was cut short.
 const STOPPED_NOTE: &str = "(Stopped by the user.)";
+/// How long a chat reuses the schema it read: long enough to spare a MongoDB query per
+/// collection on every turn, short enough to see a table the user just created.
+const SCHEMA_TTL: Duration = Duration::from_secs(120);
 
 /// Engine-specific instructions plus schema metadata. Never contains row values.
 pub fn system_prompt(kind: Kind, database: Option<&str>, schema: &str) -> String {
@@ -183,8 +186,8 @@ pub struct Chat {
     database: Option<String>,
     /// Results of approved runs since the last turn, sent ahead of the next message.
     pending: Option<String>,
-    /// Schema summary and the database it was read for: reading it can take many round trips.
-    schema: Option<(Option<String>, String)>,
+    /// Schema summary, the database it was read for and when: reading it can take many round trips.
+    schema: Option<(Option<String>, String, Instant)>,
 }
 
 impl Chat {
@@ -219,16 +222,22 @@ impl Chat {
         self.schema = None;
     }
 
-    /// The schema summary read earlier for `database`, if any.
+    /// The schema summary read earlier for `database`, if any and still fresh.
     pub fn schema(&self, database: Option<&str>) -> Option<&str> {
+        self.schema_at(database, Instant::now())
+    }
+
+    fn schema_at(&self, database: Option<&str>, now: Instant) -> Option<&str> {
         self.schema
             .as_ref()
-            .filter(|(db, _)| db.as_deref() == database)
-            .map(|(_, summary)| summary.as_str())
+            .filter(|(db, _, read)| {
+                db.as_deref() == database && now.saturating_duration_since(*read) < SCHEMA_TTL
+            })
+            .map(|(_, summary, _)| summary.as_str())
     }
 
     pub fn keep_schema(&mut self, database: Option<String>, summary: String) {
-        self.schema = Some((database, summary));
+        self.schema = Some((database, summary, Instant::now()));
     }
 
     pub fn record(&mut self, text: String, reply: String, database: Option<String>) {
@@ -671,6 +680,16 @@ mod tests {
         assert_eq!(chat.schema(None), None);
         chat.attach_result("R".into());
         assert_eq!(chat.schema(Some("shop")), None);
+    }
+
+    #[test]
+    fn schema_expires_so_new_tables_become_visible() {
+        let mut chat = Chat::default();
+        chat.keep_schema(Some("shop".into()), "users: id".into());
+        let read = Instant::now();
+        let soon = read + SCHEMA_TTL / 2;
+        assert_eq!(chat.schema_at(Some("shop"), soon), Some("users: id"));
+        assert_eq!(chat.schema_at(Some("shop"), read + SCHEMA_TTL * 2), None);
     }
 
     #[test]
