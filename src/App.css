@@ -44,7 +44,6 @@
   --find: #ffe9a8;
   --find-current: #ffc04d;
   --ok: #1a7f37;
-  --ok-fill: var(--ok);
   --ok-soft: rgba(26, 127, 55, 0.1);
   --overlay-shadow:
     0 8px 24px rgba(1, 4, 9, 0.18), 0 1px 3px rgba(1, 4, 9, 0.12);
@@ -89,7 +88,6 @@
   --find: #5a4c1a;
   --find-current: #8a6a12;
   --ok: #57ab5a;
-  --ok-fill: #2f6f37;
   --ok-soft: rgba(87, 171, 90, 0.12);
   /* A black ground swallows a soft shadow; overlays need a deeper one to lift. */
   --overlay-shadow: 0 8px 24px rgba(0, 0, 0, 0.7), 0 1px 3px rgba(0, 0, 0, 0.6);
@@ -465,17 +463,6 @@ samp {
 
 .btn.danger:hover:not(:disabled) {
   background: var(--danger-fill);
-  filter: brightness(1.08);
-}
-
-.btn.ok:enabled {
-  border-color: var(--ok-fill);
-  background: var(--ok-fill);
-  color: #ffffff;
-}
-
-.btn.ok:hover:not(:disabled) {
-  background: var(--ok-fill);
   filter: brightness(1.08);
 }
 

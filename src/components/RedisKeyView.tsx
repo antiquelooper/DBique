@@ -358,7 +358,7 @@ export function RedisKeyView({
         </button>
         <button
           type="button"
-          className="btn square ok"
+          className="btn square"
           title={tr("common.refresh")}
           aria-label={tr("common.refresh")}
           onClick={reload}
