@@ -811,12 +811,17 @@ pub async fn edit_key(
             member,
             score,
             old_member: None,
-        } => add(m, db, &["ZADD", key, "NX", &score, &member]).await,
+        } => {
+            check_score(&score)?;
+            add(m, db, &["ZADD", key, "NX", &score, &member]).await
+        }
         KeyEdit::ZsetAdd {
             member,
             score,
             old_member: Some(old),
         } => {
+            // A bad score fails ZADD only at EXEC, after ZREM already dropped the old member.
+            check_score(&score)?;
             let (present, taken): (Option<Value>, Option<Value>) = query(
                 m,
                 on_db(db)
@@ -1017,9 +1022,7 @@ fn new_key_args<'a>(key: &'a str, items: &'a [KeyEdit]) -> Result<Vec<&'a str>> 
                 score,
                 old_member: None,
             } => {
-                if !score.parse::<f64>().is_ok_and(|s| !s.is_nan()) {
-                    return Err(AppError::Invalid(format!("{score:?} is not a valid score")));
-                }
+                check_score(score)?;
                 args.extend([score.as_str(), member]);
                 "ZADD"
             }
@@ -1318,6 +1321,14 @@ fn gone(name: &str) -> AppError {
 
 fn exists(name: &str) -> AppError {
     AppError::Invalid(format!("{name:?} already exists"))
+}
+
+fn check_score(score: &str) -> Result<()> {
+    if score.parse::<f64>().is_ok_and(|s| !s.is_nan()) {
+        Ok(())
+    } else {
+        Err(AppError::Invalid(format!("{score:?} is not a valid score")))
+    }
 }
 
 fn binary() -> AppError {
@@ -1903,5 +1914,15 @@ mod tests {
             "j",
             &[edit(json!({ "op": "jsonSet", "value": "{" }))]
         )));
+    }
+
+    #[test]
+    fn checks_scores() {
+        for ok in ["1", "-2.5", "inf", "+inf", "-inf"] {
+            assert!(check_score(ok).is_ok(), "{ok}");
+        }
+        for bad in ["1,5", "abc", "nan", ""] {
+            assert!(check_score(bad).is_err(), "{bad}");
+        }
     }
 }
