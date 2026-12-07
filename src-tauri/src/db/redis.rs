@@ -32,6 +32,8 @@ pub(super) const SCAN_COUNT: usize = 1000;
 const DEFAULT_DATABASES: u32 = 16;
 /// String and JSON values are cut at this many bytes for display, and longer strings are not editable.
 pub const VALUE_CAP: usize = 1 << 20;
+/// JSON.GET has no byte range, so a document whose server memory is past this is not read at all.
+const JSON_READ_CAP: usize = 64 << 20;
 
 pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<ConnectionManager> {
     // RESP3 so hashes come back as maps and can be shown as key/value rows.
@@ -664,8 +666,15 @@ pub async fn key_page(
             Ok(whole(bytes, len > VALUE_CAP))
         }
         "ReJSON-RL" => {
-            // shortcut: JSON.GET has no byte range, so a huge document is read whole before the cut;
-            // fine until JSON keys reach tens of MB.
+            let (size,): (usize,) =
+                query(m, on_db(db).cmd("JSON.DEBUG").arg("MEMORY").arg(key)).await?;
+            if size > JSON_READ_CAP {
+                return Err(AppError::Invalid(format!(
+                    "This JSON document takes {} MB on the server, too large to show here; \
+                     read a part of it with JSON.GET <key> <path> in the query tab",
+                    size >> 20
+                )));
+            }
             let (mut bytes,): (Vec<u8>,) = query(m, on_db(db).cmd("JSON.GET").arg(key)).await?;
             let cut = bytes.len() > VALUE_CAP;
             bytes.truncate(VALUE_CAP);
