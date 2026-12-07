@@ -234,7 +234,8 @@ async fn mysql_dump_restores_into_an_identical_database() {
     .await;
 
     let dumped = mysql_dump::dump(pool, "shop", &path).await.unwrap();
-    assert_eq!((dumped.tables, dumped.views), (6, 1));
+    // Seed: the six shop tables plus page_views (02-page-views.sql), and one view.
+    assert_eq!((dumped.tables, dumped.views), (7, 1));
     assert!(dumped.rows >= 5000, "events alone has 5000 rows");
     assert_eq!(dumped.bytes, std::fs::metadata(&path).unwrap().len());
     let text = std::fs::read_to_string(&path).unwrap();
@@ -265,7 +266,7 @@ async fn mysql_dump_restores_into_an_identical_database() {
 
     let source = fingerprints(&session, &conn, "shop").await;
     let copy = fingerprints(&session, &conn, "it_restore").await;
-    assert_eq!(source.len(), 6);
+    assert_eq!(source.len(), 7);
     assert_eq!(source, copy, "row counts and checksums per table");
     assert_eq!(
         scalar(
