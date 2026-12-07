@@ -21,6 +21,9 @@ const PAGE: usize = 100;
 const KEYS_COUNT: usize = 1000;
 /// A translated `KEYS` page stops after this long, however few keys it found: its cursor goes on.
 const KEYS_BUDGET: Duration = Duration::from_secs(2);
+/// Elements a read that has no pages (`HKEYS`, `SUNION`, …) may return before it is refused: the
+/// driver holds the whole reply in memory, and only then is it cut at `ROW_LIMIT`.
+const WHOLE_READ_CAP: i64 = 100_000;
 
 /// A reply with its RESP type, in the shape the transcript prints (`redis-cli` style).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -164,7 +167,7 @@ pub async fn run(
             stop,
         } => range(m, db, &tokens, (command, len), (start, stop), cursor).await?,
     };
-    out.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    out.elapsed_ms = crate::db::elapsed_ms(started);
     Ok(out)
 }
 
@@ -247,6 +250,134 @@ fn plan(tokens: &[Vec<u8>]) -> Plan {
             }
         }
         _ => Plan::Plain,
+    }
+}
+
+/// Which of a command's key cardinalities bounds its reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fold {
+    /// The first key (`HKEYS`, `SDIFF`).
+    First,
+    /// The smallest (`SINTER`).
+    Min,
+    /// The total (`SUNION`).
+    Sum,
+}
+
+impl Fold {
+    fn apply(self, sizes: &[i64]) -> i64 {
+        let mut sizes = sizes.iter().copied();
+        match self {
+            Self::First => sizes.next(),
+            Self::Min => sizes.min(),
+            Self::Sum => Some(sizes.fold(0, i64::saturating_add)),
+        }
+        .unwrap_or(0)
+    }
+}
+
+/// How a command that has no pages of its own is kept from returning a huge reply.
+#[derive(Debug, PartialEq)]
+enum Bound {
+    /// As typed.
+    None,
+    /// With a `LIMIT` / `COUNT` of at most `ROW_LIMIT + 1`: the extra element is what makes
+    /// the reply count as cut.
+    Sent(Vec<Vec<u8>>),
+    /// The reply holds as many elements as these keys' `len` command counts, `fold`ed.
+    Sized { len: &'static str, fold: Fold },
+}
+
+/// `tokens` with the `word` clause from `tokens[4..]` capped (`at`: tokens from the keyword to its
+/// count), or added when it is missing. A count already within `ROW_LIMIT` stays as typed.
+fn capped(tokens: &[Vec<u8>], word: &str, at: usize) -> Bound {
+    let limit = (ROW_LIMIT + 1).to_string().into_bytes();
+    let mut sent = tokens.to_vec();
+    match tokens[4..]
+        .iter()
+        .position(|t| t.eq_ignore_ascii_case(word.as_bytes()))
+    {
+        Some(p) => {
+            // A missing count is the server's to reject.
+            let Some(count) = sent.get_mut(4 + p + at) else {
+                return Bound::None;
+            };
+            if int(count).is_some_and(|c| (0..=ROW_LIMIT as i64).contains(&c)) {
+                return Bound::None;
+            }
+            *count = limit;
+        }
+        None => {
+            sent.push(word.into());
+            if at == 2 {
+                sent.push(b"0".into());
+            }
+            sent.push(limit);
+        }
+    }
+    Bound::Sent(sent)
+}
+
+/// Bounds the commands that `plan` runs as typed and that can return a whole collection. `KEYS`
+/// is refused: the CLI pages it as `SCAN`, anywhere else it would block the server.
+fn restrict(tokens: &[Vec<u8>]) -> Result<Bound> {
+    let Some(name) = tokens.first() else {
+        return Ok(Bound::None);
+    };
+    let name = String::from_utf8_lossy(name).to_ascii_uppercase();
+    let args = &tokens[1..];
+    let by_score_or_lex =
+        |t: &Vec<u8>| t.eq_ignore_ascii_case(b"BYSCORE") || t.eq_ignore_ascii_case(b"BYLEX");
+    let sized = |len, fold| Ok(Bound::Sized { len, fold });
+    match (name.as_str(), args.len()) {
+        ("KEYS", _) => Err(AppError::Invalid(
+            "KEYS blocks the server while it walks the whole keyspace: use SCAN 0 MATCH <pattern> \
+             COUNT 100 instead"
+                .into(),
+        )),
+        ("HKEYS" | "HVALS", 1) => sized("HLEN", Fold::First),
+        ("SUNION", n) if n >= 1 => sized("SCARD", Fold::Sum),
+        ("SINTER", n) if n >= 1 => sized("SCARD", Fold::Min),
+        ("SDIFF", n) if n >= 1 => sized("SCARD", Fold::First),
+        ("ZRANGEBYSCORE" | "ZREVRANGEBYSCORE" | "ZRANGEBYLEX" | "ZREVRANGEBYLEX", 3..) => {
+            Ok(capped(tokens, "LIMIT", 2))
+        }
+        // Rank ranges are windowed by `plan`; only these have no rank to window by.
+        ("ZRANGE", 4..) if args[3..].iter().any(by_score_or_lex) => Ok(capped(tokens, "LIMIT", 2)),
+        ("XRANGE" | "XREVRANGE", 3..) => Ok(capped(tokens, "COUNT", 1)),
+        _ => Ok(Bound::None),
+    }
+}
+
+/// Refuses a reply of more than `WHOLE_READ_CAP` elements.
+fn check_size(elements: i64) -> Result<()> {
+    if elements > WHOLE_READ_CAP {
+        return Err(AppError::Invalid(format!(
+            "The reply would hold up to {elements} elements, all read into memory at once: page \
+             through them with HSCAN or SSCAN instead"
+        )));
+    }
+    Ok(())
+}
+
+/// What a command without pages is sent as when the reply has to be bounded: `None` runs it as
+/// typed. A command that returns a whole collection is refused when the collection is huge.
+pub(super) async fn bounded(
+    m: &mut ConnectionManager,
+    db: u32,
+    tokens: &[Vec<u8>],
+) -> Result<Option<Vec<Vec<u8>>>> {
+    match restrict(tokens)? {
+        Bound::None => Ok(None),
+        Bound::Sent(sent) => Ok(Some(sent)),
+        Bound::Sized { len, fold } => {
+            let mut sizes = Vec::with_capacity(tokens.len() - 1);
+            for key in &tokens[1..] {
+                sizes.push(ask::<i64>(m, db, cmd(len, &[key.as_slice()])).await?);
+            }
+            check_size(fold.apply(&sizes))?;
+            Ok(None)
+        }
     }
 }
 
@@ -405,14 +536,16 @@ fn cmd(name: &str, args: &[&[u8]]) -> Cmd {
 }
 
 async fn plain(m: &mut ConnectionManager, db: u32, tokens: &[Vec<u8>]) -> Result<CliOutput> {
+    let sent = bounded(m, db, tokens).await?;
     let mut command = Cmd::new();
-    for token in tokens {
+    for token in sent.as_deref().unwrap_or(tokens) {
         command.arg(token.as_slice());
     }
     let value: Value = ask(m, db, command).await?;
     let mut truncated = false;
     let reply = reply(value, true, &mut truncated);
     Ok(CliOutput {
+        executed: sent.as_deref().map(line_text),
         truncated,
         ..output(reply)
     })
@@ -949,5 +1082,96 @@ mod tests {
                 {"t": "map", "v": [[{"t": "int", "v": "1"}, {"t": "status", "v": "OK"}]]},
             ]})
         );
+    }
+
+    fn restricted(line: &str) -> Result<Bound> {
+        restrict(&tokens(line))
+    }
+
+    fn sent(line: &str) -> String {
+        match restricted(line).unwrap() {
+            Bound::Sent(sent) => line_text(&sent),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn keys_is_refused_outside_the_cli_pages() {
+        for line in ["KEYS *", "keys", "KEYS a b"] {
+            assert!(
+                matches!(restricted(line), Err(AppError::Invalid(m)) if m.contains("SCAN")),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn range_reads_without_pages_are_limited() {
+        let more = ROW_LIMIT + 1;
+        assert_eq!(
+            sent("ZRANGEBYSCORE z -inf +inf"),
+            format!("ZRANGEBYSCORE z -inf +inf LIMIT 0 {more}")
+        );
+        assert_eq!(
+            sent("zrevrangebyscore z +inf -inf WITHSCORES"),
+            format!("zrevrangebyscore z +inf -inf WITHSCORES LIMIT 0 {more}")
+        );
+        assert_eq!(
+            sent("ZRANGE z - + BYLEX"),
+            format!("ZRANGE z - + BYLEX LIMIT 0 {more}")
+        );
+        assert_eq!(
+            sent("ZRANGE z 0 100 BYSCORE REV WITHSCORES"),
+            format!("ZRANGE z 0 100 BYSCORE REV WITHSCORES LIMIT 0 {more}")
+        );
+        assert_eq!(sent("XRANGE s - +"), format!("XRANGE s - + COUNT {more}"));
+        assert_eq!(
+            sent("XREVRANGE s + - count 5000"),
+            format!("XREVRANGE s + - count {more}")
+        );
+        // A limit the user chose that is a small page of its own stays.
+        assert_eq!(
+            restricted("ZRANGEBYSCORE z 0 9 LIMIT 5 10").unwrap(),
+            Bound::None
+        );
+        assert_eq!(restricted("XRANGE s - + COUNT 10").unwrap(), Bound::None);
+        // No count is the server's error; a limit past the cap, or "all", is cut down.
+        assert_eq!(
+            restricted("ZRANGEBYSCORE z 0 9 LIMIT 0").unwrap(),
+            Bound::None
+        );
+        assert_eq!(
+            sent("ZRANGEBYSCORE z 0 9 LIMIT 0 -1"),
+            format!("ZRANGEBYSCORE z 0 9 LIMIT 0 {more}")
+        );
+        // Rank ranges are `plan`'s; a command that is not a range read is left alone.
+        assert_eq!(restricted("ZRANGE z 0 10").unwrap(), Bound::None);
+        assert_eq!(restricted("GET XRANGE").unwrap(), Bound::None);
+    }
+
+    #[test]
+    fn whole_collection_reads_are_sized_first() {
+        let sized = |len, fold| Bound::Sized { len, fold };
+        assert_eq!(restricted("HKEYS h").unwrap(), sized("HLEN", Fold::First));
+        assert_eq!(restricted("hvals h").unwrap(), sized("HLEN", Fold::First));
+        assert_eq!(restricted("SUNION a b").unwrap(), sized("SCARD", Fold::Sum));
+        assert_eq!(restricted("SINTER a b").unwrap(), sized("SCARD", Fold::Min));
+        assert_eq!(
+            restricted("SDIFF a b").unwrap(),
+            sized("SCARD", Fold::First)
+        );
+        // Wrong arity is the server's to reject.
+        assert_eq!(restricted("HKEYS").unwrap(), Bound::None);
+        assert_eq!(restricted("SUNION").unwrap(), Bound::None);
+
+        assert_eq!(Fold::Sum.apply(&[40_000, 70_000]), 110_000);
+        assert_eq!(Fold::Min.apply(&[9, 3, 5]), 3);
+        assert_eq!(Fold::First.apply(&[9, 3]), 9);
+        assert_eq!(Fold::Sum.apply(&[i64::MAX, 1]), i64::MAX);
+        assert!(check_size(WHOLE_READ_CAP).is_ok());
+        assert!(matches!(
+            check_size(WHOLE_READ_CAP + 1),
+            Err(AppError::Invalid(m)) if m.contains("HSCAN")
+        ));
     }
 }

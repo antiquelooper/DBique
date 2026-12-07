@@ -328,9 +328,12 @@ async fn zrange_withscores_pages_by_rank() {
         zrev.executed.as_deref(),
         Some("ZREVRANGE it_redis_cli:z 0 99 WITHSCORES")
     );
-    // BYSCORE has no ranks to window by: it runs as typed.
+    // BYSCORE has no ranks to window by: it runs capped, one past the shown rows to tell truncation.
     let by_score = cli(&session, "ZRANGE it_redis_cli:z 0 9 BYSCORE", None).await;
-    assert_eq!((by_score.executed, by_score.more), (None, None));
+    assert_eq!(
+        (by_score.executed.as_deref(), by_score.more),
+        (Some("ZRANGE it_redis_cli:z 0 9 BYSCORE LIMIT 0 1001"), None)
+    );
     assert_eq!(items(&by_score.reply).len(), 10);
     clean(&session).await;
 }

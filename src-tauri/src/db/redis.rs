@@ -2,9 +2,9 @@ pub mod cli;
 pub mod mem;
 pub mod tools;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::str::FromStr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use redis::{
@@ -23,9 +23,10 @@ use crate::store::Connection;
 
 /// Long enough for slow commands; the driver default (500 ms) is meant for caches, not a console.
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
-/// Keys listed per database at most. A listing of exactly this many may be cut short,
-/// and the tree says so.
+/// Keys listed per database at most.
 pub const KEY_LIMIT: usize = 5000;
+/// The key tree stops scanning after this long, however few keys it found.
+pub const LIST_BUDGET: Duration = Duration::from_secs(10);
 /// Keys the server examines per SCAN round trip.
 pub(super) const SCAN_COUNT: usize = 1000;
 /// The server default, assumed when `CONFIG GET databases` is refused.
@@ -101,7 +102,7 @@ pub fn client(
 }
 
 /// `[]` lists the databases with key counts; `[db]` lists that database's keys with their
-/// types, via SCAN (never KEYS) and at most `KEY_LIMIT`.
+/// types (see `list_keys`).
 pub async fn list_objects(
     manager: &ConnectionManager,
     default_db: Option<&str>,
@@ -111,7 +112,7 @@ pub async fn list_objects(
     let mut manager = manager.clone();
     match path {
         [] => list_databases(&mut manager, db_index(default_db)?).await,
-        [db] => list_keys(&mut manager, db_index(Some(db))?, filter).await,
+        [db] => Ok(list_keys(&manager, db, filter, LIST_BUDGET).await?.keys),
         _ => Err(AppError::Invalid("Redis keys have no children".into())),
     }
 }
@@ -155,14 +156,39 @@ async fn list_databases(
         .collect())
 }
 
-async fn list_keys(
-    manager: &mut ConnectionManager,
-    db: u32,
+/// Why a key listing holds fewer keys than the database has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Truncation {
+    /// More than `KEY_LIMIT` keys match.
+    Limit,
+    /// The time budget ran out before the scan reached the end.
+    Time,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyList {
+    pub keys: Vec<ObjectNode>,
+    /// `None`: every key that matches is listed.
+    pub truncated: Option<Truncation>,
+}
+
+/// The keys of database `db` that match `filter`, with their types, via SCAN (never KEYS): at
+/// most `KEY_LIMIT`, and the scan stops after `budget`. Fails when nothing matched in that time.
+pub async fn list_keys(
+    manager: &ConnectionManager,
+    db: &str,
     filter: Option<&str>,
-) -> Result<Vec<ObjectNode>> {
+    budget: Duration,
+) -> Result<KeyList> {
+    let db = db_index(Some(db))?;
+    let manager = &mut manager.clone();
     let pattern = scan_pattern(filter);
-    let mut keys: Vec<Vec<u8>> = Vec::new();
+    // SCAN may return a key more than once; the set drops repeats and keeps the order.
+    let mut keys: BTreeSet<Vec<u8>> = BTreeSet::new();
     let mut cursor: u64 = 0;
+    let deadline = Instant::now() + budget;
     loop {
         let ((next, batch),): ((u64, Vec<Vec<u8>>),) = on_db(db)
             .cmd("SCAN")
@@ -176,22 +202,44 @@ async fn list_keys(
             .map_err(AppError::query)?;
         keys.extend(batch);
         cursor = next;
-        if cursor == 0 || keys.len() >= KEY_LIMIT {
+        if cursor == 0 || keys.len() > KEY_LIMIT {
+            break;
+        }
+        // A sparse pattern in a huge keyspace can take very many rounds to find anything.
+        if Instant::now() >= deadline {
+            if keys.is_empty() {
+                return Err(AppError::Query(format!(
+                    "No key matched in the first {} s of scanning this database; the search was \
+                     stopped",
+                    budget.as_secs()
+                )));
+            }
             break;
         }
     }
+    // The limit is crossed by one key, so it is certain; else a cursor not back at 0 means the
+    // budget stopped the scan.
+    let truncated = if keys.len() > KEY_LIMIT {
+        Some(Truncation::Limit)
+    } else if cursor != 0 {
+        Some(Truncation::Time)
+    } else {
+        None
+    };
+    let keys: Vec<Vec<u8>> = keys.into_iter().take(KEY_LIMIT).collect();
     if keys.is_empty() {
-        return Ok(Vec::new());
+        return Ok(KeyList {
+            keys: Vec::new(),
+            truncated,
+        });
     }
-    keys.truncate(KEY_LIMIT);
-    keys.sort();
     let mut types = on_db(db);
     for key in &keys {
         types.cmd("TYPE").arg(key.as_slice());
     }
     let types: Vec<String> = types.query_async(manager).await.map_err(AppError::query)?;
     let db = db.to_string();
-    Ok(keys
+    let keys = keys
         .into_iter()
         .zip(types)
         .map(|(key, kind)| {
@@ -204,7 +252,8 @@ async fn list_keys(
                 meta: Some(kind),
             }
         })
-        .collect())
+        .collect();
+    Ok(KeyList { keys, truncated })
 }
 
 /// A filter with glob characters is used as is; anything else matches as a substring.
@@ -319,21 +368,60 @@ pub async fn key_patterns(manager: &ConnectionManager, db: Option<&str>) -> Resu
     })
 }
 
-/// Keeps a `:`-separated segment only when it is a short word of letters, `_` and `-`; ids,
-/// numbers, emails and hashes become `*`. The last segment is always `*`: it is what tells one
-/// key from its siblings (`app:version`, `session:abcdef`).
-pub fn key_pattern(key: &str) -> String {
-    let word = |s: &str| {
-        (1..=32).contains(&s.len())
-            && s.bytes()
-                .all(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'-')
-    };
+/// A short word of letters, `_` and `-`: the only kind of segment a pattern can show.
+fn is_word(s: &str) -> bool {
+    (1..=32).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'-')
+}
+
+/// Where each word after a key's first segment has been seen, by position: the distinct
+/// prefixes (the key up to the word) it followed.
+type Prefixes<'a> = HashMap<(usize, &'a str), HashSet<&'a str>>;
+
+fn prefixes<'a>(keys: impl IntoIterator<Item = &'a str>) -> Prefixes<'a> {
+    let mut seen = Prefixes::new();
+    for key in keys {
+        let mut start = 0;
+        for (i, segment) in key.split(':').enumerate() {
+            if i > 0 && is_word(segment) {
+                seen.entry((i, segment))
+                    .or_default()
+                    .insert(&key[..start - 1]);
+            }
+            start += segment.len() + 1;
+        }
+    }
+    seen
+}
+
+/// A key's shape: its `:`-separated segments, each shown only when it is structure and `*`
+/// otherwise, so ids, numbers, emails, hashes and names never reach the pattern.
+/// - The first segment is the namespace: shown when it is a word.
+/// - A later word is shown only when it followed at least two different prefixes (`user` in
+///   `tenant:a:user:1` and `tenant:b:user:1`). One that followed a single prefix could be a
+///   name or a tenant (`alice` in `user:alice:cart`).
+/// - The last segment is always `*`: it is what tells one key from its siblings
+///   (`app:version`, `session:abcdef`).
+///
+/// shortcut: a namespace that sits under one prefix only (`otp:user:1`) is hidden too, and a
+/// first segment that is a name (`alice:cart`) shows once two keys share it; upgrade when
+/// patterns need to keep more structure.
+fn key_pattern<'a>(key: &'a str, seen: &Prefixes<'a>) -> String {
     let segments: Vec<&str> = key.split(':').collect();
     let last = segments.len() - 1;
     segments
         .iter()
         .enumerate()
-        .map(|(i, s)| if i < last && word(s) { s } else { "*" })
+        .map(|(i, s)| {
+            let structure = if i == 0 {
+                is_word(s)
+            } else {
+                seen.get(&(i, *s))
+                    .is_some_and(|prefixes| prefixes.len() > 1)
+            };
+            if i < last && structure { s } else { "*" }
+        })
         .collect::<Vec<_>>()
         .join(":")
 }
@@ -343,11 +431,13 @@ pub fn key_pattern(key: &str) -> String {
 /// shape of the same length (`*:*`).
 fn group_patterns(keys: impl IntoIterator<Item = (String, String)>) -> Vec<KeyPattern> {
     type Groups = BTreeMap<String, (usize, BTreeSet<String>)>;
+    let keys: Vec<(String, String)> = keys.into_iter().collect();
+    let seen = prefixes(keys.iter().map(|(key, _)| key.as_str()));
     let mut groups = Groups::new();
-    for (key, kind) in keys {
-        let (count, kinds) = groups.entry(key_pattern(&key)).or_default();
+    for (key, kind) in &keys {
+        let (count, kinds) = groups.entry(key_pattern(key, &seen)).or_default();
         *count += 1;
-        kinds.insert(kind);
+        kinds.insert(kind.clone());
     }
     let mut folded = Groups::new();
     for (pattern, (count, kinds)) in groups {
@@ -401,13 +491,16 @@ pub async fn execute(
     }
     // Streaming and connection-state commands would break the connection every tab shares.
     cli::refuse(&tokens)?;
+    let manager = &mut manager.clone();
+    // `KEYS` and whole-collection reads are not sent as typed: the reply is held whole in memory.
+    let bounded = cli::bounded(manager, db, &tokens).await?;
     let mut cmd = Cmd::new();
-    for token in &tokens {
+    for token in bounded.as_deref().unwrap_or(&tokens) {
         cmd.arg(token.as_slice());
     }
     let (reply,): (Value,) = on_db(db)
         .add_command(cmd)
-        .query_async(&mut manager.clone())
+        .query_async(manager)
         .await
         .map_err(AppError::query)?;
     Ok(to_result(reply))
@@ -1751,24 +1844,57 @@ mod tests {
 
     #[test]
     fn collapses_keys_into_patterns() {
-        for (key, pattern) in [
-            ("user:1", "user:*"),
-            ("session:ab12cd", "session:*"),
-            ("a@b.com:cart", "*:*"),
-            ("app:config", "app:*"),
-            ("hll:daily-users", "hll:*"),
-            ("otp:user:482913", "otp:user:*"),
-            ("product:W-001", "product:*"),
-            ("app:배너", "app:*"),
-            ("a::b", "a:*:*"),
-            ("plain", "*"),
-            ("", "*"),
-        ] {
-            assert_eq!(key_pattern(key), pattern, "{key:?}");
-        }
+        let shapes = |keys: &[&str]| -> Vec<String> {
+            let seen = prefixes(keys.iter().copied());
+            keys.iter().map(|k| key_pattern(k, &seen)).collect()
+        };
+        assert_eq!(
+            shapes(&[
+                "user:1",
+                "session:ab12cd",
+                "a@b.com:cart",
+                "app:config",
+                "hll:daily-users",
+                "product:W-001",
+                "app:배너",
+                "a::b",
+                "plain",
+                "",
+            ]),
+            [
+                "user:*",
+                "session:*",
+                "*:*",
+                "app:*",
+                "hll:*",
+                "product:*",
+                "app:*",
+                "a:*:*",
+                "*",
+                "*"
+            ]
+        );
+        // `user` follows several prefixes at its position, so it is structure; the id is not.
+        assert_eq!(
+            shapes(&[
+                "otp:user:482913",
+                "login:user:7",
+                "tenant:a:user:1",
+                "tenant:b:user:1"
+            ]),
+            [
+                "otp:user:*",
+                "login:user:*",
+                "tenant:*:user:*",
+                "tenant:*:user:*"
+            ]
+        );
         let max = "a".repeat(32);
-        assert_eq!(key_pattern(&format!("{max}:x")), format!("{max}:*"));
-        assert_eq!(key_pattern(&format!("{max}a:x")), "*:*");
+        let long = format!("{max}a");
+        assert_eq!(
+            shapes(&[&format!("{max}:x"), &format!("{long}:x")]),
+            [format!("{max}:*"), "*:*".into()]
+        );
     }
 
     #[test]
@@ -1781,6 +1907,8 @@ mod tests {
             ("user:2", "hash"),
             ("app:cfg:a", "string"),
             ("app:cfg:b", "string"),
+            ("web:cfg:a", "string"),
+            ("web:cfg:b", "string"),
         ];
         let patterns = group_patterns(keys.map(|(k, t)| (k.to_string(), t.to_string())));
         let shown: Vec<(&str, usize)> = patterns
@@ -1789,10 +1917,39 @@ mod tests {
             .collect();
         assert_eq!(
             shown,
-            [("*:*", 2), ("app:cfg:*", 2), ("user:*", 2), ("*", 1)]
+            [
+                ("*:*", 2),
+                ("app:cfg:*", 2),
+                ("user:*", 2),
+                ("web:cfg:*", 2),
+                ("*", 1)
+            ]
         );
         for p in &patterns {
             for word in ["version", "dbtest", "john", "smith"] {
+                assert!(!p.pattern.contains(word), "{p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn names_after_the_namespace_are_hidden_unless_they_recur() {
+        // `alice` and `bob` each follow only `user`; `cart` follows both of them.
+        let keys = [
+            "user:alice:profile",
+            "user:alice:prefs",
+            "user:bob:profile",
+            "user:alice:cart:1",
+            "user:bob:cart:2",
+        ];
+        let patterns = group_patterns(keys.map(|k| (k.to_string(), "hash".to_string())));
+        let shown: Vec<(&str, usize)> = patterns
+            .iter()
+            .map(|p| (p.pattern.as_str(), p.count))
+            .collect();
+        assert_eq!(shown, [("user:*:*", 3), ("user:*:cart:*", 2)]);
+        for p in &patterns {
+            for word in ["alice", "bob", "profile", "prefs"] {
                 assert!(!p.pattern.contains(word), "{p:?}");
             }
         }

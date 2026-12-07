@@ -1061,6 +1061,13 @@ export interface MongoEditReport {
 
 // Redis keys and tools
 
+/** `redis_list_keys`: a database's keys for the tree. */
+export interface KeyList {
+  keys: ObjectNode[];
+  /** Why the list stops short of every matching key: "limit" is the key cap, "time" the scan's time budget. Null when it is complete. */
+  truncated: "limit" | "time" | null;
+}
+
 /** Header of a Redis key view. */
 export interface KeyInfo {
   /** TYPE: "string", "hash", "list", "set", "zset", "stream", "ReJSON-RL", … */

@@ -253,16 +253,17 @@ Responses are shown with their types visible, like `redis-cli`.
 
 So that reading even a very large key does not freeze the server or the screen, commands that read a whole collection are turned into equivalent paged commands and fetched one page (about 100 items) at a time. Clicking **Load more** below the response appends the next page.
 
-| You type                                              | What is actually sent                                                                                                      |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `HGETALL key`                                         | Starting with `HSCAN key 0 COUNT 100` (100 fields/values at a time)                                                        |
-| `SMEMBERS key`                                        | Starting with `SSCAN key 0 COUNT 100`                                                                                      |
-| `LRANGE key 0 -1` (a range that may exceed 100 items) | `LRANGE key 0 99`, `100 199`… in windows of 100                                                                            |
-| `ZRANGE key 0 -1 [WITHSCORES]` (`REV` works too)      | `ZRANGE key 0 99 …` in windows of 100. Commands with `BYSCORE`/`BYLEX`/`LIMIT` run as written                              |
-| `KEYS pattern`                                        | `SCAN 0 MATCH pattern COUNT 1000` until 100 have been collected (up to 2 seconds). `KEYS` is never sent to the server      |
-| `SCAN 0 …`, `HSCAN`, `SSCAN`, `ZSCAN`                 | Run as written, and the server response (including the cursor) is shown as is. **Load more** continues with the new cursor |
+| You type                                              | What is actually sent                                                                                                                                                |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HGETALL key`                                         | Starting with `HSCAN key 0 COUNT 100` (100 fields/values at a time)                                                                                                  |
+| `SMEMBERS key`                                        | Starting with `SSCAN key 0 COUNT 100`                                                                                                                                |
+| `LRANGE key 0 -1` (a range that may exceed 100 items) | `LRANGE key 0 99`, `100 199`… in windows of 100                                                                                                                      |
+| `ZRANGE key 0 -1 [WITHSCORES]` (`REV` works too)      | `ZRANGE key 0 99 …` in windows of 100. Commands with `BYSCORE`/`BYLEX`, and `ZRANGEBYSCORE`/`ZRANGEBYLEX`, run with `LIMIT 0 1001` added (a smaller `LIMIT` is kept) |
+| `KEYS pattern`                                        | `SCAN 0 MATCH pattern COUNT 1000` until 100 have been collected (up to 2 seconds). `KEYS` is never sent to the server                                                |
+| `SCAN 0 …`, `HSCAN`, `SSCAN`, `ZSCAN`                 | Run as written, and the server response (including the cursor) is shown as is. **Load more** continues with the new cursor                                           |
 
-- Ranges of 100 items or fewer (`LRANGE key 0 49`) and commands with no paged form (`HKEYS`, `SUNION`, `MGET`, etc.) run as written.
+- Ranges of 100 items or fewer (`LRANGE key 0 49`) and commands like `MGET` run as written. `XRANGE`/`XREVRANGE` get `COUNT 1001` added.
+- `HKEYS`, `HVALS`, `SUNION`, `SINTER`, and `SDIFF` first check the key size (`HLEN`/`SCARD`); if the result could exceed 100,000 items they are refused with a pointer to `HSCAN`/`SSCAN`.
 - `SCAN`-family commands can return the same element twice, so elements already present are dropped when appending.
 - If the collection changes between pages, the `LRANGE`/`ZRANGE` windows can shift.
 

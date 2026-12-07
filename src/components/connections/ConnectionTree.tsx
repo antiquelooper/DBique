@@ -31,6 +31,7 @@ import type {
   AppError,
   Connection,
   Folder,
+  KeyList,
   ObjectNode,
   SessionStatus,
   Tree,
@@ -813,15 +814,18 @@ function Row({
 function Note({
   depth,
   error,
+  wrap,
   children,
 }: {
   depth: number;
   error?: boolean;
+  /** For a sentence the user must read whole: wraps instead of ending in an ellipsis. */
+  wrap?: boolean;
   children: ReactNode;
 }) {
   return (
     <li
-      className={error ? "tree-note error" : "tree-note"}
+      className={`tree-note${error ? " error" : ""}${wrap ? " wrap" : ""}`}
       style={{ paddingLeft: 22 + depth * 14 }}
     >
       {children}
@@ -1286,10 +1290,12 @@ function ObjectItem({
 
 interface Listing {
   items?: ObjectNode[];
+  /** A Redis key listing only: why it stops short of the matching keys. */
+  truncated?: KeyList["truncated"];
   error?: string;
 }
 
-/** A key search. An object, so pressing Enter on unchanged text still refetches. */
+/** A key search; only a Redis key listing has one. An object, so pressing Enter on unchanged text still refetches. */
 interface Search {
   text: string | null;
 }
@@ -1307,9 +1313,14 @@ function useObjects(
     // A refresh keeps the current items on screen (and the scroll position) until new ones arrive.
     if (seenEpoch.current === epoch) setListing({});
     seenEpoch.current = epoch;
-    api.listObjects(id, path, search?.text ?? null).then(
-      (items) => {
-        if (live) setListing({ items });
+    const load: Promise<Listing> = search
+      ? api
+          .redisListKeys(id, path[0], search.text)
+          .then(({ keys, truncated }) => ({ items: keys, truncated }))
+      : api.listObjects(id, path, null).then((items) => ({ items }));
+    load.then(
+      (loaded) => {
+        if (live) setListing(loaded);
       },
       (e) => {
         if (live) setListing({ error: toAppError(e).message });
@@ -1531,9 +1542,11 @@ function RedisBrowser({
         search.text ? t("tree.noKeysMatch") : t("tree.noKeys"),
       ) ?? (
         <>
-          {keys.items?.length === KEY_LIMIT && (
-            <Note depth={depth}>
-              {t("tree.keyLimit", { n: KEY_LIMIT.toLocaleString(locale()) })}
+          {keys.truncated && (
+            <Note depth={depth} wrap>
+              {keys.truncated === "limit"
+                ? t("tree.keyLimit", { n: KEY_LIMIT.toLocaleString(locale()) })
+                : t("tree.keyBudget")}
             </Note>
           )}
           {root && (

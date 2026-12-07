@@ -303,7 +303,8 @@ pub struct CopyTarget {
     pub replace: bool,
 }
 
-/// DUMP on this connection, RESTORE on the target, keeping the TTL.
+/// DUMP on this connection (which may be read-only: it is only read), RESTORE on the target,
+/// keeping the TTL.
 #[tauri::command]
 pub async fn redis_key_copy_to(
     state: State<'_, AppState>,
@@ -312,7 +313,6 @@ pub async fn redis_key_copy_to(
     key: String,
     target: CopyTarget,
 ) -> Result<()> {
-    state.writable(&id)?;
     state.writable(&target.conn_id)?;
     required(&target.name, "New key name")?;
     let source = manager(&state, &id).await?;

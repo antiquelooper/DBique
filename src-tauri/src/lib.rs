@@ -403,6 +403,7 @@ pub fn run() {
             commands::mongo_tools::mongo_parse_document,
             //
             // Redis keys and tools
+            commands::redis_list_keys,
             commands::redis_key_info,
             commands::redis_key_page,
             commands::redis_key_edit,

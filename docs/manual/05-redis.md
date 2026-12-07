@@ -13,7 +13,7 @@ Redis 커넥션을 클릭해 펼치면 맨 위에 도구 줄이 있고, 그 아�
   - 키 앞의 색깔 배지는 타입(STR, HASH, LIST, SET, ZSET, STRM, JSON)입니다.
   - 어떤 키가 다른 키의 앞부분이기도 하면(`user`와 `user:1`) 키와 폴더로 모두 나옵니다.
   - 이름 안의 숫자는 숫자 크기대로 정렬됩니다(`cache:item:2`가 `cache:item:10`보다 앞).
-- 키는 `SCAN`으로 불러오며 DB당 **최대 5000개**까지만 표시합니다. 5000개에 닿으면 `처음 5000개의 키만 보여 줍니다. 검색으로 좁혀 보세요`(`Showing the first 5000 keys; search to narrow down`) 안내가 나오니 검색으로 좁히세요.
+- 키는 `SCAN`으로 불러오며 DB당 **최대 5000개**까지만 표시하고, 스캔은 **10초**가 지나면 멈춥니다. 5000개에 닿으면 `처음 5,000개의 키만 보여 줍니다. 검색으로 좁혀 보세요`(`Showing the first 5,000 keys; search to narrow down`), 시간이 다 되어 중간에 멈추면 `스캔이 오래 걸려 중단되었습니다. 지금까지 찾은 키만 보여 줍니다. 검색으로 좁혀 보세요`(`The scan took too long and stopped; showing the keys found so far. Search to narrow down`) 안내가 나오니 검색으로 좁히세요. 10초 안에 맞는 키를 하나도 찾지 못하면 목록 대신 오류를 보여 줍니다.
 - 키를 우클릭하면 **탭에서 열기**(Open in tab), **이름 복사**(Copy name), **사이드바에서 보기**(Reveal in sidebar)와 이름 바꾸기, 복사, 이동, TTL, 삭제 같은 키 도구가 나옵니다. DB 선택 줄과 폴더도 우클릭할 수 있습니다. [Redis 도구](08-redis-tools.md)를 보세요.
 - 도구 줄의 과녁 버튼(**명령이 쓴 키 따라가기**(Reveal keys from commands))은 쿼리 탭에서 실행한 명령이 쓰는 키로 트리를 펼치는 기능을 켜고 끕니다. 아래 "명령에서 키 찾기"를 보세요.
 

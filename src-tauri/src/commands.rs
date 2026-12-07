@@ -23,7 +23,7 @@ use crate::db::mongo::exec as mongo_exec;
 use crate::db::mysql::dump::restore::{self, RestoreOptions, RestorePick, RestoreReport};
 use crate::db::mysql::dump::{self as mysql_dump, DumpOptions, DumpPlan, DumpReport};
 use crate::db::mysql::exec::{self as mysql_exec, ScriptOptions, ScriptResult};
-use crate::db::redis::{self, KeyEdit, KeyInfo, KeyPage};
+use crate::db::redis::{self, KeyEdit, KeyInfo, KeyList, KeyPage};
 use crate::db::{self, ObjectNode, QueryResult, Session};
 use crate::error::{AppError, Result};
 use crate::fonts;
@@ -534,6 +534,25 @@ pub async fn mysql_schema_ddl(
     let conn = state.connection(&id)?;
     let session = state.session(&conn).await?;
     mysql_dump::schema_ddl(session.mysql()?, &database, table.as_deref()).await
+}
+
+/// A database's keys for the tree, and whether the list stops short of the matching keys.
+#[tauri::command]
+pub async fn redis_list_keys(
+    state: State<'_, AppState>,
+    id: String,
+    db: String,
+    filter: Option<String>,
+) -> Result<KeyList> {
+    let conn = state.connection(&id)?;
+    let filter = filter.as_deref().filter(|f| !f.is_empty());
+    redis::list_keys(
+        state.session(&conn).await?.redis()?,
+        &db,
+        filter,
+        redis::LIST_BUDGET,
+    )
+    .await
 }
 
 #[tauri::command]

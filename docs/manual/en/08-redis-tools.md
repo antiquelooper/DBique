@@ -184,7 +184,7 @@ Appears when you right-click a key. When a key is renamed, deleted, or newly cre
 2. In the `Copy key to another connection` dialog, set **Connection** (the list of Redis connections; the current one is `(this one)`), **Database**, **New name**, and the overwrite checkbox, and click **Next**.
 3. The confirmation dialog shows `Copy "key" (db0 on "A") to "name" in db0 on "B"?`. If you checked overwrite, `replacing a key of that name` is appended and the button turns red. Click **Copy** to copy.
 
-The key is moved by serializing it with a server feature (`DUMP`/`RESTORE`), so the value and TTL are kept. If the same name exists in the target, it is refused unless you checked overwrite. It may not be compatible between different server versions.
+The key is moved by serializing it with a server feature (`DUMP`/`RESTORE`), so the value and TTL are kept. If the same name exists in the target, it is refused unless you checked overwrite. It may not be compatible between different server versions. The source connection is only read, so it can be read-only; only the target connection must be writable.
 
 ## Export and import
 

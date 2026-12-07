@@ -33,6 +33,7 @@ import type {
   KeyCount,
   KeyEdit,
   KeyInfo,
+  KeyList,
   KeyPage,
   KeyScript,
   KeyStats,
@@ -656,6 +657,9 @@ export const api = {
 
   // Redis keys and tools
 
+  /** The keys of a database, filtered like `listObjects`, and whether the list stops short of them all. */
+  redisListKeys: (id: string, db: string, filter: string | null) =>
+    invoke<KeyList>("redis_list_keys", { id, db, filter }),
   /** Rejects with kind "notFound" when the key is gone. */
   redisKeyInfo: (id: string, db: string, key: string) =>
     invoke<KeyInfo>("redis_key_info", { id, db, key }),

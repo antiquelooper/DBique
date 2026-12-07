@@ -71,6 +71,8 @@ export const en = {
   "tree.noKeys": "No keys",
   "tree.noKeysMatch": "No matching keys",
   "tree.keyLimit": "Showing the first {n} keys; search to narrow down",
+  "tree.keyBudget":
+    "The scan took too long and stopped; showing the keys found so far. Search to narrow down",
   "tree.search": "Search keys",
   "tree.searchPlaceholder": "Search keys (Enter)",
   "tree.searchTip":
@@ -150,6 +152,8 @@ export const ko: Record<keyof typeof en, string> = {
   "tree.noKeys": "키가 없습니다",
   "tree.noKeysMatch": "맞는 키가 없습니다",
   "tree.keyLimit": "처음 {n}개의 키만 보여 줍니다. 검색으로 좁혀 보세요",
+  "tree.keyBudget":
+    "스캔이 오래 걸려 중단되었습니다. 지금까지 찾은 키만 보여 줍니다. 검색으로 좁혀 보세요",
   "tree.search": "키 검색",
   "tree.searchPlaceholder": "키 검색 (Enter)",
   "tree.searchTip":

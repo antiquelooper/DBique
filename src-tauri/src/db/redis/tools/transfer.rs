@@ -12,12 +12,11 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, BufWrit
 
 use super::{Chunk, Fields, KeyScan, Reader, lossy};
 use crate::db::redis::{db_index, on_db, query};
-use crate::db::result_export::{part_path, settle_part};
+use crate::db::result_export::{WRITE_BUFFER, part_path, settle_part};
 use crate::error::{AppError, Result};
 
 const FORMAT: &str = "dbique-redis-jsonl";
 const FORMAT_VERSION: u64 = 1;
-const WRITE_BUFFER: usize = 256 << 10;
 /// A key's lines are held back until it is complete, or its text reaches this size; after
 /// that a failure aborts the export instead of leaving half a key in the file.
 const COMMIT_BYTES: usize = 8 << 20;
@@ -435,6 +434,9 @@ async fn read_line(reader: &mut BufReader<File>, line: &mut Vec<u8>, number: u64
 /// The key being read from the file.
 struct OpenKey {
     key: Vec<u8>,
+    /// Where its lines go: `key`, or when `key` is replaced a scratch key that is renamed over
+    /// it once the whole key is in, so a key that fails half way leaves the old value alone.
+    target: Vec<u8>,
     type_name: String,
     ttl_ms: Option<i64>,
     /// Left alone: it exists already (skip mode) or a line of it failed.
@@ -442,7 +444,31 @@ struct OpenKey {
     wrote: bool,
 }
 
-/// Applies the TTL of the finished key and counts it.
+fn scratch_key(key: &[u8]) -> Vec<u8> {
+    [b"dbique-import:".as_slice(), key].concat()
+}
+
+/// Drops what was written of a key that cannot be completed, and ignores its remaining lines:
+/// a key cut in half would be worse than none.
+async fn abandon(m: &mut ConnectionManager, db: u32, open: &mut OpenKey) {
+    if !open.skip {
+        let _ = query::<Value>(m, on_db(db).cmd("UNLINK").arg(open.target.as_slice())).await;
+    }
+    open.wrote = false;
+    open.skip = true;
+}
+
+/// Whether a line that is not a valid record could be a later line of a key: a first line is an
+/// object without `"cont": true`. What cannot be read at all counts as one, as a hole in the open
+/// key is worse than losing it.
+fn continues(line: &[u8]) -> bool {
+    match serde_json::from_slice::<Json>(line) {
+        Ok(value) => !value.is_object() || value["cont"] == true,
+        Err(_) => true,
+    }
+}
+
+/// Puts the finished key in place, applies its TTL and counts it.
 async fn close_key(
     m: &mut ConnectionManager,
     db: u32,
@@ -453,6 +479,21 @@ async fn close_key(
     let Some(open) = open.filter(|o| !o.skip && o.wrote) else {
         return;
     };
+    if open.target != open.key {
+        let moved = query::<Value>(
+            m,
+            on_db(db)
+                .cmd("RENAME")
+                .arg(open.target.as_slice())
+                .arg(open.key.as_slice()),
+        )
+        .await;
+        if let Err(e) = moved {
+            report.fail(line, format!("{:?}: {e}", lossy(&open.key)));
+            let _ = query::<Value>(m, on_db(db).cmd("UNLINK").arg(open.target.as_slice())).await;
+            return;
+        }
+    }
     if let Some(ms) = open.ttl_ms.filter(|ms| *ms > 0) {
         let ttl =
             query::<Value>(m, on_db(db).cmd("PEXPIRE").arg(open.key.as_slice()).arg(ms)).await;
@@ -499,6 +540,12 @@ pub async fn import_keys(
             Ok(record) => record,
             Err(e) => {
                 report.fail(number, e);
+                if !continues(&line) {
+                    // A new key's first line: the open key is complete.
+                    close_key(m, db, open.take(), &mut report, number).await;
+                } else if let Some(open) = open.as_mut() {
+                    abandon(m, db, open).await;
+                }
                 continue;
             }
         };
@@ -551,6 +598,11 @@ async fn import_record(
             report.existing += 1;
         }
         *open = Some(OpenKey {
+            target: if exists && overwrite {
+                scratch_key(&key)
+            } else {
+                key.clone()
+            },
             key: key.clone(),
             type_name: record.type_name.clone(),
             ttl_ms: record.ttl_ms,
@@ -570,45 +622,42 @@ async fn import_record(
         return Ok(());
     }
     let first = !current.wrote;
+    let scratch = current.target != current.key;
     if let Err(e) = write_chunk(
         m,
         db,
-        overwrite,
+        scratch,
         &record.type_name,
-        &key,
+        &current.target,
         record.value,
         first,
     )
     .await
     {
-        // A key cut in half would be worse than none.
-        if current.wrote {
-            let _ = query::<Value>(m, on_db(db).cmd("UNLINK").arg(key.as_slice())).await;
-        }
-        current.wrote = false;
-        current.skip = true;
+        abandon(m, db, current).await;
         return Err(e);
     }
     current.wrote = true;
     Ok(())
 }
 
-/// One line's data into the database; the first line of a key replaces what was there.
+/// One line's data into the database. The first line of a scratch key clears what an
+/// interrupted import may have left under that name.
 async fn write_chunk(
     m: &mut ConnectionManager,
     db: u32,
-    overwrite: bool,
+    scratch: bool,
     type_name: &str,
     key: &[u8],
     value: Json,
     first: bool,
 ) -> Result<()> {
+    let commands = write_commands(type_name, key, value, first)?;
     let mut pipe = on_db(db);
-    if first && overwrite {
-        // Atomic, so nobody sees the key gone between the delete and its new value.
-        pipe.atomic().cmd("UNLINK").arg(key).ignore();
+    if scratch && first {
+        pipe.cmd("UNLINK").arg(key).ignore();
     }
-    for cmd in write_commands(type_name, key, value, first)? {
+    for cmd in commands {
         pipe.add_command(cmd).ignore();
     }
     query::<Value>(m, &pipe).await.map(drop)
@@ -705,6 +754,17 @@ mod tests {
         assert!(write_commands("hash", b"h", json!("oops"), true).is_err());
         assert!(write_commands("ReJSON-RL", b"j", json!("{}"), false).is_err());
         assert!(write_commands("MBbloom--", b"b", json!([]), true).is_err());
+    }
+
+    #[test]
+    fn tells_a_broken_continuation_from_a_broken_first_line() {
+        assert!(continues(
+            br#"{"key":"k","type":"list","cont":true,"value":["a""#
+        ));
+        assert!(continues(br#"{"key":"k","type":"list","cont":true}"#));
+        assert!(continues(b"[1]"));
+        assert!(!continues(br#"{"key":"k","type":"list"}"#));
+        assert!(!continues(br#"{"key":"k","cont":false,"value":1}"#));
     }
 
     #[test]

@@ -821,6 +821,12 @@ input[type="radio"] {
   user-select: text;
 }
 
+.tree-note.wrap {
+  height: auto;
+  padding-block: 2px;
+  white-space: normal;
+}
+
 .tree-empty {
   padding: 24px 16px;
   text-align: center;
