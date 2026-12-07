@@ -2747,6 +2747,13 @@ input[type="radio"] {
   color: var(--danger);
 }
 
+/* What B lacks for the change, under it: the server would refuse it, so it starts unticked. */
+.sync-item-warn {
+  margin: 0 0 3px 30px;
+  color: var(--warn);
+  font-size: calc(var(--fs) * 12 / 13);
+}
+
 .sync-renames {
   display: grid;
   gap: 4px;

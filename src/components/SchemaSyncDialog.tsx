@@ -22,6 +22,25 @@ const pairKey = (table: string, column: string) => `${table}\0${column}`;
 
 type Defs = { a: MysqlSchemaDefs; b: MysqlSchemaDefs };
 
+/** The pairings whose B column `b` still has. */
+function keptPairs(
+  pairs: Record<string, string>,
+  b: MysqlSchemaDefs,
+): Record<string, string> {
+  const kept = Object.entries(pairs).filter(([key, from]) => {
+    const table = b.tables.find((t) => t.name === key.split("\0")[0]);
+    return (
+      !from ||
+      table?.def.columns.some(
+        (c) => c.name.toLowerCase() === from.toLowerCase(),
+      )
+    );
+  });
+  return kept.length === Object.keys(pairs).length
+    ? pairs
+    : Object.fromEntries(kept);
+}
+
 /**
  * what it takes to make B (right) like A (left), as items to tick. Review & apply
  * shows the exact script, then runs it on B statement by statement; Open in query tab and Copy SQL
@@ -93,7 +112,12 @@ export function SchemaSyncDialog({
         false,
       ),
     ]).then(
-      ([a, b]) => live && setDefs({ a, b }),
+      ([a, b]) => {
+        if (!live) return;
+        setDefs({ a, b });
+        // An apply may have renamed or dropped the column a pairing names: that pairing goes.
+        setPairs((p) => keptPairs(p, b));
+      },
       (e) => live && setError(toAppError(e)),
     );
     return () => {
@@ -126,7 +150,8 @@ export function SchemaSyncDialog({
     };
   }, [defs, options]);
 
-  const on = (i: MysqlSyncItem) => picked[i.id] ?? !i.destructive;
+  const on = (i: MysqlSyncItem) =>
+    picked[i.id] ?? !(i.destructive || i.blocked);
   const items = plan?.items ?? [];
   const chosen = items.filter(on).length;
   const groups = useMemo(() => {
@@ -234,8 +259,6 @@ export function SchemaSyncDialog({
       setBusy(false);
       if (ran) {
         setPlan(null);
-        // B is read again: a pairing whose rename ran would name a column B no longer has.
-        setPairs({});
         setReads((n) => n + 1);
         onApplied();
       }
@@ -330,7 +353,13 @@ export function SchemaSyncDialog({
         </p>
       ))}
       {plan && items.length === 0 && (
-        <p className="sync-lead">{t("menus.syncIdentical")}</p>
+        <p className="sync-lead">
+          {t(
+            plan.notes.length > 0
+              ? "menus.syncNothingElse"
+              : "menus.syncIdentical",
+          )}
+        </p>
       )}
       {plan && items.length > 0 && (
         <>
@@ -400,6 +429,9 @@ export function SchemaSyncDialog({
                           />
                           <code>{i.label}</code>
                         </label>
+                        {i.blocked && (
+                          <p className="sync-item-warn">{i.warning}</p>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -443,8 +475,7 @@ export function SchemaSyncDialog({
                                 .map((b) => (
                                   <option key={b.name} value={b.name}>
                                     {b.name} ({b.columnType})
-                                    {a.columnType.trim().toLowerCase() ===
-                                    b.columnType.trim().toLowerCase()
+                                    {a.typeKey === b.typeKey
                                       ? ` · ${t("menus.syncSameType")}`
                                       : ""}
                                   </option>

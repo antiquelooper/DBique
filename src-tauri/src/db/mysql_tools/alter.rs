@@ -79,6 +79,10 @@ pub struct ColumnDef {
     /// Character columns only. A new column without one takes the table's collation.
     #[serde(default)]
     pub collation: Option<String>,
+    /// Spatial columns only: the SRID every value must have (MySQL 8.0 `SRID`, MariaDB
+    /// `REF_SYSTEM_ID`). `None` takes any.
+    #[serde(default)]
+    pub srid: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -450,6 +454,21 @@ fn is_text_type(column_type: &str) -> bool {
     )
 }
 
+fn is_spatial_type(column_type: &str) -> bool {
+    matches!(
+        base_of(column_type).as_str(),
+        "geometry"
+            | "point"
+            | "linestring"
+            | "polygon"
+            | "multipoint"
+            | "multilinestring"
+            | "multipolygon"
+            | "geometrycollection"
+            | "geomcollection"
+    )
+}
+
 /// A BIT default as the server reports it: `b'101'`.
 fn is_bit_literal(v: &str) -> bool {
     v.strip_prefix("b'")
@@ -495,6 +514,20 @@ fn column_sql(c: &ColumnDef, table_collation: Option<&str>) -> Result<String> {
     {
         check_word("Collation", collation)?;
         let _ = write!(s, " COLLATE {collation}");
+    }
+    if let Some(srid) = c.srid {
+        if !is_spatial_type(&c.column_type) {
+            return Err(invalid(format!(
+                "Column {} is not spatial; only spatial columns take an SRID",
+                c.name
+            )));
+        }
+        // MySQL 8.0 and MariaDB spell it differently; each runs only the comment meant for it
+        // (MySQL 5.7 runs neither and keeps no column SRID).
+        let _ = write!(
+            s,
+            " /*!80003 SRID {srid} */ /*M!100102 REF_SYSTEM_ID={srid} */"
+        );
     }
     if let Some(g) = &c.generated {
         check_expression(&g.expression)?;
@@ -704,12 +737,14 @@ fn same_def(a: &ColumnDef, b: &ColumnDef) -> bool {
         && generated(a) == generated(b)
         && a.comment == b.comment
         && collation_same
+        && a.srid == b.srid
 }
 
 /// A column type as compared: `squash`ed, and an integer type without its display width, which
 /// MySQL 8.0.19+ leaves out and 5.7 always prints (`int` vs `int(11)`) and which changes no value.
-/// With ZEROFILL the width pads the values, so it stays.
-fn type_key(column_type: &str) -> String {
+/// With ZEROFILL the width pads the values, so it stays; so does `tinyint(1)`, which 8.0 keeps
+/// too because drivers read it as a boolean.
+pub(super) fn type_key(column_type: &str) -> String {
     let s = squash(column_type, true);
     let base = base_of(&s);
     let integer = matches!(
@@ -720,7 +755,11 @@ fn type_key(column_type: &str) -> String {
         .strip_prefix('(')
         .and_then(|r| r.split_once(')'))
     {
-        Some((_, rest)) if integer && !s.contains("zerofill") => format!("{base}{rest}"),
+        Some((width, rest))
+            if integer && !s.contains("zerofill") && !(base == "tinyint" && width == "1") =>
+        {
+            format!("{base}{rest}")
+        }
         _ => s,
     }
 }
@@ -1392,6 +1431,7 @@ fn column_from_row(row: ColumnRow, mariadb: bool) -> ColumnDef {
         generated,
         comment,
         collation,
+        srid: None,
     }
 }
 
@@ -1480,7 +1520,7 @@ async fn index_rows(c: &mut Conn, db: &str, names: Option<&[String]>) -> Result<
     }
 }
 
-/// One table's definition from its catalog rows.
+/// One table's definition from its catalog rows; `srids` are its columns' SRIDs by name.
 fn assemble(
     db: &str,
     table: &str,
@@ -1488,6 +1528,7 @@ fn assemble(
     rows: Vec<IndexRow>,
     options: TableOptions,
     mariadb: bool,
+    srids: Option<&HashMap<String, u32>>,
 ) -> Result<TableDef> {
     let mut primary_key = Vec::new();
     let mut indexes: Vec<IndexDef> = Vec::new();
@@ -1531,7 +1572,11 @@ fn assemble(
     Ok(TableDef {
         columns: columns
             .into_iter()
-            .map(|row| column_from_row(row, mariadb))
+            .map(|row| {
+                let mut column = column_from_row(row, mariadb);
+                column.srid = srids.and_then(|s| s.get(&column.name)).copied();
+                column
+            })
             .collect(),
         primary_key,
         indexes,
@@ -1570,21 +1615,25 @@ async fn load(c: &mut Conn, db: &str, table: &str) -> Result<TableDef> {
         auto_increment,
         convert: false,
     };
-    assemble(db, table, columns, rows, options, is_mariadb(c).await?)
+    let mariadb = is_mariadb(c).await?;
+    let srids = srid_columns(c, db, Some(&only), mariadb)
+        .await
+        .unwrap_or_default();
+    assemble(db, table, columns, rows, options, mariadb, srids.get(table))
 }
 
 /// Every base table of `db` (or just those of `names`) with its definition, in name order, read
 /// with one query per kind of catalog row instead of three per table. A table whose structure
 /// cannot be modeled (a primary key on a prefix) comes back as its error, not as a failure of the
-/// rest.
+/// rest. The flag says whether the server keeps column SRIDs.
 pub(super) async fn load_many(
     c: &mut Conn,
     db: &str,
     names: Option<&[String]>,
-) -> Result<Vec<(String, Result<TableDef>)>> {
+) -> Result<(Vec<(String, Result<TableDef>)>, bool)> {
     refuse_system(db)?;
     if names.is_some_and(<[String]>::is_empty) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), true));
     }
     let (filter, params) = scope("", db, names);
     let tables: Vec<TableRow> = exec_rows(
@@ -1606,8 +1655,8 @@ pub(super) async fn load_many(
     for row in index_rows(c, db, names).await? {
         indexes.entry(row.0.clone()).or_default().push(row);
     }
-    let srid = srid_columns(c, db, names).await;
-    Ok(tables
+    let srids = srid_columns(c, db, names, mariadb).await;
+    let tables = tables
         .into_iter()
         .map(|(name, engine, collation, comment, auto_increment)| {
             let options = TableOptions {
@@ -1617,42 +1666,52 @@ pub(super) async fn load_many(
                 auto_increment,
                 convert: false,
             };
-            let def = match srid.get(&name) {
-                Some(column) => Err(invalid(format!(
-                    "{db}.{name}.{column} has an SRID, which the sync cannot compare or keep"
-                ))),
-                None => assemble(
-                    db,
-                    &name,
-                    columns.remove(&name).unwrap_or_default(),
-                    indexes.remove(&name).unwrap_or_default(),
-                    options,
-                    mariadb,
-                ),
-            };
+            let def = assemble(
+                db,
+                &name,
+                columns.remove(&name).unwrap_or_default(),
+                indexes.remove(&name).unwrap_or_default(),
+                options,
+                mariadb,
+                srids.as_ref().and_then(|s| s.get(&name)),
+            );
             (name, def)
         })
-        .collect())
+        .collect();
+    Ok((tables, srids.is_some()))
 }
 
-/// Table → a column of it with an SRID, which `ColumnDef` does not model. `SRS_ID` is MySQL 8.0+;
-/// older servers fail on it and have no column SRIDs, and any other failure fails the next query.
-// shortcut: MariaDB's `REF_SYSTEM_ID` is not in information_schema and goes unnoticed; read it from
-// `SHOW CREATE TABLE` if someone syncs MariaDB spatial tables.
-async fn srid_columns(c: &mut Conn, db: &str, names: Option<&[String]>) -> HashMap<String, String> {
-    let (filter, params) = scope("", db, names);
-    exec_rows::<(String, String), _, _>(
-        c,
-        format!(
-            "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS \
+/// Table → column → SRID of the spatial columns that have one, or `None` when the server keeps no
+/// column SRIDs. MySQL 8.0+ has them in `COLUMNS.SRS_ID` (older servers fail on it); MariaDB's
+/// `REF_SYSTEM_ID` shows only in GEOMETRY_COLUMNS, with 0 for none. Any other failure fails the
+/// next query.
+async fn srid_columns(
+    c: &mut Conn,
+    db: &str,
+    names: Option<&[String]>,
+    mariadb: bool,
+) -> Option<HashMap<String, HashMap<String, u32>>> {
+    let (sql, params) = if mariadb {
+        let (filter, params) = scope("G_", db, names);
+        let sql = format!(
+            "SELECT G_TABLE_NAME, G_GEOMETRY_COLUMN, SRID \
+             FROM information_schema.GEOMETRY_COLUMNS WHERE {filter} AND SRID <> 0"
+        );
+        (sql, params)
+    } else {
+        let (filter, params) = scope("", db, names);
+        let sql = format!(
+            "SELECT TABLE_NAME, COLUMN_NAME, SRS_ID FROM information_schema.COLUMNS \
              WHERE {filter} AND SRS_ID IS NOT NULL"
-        ),
-        params,
-    )
-    .await
-    .unwrap_or_default()
-    .into_iter()
-    .collect()
+        );
+        (sql, params)
+    };
+    let rows: Vec<(String, String, u32)> = exec_rows(c, sql, params).await.ok()?;
+    let mut out: HashMap<String, HashMap<String, u32>> = HashMap::new();
+    for (table, column, srid) in rows {
+        out.entry(table).or_default().insert(column, srid);
+    }
+    Some(out)
 }
 
 /// The table as it is now.
@@ -1808,6 +1867,7 @@ mod tests {
             generated: None,
             comment: String::new(),
             collation: None,
+            srid: None,
         }
     }
 
@@ -1890,6 +1950,41 @@ mod tests {
         let mut w = z.clone();
         w.columns[2].column_type = "int(8) unsigned zerofill".into();
         assert_eq!(clauses(&z, &w).len(), 1);
+        // MySQL 8.0 keeps tinyint(1): drivers read it as a boolean, unlike a tinyint.
+        let mut b = base();
+        b.columns[2].column_type = "tinyint(1)".into();
+        let mut t = b.clone();
+        t.columns[2].column_type = "tinyint(4)".into();
+        assert_eq!(clauses(&b, &t).len(), 1);
+        t.columns[2].column_type = "tinyint".into();
+        assert_eq!(clauses(&b, &t).len(), 1);
+    }
+
+    #[test]
+    fn an_srid_is_written_for_mysql_and_mariadb_and_compared() {
+        let mut p = base();
+        p.columns.push(not_null(col("at", "point")));
+        let mut d = p.clone();
+        d.columns[3].srid = Some(4326);
+        assert_eq!(
+            clauses(&p, &d),
+            [
+                "MODIFY COLUMN `at` point /*!80003 SRID 4326 */ /*M!100102 REF_SYSTEM_ID=4326 */ NOT NULL"
+            ]
+        );
+        // A rename keeps it: the CHANGE writes the whole definition.
+        let mut r = d.clone();
+        r.columns[3].name = "loc".into();
+        r.columns[3].renamed_from = Some("at".into());
+        assert_eq!(
+            clauses(&d, &r),
+            [
+                "CHANGE COLUMN `at` `loc` point /*!80003 SRID 4326 */ /*M!100102 REF_SYSTEM_ID=4326 */ NOT NULL"
+            ]
+        );
+        let mut bad = base();
+        bad.columns[2].srid = Some(4326);
+        assert!(diff(&base(), &bad).is_err());
     }
 
     #[test]

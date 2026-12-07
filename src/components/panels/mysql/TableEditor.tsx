@@ -47,6 +47,9 @@ const ENGINES = ["InnoDB", "MyISAM", "MEMORY", "ARCHIVE", "CSV"];
 /** Types `AUTO_INCREMENT` and `ON UPDATE CURRENT_TIMESTAMP` apply to (the name may carry `unsigned`). */
 const INTEGER = /^(tiny|small|medium|big)?int(eger)?\b/;
 const TIMESTAMP = /^(datetime|timestamp)\b/;
+/** Spatial types: the ones that take an SRID. */
+const SPATIAL =
+  /^(geometry|point|linestring|polygon|multipoint|multilinestring|multipolygon|geometrycollection|geomcollection)\b/i;
 
 const DEFAULT_KINDS: [MysqlColumnDefault["kind"], TextKey][] = [
   ["none", "panels.edit.defaultNone"],
@@ -292,6 +295,7 @@ function ColumnRow({
                   columnType: pickType(name),
                   autoIncrement: c.def.autoIncrement && INTEGER.test(name),
                   onUpdate: TIMESTAMP.test(name) ? c.def.onUpdate : null,
+                  srid: SPATIAL.test(name) ? c.def.srid : null,
                 }),
               );
             }}
@@ -416,6 +420,28 @@ function ColumnRow({
             </span>
           )}
           {c.def.invisible && <span className="my-badge">INVISIBLE</span>}
+          {(SPATIAL.test(type.name) || c.def.srid !== null) && (
+            <label className="my-toggle" title={t("panels.edit.sridTitle")}>
+              SRID
+              <input
+                type="number"
+                className="my-in mono my-srid"
+                aria-label={t("panels.edit.sridOf", { name: label })}
+                min={0}
+                step={1}
+                value={c.def.srid ?? ""}
+                disabled={off}
+                onChange={(e) => {
+                  const n = Number.parseInt(e.target.value, 10);
+                  update((s) =>
+                    setColumn(s, c.uid, {
+                      srid: Number.isNaN(n) || n < 0 ? null : n,
+                    }),
+                  );
+                }}
+              />
+            </label>
+          )}
         </div>
       </td>
       <td className="my-comment">

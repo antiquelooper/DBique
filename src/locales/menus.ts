@@ -32,6 +32,8 @@ export const en = {
   "menus.syncAlreadyRan":
     "Ran before it: {n}. They stay applied and cannot be rolled back:",
   "menus.syncIdentical": "Already identical: nothing to sync.",
+  "menus.syncNothingElse":
+    "Nothing else to sync: what is noted above was left as it is.",
   "menus.syncSelected": "{n} of {total} selected",
   "menus.syncSelectAll": "Select all",
   "menus.syncClear": "Clear",
@@ -463,6 +465,8 @@ export const ko: Record<keyof typeof en, string> = {
   "menus.syncAlreadyRan":
     "앞의 {n}개 문장은 이미 실행되어 적용된 채로 남습니다 (되돌릴 수 없습니다):",
   "menus.syncIdentical": "이미 같습니다. 동기화할 것이 없습니다.",
+  "menus.syncNothingElse":
+    "그 밖에는 동기화할 것이 없습니다. 위에 적은 것은 그대로 두었습니다.",
   "menus.syncSelected": "{total}개 중 {n}개 선택",
   "menus.syncSelectAll": "모두 선택",
   "menus.syncClear": "선택 해제",

@@ -358,6 +358,38 @@ async fn mariadb_sync_converges_whatever_the_default_looks_like() {
 }
 
 #[tokio::test]
+async fn mariadb_sync_reads_and_writes_ref_system_id() {
+    let Some(ctx) = Ctx::new("srid").await else {
+        return;
+    };
+    // MariaDB's SRID shows in neither COLUMNS nor SHOW CREATE TABLE, only in GEOMETRY_COLUMNS.
+    ctx.many(
+        &ctx.a,
+        &["CREATE TABLE place (id INT NOT NULL PRIMARY KEY, at POINT REF_SYSTEM_ID=4326 NOT NULL)"],
+    )
+    .await;
+    ctx.many(
+        &ctx.b,
+        &["CREATE TABLE place (id INT NOT NULL PRIMARY KEY, at POINT NOT NULL)"],
+    )
+    .await;
+    let a = ctx.defs(&ctx.a, false).await;
+    assert!(a.srids);
+    assert_eq!(a.tables[0].def.columns[1].srid, Some(4326));
+    assert_eq!(
+        ctx.defs(&ctx.b, false).await.tables[0].def.columns[1].srid,
+        None
+    );
+    let ran = ctx.sync_b().await;
+    assert!(
+        ran.iter().any(|s| s.contains("REF_SYSTEM_ID=4326")),
+        "{ran:?}"
+    );
+    ctx.assert_clean().await;
+    ctx.done().await;
+}
+
+#[tokio::test]
 async fn mariadb_generated_user_script_carries_no_credentials() {
     let Some(ctx) = Ctx::new("users").await else {
         return;

@@ -107,6 +107,7 @@ fn new_column(name: &str, column_type: &str) -> ColumnDef {
         generated: None,
         comment: String::new(),
         collation: None,
+        srid: None,
     }
 }
 

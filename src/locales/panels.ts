@@ -121,6 +121,9 @@ export const en = {
     "Primary key; several columns make a composite key in the order of the table",
   "panels.edit.generatedAs": "Generated as {expression}",
   "panels.edit.commentOf": "Comment of {name}",
+  "panels.edit.sridOf": "SRID of {name}",
+  "panels.edit.sridTitle":
+    "The spatial reference system every value must use, such as 4326 for GPS latitude and longitude. Empty takes any. MySQL 5.7 keeps none.",
   "panels.edit.keepColumn": "Keep {name}",
   "panels.edit.removeColumn": "Remove {name}",
   "panels.edit.dropColumn": "Drop {name}",
@@ -561,6 +564,9 @@ export const ko: Record<keyof typeof en, string> = {
     "기본 키. 컬럼을 여럿 고르면 테이블의 컬럼 순서대로 복합 키가 됩니다",
   "panels.edit.generatedAs": "{expression}(으)로 생성",
   "panels.edit.commentOf": "{name}의 코멘트",
+  "panels.edit.sridOf": "{name}의 SRID",
+  "panels.edit.sridTitle":
+    "모든 값이 써야 하는 공간 좌표계입니다. 예: GPS 위도·경도는 4326. 비우면 아무 좌표계나 받습니다. MySQL 5.7은 저장하지 않습니다.",
   "panels.edit.keepColumn": "{name} 유지",
   "panels.edit.removeColumn": "{name} 제거",
   "panels.edit.dropColumn": "{name} 삭제",

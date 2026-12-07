@@ -220,9 +220,11 @@ If the same table has a column only in A and a column only in B, one of them may
 - Statements are placed in an order in which they can run: views to drop → disconnect foreign keys that change → tables to drop (the side that references other tables first) → new tables (the referenced side first) → one `ALTER TABLE` statement per table (only the chosen changes) → reattach foreign keys → views (`USE` B, then `CREATE OR REPLACE VIEW`). New tables and views are built from A's `SHOW CREATE`, with B's database name added and the `AUTO_INCREMENT` counter removed.
 - A foreign key that uses a column whose type changes is blocked by the server, so a separate **REBUILD** (detach and reattach) item appears.
 - If tables' foreign keys point at each other (a cycle), the statements that create and drop are wrapped in `SET FOREIGN_KEY_CHECKS = 0;` and `= 1;`.
-- Warnings are attached at the top as `-- WARNING: …` comments (columns and tables that get dropped, types that shrink, engine changes, etc.). Tables left out because they could not be read (a primary key on a prefix or an expression, a spatial column with an SRID) are reported as `Table … was left out: …`.
-- If both sides are the same, there are no items and `Already identical` appears. Data (rows) and the next `AUTO_INCREMENT` value are not synchronized. An integer type's display width (`int(11)` on 5.7, `int` on 8.0) is not a difference.
-- Between servers of different versions (say A on MySQL 8.x, B on 5.7), B refuses items that use a collation it does not have (`utf8mb4_0900_ai_ci` and the like). Untick those items; the collation difference of text columns stays listed afterwards.
+- Warnings are attached at the top as `-- WARNING: …` comments (columns and tables that get dropped, types that shrink, engine changes, etc.). Tables left out because they could not be read (a primary key on a prefix or an expression) are reported as `Table … was left out: …`. With a table left out, no items gives `Nothing else to sync` instead of `Already identical`.
+- If both sides are the same, there are no items and `Already identical` appears. Data (rows) and the next `AUTO_INCREMENT` value are not synchronized. An integer type's display width (`int(11)` on 5.7, `int` on 8.0) is not a difference, except `tinyint(1)`, which drivers read as a boolean and which differs from `tinyint`.
+- A spatial column's `SRID` is compared and synced too. The statement carries `/*!80003 SRID 4326 */` for MySQL 8.0 and `/*M!100102 REF_SYSTEM_ID=4326 */` for MariaDB, and each server reads only its own. MySQL 5.7 keeps no column SRIDs, so with B on 5.7 they are left out with a note.
+- Between servers of different versions (say A on MySQL 8.x, B on 5.7), collations B does not have (`utf8mb4_0900_ai_ci` and the like) are caught beforehand. Existing tables and columns keep B's collation, reported as `Table …: B has no collation …`. A new table or view whose statement names such a collation would be refused by the server, so its item **starts out off**, with the reason under it. If you need it, fix the collation with **Open in query tab** and run it there.
+- In a view's body, A's database name becomes B's only where a backticked name is followed by `.`; text inside strings and comments stays as it is.
 
 Good to know:
 
@@ -264,7 +266,7 @@ Edit the cells of the **Columns** table directly. Changed rows are yellow, new c
 - **Not null**: check for `NOT NULL`. A primary key column is always `NOT NULL`.
 - **Default** distinguishes four cases. **No default** (no default clause), **NULL**, **Value** (a value wrapped in quotes; an empty box means an empty string), **Expression** (an expression written without quotes: `CURRENT_TIMESTAMP`, `UUID()`, `(1+1)`). **NULL** cannot be chosen for a NOT NULL column.
 - **Key**: check to make it a primary key. If you check several columns, the column order in the table becomes the key's order (an untouched primary key keeps its original order).
-- **Extra**: check `auto_increment` and `on update CURRENT_TIMESTAMP`. For generated columns (`VIRTUAL`/`STORED GENERATED`), type, default, and Extra cannot be edited (changing the expression is not supported), and `INVISIBLE` columns are kept as they are.
+- **Extra**: check `auto_increment` and `on update CURRENT_TIMESTAMP`. For spatial columns (`point`, `geometry`, and the like), type the coordinate system in the **SRID** box (such as `4326` for GPS latitude and longitude); empty takes any (MySQL 5.7 keeps none). For generated columns (`VIRTUAL`/`STORED GENERATED`), type, default, and Extra cannot be edited (changing the expression is not supported), and `INVISIBLE` columns are kept as they are.
 - **`+ Add column`**: choose the new column's position (`at the end`, `at the start`, `after column`) in the list beside it. A new column is a `varchar(255)` column named like `column_1`.
 - **↑ ↓**: move a column up or down (applied as `FIRST`/`AFTER`).
 - **×**, or the **`Delete` key** with a row selected: marks a column for deletion. **Undo** reverses it. A newly added column simply disappears without a mark. A column marked for deletion is counted as removed from indexes and the primary key as well, and the affected index rows are told so.
@@ -290,7 +292,7 @@ Good to know:
 - If **someone else changed the same table** after you opened edit mode, applying is refused (`The table was changed by someone else…`). Leave with **Exit edit**, open it again, and redo your edits. The next `AUTO_INCREMENT` value changes every time data is inserted, so it is excluded from this check.
 - If you click **Exit edit** or close the tab with changes made, it asks `Discard changes?`. **Refresh** is disabled during editing.
 - Only safe-looking types, default expressions, and collation names are accepted, and names are wrapped in backticks. Values that are not accepted are reported as errors before being sent to the server.
-- Foreign keys are not edited. If you drop a column or index that a foreign key uses, the server refuses. Rare column attributes such as `SRID` and storage method may revert to server defaults when the column is rewritten. A table with a primary key built from prefixes or expressions cannot be edited.
+- Foreign keys are not edited. If you drop a column or index that a foreign key uses, the server refuses. Rare column attributes such as storage method may revert to server defaults when the column is rewritten (a rename included); the `SRID` is kept. A table with a primary key built from prefixes or expressions cannot be edited.
 
 ### Count
 

@@ -685,6 +685,8 @@ export interface MysqlColumnDef {
   comment: string;
   /** Character columns only; a new column without one takes the table's collation. */
   collation: string | null;
+  /** Spatial columns only: the SRID every value must have; null takes any. */
+  srid: number | null;
 }
 
 export type MysqlIndexKind = "index" | "unique" | "fulltext" | "spatial";
@@ -779,6 +781,10 @@ export interface MysqlSchemaDefs {
   /** In creation order. */
   views: MysqlViewSchema[];
   skipped: MysqlSkippedTable[];
+  /** The server's collations, lower-cased; empty when unknown. */
+  collations: string[];
+  /** The server keeps column SRIDs (MySQL 5.7 does not). */
+  srids: boolean;
 }
 
 /** B's column `from` is A's column `to`, renamed. */
@@ -808,11 +814,15 @@ export interface MysqlSyncItem {
   /** Data or a schema object goes away: unchecked until asked for. */
   destructive: boolean;
   warning: string | null;
+  /** B lacks what the statement needs (a collation): unchecked until asked for. */
+  blocked: boolean;
 }
 
 export interface MysqlColumnBrief {
   name: string;
   columnType: string;
+  /** Equal for types the sync treats as the same (int and int(11)). */
+  typeKey: string;
 }
 
 /** A table with columns only in A and columns only in B: some pair may be one column renamed. */

@@ -591,19 +591,20 @@ async fn mysql_sync_leaves_tables_it_cannot_model_alone_and_reads_only_what_is_a
 }
 
 #[tokio::test]
-async fn mysql_sync_leaves_tables_with_an_srid_alone() {
+async fn mysql_sync_carries_column_srids() {
     let Some(ctx) = Ctx::new("srid").await else {
         return;
     };
     let create =
         "CREATE TABLE place (id INT NOT NULL, at POINT NOT NULL SRID 4326, PRIMARY KEY (id))";
-    // Column SRIDs are MySQL 8.0+.
+    // Column SRIDs are MySQL 8.0+; 5.7 says it keeps none, and the sync leaves them out there.
     if ctx
         .session
         .execute(&ctx.conn, create, Some(&ctx.a))
         .await
         .is_err()
     {
+        assert!(!ctx.defs(&ctx.b, None, false).await.srids);
         ctx.done().await;
         return;
     }
@@ -612,13 +613,28 @@ async fn mysql_sync_leaves_tables_with_an_srid_alone() {
         &["CREATE TABLE place (id INT NOT NULL, at POINT NOT NULL, PRIMARY KEY (id))"],
     )
     .await;
-    // Read as a plain POINT, A's table would look identical to B's and the SRID would never reach B.
-    let (_, _, plan) = ctx.plan(&SyncOptions::default()).await;
-    assert!(plan.items.is_empty(), "{:?}", plan.items);
-    assert!(
-        plan.notes
-            .iter()
-            .any(|n| n.contains("place") && n.contains("SRID"))
-    );
+    let (a, _, plan) = ctx.plan(&SyncOptions::default()).await;
+    assert!(a.srids);
+    assert_eq!(a.tables[0].def.columns[1].srid, Some(4326));
+    assert_eq!(ids(&plan).len(), 1, "{:?}", plan.items);
+    ctx.run(&ctx.b, &script_of(&plan, |_| true)).await;
+    ctx.assert_same().await;
+    // A rename writes the whole column and keeps it.
+    ctx.sql(
+        &ctx.b,
+        "ALTER TABLE place CHANGE COLUMN at loc POINT NOT NULL SRID 4326",
+    )
+    .await;
+    let options = SyncOptions {
+        renames: vec![ColumnPair {
+            table: "place".into(),
+            from: "loc".into(),
+            to: "at".into(),
+        }],
+        ..SyncOptions::default()
+    };
+    let (_, _, plan) = ctx.plan(&options).await;
+    ctx.run(&ctx.b, &script_of(&plan, |_| true)).await;
+    ctx.assert_same().await;
     ctx.done().await;
 }

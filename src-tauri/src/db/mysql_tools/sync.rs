@@ -85,6 +85,12 @@ pub struct SchemaDefs {
     pub views: Vec<ViewSchema>,
     #[serde(default)]
     pub skipped: Vec<Skipped>,
+    /// The server's collations, lower-cased: what B cannot take. Empty when unknown.
+    #[serde(default)]
+    pub collations: Vec<String>,
+    /// The server keeps column SRIDs (MySQL 5.7 does not).
+    #[serde(default)]
+    pub srids: bool,
 }
 
 // --- Reading ---
@@ -169,7 +175,7 @@ pub async fn schema_defs(
 
     let table_names: Vec<String> = tables.into_iter().map(|(name, _)| name).collect();
     let scope = only.map(|_| table_names.as_slice());
-    let loaded = alter::load_many(&mut c, db, scope).await?;
+    let (loaded, srids) = alter::load_many(&mut c, db, scope).await?;
     let mut keys = foreign_keys(&mut c, db, scope).await?;
     let mut tables = Vec::new();
     let mut skipped = Vec::new();
@@ -209,11 +215,33 @@ pub async fn schema_defs(
         .into_iter()
         .map(|(name, create_sql)| ViewSchema { name, create_sql })
         .collect();
+    // MariaDB 11.3+ lists its `uca1400` collations without a character set in COLLATIONS; the
+    // applicability view has their full names. MySQL lacks that column and takes COLLATIONS.
+    let collations: Vec<String> = match exec_rows(
+        &mut c,
+        "SELECT LOWER(FULL_COLLATION_NAME) \
+         FROM information_schema.COLLATION_CHARACTER_SET_APPLICABILITY",
+        (),
+    )
+    .await
+    {
+        Ok(names) => names,
+        Err(_) => {
+            exec_rows(
+                &mut c,
+                "SELECT LOWER(COLLATION_NAME) FROM information_schema.COLLATIONS",
+                (),
+            )
+            .await?
+        }
+    };
     Ok(SchemaDefs {
         database: db.to_string(),
         tables,
         views,
         skipped,
+        collations,
+        srids,
     })
 }
 
@@ -287,6 +315,9 @@ pub struct SyncItem {
     /// Data or a schema object goes away for good: unchecked until the user asks.
     pub destructive: bool,
     pub warning: Option<String>,
+    /// B lacks what the statement needs (a collation), so the server would refuse it: unchecked
+    /// until the user asks.
+    pub blocked: bool,
     #[serde(skip)]
     steps: Vec<Step>,
 }
@@ -296,6 +327,8 @@ pub struct SyncItem {
 pub struct ColumnBrief {
     pub name: String,
     pub column_type: String,
+    /// Equal for two types the sync treats as the same (`int` and `int(11)`).
+    pub type_key: String,
 }
 
 /// A table with columns only in A and columns only in B: some of them may be one column renamed.
@@ -379,8 +412,6 @@ fn qualify_create(sql: &str, db: &str, name: &str) -> Result<String> {
 /// with the tables of `from_db` renamed to `to_db`. `SHOW CREATE VIEW` writes the tables of the
 /// current database without a qualifier (8.0) or all of them qualified (5.7, MariaDB, or another
 /// current database): both read the same here.
-/// ponytail: the rename is a text replace of `` `from_db`. ``; a string literal in the view that
-/// happens to contain that exact text would change too. A SQL parser would fix it.
 fn view_parts(sql: &str, from_db: &str, to_db: &str) -> Result<(String, String)> {
     const KEYWORD: &str = " VIEW ";
     let at = sql
@@ -391,12 +422,105 @@ fn view_parts(sql: &str, from_db: &str, to_db: &str) -> Result<(String, String)>
     let rest = if from_db == to_db {
         rest.to_string()
     } else {
-        rest.replace(
-            &format!("{}.", quote_ident(from_db)),
-            &format!("{}.", quote_ident(to_db)),
-        )
+        requalify(rest, from_db, to_db)
     };
     Ok((sql[..at].to_string(), rest))
+}
+
+/// `body` with each `` `from`. `` qualifier made `` `to`. ``; string literals, other quoted names
+/// and comments stay as they are.
+fn requalify(body: &str, from: &str, to: &str) -> String {
+    let from = quote_ident(from);
+    let to = format!("{}.", quote_ident(to));
+    let bytes = body.as_bytes();
+    let mut out = String::with_capacity(body.len());
+    let (mut i, mut copied) = (0, 0);
+    while i < bytes.len() {
+        match bytes[i] {
+            q @ (b'\'' | b'"') => i = skip_quoted(bytes, i, q, true),
+            b'`' => {
+                let end = skip_quoted(bytes, i, b'`', false);
+                if body[i..end] == from && bytes.get(end) == Some(&b'.') {
+                    out.push_str(&body[copied..i]);
+                    out.push_str(&to);
+                    copied = end + 1;
+                }
+                i = end;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i = body[i + 2..]
+                    .find("*/")
+                    .map_or(bytes.len(), |n| i + 2 + n + 2);
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&body[copied..]);
+    out
+}
+
+/// One past the closing quote of the quoted text that opens at `at`. A doubled quote stays
+/// inside, and with `escapes` so does a character after a backslash.
+fn skip_quoted(bytes: &[u8], at: usize, quote: u8, escapes: bool) -> usize {
+    let mut i = at + 1;
+    while i < bytes.len() {
+        if escapes && bytes[i] == b'\\' {
+            i += 2;
+        } else if bytes[i] != quote {
+            i += 1;
+        } else if bytes.get(i + 1) == Some(&quote) {
+            i += 2;
+        } else {
+            return i + 1;
+        }
+    }
+    bytes.len()
+}
+
+/// The collations `sql` names after `COLLATE` (`COLLATE x`, `COLLATE=x`), lower-cased.
+fn collations_in(sql: &str) -> Vec<String> {
+    let lower = sql.to_ascii_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    for (at, word) in lower.match_indices("collate") {
+        let rest = &lower[at + word.len()..];
+        if lower[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            || !rest.starts_with([' ', '=', '\n', '\t'])
+        {
+            continue;
+        }
+        let name: String = rest
+            .trim_start_matches([' ', '=', '\n', '\t'])
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if !name.is_empty() && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// `target`'s server does not have this collation.
+fn lacks(target: &SchemaDefs, collation: &str) -> bool {
+    !target.collations.is_empty()
+        && !target
+            .collations
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(collation))
+}
+
+/// Why B's server would refuse `sql`: a collation it does not have.
+fn refused(sql: &str, target: &SchemaDefs) -> Option<String> {
+    let missing: Vec<String> = collations_in(sql)
+        .into_iter()
+        .filter(|c| lacks(target, c))
+        .collect();
+    (!missing.is_empty()).then(|| {
+        format!(
+            "B has no collation {}; the server would refuse this statement.",
+            missing.join(", ")
+        )
+    })
 }
 
 /// The view `sql` as `to_db.name`, for B.
@@ -633,6 +757,7 @@ fn foreign_key_items(
         label,
         destructive,
         warning,
+        blocked: false,
         steps,
     };
     let step = |phase: Phase, sql: String| Step {
@@ -702,7 +827,13 @@ fn foreign_key_items(
 
 // --- Tables and views ---
 
-fn alter_plan(a: &TableSchema, b: &TableSchema, renames: &[&ColumnPair]) -> Result<alter::Plan> {
+fn alter_plan(
+    a: &TableSchema,
+    b: &TableSchema,
+    target: &SchemaDefs,
+    renames: &[&ColumnPair],
+    notes: &mut Vec<String>,
+) -> Result<alter::Plan> {
     let mut desired = a.def.clone();
     // The next AUTO_INCREMENT value is data, not structure.
     desired.options.auto_increment = None;
@@ -718,7 +849,59 @@ fn alter_plan(a: &TableSchema, b: &TableSchema, renames: &[&ColumnPair]) -> Resu
             .ok_or_else(|| invalid(format!("Column {} does not exist in {}", r.to, a.name)))?;
         column.renamed_from = Some(r.from.clone());
     }
+    fit(&mut desired, b, target, notes);
     alter::diff(&b.def, &desired)
+}
+
+/// `desired` without what B's server cannot have, with a note: a collation it lacks stays as B has
+/// it, and column SRIDs go when it keeps none. Asked for, the first would fail and the second
+/// would never take.
+fn fit(desired: &mut TableDef, b: &TableSchema, target: &SchemaDefs, notes: &mut Vec<String>) {
+    let mut missing: Vec<String> = Vec::new();
+    let mut miss = |c: &str| {
+        if !missing.iter().any(|m| m.eq_ignore_ascii_case(c)) {
+            missing.push(c.to_string());
+        }
+    };
+    if let Some(c) = desired.options.collation.as_deref()
+        && lacks(target, c)
+    {
+        miss(c);
+        desired.options.collation = b.def.options.collation.clone();
+    }
+    let mut no_srid = Vec::new();
+    for column in &mut desired.columns {
+        if let Some(c) = column.collation.as_deref()
+            && lacks(target, c)
+        {
+            miss(c);
+            let was = column.renamed_from.as_deref().unwrap_or(&column.name);
+            column.collation = b
+                .def
+                .columns
+                .iter()
+                .find(|x| key(&x.name) == key(was))
+                .and_then(|x| x.collation.clone());
+        }
+        if column.srid.is_some() && !target.srids {
+            column.srid = None;
+            no_srid.push(column.name.clone());
+        }
+    }
+    if !missing.is_empty() {
+        notes.push(format!(
+            "Table {}: B has no collation {}, so B's collation stays.",
+            b.name,
+            missing.join(", ")
+        ));
+    }
+    if !no_srid.is_empty() {
+        notes.push(format!(
+            "Table {}: B keeps no column SRIDs (MySQL before 8.0), so these columns get none: {}.",
+            b.name,
+            no_srid.join(", ")
+        ));
+    }
 }
 
 fn alter_items(b: &TableSchema, plan: &alter::Plan, db: &str, rank: usize) -> Vec<SyncItem> {
@@ -733,6 +916,7 @@ fn alter_items(b: &TableSchema, plan: &alter::Plan, db: &str, rank: usize) -> Ve
             sql: alter::alter_statement(db, &b.name, &[clause.sql.as_str()]).unwrap_or_default(),
             destructive: clause.destructive,
             warning: clause.warning.as_ref().map(|w| format!("{}: {w}", b.name)),
+            blocked: false,
             steps: vec![Step {
                 phase: Phase::Alter,
                 rank,
@@ -769,6 +953,7 @@ fn whole_item(
         label,
         destructive: kind == ItemKind::Drop,
         warning,
+        blocked: false,
         steps: vec![Step {
             phase,
             rank,
@@ -783,6 +968,7 @@ fn choices(a: &TableSchema, b: &TableSchema) -> Option<RenameChoices> {
     let brief = |c: &alter::ColumnDef| ColumnBrief {
         name: c.name.clone(),
         column_type: c.column_type.clone(),
+        type_key: alter::type_key(&c.column_type),
     };
     let has = |t: &TableSchema, name: &str| t.def.columns.iter().any(|c| key(&c.name) == key(name));
     let only_a: Vec<_> = a
@@ -926,7 +1112,7 @@ pub fn plan(a: &SchemaDefs, b: &SchemaDefs, options: &SyncOptions) -> Result<Syn
             .iter()
             .filter(|r| r.table == bt.name)
             .collect();
-        match alter_plan(at, bt, &pairs) {
+        match alter_plan(at, bt, b, &pairs, &mut out.notes) {
             Ok(p) => {
                 ctx.rewritten.insert(
                     bt.name.clone(),
@@ -971,15 +1157,26 @@ pub fn plan(a: &SchemaDefs, b: &SchemaDefs, options: &SyncOptions) -> Result<Syn
         match (x, y) {
             (Some(at), None) => {
                 let sql = qualify_create(&at.create_sql, &b.database, &at.name)?;
-                out.items.push(whole_item(
+                let refusal = refused(&sql, b);
+                let warning = refusal.clone().or_else(|| {
+                    (!b.srids && at.def.columns.iter().any(|c| c.srid.is_some())).then(|| {
+                        format!(
+                            "B keeps no column SRIDs (MySQL before 8.0); {} is created without them.",
+                            at.name
+                        )
+                    })
+                });
+                let mut item = whole_item(
                     &at.name,
                     false,
                     ItemKind::Create,
                     format!("CREATE TABLE {}", quote_ident(&at.name)),
                     sql,
-                    None,
+                    warning,
                     (Phase::CreateTable, create_rank[at.name.as_str()]),
-                ));
+                );
+                item.blocked = refusal.is_some();
+                out.items.push(item);
             }
             (None, Some(bt)) => out.items.push(whole_item(
                 &bt.name,
@@ -1021,18 +1218,23 @@ pub fn plan(a: &SchemaDefs, b: &SchemaDefs, options: &SyncOptions) -> Result<Syn
         };
         match (x, y) {
             (Some(av), None) => match statement(av, &av.name) {
-                Ok(sql) => out.items.push(whole_item(
-                    &av.name,
-                    true,
-                    ItemKind::Create,
-                    format!("CREATE VIEW {}", quote_ident(&av.name)),
-                    create_or_replace(&sql),
-                    None,
-                    (
-                        Phase::CreateView,
-                        a_rank.get(av.name.as_str()).copied().unwrap_or(0),
-                    ),
-                )),
+                Ok(sql) => {
+                    let refusal = refused(&sql, b);
+                    let mut item = whole_item(
+                        &av.name,
+                        true,
+                        ItemKind::Create,
+                        format!("CREATE VIEW {}", quote_ident(&av.name)),
+                        create_or_replace(&sql),
+                        refusal.clone(),
+                        (
+                            Phase::CreateView,
+                            a_rank.get(av.name.as_str()).copied().unwrap_or(0),
+                        ),
+                    );
+                    item.blocked = refusal.is_some();
+                    out.items.push(item);
+                }
                 Err(e) => out.notes.push(format!("View {} left out: {e}", av.name)),
             },
             (None, Some(bv)) => out.items.push(whole_item(
@@ -1057,18 +1259,23 @@ pub fn plan(a: &SchemaDefs, b: &SchemaDefs, options: &SyncOptions) -> Result<Syn
                 );
                 if !same {
                     match statement(av, &bv.name) {
-                        Ok(sql) => out.items.push(whole_item(
-                            &bv.name,
-                            true,
-                            ItemKind::Replace,
-                            format!("CREATE OR REPLACE VIEW {}", quote_ident(&bv.name)),
-                            create_or_replace(&sql),
-                            None,
-                            (
-                                Phase::CreateView,
-                                a_rank.get(av.name.as_str()).copied().unwrap_or(0),
-                            ),
-                        )),
+                        Ok(sql) => {
+                            let refusal = refused(&sql, b);
+                            let mut item = whole_item(
+                                &bv.name,
+                                true,
+                                ItemKind::Replace,
+                                format!("CREATE OR REPLACE VIEW {}", quote_ident(&bv.name)),
+                                create_or_replace(&sql),
+                                refusal.clone(),
+                                (
+                                    Phase::CreateView,
+                                    a_rank.get(av.name.as_str()).copied().unwrap_or(0),
+                                ),
+                            );
+                            item.blocked = refusal.is_some();
+                            out.items.push(item);
+                        }
                         Err(e) => out.notes.push(format!("View {} left out: {e}", bv.name)),
                     }
                 }
@@ -1167,10 +1374,12 @@ impl SyncPlan {
         let (warnings, mut statements) = self.statements(selected);
         if statements.is_empty() {
             statements.push(
-                if self.items.is_empty() {
+                if !self.items.is_empty() {
+                    "-- Nothing selected."
+                } else if self.notes.is_empty() {
                     "-- Already identical: nothing to sync."
                 } else {
-                    "-- Nothing selected."
+                    "-- Nothing else to sync."
                 }
                 .into(),
             );
@@ -1256,6 +1465,7 @@ mod tests {
             generated: None,
             comment: String::new(),
             collation: None,
+            srid: None,
         }
     }
 
@@ -1312,6 +1522,8 @@ mod tests {
             tables,
             views,
             skipped: Vec::new(),
+            collations: Vec::new(),
+            srids: true,
         }
     }
 
@@ -1899,6 +2111,72 @@ mod tests {
             plan.script(&[])
                 .contains("Table odd was left out: prefix key")
         );
+        // B is not "identical": a table was left out.
+        assert!(plan.script(&[]).ends_with("-- Nothing else to sync."));
+    }
+
+    #[test]
+    fn a_view_keeps_strings_that_look_like_a_qualifier() {
+        let body = "select `a`.`t`.`id` AS `id`,'`a`.x' AS `s`,\"it\\\"s `a`.\" AS `q` \
+                    from `a`.`t` /* `a`.t */ where `a``b`.`n` = 1";
+        let a = defs("a", vec![], vec![view("a", "v", body)]);
+        let script = safe(&make(&a, &defs("b", vec![], Vec::new())));
+        assert!(
+            script.contains(
+                "select `b`.`t`.`id` AS `id`,'`a`.x' AS `s`,\"it\\\"s `a`.\" AS `q` \
+                 from `b`.`t` /* `a`.t */ where `a``b`.`n` = 1;"
+            ),
+            "{script}"
+        );
+    }
+
+    #[test]
+    fn what_b_cannot_have_is_noted_or_unchecked_not_asked_for() {
+        assert_eq!(
+            collations_in(
+                "x COLLATE=utf8mb4_bin, y collate  Latin1_Swedish_CI, collated, x_collate z"
+            ),
+            ["utf8mb4_bin", "latin1_swedish_ci"]
+        );
+        // A's table and column collation do not exist on B: B's stay, with a note.
+        let mut at = table("t", vec![col("name", "varchar(20)")]);
+        at.def.columns[0].collation = Some("utf8mb4_0900_ai_ci".into());
+        let mut bt = table("t", vec![col("name", "varchar(20)")]);
+        bt.def.options.collation = Some("utf8mb4_general_ci".into());
+        bt.def.columns[0].collation = Some("utf8mb4_general_ci".into());
+        let mut created = table("n", vec![col("id", "int")]);
+        created.create_sql = "CREATE TABLE `n` (\n  `id` int\n) ENGINE=InnoDB \
+                              DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+            .into();
+        let a = defs("a", vec![at, created], Vec::new());
+        let mut b = defs("b", vec![bt], Vec::new());
+        b.collations = vec!["utf8mb4_general_ci".into(), "utf8mb4_bin".into()];
+        let plan = make(&a, &b);
+        assert_eq!(ids(&plan), ["create:n"]);
+        // A new table that names one would be refused: unchecked, with why.
+        assert!(plan.items[0].blocked && !plan.items[0].destructive);
+        assert!(
+            plan.items[0]
+                .warning
+                .as_ref()
+                .unwrap()
+                .contains("utf8mb4_0900_ai_ci")
+        );
+        assert_eq!(
+            plan.notes,
+            ["Table t: B has no collation utf8mb4_0900_ai_ci, so B's collation stays."]
+        );
+
+        // A server that keeps no column SRIDs is not asked for one.
+        let mut sa = table("p", vec![col("at", "point")]);
+        sa.def.columns[0].srid = Some(4326);
+        let a = defs("a", vec![sa], Vec::new());
+        let mut b = defs("b", vec![table("p", vec![col("at", "point")])], Vec::new());
+        assert!(safe(&make(&a, &b)).contains("SRID 4326"));
+        b.srids = false;
+        let plan = make(&a, &b);
+        assert!(plan.items.is_empty());
+        assert!(plan.notes[0].contains("SRID"), "{:?}", plan.notes);
     }
 
     #[test]
@@ -1984,7 +2262,7 @@ mod tests {
                 "w"
             )
             .unwrap(),
-            "CREATE VIEW `b`.`w` AS select `b`.`t`.`x` AS `x` from `b`.`t` where `x` = '`b`.'"
+            "CREATE VIEW `b`.`w` AS select `b`.`t`.`x` AS `x` from `b`.`t` where `x` = '`a`.'"
         );
     }
 }

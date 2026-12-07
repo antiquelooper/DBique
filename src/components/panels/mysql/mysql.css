@@ -468,3 +468,7 @@
   align-self: flex-start;
   margin-top: 2px;
 }
+
+.my-srid {
+  width: calc(var(--fs) * 6);
+}
