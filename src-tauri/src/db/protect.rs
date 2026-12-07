@@ -158,15 +158,14 @@ fn mysql_reads(words: &[String]) -> bool {
             [a, rest @ ..] if a == "analyze" => mysql_reads(rest),
             _ => true,
         },
-        "set" => !words.iter().any(|w| {
-            matches!(
-                w.as_str(),
-                "global" | "persist" | "persist_only" | "password" | "transaction" | "default"
-            ) || w.starts_with("@@global.")
-                || w.starts_with("@@persist")
-                // Lifting the connection's read-only mode is a write as far as protection goes.
-                || w.contains("read_only")
-        }),
+        "set" => match words.get(1).map(String::as_str) {
+            // MariaDB's `SET STATEMENT var=val FOR <statement>` runs the statement.
+            Some("statement") => words
+                .iter()
+                .position(|w| w == "for")
+                .is_some_and(|i| set_reads(&words[2..i]) && mysql_reads(&words[i + 1..])),
+            _ => set_reads(&words[1..]),
+        },
         "begin" => !has("write"),
         // `START TRANSACTION READ WRITE` lifts a read-only session default for one transaction;
         // any other START (`START REPLICA`, `START GROUP_REPLICATION`) changes the server.
@@ -174,6 +173,27 @@ fn mysql_reads(words: &[String]) -> bool {
         "commit" | "rollback" | "savepoint" | "release" => true,
         _ => false,
     }
+}
+
+/// The words after `SET`: does setting them leave the server and the protection as they were?
+fn set_reads(words: &[String]) -> bool {
+    // A character set or SQL mode changes how the server reads the next statement (backslash
+    // escapes, `"` quotes, multibyte tails), so a string skipped here could hide a write there.
+    let utf8_next = |i: usize| words.get(i + 1).is_some_and(|w| w.starts_with("utf8"));
+    !words.iter().enumerate().any(|(i, w)| match w.as_str() {
+        "global" | "persist" | "persist_only" | "password" | "transaction" | "default" => true,
+        "names" | "charset" => !utf8_next(i),
+        "character" => words.get(i + 1).is_some_and(|n| n == "set") && !utf8_next(i + 1),
+        // Spaced forms (`@@global . x`) leave the prefix as a word of its own.
+        w => {
+            w.starts_with("@@global")
+                || w.starts_with("@@persist")
+                // Lifting the connection's read-only mode is a write as far as protection goes.
+                || w.contains("read_only")
+                || w.contains("sql_mode")
+                || w.contains("character_set_client")
+        }
+    })
 }
 
 // --- MongoDB ---
@@ -217,9 +237,11 @@ const MONGO_READS: &[&str] = &[
 ];
 
 /// Every statement the text holds is read the way the editor reads it (shell syntax or a JSON
-/// command document). Text that does not parse is not run, so there is nothing to protect.
+/// command document). Text that stops parsing counts as a write: a script runs on past a bad
+/// statement when it continues on error, and nothing after it was classified.
 fn mongo_writes(query: &str) -> bool {
-    shell::parse_all(query).0.iter().any(mongo_statement_writes)
+    let (statements, error) = shell::parse_all(query);
+    error.is_some() || statements.iter().any(mongo_statement_writes)
 }
 
 /// Does running this statement change anything? `use`, `show dbs` and `db.getName()` do not.
@@ -236,15 +258,20 @@ fn command_writes(command: &Document) -> bool {
     };
     let name = name.to_lowercase();
     if name == "aggregate" {
-        // `$out` and `$merge` write the pipeline's result into a collection.
-        return command.get_array("pipeline").is_ok_and(|stages| {
-            stages.iter().any(|stage| match stage {
-                Bson::Document(s) => s.contains_key("$out") || s.contains_key("$merge"),
-                _ => false,
-            })
-        });
+        return command
+            .get_array("pipeline")
+            .is_ok_and(|stages| pipeline_writes(stages));
     }
     !MONGO_READS.contains(&name.as_str())
+}
+
+/// Does an aggregation pipeline write? `$out` and `$merge` store its result in a collection.
+pub(crate) fn pipeline_writes(stages: &[Bson]) -> bool {
+    stages.iter().any(|stage| {
+        stage
+            .as_document()
+            .is_some_and(|s| s.contains_key("$out") || s.contains_key("$merge"))
+    })
 }
 
 // --- Redis ---
@@ -573,7 +600,8 @@ mod tests {
             "WITH c AS (SELECT 1) SELECT * FROM c",
             "USE shop",
             "SET NAMES utf8mb4",
-            "SET SESSION sql_mode = ''",
+            "SET CHARACTER SET utf8",
+            "SET STATEMENT max_statement_time=1 FOR SELECT 1",
             "SET @x = 1",
             "SELECT 'DROP TABLE t'",
             "SELECT `delete` FROM t -- DROP TABLE t",
@@ -627,6 +655,17 @@ mod tests {
             "START REPLICA",
             "START SLAVE",
             "START GROUP_REPLICATION",
+            // A changed SQL mode or client character set re-reads later strings differently.
+            "SET SESSION sql_mode = ''",
+            "SET sql_mode='NO_BACKSLASH_ESCAPES'",
+            "SET @@session.sql_mode = 'ANSI_QUOTES'",
+            "SET NAMES gbk",
+            "SET NAMES 'gbk'",
+            "SET CHARACTER SET big5",
+            "SET character_set_client = sjis",
+            "SET @@global . max_connections = 10",
+            "SET STATEMENT max_statement_time=1 FOR DELETE FROM t",
+            "SET STATEMENT max_statement_time=1",
         ] {
             assert!(sql(write), "{write}");
         }
@@ -641,8 +680,6 @@ mod tests {
             r#"{"listCollections": 1}"#,
             r#"{"explain": {"delete": "users", "deletes": []}}"#,
             r#"{"ping": 1}"#,
-            "not json",
-            "{}",
         ] {
             assert!(!mongo(read), "{read}");
         }
@@ -661,6 +698,9 @@ mod tests {
             r#"{"aggregate": "orders", "pipeline": [{"$match": {}}, {"$out": "copy"}], "cursor": {}}"#,
             r#"{"aggregate": "orders", "pipeline": [{"$merge": {"into": "copy"}}], "cursor": {}}"#,
             r#"{"someFutureCommand": 1}"#,
+            // Text that does not read as a command is not classified, so it asks.
+            "not json",
+            "{}",
         ] {
             assert!(mongo(write), "{write}");
         }
@@ -684,7 +724,6 @@ mod tests {
             "use shop",
             "db.getName()",
             "use shop;\ndb.users.find()",
-            "db.users.find(; broken",
         ] {
             assert!(!mongo(read), "{read}");
         }
@@ -701,6 +740,9 @@ mod tests {
             "db.orders.aggregate([{$match: {}}, {$out: 'copy'}])",
             "db.orders.aggregate([{$merge: {into: 'copy'}}])",
             "db.runCommand({drop: 'users'})",
+            // Nothing after a statement that does not parse was classified.
+            "db.users.find(; broken",
+            "db.a.find({x: });\ndb.users.deleteMany({})",
             "db.getCollection('users').deleteMany({})",
             // One write anywhere in a script counts, however the rest looks.
             "db.users.find();\ndb.users.deleteMany({})",
