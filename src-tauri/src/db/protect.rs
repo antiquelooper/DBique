@@ -1,9 +1,10 @@
 //! Which statements write: the guard of read-only connections and the question
 //! production connections ask. Read off the text alone, the server is not consulted.
 //!
-//! The classification leans safe. MySQL and Redis lists name what reads or writes and treat
-//! anything unknown as a write; MongoDB names the read commands. A wrongly flagged read costs
-//! one extra confirmation, a missed write costs data.
+//! The classification leans safe where it can. MySQL and MongoDB name what reads and treat
+//! anything unknown as a write. Redis names what writes, so a command missing from its lists
+//! counts as a read. A wrongly flagged read costs one extra confirmation, a missed write costs
+//! data.
 
 use mongodb::bson::{Bson, Document};
 
@@ -49,7 +50,8 @@ fn mysql_writes(sql: &str) -> bool {
 
 /// Statements as lowercase words, split at `;`. Comments are dropped and the contents of
 /// strings and quoted identifiers are replaced by nothing, so neither can hide or fake a
-/// keyword. An executable comment (`/*! ... */`) becomes the word `/*!`, which no read has.
+/// keyword. An executable comment (`/*! ... */`, MariaDB's `/*M! ... */`) becomes the word
+/// `/*!`, which no read has.
 fn statements(sql: &str) -> Vec<Vec<String>> {
     let mut out = vec![Vec::new()];
     let mut word = String::new();
@@ -87,9 +89,13 @@ fn statements(sql: &str) -> Vec<Vec<String>> {
             '/' if chars.peek() == Some(&'*') => {
                 chars.next();
                 flush(&mut word, &mut out);
-                if chars.peek() == Some(&'!')
-                    && let Some(last) = out.last_mut()
-                {
+                let mut ahead = chars.clone();
+                let executable = match ahead.next() {
+                    Some('!') => true,
+                    Some('M') => ahead.next() == Some('!'),
+                    _ => false,
+                };
+                if executable && let Some(last) = out.last_mut() {
                     last.push("/*!".into());
                 }
                 let mut prev = ' ';
@@ -130,21 +136,27 @@ fn mysql_reads(words: &[String]) -> bool {
     if has("/*!") {
         return false;
     }
+    // `INTO OUTFILE` writes a file on the server.
+    let into_file = || {
+        words
+            .windows(2)
+            .any(|w| w[0] == "into" && (w[1] == "outfile" || w[1] == "dumpfile"))
+    };
     match first {
-        "select" | "table" | "values" => {
-            // `INTO OUTFILE` writes a file on the server.
-            !words
-                .windows(2)
-                .any(|w| w[0] == "into" && (w[1] == "outfile" || w[1] == "dumpfile"))
-        }
-        // A CTE in front of a DML statement is a write.
-        "with" => !["insert", "update", "delete", "replace"]
-            .iter()
-            .any(|w| has(w)),
-        "show" | "describe" | "desc" | "use" | "check" | "checksum" => true,
-        // EXPLAIN ANALYZE runs the statement, plain EXPLAIN never does.
-        "explain" => match words.get(1).map(String::as_str) {
-            Some("analyze") => mysql_reads(&words[2..]),
+        "select" | "table" | "values" => !into_file(),
+        // A CTE can only lead SELECT, UPDATE or DELETE; INSERT/REPLACE take it after their
+        // keyword, so those words here are string functions.
+        "with" => !into_file() && !has("update") && !has("delete"),
+        "show" | "use" | "check" | "checksum" => true,
+        // EXPLAIN ANALYZE runs the statement, plain EXPLAIN never does; DESC is the same verb.
+        // `FORMAT=TREE` splits into two words in front of the statement.
+        "explain" | "describe" | "desc" => match &words[1..] {
+            [a, f, v, rest @ ..]
+                if a == "analyze" && f == "format" && matches!(v.as_str(), "tree" | "json") =>
+            {
+                mysql_reads(rest)
+            }
+            [a, rest @ ..] if a == "analyze" => mysql_reads(rest),
             _ => true,
         },
         "set" => !words.iter().any(|w| {
@@ -156,8 +168,10 @@ fn mysql_reads(words: &[String]) -> bool {
                 // Lifting the connection's read-only mode is a write as far as protection goes.
                 || w.contains("read_only")
         }),
-        // `START TRANSACTION READ WRITE` lifts a read-only session default for one transaction.
-        "begin" | "start" => !has("write"),
+        "begin" => !has("write"),
+        // `START TRANSACTION READ WRITE` lifts a read-only session default for one transaction;
+        // any other START (`START REPLICA`, `START GROUP_REPLICATION`) changes the server.
+        "start" => words.get(1).is_some_and(|w| w == "transaction") && !has("write"),
         "commit" | "rollback" | "savepoint" | "release" => true,
         _ => false,
     }
@@ -261,6 +275,7 @@ const REDIS_WRITES: &[&str] = &[
     "DECR",
     "DECRBY",
     "DEL",
+    "DELEX",
     "EVAL",
     "EVALSHA",
     "EXPIRE",
@@ -337,6 +352,9 @@ const REDIS_WRITES: &[&str] = &[
     "SUNIONSTORE",
     "SWAPDB",
     "UNLINK",
+    "VADD",
+    "VREM",
+    "VSETATTR",
     "XACK",
     "XACKDEL",
     "XADD",
@@ -365,10 +383,31 @@ const REDIS_WRITES: &[&str] = &[
 /// Commands whose first argument picks the write: `CONFIG SET`, `XGROUP CREATE`, ...
 const REDIS_WRITE_SUBS: &[(&str, &[&str])] = &[
     ("ACL", &["SETUSER", "DELUSER", "LOAD", "SAVE"]),
+    ("CLIENT", &["KILL", "PAUSE", "UNPAUSE", "UNBLOCK"]),
+    (
+        "CLUSTER",
+        &[
+            "ADDSLOTS",
+            "ADDSLOTSRANGE",
+            "BUMPEPOCH",
+            "DELSLOTS",
+            "DELSLOTSRANGE",
+            "FAILOVER",
+            "FLUSHSLOTS",
+            "FORGET",
+            "MEET",
+            "REPLICATE",
+            "RESET",
+            "SAVECONFIG",
+            "SET-CONFIG-EPOCH",
+            "SETSLOT",
+        ],
+    ),
     ("CONFIG", &["SET", "REWRITE", "RESETSTAT"]),
     ("FUNCTION", &["LOAD", "DELETE", "FLUSH", "RESTORE"]),
     ("LATENCY", &["RESET"]),
     ("MODULE", &["LOAD", "LOADEX", "UNLOAD"]),
+    ("SCRIPT", &["FLUSH", "KILL"]),
     ("SLOWLOG", &["RESET"]),
     (
         "XGROUP",
@@ -385,6 +424,7 @@ const REDIS_WRITE_SUBS: &[(&str, &[&str])] = &[
 /// Verbs of the module command families (`JSON.SET`, `TS.ADD`, `BF.RESERVE`, ...) that write.
 const MODULE_WRITES: &[&str] = &[
     "ADD",
+    "ADDNX",
     "ALIASADD",
     "ALIASDEL",
     "ALIASUPDATE",
@@ -407,6 +447,7 @@ const MODULE_WRITES: &[&str] = &[
     "INITBYDIM",
     "INITBYPROB",
     "INSERT",
+    "INSERTNX",
     "LOADCHUNK",
     "MADD",
     "MERGE",
@@ -488,6 +529,11 @@ mod tests {
             "START TRANSACTION",
             "ROLLBACK",
             "SELECT updated_at, deleted FROM t",
+            "WITH c AS (SELECT * FROM u) SELECT REPLACE(n,'a','b') FROM c",
+            "DESC ANALYZE SELECT 1",
+            "EXPLAIN ANALYZE FORMAT=TREE SELECT 1",
+            "START TRANSACTION READ ONLY",
+            "/* M! DROP TABLE t */ SELECT 1",
         ] {
             assert!(!sql(read), "{read}");
         }
@@ -517,6 +563,17 @@ mod tests {
             "KILL 5",
             "OPTIMIZE TABLE t",
             "LOCK TABLES t WRITE",
+            "/*M! DELETE FROM t */",
+            "/*M!100100 DROP TABLE t */",
+            "/*M! SET SESSION TRANSACTION READ WRITE */; /*M! DELETE FROM t */",
+            "WITH c AS (SELECT 1) SELECT * FROM c INTO OUTFILE '/tmp/x'",
+            "WITH c AS (SELECT 1) UPDATE t SET a = 1",
+            "DESC ANALYZE UPDATE t SET a=1",
+            "DESCRIBE ANALYZE DELETE FROM t",
+            "EXPLAIN ANALYZE FORMAT=TREE UPDATE t SET a = 1",
+            "START REPLICA",
+            "START SLAVE",
+            "START GROUP_REPLICATION",
         ] {
             assert!(sql(write), "{write}");
         }
@@ -618,6 +675,9 @@ mod tests {
             "FT.SEARCH idx hello",
             "EVAL_RO \"return 1\" 0",
             "INFO",
+            "CLIENT LIST",
+            "CLUSTER INFO",
+            "SCRIPT EXISTS abc",
             "",
         ] {
             assert!(!redis(read), "{read}");
@@ -641,6 +701,13 @@ mod tests {
             "BF.RESERVE f 0.1 100",
             "GEORADIUS k 0 0 1 km STORE d",
             "SLOWLOG RESET",
+            "CLIENT KILL ID 5",
+            "CLIENT PAUSE 1000",
+            "CLUSTER RESET HARD",
+            "SCRIPT FLUSH",
+            "DELEX k",
+            "VADD v VALUES 2 1 2 e",
+            "CF.ADDNX f item",
         ] {
             assert!(redis(write), "{write}");
         }

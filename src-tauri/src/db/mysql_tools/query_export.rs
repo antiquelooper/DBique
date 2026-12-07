@@ -16,40 +16,21 @@ use serde_json::{Map, Value as Json};
 use super::csv;
 use super::transfer::csv_field;
 use crate::db::mysql::{ColumnKind, cell, column_kind, get_conn};
-use crate::db::mysql_dump::splitter::Splitter;
 use crate::db::mysql_dump::use_db;
+use crate::db::protect;
 use crate::db::result_export::{Cell, ResultExportReport, ResultFormat, ResultWriter, number};
 use crate::error::{AppError, Result};
-
-/// What a statement may start with to be run a second time just to export it.
-const READ_ONLY: [&str; 8] = [
-    "select", "with", "show", "describe", "desc", "explain", "table", "values",
-];
+use crate::store::Kind;
 
 /// Refuses statements that write or have side effects (`CALL`, `INSERT`, `SELECT 1; DELETE …`):
 /// the export runs the text again, and doing a write twice is not what "export" says.
 pub fn ensure_read_only(query: &str) -> Result<()> {
-    let mut splitter = Splitter::default();
-    let mut statements: Vec<Vec<u8>> = Vec::new();
-    for line in query.split_inclusive('\n') {
-        statements.extend(splitter.push_line(line.as_bytes()));
-    }
-    statements.extend(splitter.finish());
-    for statement in &statements {
-        let text = String::from_utf8_lossy(statement);
-        let word: String = text
-            .trim_start_matches(|c: char| c == '(' || c.is_whitespace())
-            .chars()
-            .take_while(char::is_ascii_alphabetic)
-            .collect::<String>()
-            .to_ascii_lowercase();
-        if !READ_ONLY.contains(&word.as_str()) {
-            return Err(AppError::Invalid(format!(
-                "Only statements that read (SELECT, WITH, SHOW, DESCRIBE, EXPLAIN, TABLE, VALUES) can be \
-                 exported, because the export runs the statement again. Found: {}",
-                if word.is_empty() { "?" } else { &word }
-            )));
-        }
+    if protect::is_write(Kind::Mysql, query) {
+        return Err(AppError::Invalid(
+            "Only statements that read (SELECT, WITH, SHOW, DESCRIBE, EXPLAIN, TABLE, VALUES) can be \
+             exported, because the export runs the statement again"
+                .into(),
+        ));
     }
     Ok(())
 }
@@ -199,6 +180,7 @@ mod tests {
             "SELECT 1; DELETE FROM t",
             "UPDATE t SET a = 1",
             "/*! SELECT 1 */",
+            "WITH c AS (SELECT 1) DELETE FROM t WHERE id IN (SELECT * FROM c)",
         ] {
             assert!(ensure_read_only(bad).is_err(), "{bad}");
         }
