@@ -1,3 +1,4 @@
+import js from "js-beautify/js/src/javascript/index.js";
 import { formatDialect, mysql } from "sql-formatter";
 
 export type Formatted =
@@ -32,3 +33,17 @@ export function formatSql(sql: string): Formatted {
     };
   }
 }
+
+/**
+ * Mongo shell text laid out for reading: objects and arrays one key per line, 2-space indents.
+ * Token-based, so half-written or shell-only lines (`use db`, `show dbs`) pass through as they are.
+ * Blank lines are kept but never added: in the shell editor a blank line ends a statement.
+ */
+export const formatMongo = (source: string): string =>
+  js(source, {
+    indent_size: 2,
+    space_in_paren: false,
+    brace_style: "collapse",
+    preserve_newlines: true,
+    max_preserve_newlines: 2,
+  });

@@ -26,7 +26,7 @@ const ENGINE = (kind: Kind): ActionId[] =>
         `${kind}.runAll`,
         `${kind}.explain`,
         `${kind}.stop`,
-        ...(kind === "mysql" ? (["mysql.format"] as const) : []),
+        `${kind}.format`,
       ];
 
 /**
@@ -57,7 +57,7 @@ export function bindEditorKeys(
           label: t(ACTIONS[id].label),
           keybindings: keybinding === null ? [] : [keybinding],
           // Format is in the right-click menu, beside Monaco's Cut/Copy/Paste; the rest are on the editor bar.
-          ...(id === "mysql.format" && {
+          ...(id.endsWith(".format") && {
             contextMenuGroupId: "1_modification",
           }),
           run: () => run(id),

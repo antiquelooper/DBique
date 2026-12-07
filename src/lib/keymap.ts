@@ -49,6 +49,7 @@ export const ACTIONS = {
   "mongodb.runAll": act("mongodb", "keymap.act.runAll", "Ctrl+Shift+Enter"),
   "mongodb.explain": act("mongodb", "keymap.act.explain", "Ctrl+Shift+E"),
   "mongodb.stop": act("mongodb", "keymap.act.stop", "Ctrl+."),
+  "mongodb.format": act("mongodb", "keymap.act.format", "Alt+Shift+F"),
 
   "redis.run": act("redis", "keymap.act.redisRun", "Enter"),
   "redis.newline": act("redis", "keymap.act.redisNewline", "Shift+Enter"),

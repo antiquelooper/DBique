@@ -16,7 +16,7 @@ import { changesSchema } from "../lib/complete/ddl";
 import type { Editing } from "../lib/editing";
 import { bindEditorKeys } from "../lib/editorKeys";
 import type { PanelFont } from "../lib/fonts";
-import { formatSql } from "../lib/format";
+import { formatMongo, formatSql } from "../lib/format";
 import { historyEntries, recordHistory } from "../lib/history";
 import type { Host, PanelSpec } from "../lib/host";
 import { type Label, labelText, t, useT } from "../lib/i18n";
@@ -825,15 +825,17 @@ export function Workspace({
     }
   };
 
-  /** Lays out the selection, or the whole editor, as one undoable edit; text it cannot parse stays. */
-  const format = (tabId: string) => {
+  /** Lays out the selection, or the whole editor, as one undoable edit; SQL it cannot parse stays. */
+  const format = (tabId: string, kind: Kind) => {
     const ed = editors.current.get(tabId);
     const model = ed?.getModel();
     if (!ed || !model) return;
     const selection = ed.getSelection();
     const range =
       selection && !selection.isEmpty() ? selection : model.getFullModelRange();
-    const out = formatSql(model.getValueInRange(range));
+    const source = model.getValueInRange(range);
+    const out =
+      kind === "mongodb" ? { text: formatMongo(source) } : formatSql(source);
     if ("text" in out) {
       ed.pushUndoStop();
       ed.executeEdits("format", [{ range, text: out.text }]);
@@ -1060,7 +1062,8 @@ export function Workspace({
           case "mongodb.explain":
             return commands.current.explain(tabId);
           case "mysql.format":
-            return commands.current.format(tabId);
+          case "mongodb.format":
+            return commands.current.format(tabId, kind);
           case "mysql.stop":
           case "mongodb.stop":
             return commands.current.stop(tabId);

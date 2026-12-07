@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatSql } from "./format.ts";
+import { formatMongo, formatSql } from "./format.ts";
 
 const text = (sql: string) => {
   const out = formatSql(sql);
@@ -44,4 +44,40 @@ test("DELIMITER scripts are refused, not broken", () => {
     formatSql("DELIMITER //\ncreate procedure p() begin select 1; end//\n"),
     { delimiter: true },
   );
+});
+
+test("Mongo: a find one-liner expands one key per line, strings with braces untouched", () => {
+  assert.equal(
+    formatMongo(
+      'db.users.find({age: {$gt: 30}, name: "a{b}c"}).sort({age: -1}).limit(10)',
+    ),
+    'db.users.find({\n  age: {\n    $gt: 30\n  },\n  name: "a{b}c"\n}).sort({\n  age: -1\n}).limit(10)',
+  );
+});
+
+test("Mongo: an aggregate pipeline expands stage by stage", () => {
+  assert.equal(
+    formatMongo('db.o.aggregate([{$match: {s: "A"}}, {$count: "n"}])'),
+    'db.o.aggregate([{\n  $match: {\n    s: "A"\n  }\n}, {\n  $count: "n"\n}])',
+  );
+});
+
+test("Mongo: statements stay apart, extra blank lines fold to one, shell commands stay", () => {
+  assert.equal(
+    formatMongo("use shop\ndb.a.find(); db.b.find()\n\n\n\ndb.c.find()"),
+    "use shop\ndb.a.find();\ndb.b.find()\n\ndb.c.find()",
+  );
+});
+
+test("Mongo: a JSON command document stays JSON", () => {
+  const out = formatMongo('{"find": "users", "filter": {"age": {"$gt": 1}}}');
+  assert.deepEqual(JSON.parse(out), {
+    find: "users",
+    filter: { age: { $gt: 1 } },
+  });
+  assert.equal(out.split("\n").length, 8);
+});
+
+test("Mongo: half-written text passes through", () => {
+  assert.equal(formatMongo("db.users.find({"), "db.users.find({");
 });
