@@ -1,6 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
+import { forgetChat } from "./components/ai/AiPanel";
 import { ContextMenu } from "./components/ContextMenu";
 import { ConnectionDialog } from "./components/connections/ConnectionDialog";
 import { ConnectionImportDialog } from "./components/connections/ConnectionImportDialog";
@@ -603,6 +604,7 @@ export default function App() {
         message: t("shell.deleteConnMessage", { name: conn.name }),
         run: async () => {
           await api.deleteConnection(conn.id);
+          forgetChat(conn.id);
           setActiveId((id) => (id === conn.id ? null : id));
           reload();
         },
@@ -791,6 +793,7 @@ export default function App() {
           onClose={close}
           onSaved={(saved) => {
             close();
+            forgetChat(saved.id);
             setActiveId(saved.id);
             // The default database may have changed.
             setDbs((d) => ({ ...d, [saved.id]: undefined }));

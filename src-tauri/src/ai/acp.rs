@@ -150,9 +150,10 @@ impl Agent {
     /// Runs one turn of the chat `key` (a connection id), streaming the answer to `on_chunk`.
     /// Stop cancels the turn, and the reply is then the answer so far. The chat's session stays
     /// open for the next turn. A chat without a session (first turn, or the agent was
-    /// restarted) gets the system prompt and `history` first, so context survives, and is
-    /// switched to `model` (empty: the agent's default) when the agent offers it.
-    /// Turns are serialized; the process is (re)started when missing, dead or reconfigured.
+    /// restarted) gets the system prompt (`system`, awaited only then) and `history` first,
+    /// so context survives, and is switched to `model` (empty: the agent's default) when the
+    /// agent offers it. Turns are serialized; the process is (re)started when missing, dead or
+    /// reconfigured.
     #[allow(clippy::too_many_arguments)]
     pub async fn chat(
         &self,
@@ -160,7 +161,7 @@ impl Agent {
         agent: AcpAgent,
         model: &str,
         key: &str,
-        system: &str,
+        system: impl Future<Output = Result<String>>,
         history: &[Message],
         text: &str,
         mcp: Option<&McpServer>,
@@ -186,23 +187,28 @@ impl Agent {
                     .prompt(session, text, deadline, stop, on_chunk)
                     .await
             }
-            None => {
-                let servers = json!(mcp.into_iter().map(McpServer::to_json).collect::<Vec<_>>());
-                match process
-                    .open(&self.workspace, servers, model, deadline)
-                    .await
-                {
-                    Ok(session) => {
-                        process.sessions.insert(key.to_string(), session.clone());
-                        let first = first_turn(system, history, text, mcp.is_some());
-                        process
-                            .rpc
-                            .prompt(&session, &first, deadline, stop, on_chunk)
-                            .await
+            // Before the session opens, so a session never goes without the system prompt.
+            None => match system.await {
+                Ok(system) => {
+                    let servers =
+                        json!(mcp.into_iter().map(McpServer::to_json).collect::<Vec<_>>());
+                    match process
+                        .open(&self.workspace, servers, model, deadline)
+                        .await
+                    {
+                        Ok(session) => {
+                            process.sessions.insert(key.to_string(), session.clone());
+                            let first = first_turn(&system, history, text, mcp.is_some());
+                            process
+                                .rpc
+                                .prompt(&session, &first, deadline, stop, on_chunk)
+                                .await
+                        }
+                        Err(e) => Err(e),
                     }
-                    Err(e) => Err(e),
                 }
-            }
+                Err(e) => Err(e),
+            },
         };
         settle(&mut slot, result).await
     }
@@ -254,13 +260,17 @@ impl Agent {
         settle(&mut slot, result).await
     }
 
-    /// Forgets the chat `key`: closes its session so the next turn starts fresh.
+    /// Forgets the chat `key`: closes its session so the next turn starts fresh. An agent that
+    /// did not answer the close in time is out of sync, so it goes too.
     pub async fn reset(&self, key: &str) {
         let mut slot = self.process.lock().await;
         if let Some(process) = slot.as_mut()
             && let Some(session) = process.sessions.remove(key)
         {
             process.rpc.close_session(&session).await;
+            if process.rpc.broken {
+                *slot = None;
+            }
         }
     }
 

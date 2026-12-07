@@ -30,15 +30,15 @@ type Message = { id: number } & (
 
 /** A Run card's state, by `<message id>:<part index>`. Cards run at most once. */
 type RunState =
-  | { state: "running" }
+  | { state: "running" | "cancelled" }
   | { state: "done" | "failed"; summary: string };
 
 interface Chat {
   messages: Message[];
   busy: boolean;
   runs: Record<string, RunState>;
-  /** The answer being generated, for Stop. */
-  request: { id: string; stopping: boolean } | null;
+  /** The answer being generated, or the approved query running (`run`), for Stop. */
+  request: { id: string; stopping: boolean; run?: boolean } | null;
 }
 
 const EMPTY: Chat = { messages: [], busy: false, runs: {}, request: null };
@@ -47,6 +47,14 @@ const EMPTY: Chat = { messages: [], busy: false, runs: {}, request: null };
 const PINNED_SLACK = 32;
 
 let nextId = 0;
+
+/** The mounted panel's way to drop a chat the backend forgot. */
+let dropChat: ((connId: string) => void) | null = null;
+
+/** A connection was edited or deleted: the backend forgot its chat, so the panel does too. */
+export function forgetChat(connId: string) {
+  dropChat?.(connId);
+}
 
 function runSummary(result: QueryResult): string {
   const n = result.rows.length;
@@ -100,6 +108,12 @@ export function AiPanel({
 }) {
   const t = useT();
   const [chats, setChats] = useState<Record<string, Chat>>({});
+  useEffect(() => {
+    dropChat = (id) => setChats(({ [id]: _forgotten, ...rest }) => rest);
+    return () => {
+      dropChat = null;
+    };
+  }, []);
   const [draft, setDraft] = useState("");
   const listRef = useRef<HTMLOListElement>(null);
   // Notices dock between the messages and the input while this panel is shown.
@@ -198,9 +212,10 @@ export function AiPanel({
     update(conn.id, (c) => ({
       request: c.request && { ...c.request, stopping: true },
     }));
-    api
-      .aiCancel(request.id)
-      .catch((e) => host.notify(toAppError(e).message, "error"));
+    (request.run
+      ? api.cancelQuery(conn.id, request.id)
+      : api.aiCancel(request.id)
+    ).catch((e) => host.notify(toAppError(e).message, "error"));
   };
 
   const send = async () => {
@@ -217,23 +232,40 @@ export function AiPanel({
     if (!conn || busy || chat.runs[key]) return;
     if (!(await confirmWrite(host, conn, query))) return;
     const id = conn.id;
+    const requestId = crypto.randomUUID();
+    // Redis commands cannot be stopped.
+    const request =
+      conn.kind === "redis"
+        ? null
+        : { id: requestId, stopping: false, run: true };
     pinned.current = true;
     update(id, (c) => ({
       busy: true,
+      request,
       runs: { ...c.runs, [key]: { state: "running" } },
     }));
     let status: RunState;
     try {
-      const result = await api.aiRun(id, query, database);
-      status = { state: "done", summary: runSummary(result) };
-      onRan(id, { query, database, result });
+      const result = await api.aiRun(id, requestId, query, database);
+      if (result) {
+        status = { state: "done", summary: runSummary(result) };
+        onRan(id, { query, database, result });
+      } else {
+        status = { state: "cancelled" };
+      }
     } catch (e) {
       const error = toAppError(e);
       status = { state: "failed", summary: error.message };
       onRan(id, { query, database, error });
     }
-    update(id, (c) => ({ runs: { ...c.runs, [key]: status } }));
-    await ask(id, "");
+    // Stop ends the exchange; the AI hears of it with the next message.
+    const go = status.state !== "cancelled";
+    update(id, (c) => ({
+      busy: go,
+      request: null,
+      runs: { ...c.runs, [key]: status },
+    }));
+    if (go) await ask(id, "");
   };
 
   const newChat = () => {
@@ -440,7 +472,9 @@ export function AiPanel({
                                 ? t("ai.rejectedTip")
                                 : status?.state === "failed"
                                   ? status.summary
-                                  : t("ai.runTip")
+                                  : status?.state === "cancelled"
+                                    ? t("ai.runCancelledTip")
+                                    : t("ai.runTip")
                             }
                             disabled={busy || !!status || rejected}
                             onClick={() => run(key, part.text, target)}
@@ -449,9 +483,11 @@ export function AiPanel({
                               name={
                                 status?.state === "done"
                                   ? "check"
-                                  : rejected
-                                    ? "close"
-                                    : "play"
+                                  : status?.state === "cancelled"
+                                    ? "stop"
+                                    : rejected
+                                      ? "close"
+                                      : "play"
                               }
                             />
                             {rejected
@@ -462,7 +498,9 @@ export function AiPanel({
                                   ? t("run.running")
                                   : status.state === "done"
                                     ? status.summary
-                                    : t("run.failed")}
+                                    : status.state === "cancelled"
+                                      ? t("run.cancelled")
+                                      : t("run.failed")}
                           </button>
                         )}
                         <button
@@ -527,7 +565,7 @@ export function AiPanel({
             type="button"
             className="btn primary ai-send"
             aria-label={t("ai.stop")}
-            title={t("ai.stopTip")}
+            title={chat.request.run ? t("run.stopTip") : t("ai.stopTip")}
             disabled={chat.request.stopping}
             onClick={stop}
           >

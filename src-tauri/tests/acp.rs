@@ -31,7 +31,7 @@ async fn chat(
             preset,
             model,
             key,
-            system,
+            std::future::ready(Ok(system.to_string())),
             history,
             text,
             None,
@@ -146,7 +146,7 @@ async fn real_agent_answers_follow_ups_in_one_chat() {
         Err(e) => panic!("{query}: {e}"),
     };
     let mut turn = ai::Chat::default();
-    turn.attach_result(ai::result_note(&query, Some("shop"), &result));
+    turn.attach_result(ai::result_note(&query, Some("shop"), &result.map(Some)));
     let text = turn.turn_text("", None).unwrap();
     let answer = chat(&agent, &command, preset, "", "it", &system, &history, &text).await;
     println!("{answer}");
@@ -218,7 +218,7 @@ async fn real_agent_streams_and_stops() {
             preset,
             "",
             "stop",
-            system,
+            std::future::ready(Ok(system.to_string())),
             &[],
             "Count from 1 to 300, one number per line, with no other text.",
             None,

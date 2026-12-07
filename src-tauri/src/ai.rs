@@ -183,6 +183,8 @@ pub struct Chat {
     database: Option<String>,
     /// Results of approved runs since the last turn, sent ahead of the next message.
     pending: Option<String>,
+    /// Schema summary and the database it was read for: reading it can take many round trips.
+    schema: Option<(Option<String>, String)>,
 }
 
 impl Chat {
@@ -213,6 +215,20 @@ impl Chat {
             Some(earlier) => format!("{earlier}\n\n{note}"),
             None => note,
         });
+        // The run may have changed the schema.
+        self.schema = None;
+    }
+
+    /// The schema summary read earlier for `database`, if any.
+    pub fn schema(&self, database: Option<&str>) -> Option<&str> {
+        self.schema
+            .as_ref()
+            .filter(|(db, _)| db.as_deref() == database)
+            .map(|(_, summary)| summary.as_str())
+    }
+
+    pub fn keep_schema(&mut self, database: Option<String>, summary: String) {
+        self.schema = Some((database, summary));
     }
 
     pub fn record(&mut self, text: String, reply: String, database: Option<String>) {
@@ -231,22 +247,27 @@ impl Chat {
     }
 }
 
-/// What the AI is told about a query the user approved and ran. Capped, because unlike
-/// everything else sent to the AI this carries row values.
-pub fn result_note(query: &str, database: Option<&str>, result: &Result<QueryResult>) -> String {
+/// What the AI is told about a query the user approved and ran (`None`: the user stopped it).
+/// Capped, because unlike everything else sent to the AI this carries row values.
+pub fn result_note(
+    query: &str,
+    database: Option<&str>,
+    result: &Result<Option<QueryResult>>,
+) -> String {
     let target = database.map_or(String::new(), |db| format!(" on database {db}"));
     let mut note =
         format!("[DBique] The user approved this query and it ran{target}:\n```\n{query}\n```\n");
     match result {
         Err(e) => note.push_str(&format!("It failed: {e}")),
-        Ok(r) if r.columns.is_empty() => {
+        Ok(None) => note.push_str("The user stopped it before it finished."),
+        Ok(Some(r)) if r.columns.is_empty() => {
             note.push_str("It succeeded");
             if let Some(n) = r.affected {
                 note.push_str(&format!(": {n} rows affected"));
             }
             note.push('.');
         }
-        Ok(r) => {
+        Ok(Some(r)) => {
             let more = if r.truncated { ", more exist" } else { "" };
             note.push_str(&format!("It returned {} rows{more}:\n", r.rows.len()));
             note.push_str(&r.columns.join("\t"));
@@ -641,15 +662,27 @@ mod tests {
     }
 
     #[test]
+    fn schema_is_reused_on_the_same_database_until_a_run() {
+        let mut chat = Chat::default();
+        assert_eq!(chat.schema(Some("shop")), None);
+        chat.keep_schema(Some("shop".into()), "users: id".into());
+        assert_eq!(chat.schema(Some("shop")), Some("users: id"));
+        assert_eq!(chat.schema(Some("app")), None);
+        assert_eq!(chat.schema(None), None);
+        chat.attach_result("R".into());
+        assert_eq!(chat.schema(Some("shop")), None);
+    }
+
+    #[test]
     fn result_notes_are_capped() {
         let rows = (0..60)
             .map(|i| vec![json!(i), json!("x".repeat(300)), Value::Null])
             .collect();
-        let result = Ok(QueryResult {
+        let result = Ok(Some(QueryResult {
             columns: vec!["id".into(), "blob".into(), "note".into()],
             rows,
             ..Default::default()
-        });
+        }));
         let note = result_note("SELECT *", Some("shop"), &result);
         assert!(note.starts_with("[DBique] The user approved this query and it ran on database shop:\n```\nSELECT *\n```\nIt returned 60 rows:\nid\tblob\tnote\n0\t"));
         // 200 characters per cell, then the 8000-character total cap.
@@ -658,22 +691,25 @@ mod tests {
         assert!(note.ends_with("\n… (cut)"));
         assert_eq!(note.chars().count(), 8000 + "\n… (cut)".chars().count());
 
-        let small = Ok(QueryResult {
+        let small = Ok(Some(QueryResult {
             columns: vec!["n".into()],
             rows: (0..55).map(|i| vec![json!(i)]).collect(),
             ..Default::default()
-        });
+        }));
         let note = result_note("q", None, &small);
         assert!(note.contains("\n49\n… 5 more rows not shown"));
         assert!(!note.contains("\n50\n"));
 
-        let done = Ok(QueryResult {
+        let done = Ok(Some(QueryResult {
             affected: Some(3),
             ..Default::default()
-        });
+        }));
         assert!(result_note("q", None, &done).ends_with("It succeeded: 3 rows affected."));
         let failed = Err(AppError::Query("Unknown table 'x'".into()));
         assert!(result_note("q", None, &failed).ends_with("It failed: Unknown table 'x'"));
+        assert!(
+            result_note("q", None, &Ok(None)).ends_with("The user stopped it before it finished.")
+        );
     }
 
     #[test]

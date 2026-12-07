@@ -803,9 +803,13 @@ export const api = {
   aiCancel: (requestId: string) => invoke<boolean>("ai_cancel", { requestId }),
   /** Forgets the connection's chat on the backend and in the agent. */
   aiReset: (id: string) => invoke<void>("ai_reset", { id }),
-  /** Runs a query the user approved on a Run card; the result also goes to the AI next turn. */
-  aiRun: (id: string, query: string, database: string | null) =>
-    invoke<QueryResult>("ai_run", { id, query, database }),
+  /** Runs a query the user approved on a Run card; the outcome also goes to the AI next turn. `cancelQuery(id, requestId)` stops it (not on Redis); it then resolves to null. */
+  aiRun: (
+    id: string,
+    requestId: string,
+    query: string,
+    database: string | null,
+  ) => invoke<QueryResult | null>("ai_run", { id, requestId, query, database }),
   /** Checks unsaved settings without spending tokens; resolves to a status line. apiKey: null uses the stored key. */
   aiTest: (settings: AiSettings, apiKey: string | null) =>
     invoke<string>("ai_test", { settings, apiKey }),

@@ -61,6 +61,8 @@ export const en = {
   "ai.defaultDb": "the default database",
   "ai.resultSent": "the result is sent to the AI",
   "ai.runTip": "Run this query now (it runs once)",
+  "ai.runCancelledTip":
+    "Stopped before it finished. The AI hears of it with your next message.",
   "ai.insert": "Insert",
   "ai.insertTip": "Replace the editor text (undo brings it back)",
   "ai.copied": "Copied",
@@ -141,6 +143,8 @@ export const ko: Record<keyof typeof en, string> = {
   "ai.defaultDb": "기본 데이터베이스",
   "ai.resultSent": "결과가 AI에 전달됩니다",
   "ai.runTip": "이 쿼리를 지금 실행합니다 (한 번만 실행됩니다)",
+  "ai.runCancelledTip":
+    "끝나기 전에 중지했습니다. 다음 메시지를 보낼 때 AI에도 알려집니다.",
   "ai.insert": "넣기",
   "ai.insertTip": "에디터의 내용을 바꿉니다 (실행 취소로 되돌릴 수 있습니다)",
   "ai.copied": "복사됨",

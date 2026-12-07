@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::{State, WebviewWindow};
+use tauri::{Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::AppState;
@@ -82,6 +82,7 @@ pub async fn save_connection(
         .secrets
         .apply(&Secrets::ssh_account(&saved.id), ssh_secret.as_deref())?;
     state.drop_session(&saved.id).await;
+    forget_chat(&state, &saved.id).await;
     Ok(saved)
 }
 
@@ -118,6 +119,7 @@ pub async fn delete_connection(state: State<'_, AppState>, id: String) -> Result
     state.secrets.delete(&Secrets::conn_account(&id))?;
     state.secrets.delete(&Secrets::ssh_account(&id))?;
     state.drop_session(&id).await;
+    forget_chat(&state, &id).await;
     Ok(())
 }
 
@@ -145,6 +147,7 @@ pub async fn test_connection(
 #[tauri::command]
 pub async fn close_session(state: State<'_, AppState>, id: String) -> Result<()> {
     state.drop_session(&id).await;
+    forget_chat(&state, &id).await;
     Ok(())
 }
 
@@ -639,21 +642,39 @@ pub async fn ai_chat(
     let mut turn = state.ai_turns.start(&request_id);
     let conn = state.connection(&id)?;
     let database = db::target_db(&conn, database.as_deref()).map(str::to_owned);
-    let (history, text) = {
+    let (history, text, schema) = {
         let chats = state.chats.lock().await;
         let empty = ai::Chat::default();
         let chat = chats.get(&id).unwrap_or(&empty);
         (
             chat.messages.clone(),
             chat.turn_text(&message, database.as_deref())?,
+            chat.schema(database.as_deref()).map(str::to_owned),
         )
     };
-    let schema = state
-        .session(&conn)
-        .await?
-        .schema_summary(&conn, database.as_deref())
-        .await?;
-    let system = ai::system_prompt(conn.kind, database.as_deref(), &schema);
+    // Awaited only when the prompt needs it, which an agent's follow-up turns do not. The schema
+    // is read once per chat and database: on MongoDB that is a query per collection.
+    let system = async {
+        let schema = match schema {
+            Some(schema) => schema,
+            None => {
+                let schema = state
+                    .session(&conn)
+                    .await?
+                    .schema_summary(&conn, database.as_deref())
+                    .await?;
+                state
+                    .chats
+                    .lock()
+                    .await
+                    .entry(id.clone())
+                    .or_default()
+                    .keep_schema(database.clone(), schema.clone());
+                schema
+            }
+        };
+        Ok::<_, AppError>(ai::system_prompt(conn.kind, database.as_deref(), &schema))
+    };
     let settings = state.store()?.ai_settings().clone();
     // A closed panel no longer listens; the answer is still recorded.
     let mut stream = |chunk: ai::Chunk| {
@@ -662,6 +683,7 @@ pub async fn ai_chat(
     let reply = match settings.provider {
         Provider::Openai => {
             let api_key = state.secrets.get(AI_ACCOUNT)?;
+            let system = system.await?;
             ai::chat(
                 &settings,
                 api_key.as_deref(),
@@ -683,7 +705,7 @@ pub async fn ai_chat(
                     settings.acp_agent,
                     &settings.acp_model,
                     &id,
-                    &system,
+                    system,
                     &history,
                     &text,
                     Some(&mcp),
@@ -712,9 +734,19 @@ pub fn ai_cancel(state: State<'_, AppState>, request_id: String) -> bool {
 /// Forgets a connection's chat, including the agent session behind it.
 #[tauri::command]
 pub async fn ai_reset(state: State<'_, AppState>, id: String) -> Result<()> {
-    state.chats.lock().await.remove(&id);
-    state.agent.reset(&id).await;
+    forget_chat(&state, &id).await;
     Ok(())
+}
+
+/// Drops a connection's chat (its history holds approved result rows) and closes the agent
+/// session behind it, whose `dbique mcp` server keeps the connection as it was: host, password,
+/// tunnel. The agent may be busy answering another chat for minutes, so the close does not
+/// hold up the caller; the next turn queues behind it.
+async fn forget_chat(state: &AppState, id: &str) {
+    state.chats.lock().await.remove(id);
+    let app = state.app.clone();
+    let id = id.to_string();
+    tauri::async_runtime::spawn(async move { app.state::<AppState>().agent.reset(&id).await });
 }
 
 /// The ACP agent's models; None for the OpenAI-compatible API or an agent that
@@ -738,22 +770,26 @@ pub async fn ai_set_model(state: State<'_, AppState>, model: String) -> Result<(
     state.agent.set_model(model.trim()).await
 }
 
-/// Runs a query the user approved on an AI Run card. The result, or the error,
-/// also goes to the AI with the next chat turn, capped.
+/// Runs a query the user approved on an AI Run card the way the editor runs one statement, so
+/// `cancel_query(id, request_id)` can stop it (Redis commands cannot be stopped). `None`: Stop
+/// ended it. The outcome also goes to the AI with the next chat turn, capped.
 #[tauri::command]
 pub async fn ai_run(
     state: State<'_, AppState>,
     id: String,
+    request_id: String,
     query: String,
     database: Option<String>,
-) -> Result<QueryResult> {
+) -> Result<Option<QueryResult>> {
+    required(&request_id, "Request id")?;
     required(&query, "Query")?;
     let conn = state.connection(&id)?;
+    let db = db::target_db(&conn, database.as_deref());
     let result = match state.session(&conn).await {
-        Ok(session) => session.execute(&conn, &query, database.as_deref()).await,
+        Ok(session) => run_approved(&state, &session, &conn, &request_id, &query, db).await,
         Err(e) => Err(e),
     };
-    let note = ai::result_note(&query, db::target_db(&conn, database.as_deref()), &result);
+    let note = ai::result_note(&query, db, &result);
     state
         .chats
         .lock()
@@ -762,6 +798,67 @@ pub async fn ai_run(
         .or_default()
         .attach_result(note);
     result
+}
+
+/// One statement through the editor's cancellable script path; `None`: Stop ended it.
+async fn run_approved(
+    state: &AppState,
+    session: &Session,
+    conn: &Connection,
+    request_id: &str,
+    query: &str,
+    db: Option<&str>,
+) -> Result<Option<QueryResult>> {
+    let statements = [query.to_string()];
+    let options = ScriptOptions {
+        continue_on_error: false,
+        // Clamped to the largest page there is.
+        page_size: db::ROW_LIMIT,
+        page: 0,
+    };
+    let script = match session {
+        Session::MySql(pool) => {
+            mysql_exec::run_script(
+                pool,
+                &state.runs,
+                conn,
+                request_id,
+                db,
+                &statements,
+                options,
+            )
+            .await?
+        }
+        Session::Mongo(client) => {
+            mongo_exec::run_script(
+                client,
+                &state.mongo_runs,
+                conn,
+                request_id,
+                db,
+                &statements,
+                options,
+            )
+            .await?
+        }
+        Session::Redis(_) => return session.execute(conn, query, db).await.map(Some),
+    };
+    // A result, an error, or neither when Stop ended it (also before it started).
+    match script.outcomes.into_iter().next() {
+        Some(outcome) => match (outcome.result, outcome.error) {
+            (Some(mut result), _) => {
+                // One capped result, not a page: the result tab would fetch further pages in
+                // its own database, which need not be the one the AI ran it in.
+                if let Some(paging) = result.paging.take() {
+                    result.truncated |= paging.has_more;
+                }
+                Ok(Some(result))
+            }
+            (None, Some(e)) => Err(e),
+            (None, None) => Ok(None),
+        },
+        None => Ok(None),
+    }
 }
 
 /// Checks unsaved settings without spending tokens. `api_key`: `None` uses the stored key.
