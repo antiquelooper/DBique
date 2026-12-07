@@ -30,12 +30,13 @@ When there are no connections, the sidebar shows `No connections yet.` and a **N
 
 ### Fields
 
+The connection dialog has **General**, **SSH** and **Options** tabs in a list on its left. Switching tabs keeps the dialog's size, and a dot (●) follows a tab's name when its SSH tunnel or Production/Read-only is on. If a required field left empty is on another tab, saving opens that tab. The table below lists the General tab's fields.
+
 | Field                    | Description                                                                                                                                                                  |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Name                     | The name shown in the sidebar. Required. Example: `orders-primary`                                                                                                           |
 | Folder                   | The folder to put the connection in. The default is `(root)` (outside any folder).                                                                                           |
 | Engine                   | Choose MySQL, MongoDB, or Redis. Choosing one resets the port to its default (3306, 27017, 6379). A port you typed yourself is left alone.                                   |
-| Connect                  | **Direct** or **SSH tunnel**. An SSH tunnel cannot be combined with TLS or SRV. See "SSH tunnel" below.                                                                      |
 | Host / Port              | The server address and port. The default host is `127.0.0.1`.                                                                                                                |
 | Username                 | The user name. For Redis, enter one only when you use ACL users; it may be left empty.                                                                                       |
 | Password                 | The password. Leave it empty to connect without a password.                                                                                                                  |
@@ -43,7 +44,7 @@ When there are no connections, the sidebar shows `No connections yet.` and a **N
 | Auth database            | Shown for MongoDB only. The database the user was created in (`authSource`). Empty means `admin`. If you created the user in a database other than `admin`, enter that name. |
 | Use TLS                  | When on, connects over TLS (encrypted). The server must support TLS.                                                                                                         |
 | SRV record (mongodb+srv) | Shown for MongoDB only. See the explanation below.                                                                                                                           |
-| Production / Read-only   | A marker that protects production servers, and a write restriction. See "Production protection" below.                                                                       |
+| Production / Read-only   | On the **Options** tab. A marker that protects production servers, and a write restriction. See "Production protection" below.                                               |
 
 ### MongoDB SRV (Atlas and similar)
 
@@ -80,7 +81,7 @@ Things to remember:
 
 ## Production protection
 
-To keep you from touching a production server by accident, you can turn on two options per connection. They are in the **Protection** section of the connection dialog.
+To keep you from touching a production server by accident, you can turn on two options per connection. They are on the **Options** tab of the connection dialog.
 
 | Option         | When on                                                                                                                                                                                                                                                                                                                                                                                                         |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -93,13 +94,15 @@ To keep you from touching a production server by accident, you can turn on two o
 
 ## SSH tunnel
 
-If the database sits behind an SSH server (a bastion), choose **SSH tunnel** under **Connect** in the connection dialog. The SSH fields open right below the engine. Host/Port then become the database's address **as seen from the SSH server** (for example `mysql` or `10.0.0.5`).
+If the database sits behind an SSH server (a bastion), turn on **Connect through an SSH tunnel** on the **SSH** tab of the connection dialog. Host on the General tab then becomes **DB host**: the database's address **as seen from the SSH server** (for example `mysql` or `10.0.0.5`), or `127.0.0.1` when the database runs on the SSH server. The SSH user and password are the SSH server's account; the username and password on the General tab are the database's.
 
-| Field                       | Description                                                                                                                                                                                                                                                    |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| SSH host / port / user      | The SSH server address (default port 22) and the login user.                                                                                                                                                                                                   |
-| Login                       | Either **Password** (the SSH password) or **Private key** (choose the key file with **Choose…**, and enter the Key passphrase if the key is protected by one). Only the key file's path is stored, not the key's contents.                                     |
-| Check the server's host key | When on (the default), the server's host key fingerprint (`SHA256:…`) is shown on the first connection and you must click **Trust** to connect. The fingerprint is saved with the connection, and later the connection is refused if the server's key differs. |
+If Host already holds a server address when you turn the tunnel on, that address moves to SSH host and DB host becomes `127.0.0.1`, so you do not type the same address twice. Turning the tunnel off restores it; the SSH fields stay, dimmed, and are used again when you turn it back on.
+
+| Field                  | Description                                                                                                                                                                                                                                                    |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SSH host / port / user | The SSH server address (default port 22) and the login user.                                                                                                                                                                                                   |
+| Login                  | Either **Password** (the SSH password) or **Private key** (choose the key file with **Choose…**, and enter the Key passphrase if the key is protected by one). Only the key file's path is stored, not the key's contents.                                     |
+| Host key: Verify       | When on (the default), the server's host key fingerprint (`SHA256:…`) is shown on the first connection and you must click **Trust** to connect. The fingerprint is saved with the connection, and later the connection is refused if the server's key differs. |
 
 - The tunnel opens on the first connection and closes when you close or edit the connection. **Test** goes through the tunnel too.
 - The SSH password and key passphrase are stored only in the operating system keyring, like the connection password.

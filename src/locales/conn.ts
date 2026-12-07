@@ -8,6 +8,7 @@ export const en = {
   "conn.field.root": "(root)",
   "conn.field.engine": "Engine",
   "conn.field.host": "Host",
+  "conn.field.hostViaSsh": "DB host",
   "conn.field.port": "Port",
   "conn.field.username": "Username",
   "conn.field.password": "Password",
@@ -16,8 +17,8 @@ export const en = {
   "conn.hint.mongodb": "Database (optional)",
   "conn.hint.redis": "DB index, e.g. 0",
   "conn.hint.userOptional": "(optional)",
-  "conn.password.keep": "Leave empty to keep the stored password",
-  "conn.password.unset": "Password not set",
+  "conn.password.keep": "Unchanged if empty",
+  "conn.password.unset": "Not set",
   "conn.password.clear": "Clear stored password",
   "conn.tls": "Use TLS",
   "conn.srv": "SRV record (mongodb+srv)",
@@ -28,7 +29,9 @@ export const en = {
   "conn.testOk": "Connection succeeded.",
 
   // Production and read-only
-  "conn.protect.section": "Protection",
+  "conn.tab.general": "General",
+  "conn.tab.ssh": "SSH",
+  "conn.tab.options": "Options",
   "conn.protect.production": "Production",
   "conn.protect.productionHint":
     "Tabs and the status bar turn red, the tree shows PROD, and every write asks first. MONITOR is refused.",
@@ -53,10 +56,11 @@ export const en = {
   "conn.write.createTable": "The table {table} will be created.",
 
   // SSH tunnel
-  "conn.ssh.section": "SSH tunnel",
-  "conn.route": "Connect",
-  "conn.route.direct": "Direct",
-  "conn.hint.hostViaSsh": "As seen from the SSH server",
+  "conn.ssh.use": "Connect through an SSH tunnel",
+  "conn.ssh.useHint":
+    "For a database behind an SSH server (a bastion). The DB host on the General tab is then its address as seen from that server.",
+  "conn.hint.hostViaSsh":
+    "The database address as seen from the SSH server: 127.0.0.1 when it runs there.",
   "conn.ssh.host": "SSH host",
   "conn.ssh.user": "SSH user",
   "conn.ssh.auth": "Login",
@@ -71,10 +75,9 @@ export const en = {
   "conn.ssh.keyFile": "Key file",
   "conn.ssh.keyNone": "No file chosen",
   "conn.ssh.choose": "Choose…",
-  "conn.ssh.verify": "Check the server's host key",
+  "conn.ssh.verify": "Verify",
   "conn.ssh.hostKey": "Host key",
-  "conn.ssh.hostKeyNone":
-    "Not trusted yet: you are asked on the first connection",
+  "conn.ssh.hostKeyNone": "You are asked on the first connection",
   "conn.ssh.forget": "Forget",
   "conn.ssh.noTls":
     "The tunnel already encrypts the way to the SSH server, so TLS and SRV are off while it is on.",
@@ -137,6 +140,7 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.field.root": "(최상위)",
   "conn.field.engine": "엔진",
   "conn.field.host": "호스트",
+  "conn.field.hostViaSsh": "DB 호스트",
   "conn.field.port": "포트",
   "conn.field.username": "사용자",
   "conn.field.password": "비밀번호",
@@ -145,8 +149,8 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.hint.mongodb": "데이터베이스 (선택)",
   "conn.hint.redis": "DB 번호, 예: 0",
   "conn.hint.userOptional": "(선택)",
-  "conn.password.keep": "비워 두면 저장된 비밀번호를 유지합니다",
-  "conn.password.unset": "비밀번호가 설정되지 않았습니다",
+  "conn.password.keep": "비워 두면 유지",
+  "conn.password.unset": "설정 안 됨",
   "conn.password.clear": "저장된 비밀번호 지우기",
   "conn.tls": "TLS 사용",
   "conn.srv": "SRV 레코드 (mongodb+srv)",
@@ -156,7 +160,9 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.saving": "저장 중…",
   "conn.testOk": "접속에 성공했습니다.",
 
-  "conn.protect.section": "보호",
+  "conn.tab.general": "일반",
+  "conn.tab.ssh": "SSH",
+  "conn.tab.options": "옵션",
   "conn.protect.production": "운영(Production)",
   "conn.protect.productionHint":
     "탭과 상태 줄이 붉게 바뀌고, 트리에 PROD가 표시되며, 쓰기 전에 항상 확인합니다. MONITOR는 거부합니다.",
@@ -179,10 +185,11 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.write.alter": "{table}의 구조가 바뀝니다.",
   "conn.write.createTable": "{table} 테이블이 만들어집니다.",
 
-  "conn.ssh.section": "SSH 터널",
-  "conn.route": "접속 방식",
-  "conn.route.direct": "직접",
-  "conn.hint.hostViaSsh": "SSH 서버에서 본 주소",
+  "conn.ssh.use": "SSH 터널로 접속",
+  "conn.ssh.useHint":
+    "데이터베이스가 SSH 서버(배스천) 뒤에 있을 때 씁니다. 그러면 일반 탭의 DB 호스트는 그 서버에서 본 주소입니다.",
+  "conn.hint.hostViaSsh":
+    "SSH 서버에서 본 데이터베이스 주소입니다. 데이터베이스가 그 서버에 있으면 127.0.0.1입니다.",
   "conn.ssh.host": "SSH 호스트",
   "conn.ssh.user": "SSH 사용자",
   "conn.ssh.auth": "로그인",
@@ -197,9 +204,9 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.ssh.keyFile": "키 파일",
   "conn.ssh.keyNone": "고른 파일이 없습니다",
   "conn.ssh.choose": "고르기…",
-  "conn.ssh.verify": "서버의 호스트 키를 확인",
+  "conn.ssh.verify": "확인",
   "conn.ssh.hostKey": "호스트 키",
-  "conn.ssh.hostKeyNone": "아직 신뢰하지 않았습니다: 처음 접속할 때 물어봅니다",
+  "conn.ssh.hostKeyNone": "처음 접속할 때 물어봅니다",
   "conn.ssh.forget": "잊기",
   "conn.ssh.noTls":
     "터널이 SSH 서버까지의 구간을 이미 암호화하므로, 터널을 쓰는 동안 TLS와 SRV는 꺼집니다.",

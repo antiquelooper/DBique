@@ -1280,11 +1280,14 @@ input[type="radio"] {
 
 .field-row {
   display: flex;
+  align-items: center;
   gap: 6px;
 }
 
 .field-row input:first-child {
   flex: 1;
+  /* Lets two fields share a row without pushing it past the dialog. */
+  min-width: 0;
 }
 
 .field-row .port {
@@ -1381,7 +1384,8 @@ input[type="radio"] {
   color: var(--text);
 }
 
-.nav-item[aria-current="page"] {
+.nav-item[aria-current="page"],
+.nav-item[aria-selected="true"] {
   background: var(--accent-soft);
   color: var(--text);
 }
@@ -3409,16 +3413,69 @@ input[type="radio"] {
   white-space: nowrap;
 }
 
-/* Connection features: production and read-only marks, SSH tunnel section */
+/* Connection dialog: a list of sections on the left (General, SSH, Options), the fields on the right */
 
-.modal-section {
-  grid-column: 1 / -1;
-  margin: 8px 0 -2px;
-  padding-top: 8px;
+.modal.conn-dialog {
+  width: calc(var(--fs) * 54);
+}
+
+.conn-dialog form > .modal-body {
+  display: flex;
+  align-items: stretch;
+  margin-top: 12px;
+  padding: 0;
   border-top: 1px solid var(--border);
-  font-size: calc(var(--fs) * 12 / 13);
-  font-weight: 600;
-  color: var(--text);
+  overflow: hidden;
+}
+
+.conn-nav {
+  flex: none;
+  width: calc(var(--fs) * 9.5);
+  border-right: 1px solid var(--border);
+  background: var(--bg-alt);
+}
+
+/* The fields keep the dialog's own label/field grid (it is a .modal-body too) and scroll on their own. */
+.conn-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.tab-mark {
+  margin-left: auto;
+  font-size: 0.7em;
+  color: var(--accent);
+}
+
+.tab-panels {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  /* Room for the longest tab (SSH with a key file, on edit), so changing a field does not resize it. */
+  min-height: calc(var(--fs) * 20);
+}
+
+/* All tabs share one cell: the dialog keeps the tallest one's height whichever is open. */
+.tab-panel {
+  display: grid;
+  grid-area: 1 / 1 / 2 / -1;
+  grid-template-columns: subgrid;
+  align-content: start;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.tab-panel.off {
+  visibility: hidden;
+}
+
+/* The SSH fields, disabled while the tunnel is off; the fieldset leaves the grid to its fields. */
+.tab-fields {
+  display: contents;
+}
+
+.tab-fields:disabled {
+  color: var(--muted);
 }
 
 .host-key {
@@ -3427,23 +3484,37 @@ input[type="radio"] {
   user-select: text;
 }
 
-/* SSH fields sit right under "Connect" and stay apart from the database fields below them. */
-.ssh-group {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-  align-items: center;
-  gap: 8px 12px;
-  margin: 0 -10px;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-alt);
-}
-
 .modal-body .segmented {
   justify-self: start;
   margin: 0;
+}
+
+.field-row .host-key {
+  flex: 1;
+}
+
+.field-row .check {
+  white-space: nowrap;
+}
+
+/* The second field of a row, with its own label: "Username [..] Password [..]". */
+.field-row .inline {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field-row .inline > span {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.field-row .inline > input,
+.field-row .inline > select {
+  flex: 1;
+  min-width: 0;
 }
 
 .trust-box {
