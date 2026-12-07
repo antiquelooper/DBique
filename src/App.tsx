@@ -32,7 +32,10 @@ import {
   type SectionId,
   SettingsScreen,
 } from "./components/settings/SettingsScreen";
-import { Workspace, type WorkspaceHandle } from "./components/Workspace";
+import {
+  Workspace,
+  type WorkspaceHandle,
+} from "./components/workspace/Workspace";
 import { api } from "./lib/api";
 import { invalidateSchema } from "./lib/complete/cache";
 import { fontVars, panelFont, useFonts } from "./lib/fonts";

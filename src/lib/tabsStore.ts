@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from "react";
 import type { Label } from "./i18n";
+import { LOG, type Run } from "./run/model.ts";
 
-// Workspace tab logic that needs no React: which tabs a bulk close removes and where a pinned tab
-// goes, and the tabs kept for the next start.
+// Workspace tab logic that needs no React: the open tabs and which one shows, which tabs a bulk
+// close removes and where a pinned tab goes, and the tabs kept for the next start.
 
 export interface TabInfo {
   id: string;
@@ -46,6 +47,172 @@ export function setPinned<T extends { id: string; pinned?: boolean }>(
   const rest = tabs.filter((t) => t !== tab);
   const at = rest.filter((t) => t.pinned).length;
   return [...rest.slice(0, at), { ...tab, pinned }, ...rest.slice(at)];
+}
+
+/** One side of a schema comparison: a database, or one table or view of it. */
+export interface DiffSide {
+  connId: string;
+  db: string;
+  table?: string;
+}
+
+/** Editor text and the model behind it live in Monaco (keyed by `id`), not here. */
+export interface QueryTab {
+  kind: "query";
+  id: string;
+  connId: string;
+  /** Current database; unset follows the connection's default. */
+  db?: string;
+  /** Tabs opened from a table/collection are named after it; the others after their connection. */
+  title: string | null;
+  /** Which object `title` came from, so opening it again shows this tab. */
+  object: string | null;
+  /** Numbers a connection's unnamed tabs ("orders 2"). */
+  seq: number;
+  run: Run;
+}
+
+export interface KeyTab {
+  kind: "key";
+  id: string;
+  connId: string;
+  db: string;
+  key: string;
+  /** TYPE from the tree, for the tab's badge. */
+  type: string | null;
+  /** Shown in italics; the next key opened as a preview takes its place, until editing or double-clicking keeps it. */
+  preview: boolean;
+}
+
+export interface DiffTab {
+  kind: "diff";
+  id: string;
+  left: DiffSide;
+  right: DiffSide;
+}
+
+interface PanelTab {
+  kind: "panel";
+  id: string;
+  connId: string;
+  db?: string;
+  title: Label;
+  panel: string;
+  props: Record<string, unknown>;
+}
+
+/** Pinned tabs sit at the left, show only their icon and stay through bulk closes. */
+export type Tab = (QueryTab | KeyTab | DiffTab | PanelTab) & {
+  pinned?: boolean;
+};
+
+export interface State {
+  tabs: Tab[];
+  /** Id of the shown tab; null = none open. */
+  active: string | null;
+  /** Tab ids, most recently shown first. */
+  recent: string[];
+}
+
+/** The connection a query or key tab belongs to; a comparison tab has two, so none. */
+export const connOf = (t: Tab | undefined) =>
+  t && t.kind !== "diff" ? t.connId : undefined;
+
+export const tabConnIds = (t: Tab) =>
+  t.kind === "diff" ? [t.left.connId, t.right.connId] : [t.connId];
+
+export const find = (s: State, id: string | null) =>
+  s.tabs.find((t) => t.id === id);
+
+export const show = (s: State, id: string): State => ({
+  ...s,
+  active: id,
+  recent: [id, ...s.recent.filter((r) => r !== id)],
+});
+
+export const add = (s: State, tab: Tab): State =>
+  show({ ...s, tabs: [...s.tabs, tab] }, tab.id);
+
+export const patchKey = (
+  s: State,
+  id: string,
+  patch: Partial<KeyTab>,
+): State => ({
+  ...s,
+  tabs: s.tabs.map((t) =>
+    t.id === id && t.kind === "key" ? { ...t, ...patch } : t,
+  ),
+});
+
+/** Shows a key's tab: the open one (pinned unless this is a preview), else the connection's preview tab, replaced in place, else a new tab. */
+export function showKey(s: State, tab: KeyTab): State {
+  const open = find(s, tab.id);
+  if (open) {
+    const keep = open.kind === "key" && open.preview && !tab.preview;
+    return show(keep ? patchKey(s, tab.id, { preview: false }) : s, tab.id);
+  }
+  const old = s.tabs.find(
+    (t) => t.kind === "key" && t.preview && t.connId === tab.connId,
+  );
+  if (!tab.preview || !old) return add(s, tab);
+  return show(
+    {
+      ...s,
+      tabs: s.tabs.map((t) => (t === old ? tab : t)),
+      recent: s.recent.filter((r) => r !== old.id),
+    },
+    tab.id,
+  );
+}
+
+/** Closing the shown tab shows the nearest tab to its right that stays, else the nearest on its left. */
+export function remove(s: State, ids: string[]): State {
+  const gone = new Set(ids);
+  const rest = {
+    ...s,
+    tabs: s.tabs.filter((t) => !gone.has(t.id)),
+    recent: s.recent.filter((r) => !gone.has(r)),
+  };
+  if (s.active === null || !gone.has(s.active)) return rest;
+  const i = s.tabs.findIndex((t) => t.id === s.active);
+  const next =
+    s.tabs.slice(i + 1).find((t) => !gone.has(t.id)) ??
+    s.tabs
+      .slice(0, i)
+      .reverse()
+      .find((t) => !gone.has(t.id));
+  return next ? show(rest, next.id) : { ...rest, active: null };
+}
+
+/** Pins or unpins a tab (pinning a preview key tab also keeps it); pinned tabs go left. */
+export const pin = (s: State, id: string, pinned: boolean): State => {
+  const keep = pinned ? patchKey(s, id, { preview: false }) : s;
+  return { ...s, tabs: setPinned(keep.tabs, id, pinned) };
+};
+
+export const patchQuery = (
+  s: State,
+  id: string,
+  patch: Partial<QueryTab>,
+): State => ({
+  ...s,
+  tabs: s.tabs.map((t) =>
+    t.id === id && t.kind === "query" ? { ...t, ...patch } : t,
+  ),
+});
+
+/** The connection's query tab shown last. */
+export function recentQuery(s: State, connId: string): QueryTab | undefined {
+  for (const id of s.recent) {
+    const t = find(s, id);
+    if (t?.kind === "query" && t.connId === connId) return t;
+  }
+}
+
+/** Which result (or the log) a query tab shows. */
+export function shownOf(s: State, tabId: string): number {
+  const tab = find(s, tabId);
+  return tab?.kind === "query" ? tab.run.shown : LOG;
 }
 
 interface SavedSide {

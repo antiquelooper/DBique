@@ -11,15 +11,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { invalidateSchema } from "../lib/complete/cache";
-import { changesSchema } from "../lib/complete/ddl";
-import type { Editing } from "../lib/editing";
-import { bindEditorKeys } from "../lib/editorKeys";
-import type { PanelFont } from "../lib/fonts";
-import { formatMongo, formatSql } from "../lib/format";
-import { historyEntries, recordHistory } from "../lib/history";
-import type { Host, PanelSpec } from "../lib/host";
-import { type Label, labelText, t, useT } from "../lib/i18n";
+import type { Editing } from "../../lib/editing";
+import { bindEditorKeys } from "../../lib/editorKeys";
+import type { PanelFont } from "../../lib/fonts";
+import { formatMongo, formatSql } from "../../lib/format";
+import type { Host, PanelSpec } from "../../lib/host";
+import { labelText, t, useT } from "../../lib/i18n";
 import {
   type ActionId,
   actionOf,
@@ -27,51 +24,45 @@ import {
   keysOf,
   tip,
   useKeymap,
-} from "../lib/keymap";
-import { confirmWrite } from "../lib/protect";
+} from "../../lib/keymap";
+import { cliInput, forgetCli, setCliInput } from "../../lib/redisCli/store";
+import { RUNNERS } from "../../lib/run";
+import { IDLE, LOG, type ResultSet, type Run } from "../../lib/run/model";
+import { tellApart, where } from "../../lib/tabNames";
 import {
-  cliInput,
-  forgetCli,
-  requestCli,
-  setCliInput,
-} from "../lib/redisCli/store";
-import { type EngineRunner, type Range, RUNNERS } from "../lib/run";
-import {
-  buildRun,
-  IDLE,
-  LOG,
-  type ResultSet,
-  type Run,
-  singleRun,
-  withPage,
-  withTotal,
-} from "../lib/run/model";
-import { tellApart, where } from "../lib/tabNames";
-import {
+  add,
   type CloseMode,
   closeSet,
+  connOf,
+  type DiffSide,
+  type DiffTab,
+  find,
+  type KeyTab,
+  patchKey,
+  patchQuery,
+  pin,
+  type QueryTab,
+  recentQuery,
+  remove,
   type SavedTab,
   type SavedTabs,
-  setPinned,
+  type State,
+  show,
+  showKey,
+  shownOf,
+  type Tab,
   type TabInfo,
-} from "../lib/tabsStore";
-import { useDark } from "../lib/theme";
+  tabConnIds,
+} from "../../lib/tabsStore";
+import { useDark } from "../../lib/theme";
 import type {
   AiSettings,
-  AppError,
   CommandInfo,
   Connection,
   Kind,
   ObjectNode,
-  QueryResult,
-} from "../lib/types";
-import {
-  databaseOf,
-  KIND_LABEL,
-  redisDb,
-  starterQuery,
-  toAppError,
-} from "../lib/util";
+} from "../../lib/types";
+import { databaseOf, KIND_LABEL, redisDb, starterQuery } from "../../lib/util";
 import {
   editorFamily,
   editorTheme,
@@ -80,39 +71,33 @@ import {
   LANGUAGE,
   setCompletionTarget,
   setQueryText,
-} from "../monaco";
-import { AiPanel } from "./ai/AiPanel";
-import { ContextMenu, type MenuEntry } from "./ContextMenu";
-import { ConnBadges } from "./connections/ConnBadges";
-import { HISTORY_PANEL, HistorySide } from "./HistoryPanel";
-import { EngineIcon, Icon, IconButton, KeyType } from "./Icon";
-import { ErrorBox } from "./Modal";
-import { ENGINE_MENUS, joinGroups } from "./menus";
-import { PANELS } from "./panels";
-import { SchemaDiff, sideLabel } from "./panels/mysql/SchemaDiff";
-import { RedisCli } from "./panels/redis/RedisCli";
-import { RedisKeyView } from "./panels/redis/RedisKeyView";
-import { PanelRefresh } from "./panels/refresh";
-import { RunButton } from "./RunButton";
-import { DocumentView } from "./results/DocumentView";
+} from "../../monaco";
+import { AiPanel } from "../ai/AiPanel";
+import { ContextMenu, type MenuEntry } from "../ContextMenu";
+import { ConnBadges } from "../connections/ConnBadges";
+import { HISTORY_PANEL, HistorySide } from "../HistoryPanel";
+import { EngineIcon, Icon, IconButton, KeyType } from "../Icon";
+import { ErrorBox } from "../Modal";
+import { ENGINE_MENUS, joinGroups } from "../menus";
+import { PANELS } from "../panels";
+import { SchemaDiff, sideLabel } from "../panels/mysql/SchemaDiff";
+import { RedisCli } from "../panels/redis/RedisCli";
+import { RedisKeyView } from "../panels/redis/RedisKeyView";
+import { PanelRefresh } from "../panels/refresh";
+import { RunButton } from "../RunButton";
+import { DocumentView } from "../results/DocumentView";
 import {
   EditBar,
   gridEdit,
   gridEditEntries,
   useResultEditing,
-} from "./results/EditBar";
-import { ResultGrid } from "./results/ResultGrid";
-import { Pager, ResultTabs, RunLog, rowsText } from "./results/RunResults";
-import { type SplitSize, Splitter, useStored } from "./Splitter";
-import { trackStatement } from "./statementHighlight";
-import { TabList } from "./TabList";
-
-/** One side of a schema comparison: a database, or one table or view of it. */
-export interface DiffSide {
-  connId: string;
-  db: string;
-  table?: string;
-}
+} from "../results/EditBar";
+import { ResultGrid } from "../results/ResultGrid";
+import { Pager, ResultTabs, RunLog, rowsText } from "../results/RunResults";
+import { type SplitSize, Splitter, useStored } from "../Splitter";
+import { trackStatement } from "../statementHighlight";
+import { TabList } from "../TabList";
+import { useQueryRuns } from "./useQueryRuns";
 
 export interface WorkspaceHandle {
   /** Shows a connection's most recent query tab, or opens one (in `newDb`). No-op while a tab of it is shown. */
@@ -148,62 +133,6 @@ export interface WorkspaceHandle {
   restore: (saved: SavedTabs) => void;
 }
 
-/** Editor text and the model behind it live in Monaco (keyed by `id`), not here. */
-interface QueryTab {
-  kind: "query";
-  id: string;
-  connId: string;
-  /** Current database; unset follows the connection's default. */
-  db?: string;
-  /** Tabs opened from a table/collection are named after it; the others after their connection. */
-  title: string | null;
-  /** Which object `title` came from, so opening it again shows this tab. */
-  object: string | null;
-  /** Numbers a connection's unnamed tabs ("orders 2"). */
-  seq: number;
-  run: Run;
-}
-
-interface KeyTab {
-  kind: "key";
-  id: string;
-  connId: string;
-  db: string;
-  key: string;
-  /** TYPE from the tree, for the tab's badge. */
-  type: string | null;
-  /** Shown in italics; the next key opened as a preview takes its place, until editing or double-clicking keeps it. */
-  preview: boolean;
-}
-
-interface DiffTab {
-  kind: "diff";
-  id: string;
-  left: DiffSide;
-  right: DiffSide;
-}
-
-interface PanelTab {
-  kind: "panel";
-  id: string;
-  connId: string;
-  db?: string;
-  title: Label;
-  panel: string;
-  props: Record<string, unknown>;
-}
-
-/** Pinned tabs sit at the left, show only their icon and stay through bulk closes. */
-type Tab = (QueryTab | KeyTab | DiffTab | PanelTab) & { pinned?: boolean };
-
-interface State {
-  tabs: Tab[];
-  /** Id of the shown tab; null = none open. */
-  active: string | null;
-  /** Tab ids, most recently shown first. */
-  recent: string[];
-}
-
 const EMPTY: State = { tabs: [], active: null, recent: [] };
 
 /** A closed tab, with the text its editor held, for Ctrl+Shift+T. */
@@ -233,77 +162,6 @@ const keyTabId = (connId: string, db: string, key: string) =>
 const diffTabId = (left: DiffSide, right: DiffSide) =>
   `diff\0${left.connId}\0${left.db}\0${left.table ?? ""}\0${right.connId}\0${right.db}\0${right.table ?? ""}`;
 
-/** The connection a query or key tab belongs to; a comparison tab has two, so none. */
-const connOf = (t: Tab | undefined) =>
-  t && t.kind !== "diff" ? t.connId : undefined;
-
-const tabConnIds = (t: Tab) =>
-  t.kind === "diff" ? [t.left.connId, t.right.connId] : [t.connId];
-
-const find = (s: State, id: string | null) => s.tabs.find((t) => t.id === id);
-
-const show = (s: State, id: string): State => ({
-  ...s,
-  active: id,
-  recent: [id, ...s.recent.filter((r) => r !== id)],
-});
-
-const add = (s: State, tab: Tab): State =>
-  show({ ...s, tabs: [...s.tabs, tab] }, tab.id);
-
-const patchKey = (s: State, id: string, patch: Partial<KeyTab>): State => ({
-  ...s,
-  tabs: s.tabs.map((t) =>
-    t.id === id && t.kind === "key" ? { ...t, ...patch } : t,
-  ),
-});
-
-/** Shows a key's tab: the open one (pinned unless this is a preview), else the connection's preview tab, replaced in place, else a new tab. */
-function showKey(s: State, tab: KeyTab): State {
-  const open = find(s, tab.id);
-  if (open) {
-    const keep = open.kind === "key" && open.preview && !tab.preview;
-    return show(keep ? patchKey(s, tab.id, { preview: false }) : s, tab.id);
-  }
-  const old = s.tabs.find(
-    (t) => t.kind === "key" && t.preview && t.connId === tab.connId,
-  );
-  if (!tab.preview || !old) return add(s, tab);
-  return show(
-    {
-      ...s,
-      tabs: s.tabs.map((t) => (t === old ? tab : t)),
-      recent: s.recent.filter((r) => r !== old.id),
-    },
-    tab.id,
-  );
-}
-
-/** Closing the shown tab shows the nearest tab to its right that stays, else the nearest on its left. */
-function remove(s: State, ids: string[]): State {
-  const gone = new Set(ids);
-  const rest = {
-    ...s,
-    tabs: s.tabs.filter((t) => !gone.has(t.id)),
-    recent: s.recent.filter((r) => !gone.has(r)),
-  };
-  if (s.active === null || !gone.has(s.active)) return rest;
-  const i = s.tabs.findIndex((t) => t.id === s.active);
-  const next =
-    s.tabs.slice(i + 1).find((t) => !gone.has(t.id)) ??
-    s.tabs
-      .slice(0, i)
-      .reverse()
-      .find((t) => !gone.has(t.id));
-  return next ? show(rest, next.id) : { ...rest, active: null };
-}
-
-/** Pins or unpins a tab (pinning a preview key tab also keeps it); pinned tabs go left. */
-const pin = (s: State, id: string, pinned: boolean): State => {
-  const keep = pinned ? patchKey(s, id, { preview: false }) : s;
-  return { ...s, tabs: setPinned(keep.tabs, id, pinned) };
-};
-
 /** A query tab's name in the strip: its title, else its connection (numbered when there are several). */
 const queryLabel = (t: QueryTab, c: Connection) =>
   t.title ?? (t.seq > 1 ? `${c.name} ${t.seq}` : c.name);
@@ -314,35 +172,10 @@ const queryDbName = (t: QueryTab, c: Connection) =>
     ? `db${redisDb(c, t.db)}`
     : (t.db ?? c.database ?? "default");
 
-const patchQuery = (s: State, id: string, patch: Partial<QueryTab>): State => ({
-  ...s,
-  tabs: s.tabs.map((t) =>
-    t.id === id && t.kind === "query" ? { ...t, ...patch } : t,
-  ),
-});
-
-/** The connection's query tab shown last. */
-function recentQuery(s: State, connId: string): QueryTab | undefined {
-  for (const id of s.recent) {
-    const t = find(s, id);
-    if (t?.kind === "query" && t.connId === connId) return t;
-  }
-}
-
-/** Which result (or the log) a query tab shows. */
-function shownOf(s: State, tabId: string): number {
-  const tab = find(s, tabId);
-  return tab?.kind === "query" ? tab.run.shown : LOG;
-}
-
 const RESULTS: SplitSize = { initial: 300, min: 60, max: 2000 };
 const AI_PANEL: SplitSize = { initial: 360, min: 260, max: 900 };
 /** Rows per page of a result when the user has not picked another size. */
 const DEFAULT_PAGE_SIZE = 100;
-
-/** The text of each statement `runner` finds in `text`. */
-const slices = (text: string, runner: EngineRunner) =>
-  runner.split(text).map((r: Range) => text.slice(r.start, r.end));
 
 /** The text of a query tab: the editor's, or for Redis the CLI's input line. */
 const textOf = (tabId: string, kind?: Kind) =>
@@ -427,7 +260,6 @@ export function Workspace({
     setState(live.current);
   }, []);
   const editors = useRef(new Map<string, editor.IStandaloneCodeEditor>());
-  const running = useRef(new Set<string>());
   // Query tabs whose result has unapplied edits.
   const dirty = useRef(new Set<string>());
   // A tab whose editor should take focus once it is shown (and mounted).
@@ -606,25 +438,28 @@ export function Workspace({
     wantFocus.current = tab.id;
   };
 
-  /** Unapplied result edits would be lost: ask first. Tabs without any just go ahead. */
-  const discardOk = async (tabId: string, action: string) =>
-    !dirty.current.has(tabId) ||
-    host.confirm({
-      title: t("run.discardTitle"),
-      message: t("run.discardMessage"),
-      confirmLabel: action,
-    });
-
-  /** Stops what a tab runs, if it runs and the engine can stop it. */
-  const stop = (tabId: string) => {
-    const tab = find(live.current, tabId);
-    const c = tab?.kind === "query" ? connById(tab.connId) : undefined;
-    const requestId = tab?.kind === "query" ? tab.run.requestId : undefined;
-    if (!c || !requestId) return;
-    RUNNERS[c.kind]
-      .cancel?.(c.id, requestId)
-      .catch((e) => host.notify(toAppError(e).message, "error"));
-  };
+  const {
+    running,
+    stop,
+    runQuery,
+    execute,
+    executeAll,
+    explain,
+    loadPage,
+    showSet,
+    countRows,
+    showRan,
+  } = useQueryRuns({
+    live,
+    update,
+    editors,
+    dirty,
+    connById,
+    openQuery,
+    continueOnError,
+    pageSize,
+    host,
+  });
 
   /** Closes tabs after one question about any with unapplied changes; each is remembered for Ctrl+Shift+T. */
   const closeTabs = async (ids: string[]) => {
@@ -700,141 +535,6 @@ export function Workspace({
     [update],
   );
 
-  /** The tab's connection and its engine's runner. */
-  const runnerFor = (tab: QueryTab) => {
-    const c = connById(tab.connId);
-    return c ? { c, runner: RUNNERS[c.kind] } : null;
-  };
-
-  /** Starts a fresh run of `statements` in a tab. */
-  const runStatements = async (tabId: string, statements: string[]) => {
-    const current = find(live.current, tabId);
-    if (
-      current?.kind !== "query" ||
-      running.current.has(tabId) ||
-      statements.length === 0
-    ) {
-      return;
-    }
-    if (!(await discardOk(tabId, t("run.discardRun")))) return;
-    // A production connection asks before a write.
-    const owner = connById(current.connId);
-    if (owner && !(await confirmWrite(host, owner, statements.join(";\n"))))
-      return;
-    // The tab may have changed while the question was open.
-    const tab = find(live.current, tabId);
-    if (tab?.kind !== "query" || running.current.has(tabId)) return;
-    const target = runnerFor(tab);
-    if (!target) return;
-    const { c, runner } = target;
-    const requestId = crypto.randomUUID();
-    running.current.add(tabId);
-    update((s) =>
-      patchQuery(s, tabId, { run: { ...tab.run, running: true, requestId } }),
-    );
-    let run: Run;
-    const startedAt = Date.now();
-    // `use <db>`: the tab goes on in that database.
-    let moved: string | undefined;
-    try {
-      const res = await runner.run(
-        { connId: c.id, db: tab.db ?? c.database ?? null },
-        requestId,
-        statements,
-        { continueOnError, pageSize, page: 0 },
-      );
-      // What ran goes to the history and, if it changed the schema, out of the completion cache.
-      recordHistory(
-        c.id,
-        historyEntries(
-          statements,
-          res,
-          startedAt,
-          tab.db ?? c.database ?? null,
-        ),
-      );
-      if (statements.some((s) => changesSchema(c.kind, s))) {
-        invalidateSchema(c.id);
-      }
-      run = buildRun(statements, res);
-      // Where each statement ran: MongoDB reports a `use`, MySQL's is read from its text.
-      const dbs = [tab.db ?? c.database ?? null];
-      res.outcomes.forEach((o, i) => {
-        const used = o.status === "ok" ? runner.selects?.(statements[i]) : null;
-        dbs.push(o.result?.mongo?.select ?? used ?? dbs[i]);
-      });
-      run.sets = run.sets.map((set) => ({ ...set, db: dbs[set.statement] }));
-      const last = dbs[dbs.length - 1];
-      if (last && last !== dbs[0]) moved = last;
-    } catch (e) {
-      // Nothing ran (no connection, no such database).
-      run = { ...IDLE, error: toAppError(e) };
-    }
-    running.current.delete(tabId);
-    update((s) => patchQuery(s, tabId, moved ? { run, db: moved } : { run }));
-  };
-
-  /** Runs text the app built (a starter query, a menu's follow-up), statement by statement. */
-  const runQuery = (tabId: string, query: string) => {
-    const tab = find(live.current, tabId);
-    const target = tab?.kind === "query" ? runnerFor(tab) : null;
-    if (!target) return;
-    // The Redis CLI runs it, as if it was typed.
-    if (target.c.kind === "redis") {
-      requestCli(tabId, { kind: "run", text: query });
-    } else {
-      runStatements(tabId, slices(query, target.runner));
-    }
-  };
-
-  /** What Run takes from a tab's editor: the selection's statements; else every statement (`all`); else the one under the caret. */
-  const editorStatements = (tabId: string, all: boolean): string[] => {
-    const tab = find(live.current, tabId);
-    const ed = editors.current.get(tabId);
-    const model = ed?.getModel();
-    const target = tab?.kind === "query" ? runnerFor(tab) : null;
-    if (!ed || !model || !target) return [];
-    const { runner } = target;
-    const selection = ed.getSelection();
-    if (selection && !selection.isEmpty()) {
-      return slices(model.getValueInRange(selection), runner);
-    }
-    const text = model.getValue();
-    if (all) return slices(text, runner);
-    const caret = ed.getPosition();
-    const at = runner.statementAt(text, caret ? model.getOffsetAt(caret) : 0);
-    return at ? [text.slice(at.start, at.end)] : [];
-  };
-
-  const execute = (tabId: string) =>
-    runStatements(tabId, editorStatements(tabId, false));
-  const executeAll = (tabId: string) =>
-    runStatements(tabId, editorStatements(tabId, true));
-
-  /** Runs the explanation of the statement under the caret (or the one selected). */
-  const explain = (tabId: string) => {
-    const tab = find(live.current, tabId);
-    const target = tab?.kind === "query" ? runnerFor(tab) : null;
-    const runner = target?.runner;
-    if (!runner?.explain) return;
-    const statements = editorStatements(tabId, false);
-    const explained =
-      statements.length === 1 ? runner.explain(statements[0]) : null;
-    if (explained) runStatements(tabId, [explained]);
-    else {
-      host.notify(
-        t(
-          statements.length > 1
-            ? "run.explainOne"
-            : target?.c.kind === "mongodb"
-              ? "mongoshell.explainNo"
-              : "run.explainNo",
-        ),
-        "error",
-      );
-    }
-  };
-
   /** Lays out the selection, or the whole editor, as one undoable edit; SQL it cannot parse stays. */
   const format = (tabId: string, kind: Kind) => {
     const ed = editors.current.get(tabId);
@@ -860,117 +560,6 @@ export function Workspace({
     }
   };
 
-  /**
-   * Fetches page `page` of one result again: another page, another page size, or the same page
-   * after edits were applied (`force`: they were just applied). The other results stay.
-   */
-  const loadPage = async (
-    tabId: string,
-    index: number,
-    page: number,
-    opts: { size?: number; force?: boolean } = {},
-  ) => {
-    const first = find(live.current, tabId);
-    if (
-      first?.kind !== "query" ||
-      running.current.has(tabId) ||
-      !first.run.sets[index]?.sql
-    ) {
-      return;
-    }
-    if (!opts.force && !(await discardOk(tabId, t("run.discardPage")))) return;
-    const tab = find(live.current, tabId);
-    const set = tab?.kind === "query" ? tab.run.sets[index] : undefined;
-    const target = tab?.kind === "query" ? runnerFor(tab) : null;
-    if (
-      tab?.kind !== "query" ||
-      !set ||
-      !target ||
-      running.current.has(tabId)
-    ) {
-      return;
-    }
-    const { c, runner } = target;
-    const requestId = crypto.randomUUID();
-    running.current.add(tabId);
-    update((s) =>
-      patchQuery(s, tabId, { run: { ...tab.run, running: true, requestId } }),
-    );
-    let fetched: QueryResult | undefined;
-    try {
-      const res = await runner.run(
-        // A result remembers its database: a script may have moved on with `use`.
-        {
-          connId: c.id,
-          db:
-            set.result.mongo?.database ??
-            set.db ??
-            tab.db ??
-            c.database ??
-            null,
-        },
-        requestId,
-        [set.sql],
-        {
-          continueOnError: false,
-          pageSize: opts.size ?? set.result.paging?.pageSize ?? pageSize,
-          page,
-        },
-      );
-      const outcome = res.outcomes[0];
-      fetched = outcome?.result ?? undefined;
-      if (outcome?.error) host.notify(outcome.error.message, "error");
-    } catch (e) {
-      host.notify(toAppError(e).message, "error");
-    }
-    running.current.delete(tabId);
-    update((s) => {
-      const cur = find(s, tabId);
-      if (cur?.kind !== "query") return s;
-      const run = fetched ? withPage(cur.run, index, fetched) : cur.run;
-      return patchQuery(s, tabId, {
-        run: { ...run, running: false, requestId: undefined },
-      });
-    });
-  };
-
-  /** Shows another result (or the log) of a tab; edits pending on the shown one would be lost. */
-  const showSet = async (tabId: string, index: number) => {
-    const tab = find(live.current, tabId);
-    if (tab?.kind !== "query" || tab.run.shown === index) return;
-    if (!(await discardOk(tabId, t("run.discardSwitch")))) return;
-    update((s) => {
-      const cur = find(s, tabId);
-      return cur?.kind === "query"
-        ? patchQuery(s, tabId, { run: { ...cur.run, shown: index } })
-        : s;
-    });
-  };
-
-  /** The result's Count: all rows of its statement, kept with the result until the next run. */
-  const countRows = async (tabId: string, index: number) => {
-    const tab = find(live.current, tabId);
-    const set = tab?.kind === "query" ? tab.run.sets[index] : undefined;
-    const target = tab?.kind === "query" ? runnerFor(tab) : null;
-    if (tab?.kind !== "query" || !set || !target?.runner.count) return;
-    try {
-      const total = await target.runner.count(
-        {
-          connId: target.c.id,
-          db: set.db ?? tab.db ?? target.c.database ?? null,
-        },
-        set.sql,
-      );
-      update((s) => {
-        const cur = find(s, tabId);
-        return cur?.kind === "query" && cur.run.sets[index]?.sql === set.sql
-          ? patchQuery(s, tabId, { run: withTotal(cur.run, index, total) })
-          : s;
-      });
-    } catch (e) {
-      host.notify(toAppError(e).message, "error");
-    }
-  };
   // Monaco keeps the actions registered at mount; route them to the latest closures.
   const toggleHistory = () => setHistoryOpen((open) => !open);
   const commands = useRef({
@@ -1101,45 +690,6 @@ export function Workspace({
     },
     [],
   );
-
-  /** An approved AI run finished: show it in the connection's query tab, without leaving another connection's. */
-  const showRan = (
-    connId: string,
-    ran: {
-      query: string;
-      database: string | null;
-      result?: QueryResult;
-      error?: AppError;
-    },
-  ) => {
-    const s = live.current;
-    const cur = find(s, s.active);
-    const here = connOf(cur) === connId;
-    let tab = cur?.kind === "query" && here ? cur : recentQuery(s, connId);
-    if (!tab) {
-      if (!here) return;
-      tab = openQuery(connId);
-    }
-    const id = tab.id;
-    const { query, database, ...outcome } = ran;
-    const c = connById(connId);
-    if (c?.kind === "redis") {
-      // The CLI shows it in its transcript.
-      update((s) => (here ? show(s, id) : s));
-      requestCli(id, {
-        kind: "show",
-        text: query,
-        db: redisDb(c, database),
-        ...outcome,
-      });
-      return;
-    }
-    update((s) =>
-      patchQuery(here ? show(s, id) : s, id, {
-        run: singleRun(query, outcome),
-      }),
-    );
-  };
 
   useImperativeHandle(ref, () => ({
     focusConnection: (connId, newDb) => {
@@ -1705,7 +1255,7 @@ export function Workspace({
             {entries.map(({ tab: t, ...entry }) => {
               const meta = apart.get(t.id);
               return (
-                <Tab
+                <StripTab
                   key={t.id}
                   selected={t.id === state.active}
                   pinned={t.pinned === true}
@@ -1728,7 +1278,7 @@ export function Workspace({
                 >
                   {entry.label}
                   {meta && <span className="tab-meta">{meta}</span>}
-                </Tab>
+                </StripTab>
               );
             })}
           </div>
@@ -1998,7 +1548,7 @@ export function Workspace({
   );
 }
 
-function Tab({
+function StripTab({
   selected,
   pinned,
   name,
