@@ -91,7 +91,7 @@ impl Ctx {
     }
 
     async fn defs(&self, db: &str, with_create: bool) -> SchemaDefs {
-        sync::schema_defs(self.pool(), db, None, with_create)
+        sync::load::schema_defs(self.pool(), db, None, with_create)
             .await
             .unwrap_or_else(|e| panic!("{db}: {e}"))
     }
@@ -115,7 +115,7 @@ impl Ctx {
         let options = SyncOptions::default();
         let plan = sync::plan(&a, &b, &options).unwrap();
         let ids: Vec<String> = plan.items.iter().map(|i| i.id.clone()).collect();
-        let report = sync::apply(self.pool(), &self.b, &a, &b, &options, &ids)
+        let report = sync::apply::apply(self.pool(), &self.b, &a, &b, &options, &ids)
             .await
             .unwrap();
         assert_eq!(report.error, None, "{:?}", report.statements);
@@ -303,7 +303,7 @@ async fn mariadb_sync_converges_whatever_the_default_looks_like() {
     ctx.assert_clean().await;
 
     // The same table as the editor reads it: defaults are values, not SQL text.
-    let def = alter::table_def(ctx.pool(), &ctx.a, "defaults_t")
+    let def = alter::load::table_def(ctx.pool(), &ctx.a, "defaults_t")
         .await
         .unwrap();
     let default = |name: &str| {
@@ -324,7 +324,7 @@ async fn mariadb_sync_converges_whatever_the_default_looks_like() {
     );
     assert!(matches!(default("token"), ColumnDefault::Expr(_)));
     // Saving the table as it was changes nothing; changing one default changes just that.
-    let same = alter::preview(ctx.pool(), &ctx.a, "defaults_t", &def, &def)
+    let same = alter::apply::preview(ctx.pool(), &ctx.a, "defaults_t", &def, &def)
         .await
         .unwrap();
     assert!(same.sql.is_empty(), "{}", same.sql);
@@ -335,14 +335,14 @@ async fn mariadb_sync_converges_whatever_the_default_looks_like() {
         .find(|c| c.name == "plain")
         .unwrap()
         .default = ColumnDefault::Literal("a'b".into());
-    let preview = alter::preview(ctx.pool(), &ctx.a, "defaults_t", &def, &edited)
+    let preview = alter::apply::preview(ctx.pool(), &ctx.a, "defaults_t", &def, &edited)
         .await
         .unwrap();
     assert!(preview.sql.contains("DEFAULT 'a\\'b'"), "{}", preview.sql);
-    alter::apply(ctx.pool(), &ctx.a, "defaults_t", &def, &edited)
+    alter::apply::apply(ctx.pool(), &ctx.a, "defaults_t", &def, &edited)
         .await
         .unwrap();
-    let after = alter::table_def(ctx.pool(), &ctx.a, "defaults_t")
+    let after = alter::load::table_def(ctx.pool(), &ctx.a, "defaults_t")
         .await
         .unwrap();
     assert_eq!(

@@ -103,7 +103,7 @@ impl Ctx {
 
     async fn defs(&self, db: &str, only: Option<&[&str]>, with_create: bool) -> SchemaDefs {
         let only: Option<Vec<String>> = only.map(|o| o.iter().map(|n| n.to_string()).collect());
-        sync::schema_defs(self.pool(), db, only.as_deref(), with_create)
+        sync::load::schema_defs(self.pool(), db, only.as_deref(), with_create)
             .await
             .unwrap_or_else(|e| panic!("{db}: {e}"))
     }
@@ -569,9 +569,10 @@ async fn mysql_sync_leaves_tables_it_cannot_model_alone_and_reads_only_what_is_a
     let view = ctx.defs(&ctx.a, Some(&["v"]), false).await;
     assert!(view.tables.is_empty() && view.views[0].name == "v");
     assert!(!view.views[0].create_sql.contains("DEFINER="));
-    let missing = sync::schema_defs(ctx.pool(), &ctx.a, Some(&["nope".to_string()]), false).await;
+    let missing =
+        sync::load::schema_defs(ctx.pool(), &ctx.a, Some(&["nope".to_string()]), false).await;
     assert!(matches!(missing, Err(AppError::NotFound(_))));
-    let system = sync::schema_defs(ctx.pool(), "mysql", None, false).await;
+    let system = sync::load::schema_defs(ctx.pool(), "mysql", None, false).await;
     assert!(matches!(system, Err(AppError::Invalid(_))));
 
     // The DDL text of one table or view.

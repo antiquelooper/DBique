@@ -456,7 +456,7 @@ struct Job {
 }
 
 /// Every running or recently ended job by id. A global because the session cache belongs to the
-/// app state, which jobs must not add to (like the live streams of `redis::tools`).
+/// app state, which jobs must not add to (like the live streams of `redis::tools::streams`).
 static JOBS: LazyLock<Mutex<HashMap<String, Arc<Job>>>> = LazyLock::new(Default::default);
 
 #[derive(Debug, Serialize)]

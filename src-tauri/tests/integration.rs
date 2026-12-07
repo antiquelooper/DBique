@@ -2544,11 +2544,11 @@ async fn none_flagged(m: &ConnectionManager, flag: char) {
 /// Polls until `done` accepts the lines gathered so far (up to 10 s).
 async fn collect(
     stream: &str,
-    done: impl Fn(&[tools::StreamLine], Option<&str>) -> bool,
-) -> (Vec<tools::StreamLine>, Option<String>) {
+    done: impl Fn(&[tools::streams::StreamLine], Option<&str>) -> bool,
+) -> (Vec<tools::streams::StreamLine>, Option<String>) {
     let (mut lines, mut since) = (Vec::new(), 0);
     for _ in 0..100 {
-        let poll = tools::poll_stream(stream, since).unwrap();
+        let poll = tools::streams::poll_stream(stream, since).unwrap();
         since = poll.next;
         lines.extend(poll.lines);
         if done(&lines, poll.stopped.as_deref()) {
@@ -2676,7 +2676,7 @@ async fn redis_tools_pubsub_and_monitor() {
     none_flagged(m, 'O').await;
 
     // SUBSCRIBE and PSUBSCRIBE on a dedicated connection.
-    let start = tools::start_subscribe(
+    let start = tools::streams::start_subscribe(
         &c,
         Some(PASSWORD),
         &["it:redis_tools:chan".to_string()],
@@ -2720,25 +2720,27 @@ async fn redis_tools_pubsub_and_monitor() {
     assert_eq!(lines[1].pattern.as_deref(), Some("it:redis_tools:pat:*"));
     assert!(lines[1].seq > lines[0].seq);
     // Reading from `next` gets nothing twice.
-    let again = tools::poll_stream(&start.stream, 2).unwrap();
+    let again = tools::streams::poll_stream(&start.stream, 2).unwrap();
     assert!(again.lines.is_empty() && again.dropped == 0);
 
-    tools::stop_stream(&start.stream).await;
+    tools::streams::stop_stream(&start.stream).await;
     assert!(matches!(
-        tools::poll_stream(&start.stream, 0),
+        tools::streams::poll_stream(&start.stream, 0),
         Err(AppError::NotFound(_))
     ));
     none_flagged(m, 'P').await;
     // Stopping twice, or an unknown id, is harmless.
-    tools::stop_stream(&start.stream).await;
-    tools::stop_stream("no-such-stream").await;
+    tools::streams::stop_stream(&start.stream).await;
+    tools::streams::stop_stream("no-such-stream").await;
     assert!(matches!(
-        tools::start_subscribe(&c, Some(PASSWORD), &[], &[]).await,
+        tools::streams::start_subscribe(&c, Some(PASSWORD), &[], &[]).await,
         Err(AppError::Invalid(_))
     ));
 
     // MONITOR sees commands from other connections, and ends by itself at its line cap.
-    let start = tools::start_monitor(&c, Some(PASSWORD)).await.unwrap();
+    let start = tools::streams::start_monitor(&c, Some(PASSWORD))
+        .await
+        .unwrap();
     assert_eq!((start.max_lines, start.max_seconds), (5000, 30));
     assert_eq!(flagged(m, 'O').await, 1);
     ask::<redis::Value>(m, 14, &[b"SET", b"it:redis_tools:mon", b"1"]).await;
@@ -2764,7 +2766,7 @@ async fn redis_tools_pubsub_and_monitor() {
         "{stopped:?}"
     );
     assert!(lines.len() <= 5000);
-    tools::stop_stream(&start.stream).await;
+    tools::streams::stop_stream(&start.stream).await;
     none_flagged(m, 'O').await;
     ask::<i64>(m, 14, &[b"DEL", b"it:redis_tools:mon"]).await;
 }
@@ -2780,18 +2782,18 @@ async fn redis_tools_stream_stops_when_unread() {
     let m = session.redis().unwrap();
     none_flagged(m, 'P').await;
     let channels = ["it:redis_tools:idle".to_string()];
-    let start = tools::start_subscribe(&c, Some(PASSWORD), &channels, &[])
+    let start = tools::streams::start_subscribe(&c, Some(PASSWORD), &channels, &[])
         .await
         .unwrap();
     assert_eq!(flagged(m, 'P').await, 1);
     tokio::time::sleep(std::time::Duration::from_secs(17)).await;
     none_flagged(m, 'P').await;
-    let poll = tools::poll_stream(&start.stream, 0).unwrap();
+    let poll = tools::streams::poll_stream(&start.stream, 0).unwrap();
     assert!(
         poll.stopped
             .is_some_and(|s| s.contains("nothing was reading"))
     );
-    tools::stop_stream(&start.stream).await;
+    tools::streams::stop_stream(&start.stream).await;
 }
 
 #[tokio::test]
@@ -2809,7 +2811,9 @@ async fn redis_tools_export_import() {
     let dir = tempfile::tempdir().unwrap();
 
     let file = dir.path().join("all.jsonl");
-    let report = tools::export_keys(m, "14", prefix, &file).await.unwrap();
+    let report = tools::transfer::export_keys(m, "14", prefix, &file)
+        .await
+        .unwrap();
     assert_eq!(report.keys as usize, names.len());
     assert_eq!((report.skipped, report.complete), (0, true));
     assert_eq!(report.path, file.display().to_string());
@@ -2823,7 +2827,9 @@ async fn redis_tools_export_import() {
     assert!(text.contains("{\"hex\":\""), "binary data is hex");
 
     // Every type comes out of the file equal, in another database.
-    let imported = tools::import_keys(m, "12", &file, false).await.unwrap();
+    let imported = tools::transfer::import_keys(m, "12", &file, false)
+        .await
+        .unwrap();
     assert_eq!(
         (
             imported.keys as usize,
@@ -2850,18 +2856,24 @@ async fn redis_tools_export_import() {
     );
 
     // Existing keys: skipped by default, replaced on request (even by another type).
-    let again = tools::import_keys(m, "12", &file, false).await.unwrap();
+    let again = tools::transfer::import_keys(m, "12", &file, false)
+        .await
+        .unwrap();
     assert_eq!((again.existing as usize, again.written), (names.len(), 0));
     let (list, hash) = (format!("{prefix}list"), format!("{prefix}hash"));
     ask::<redis::Value>(m, 12, &[b"SET", hash.as_bytes(), b"changed"]).await;
     ask::<redis::Value>(m, 12, &[b"RPUSH", list.as_bytes(), b"extra"]).await;
-    let kept = tools::import_keys(m, "12", &file, false).await.unwrap();
+    let kept = tools::transfer::import_keys(m, "12", &file, false)
+        .await
+        .unwrap();
     assert_eq!(kept.written, 0);
     assert_eq!(
         snapshot(m, 12, &hash).await,
         Snap::Bytes(b"changed".to_vec())
     );
-    let replaced = tools::import_keys(m, "12", &file, true).await.unwrap();
+    let replaced = tools::transfer::import_keys(m, "12", &file, true)
+        .await
+        .unwrap();
     assert_eq!(
         (
             replaced.written as usize,
@@ -2880,7 +2892,7 @@ async fn redis_tools_export_import() {
 
     // Only the keys under a prefix.
     let part = dir.path().join("list.jsonl");
-    let only = tools::export_keys(m, "14", &format!("{prefix}li"), &part)
+    let only = tools::transfer::export_keys(m, "14", &format!("{prefix}li"), &part)
         .await
         .unwrap();
     assert_eq!((only.keys, only.skipped), (1, 0));
@@ -2890,12 +2902,12 @@ async fn redis_tools_export_import() {
     let bad = dir.path().join("bad.jsonl");
     std::fs::write(&bad, "{\"hello\": 1}\n").unwrap();
     assert!(matches!(
-        tools::import_keys(m, "12", &bad, false).await,
+        tools::transfer::import_keys(m, "12", &bad, false).await,
         Err(AppError::Invalid(_))
     ));
     std::fs::write(&bad, "").unwrap();
     assert!(matches!(
-        tools::import_keys(m, "12", &bad, false).await,
+        tools::transfer::import_keys(m, "12", &bad, false).await,
         Err(AppError::Invalid(_))
     ));
     let header = std::fs::read_to_string(&file)
@@ -2914,7 +2926,9 @@ async fn redis_tools_export_import() {
     ]
     .join("\n");
     std::fs::write(&bad, broken).unwrap();
-    let partial = tools::import_keys(m, "12", &bad, true).await.unwrap();
+    let partial = tools::transfer::import_keys(m, "12", &bad, true)
+        .await
+        .unwrap();
     assert_eq!(
         (partial.written, partial.failed),
         (1, 3),

@@ -162,7 +162,7 @@ async fn mysql_schema_table_def_reads_columns_keys_and_options() {
     )
     .await;
 
-    let def = alter::table_def(pool, &db, "t").await.unwrap();
+    let def = alter::load::table_def(pool, &db, "t").await.unwrap();
     assert_eq!(
         names(&def),
         [
@@ -247,15 +247,15 @@ async fn mysql_schema_table_def_reads_columns_keys_and_options() {
     // Not a table, no table, a system schema.
     exec_all(&session, &conn, &db, &["CREATE VIEW v AS SELECT id FROM t"]).await;
     assert!(matches!(
-        alter::table_def(pool, &db, "v").await,
+        alter::load::table_def(pool, &db, "v").await,
         Err(AppError::Invalid(_))
     ));
     assert!(matches!(
-        alter::table_def(pool, &db, "missing").await,
+        alter::load::table_def(pool, &db, "missing").await,
         Err(AppError::NotFound(_))
     ));
     assert!(matches!(
-        alter::table_def(pool, "mysql", "user").await,
+        alter::load::table_def(pool, "mysql", "user").await,
         Err(AppError::Invalid(_))
     ));
     done(session, &conn, &db).await;
@@ -288,7 +288,7 @@ async fn mysql_schema_one_alter_applies_many_changes_and_keeps_the_data() {
     )
     .await;
 
-    let current = alter::table_def(pool, &db, "t").await.unwrap();
+    let current = alter::load::table_def(pool, &db, "t").await.unwrap();
     let mut d = current.clone();
     // name -> title: renamed, NOT NULL, longer, with a default and a comment; its index follows.
     {
@@ -344,7 +344,9 @@ async fn mysql_schema_one_alter_applies_many_changes_and_keeps_the_data() {
     assert_eq!(statements.len(), 1, "{statements:?}");
     assert!(plan.destructive, "drops a column and an index");
 
-    let preview = alter::preview(pool, &db, "t", &current, &d).await.unwrap();
+    let preview = alter::apply::preview(pool, &db, "t", &current, &d)
+        .await
+        .unwrap();
     assert!(preview.destructive);
     assert!(
         preview.sql.contains("-- WARNING: Dropping column legacy"),
@@ -353,9 +355,11 @@ async fn mysql_schema_one_alter_applies_many_changes_and_keeps_the_data() {
     );
     assert!(preview.sql.contains(&statements[0]), "{}", preview.sql);
 
-    alter::apply(pool, &db, "t", &current, &d).await.unwrap();
+    alter::apply::apply(pool, &db, "t", &current, &d)
+        .await
+        .unwrap();
 
-    let live = alter::table_def(pool, &db, "t").await.unwrap();
+    let live = alter::load::table_def(pool, &db, "t").await.unwrap();
     assert_eq!(
         names(&live),
         ["id", "note", "title", "qty", "price", "updated"]
@@ -386,7 +390,9 @@ async fn mysql_schema_one_alter_applies_many_changes_and_keeps_the_data() {
     // AUTO_INCREMENT is an option, not structure.
     let mut next = live.clone();
     next.options.auto_increment = Some(500);
-    alter::apply(pool, &db, "t", &live, &next).await.unwrap();
+    alter::apply::apply(pool, &db, "t", &live, &next)
+        .await
+        .unwrap();
     exec_all(
         &session,
         &conn,
@@ -413,7 +419,7 @@ async fn mysql_schema_alter_refuses_when_the_table_changed_meanwhile() {
         &["CREATE TABLE t (id INT PRIMARY KEY, v VARCHAR(10) NULL)"],
     )
     .await;
-    let current = alter::table_def(pool, &db, "t").await.unwrap();
+    let current = alter::load::table_def(pool, &db, "t").await.unwrap();
     let mut desired = current.clone();
     desired.columns[1].comment = "mine".into();
 
@@ -425,7 +431,7 @@ async fn mysql_schema_alter_refuses_when_the_table_changed_meanwhile() {
         &["ALTER TABLE t ADD COLUMN other INT"],
     )
     .await;
-    let err = alter::apply(pool, &db, "t", &current, &desired)
+    let err = alter::apply::apply(pool, &db, "t", &current, &desired)
         .await
         .unwrap_err();
     assert!(
@@ -433,7 +439,7 @@ async fn mysql_schema_alter_refuses_when_the_table_changed_meanwhile() {
         "{err:?}"
     );
     // Nothing was written.
-    let live = alter::table_def(pool, &db, "t").await.unwrap();
+    let live = alter::load::table_def(pool, &db, "t").await.unwrap();
     assert_eq!(names(&live), ["id", "v", "other"]);
     assert_eq!(column(&live, "v").comment, "");
 
@@ -445,26 +451,26 @@ async fn mysql_schema_alter_refuses_when_the_table_changed_meanwhile() {
         &["CREATE TABLE u (id INT AUTO_INCREMENT PRIMARY KEY, v INT NULL)"],
     )
     .await;
-    let current = alter::table_def(pool, &db, "u").await.unwrap();
+    let current = alter::load::table_def(pool, &db, "u").await.unwrap();
     exec_all(&session, &conn, &db, &["INSERT INTO u (v) VALUES (1), (2)"]).await;
     let mut desired = current.clone();
     desired.columns[1].comment = "ok".into();
-    alter::apply(pool, &db, "u", &current, &desired)
+    alter::apply::apply(pool, &db, "u", &current, &desired)
         .await
         .unwrap();
     assert_eq!(
-        column(&alter::table_def(pool, &db, "u").await.unwrap(), "v").comment,
+        column(&alter::load::table_def(pool, &db, "u").await.unwrap(), "v").comment,
         "ok"
     );
 
     // Nothing to change, and a missing table.
-    let live = alter::table_def(pool, &db, "u").await.unwrap();
+    let live = alter::load::table_def(pool, &db, "u").await.unwrap();
     assert!(matches!(
-        alter::apply(pool, &db, "u", &live, &live).await,
+        alter::apply::apply(pool, &db, "u", &live, &live).await,
         Err(AppError::Invalid(_))
     ));
     assert!(
-        alter::preview(pool, &db, "u", &live, &live)
+        alter::apply::preview(pool, &db, "u", &live, &live)
             .await
             .unwrap()
             .sql
@@ -473,7 +479,7 @@ async fn mysql_schema_alter_refuses_when_the_table_changed_meanwhile() {
     let mut other = live.clone();
     other.columns[1].comment = "other".into();
     assert!(matches!(
-        alter::apply(pool, &db, "missing", &live, &other).await,
+        alter::apply::apply(pool, &db, "missing", &live, &other).await,
         Err(AppError::NotFound(_))
     ));
     done(session, &conn, &db).await;
@@ -515,13 +521,15 @@ async fn mysql_schema_collation_changes_the_default_or_converts_the_data() {
     };
 
     // Default only: the table's collation changes, the columns keep theirs.
-    let current = alter::table_def(pool, &db, "t").await.unwrap();
+    let current = alter::load::table_def(pool, &db, "t").await.unwrap();
     let mut d = current.clone();
     d.options.collation = Some("latin1_swedish_ci".into());
     let plan = alter::diff(&current, &d).unwrap();
     assert!(plan.convert.is_none() && !plan.destructive);
-    alter::apply(pool, &db, "t", &current, &d).await.unwrap();
-    let live = alter::table_def(pool, &db, "t").await.unwrap();
+    alter::apply::apply(pool, &db, "t", &current, &d)
+        .await
+        .unwrap();
+    let live = alter::load::table_def(pool, &db, "t").await.unwrap();
     assert_eq!(live.options.collation.as_deref(), Some("latin1_swedish_ci"));
     assert_eq!(collation_of("v").await, json!("utf8mb4_0900_ai_ci"));
     assert_eq!(collation_of("b").await, json!("utf8mb4_bin"));
@@ -532,7 +540,9 @@ async fn mysql_schema_collation_changes_the_default_or_converts_the_data() {
     d.options.collation = Some("utf8mb4_unicode_ci".into());
     d.options.convert = true;
     d.columns.push(new_column("extra", "varchar(5)"));
-    let preview = alter::preview(pool, &db, "t", &live, &d).await.unwrap();
+    let preview = alter::apply::preview(pool, &db, "t", &live, &d)
+        .await
+        .unwrap();
     assert!(preview.destructive);
     assert!(
         preview
@@ -552,8 +562,10 @@ async fn mysql_schema_collation_changes_the_default_or_converts_the_data() {
         "{}",
         preview.sql
     );
-    alter::apply(pool, &db, "t", &live, &d).await.unwrap();
-    let after = alter::table_def(pool, &db, "t").await.unwrap();
+    alter::apply::apply(pool, &db, "t", &live, &d)
+        .await
+        .unwrap();
+    let after = alter::load::table_def(pool, &db, "t").await.unwrap();
     assert_eq!(
         after.options.collation.as_deref(),
         Some("utf8mb4_unicode_ci")
@@ -582,8 +594,10 @@ async fn mysql_schema_collation_changes_the_default_or_converts_the_data() {
     let mut d = after.clone();
     d.options.collation = Some("latin1_swedish_ci".into());
     d.options.convert = true;
-    alter::apply(pool, &db, "t", &after, &d).await.unwrap_err();
-    let still = alter::table_def(pool, &db, "t").await.unwrap();
+    alter::apply::apply(pool, &db, "t", &after, &d)
+        .await
+        .unwrap_err();
+    let still = alter::load::table_def(pool, &db, "t").await.unwrap();
     assert_eq!(
         still.options.collation.as_deref(),
         Some("utf8mb4_unicode_ci")
@@ -605,7 +619,7 @@ async fn mysql_schema_defaults_keep_their_four_meanings() {
         &["CREATE TABLE t (id INT AUTO_INCREMENT PRIMARY KEY)"],
     )
     .await;
-    let current = alter::table_def(pool, &db, "t").await.unwrap();
+    let current = alter::load::table_def(pool, &db, "t").await.unwrap();
     let mut d = current.clone();
     let add = |d: &mut TableDef, name: &str, ty: &str, nullable: bool, default: ColumnDefault| {
         let mut c = new_column(name, ty);
@@ -651,9 +665,11 @@ async fn mysql_schema_defaults_keep_their_four_meanings() {
         ColumnDefault::Literal("b'101'".into()),
     );
     d.columns.last_mut().unwrap().comment = "bit".into();
-    alter::apply(pool, &db, "t", &current, &d).await.unwrap();
+    alter::apply::apply(pool, &db, "t", &current, &d)
+        .await
+        .unwrap();
 
-    let live = alter::table_def(pool, &db, "t").await.unwrap();
+    let live = alter::load::table_def(pool, &db, "t").await.unwrap();
     assert_eq!(column(&live, "none").default, ColumnDefault::Absent);
     assert_eq!(column(&live, "nul").default, ColumnDefault::Null);
     assert_eq!(
@@ -721,7 +737,7 @@ async fn mysql_schema_generated_columns_and_expression_keys_survive_an_edit() {
         ],
     )
     .await;
-    let current = alter::table_def(pool, &db, "t").await.unwrap();
+    let current = alter::load::table_def(pool, &db, "t").await.unwrap();
     // The server prints string literals escaped; they are read back as plain SQL.
     let generated = column(&current, "full").generated.clone().unwrap();
     assert!(
@@ -741,9 +757,11 @@ async fn mysql_schema_generated_columns_and_expression_keys_survive_an_edit() {
     d.columns.insert(1, tag);
     d.indexes.retain(|i| i.name != "k_last");
     d.columns.push(new_column("extra", "int"));
-    alter::apply(pool, &db, "t", &current, &d).await.unwrap();
+    alter::apply::apply(pool, &db, "t", &current, &d)
+        .await
+        .unwrap();
 
-    let live = alter::table_def(pool, &db, "t").await.unwrap();
+    let live = alter::load::table_def(pool, &db, "t").await.unwrap();
     assert_eq!(
         names(&live),
         ["id", "tag", "first", "last", "full", "score", "extra"]
@@ -786,7 +804,7 @@ async fn mysql_schema_preview_counts_nulls_and_warns_before_data_is_touched() {
         ],
     )
     .await;
-    let current = alter::table_def(pool, &db, "t").await.unwrap();
+    let current = alter::load::table_def(pool, &db, "t").await.unwrap();
     let mut d = current.clone();
     d.columns[1].column_type = "varchar(5)".into();
     d.columns[1].nullable = false;
@@ -795,7 +813,9 @@ async fn mysql_schema_preview_counts_nulls_and_warns_before_data_is_touched() {
     d.columns[2].default = ColumnDefault::Absent;
     d.columns[3].nullable = false;
     d.columns[3].default = ColumnDefault::Absent; // no NULLs: no warning
-    let preview = alter::preview(pool, &db, "t", &current, &d).await.unwrap();
+    let preview = alter::apply::preview(pool, &db, "t", &current, &d)
+        .await
+        .unwrap();
     let sql = &preview.sql;
     assert!(!preview.destructive);
     assert!(
@@ -812,22 +832,28 @@ async fn mysql_schema_preview_counts_nulls_and_warns_before_data_is_touched() {
     );
     assert!(!sql.contains("Column ok becomes NOT NULL"), "{sql}");
     // The review itself changed nothing.
-    assert_eq!(alter::table_def(pool, &db, "t").await.unwrap(), current);
+    assert_eq!(
+        alter::load::table_def(pool, &db, "t").await.unwrap(),
+        current
+    );
 
     // Hostile definitions never reach the server.
     let mut bad = current.clone();
     bad.columns[1].column_type = "int); DROP TABLE t; --".into();
     assert!(matches!(
-        alter::apply(pool, &db, "t", &current, &bad).await,
+        alter::apply::apply(pool, &db, "t", &current, &bad).await,
         Err(AppError::Invalid(_))
     ));
     let mut bad = current.clone();
     bad.columns[1].default = ColumnDefault::Expr("1); DROP TABLE t; (1".into());
     assert!(matches!(
-        alter::preview(pool, &db, "t", &current, &bad).await,
+        alter::apply::preview(pool, &db, "t", &current, &bad).await,
         Err(AppError::Invalid(_))
     ));
-    assert_eq!(alter::table_def(pool, &db, "t").await.unwrap(), current);
+    assert_eq!(
+        alter::load::table_def(pool, &db, "t").await.unwrap(),
+        current
+    );
     done(session, &conn, &db).await;
 }
 
@@ -966,8 +992,8 @@ async fn mysql_schema_create_builds_a_table_that_reads_back_the_same() {
         },
     };
 
-    alter::create(pool, &db, "made", &def).await.unwrap();
-    let live = alter::table_def(pool, &db, "made").await.unwrap();
+    alter::apply::create(pool, &db, "made", &def).await.unwrap();
+    let live = alter::load::table_def(pool, &db, "made").await.unwrap();
     assert!(
         live.same_structure(&settled(&def, &live)),
         "{live:?}\n{def:?}"
@@ -976,11 +1002,11 @@ async fn mysql_schema_create_builds_a_table_that_reads_back_the_same() {
 
     // The same table again is the server's error; a system schema is refused before it.
     assert!(matches!(
-        alter::create(pool, &db, "made", &def).await,
+        alter::apply::create(pool, &db, "made", &def).await,
         Err(AppError::Query(_))
     ));
     assert!(matches!(
-        alter::create(pool, "mysql", "made", &def).await,
+        alter::apply::create(pool, "mysql", "made", &def).await,
         Err(AppError::Invalid(_))
     ));
 
@@ -1001,9 +1027,9 @@ async fn mysql_schema_create_builds_a_table_that_reads_back_the_same() {
              ) ENGINE=InnoDB COMMENT='source'"],
     )
     .await;
-    def = alter::table_def(pool, &db, "src").await.unwrap();
-    alter::create(pool, &db, "copy", &def).await.unwrap();
-    let copy = alter::table_def(pool, &db, "copy").await.unwrap();
+    def = alter::load::table_def(pool, &db, "src").await.unwrap();
+    alter::apply::create(pool, &db, "copy", &def).await.unwrap();
+    let copy = alter::load::table_def(pool, &db, "copy").await.unwrap();
     assert!(copy.same_structure(&def), "{copy:?}\n{def:?}");
     done(session, &conn, &db).await;
 }

@@ -1,24 +1,20 @@
 //! Schema sync A → B: the statements that make database B (or one table or view of
-//! it) like database A. `schema_defs` reads a database with a few information_schema queries (plus
-//! one `SHOW CREATE` per view, and per table when the `CREATE` text is wanted). `plan` is pure: it
-//! diffs every table both sides have with `alter::diff` (B as current, A as desired), compares
-//! foreign keys and views, and lists each change as an item the user can switch off. `script`
-//! orders the chosen items so the text runs top to bottom. Nothing here runs the script.
+//! it) like database A. `load::schema_defs` reads a database with a few information_schema
+//! queries (plus one `SHOW CREATE` per view, and per table when the `CREATE` text is wanted).
+//! `plan` is pure: it diffs every table both sides have with `alter::diff` (B as current, A as
+//! desired), compares foreign keys and views, and lists each change as an item the user can
+//! switch off. `script` orders the chosen items so the text runs top to bottom; `apply` runs it.
+
+pub mod apply;
+pub mod load;
 
 use std::collections::{HashMap, HashSet};
 
-use mysql_async::Pool;
-use mysql_async::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::alter::{self, TableDef};
 use super::sql::table_ref;
-use super::{FK_COLUMNS, FkRow};
-use crate::db::mysql::dump::{
-    SCHEMA_OBJECT_LIMIT, order_views, show_create, strip_auto_increment, strip_definer, use_db,
-    view_dependencies,
-};
-use crate::db::mysql::{exec_rows, get_conn, quote_ident};
+use crate::db::mysql::quote_ident;
 use crate::error::{AppError, Result};
 
 /// Referential actions MySQL accepts.
@@ -91,158 +87,6 @@ pub struct SchemaDefs {
     /// The server keeps column SRIDs (MySQL 5.7 does not).
     #[serde(default)]
     pub srids: bool,
-}
-
-// --- Reading ---
-
-/// (table, constraint, columns…) rows of every foreign key in the scope, grouped by table.
-async fn foreign_keys(
-    c: &mut mysql_async::Conn,
-    db: &str,
-    names: Option<&[String]>,
-) -> Result<HashMap<String, Vec<ForeignKeyDef>>> {
-    let mut out: HashMap<String, Vec<ForeignKeyDef>> = HashMap::new();
-    if names.is_some_and(<[String]>::is_empty) {
-        return Ok(out);
-    }
-    let (filter, params) = alter::scope("k.", db, names);
-    let rows: Vec<FkRow> = exec_rows(
-        c,
-        format!(
-            "{FK_COLUMNS}WHERE {filter} AND k.REFERENCED_TABLE_NAME IS NOT NULL \
-             ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION"
-        ),
-        params,
-    )
-    .await?;
-    for (name, _, table, column, ref_schema, ref_table, ref_column, on_update, on_delete) in rows {
-        let keys = out.entry(table).or_default();
-        match keys.last_mut() {
-            Some(key) if key.name == name => {
-                key.columns.push(column);
-                key.ref_columns.push(ref_column);
-            }
-            _ => keys.push(ForeignKeyDef {
-                name,
-                columns: vec![column],
-                ref_schema: (ref_schema != db).then_some(ref_schema),
-                ref_table,
-                ref_columns: vec![ref_column],
-                on_update,
-                on_delete,
-            }),
-        }
-    }
-    Ok(out)
-}
-
-/// What `db` holds, or only the tables and views in `only`. Unlike `schema_ddl` it refuses
-/// databases over the object limit: a cut-off list would make the sync drop what it never saw.
-pub async fn schema_defs(
-    pool: &Pool,
-    db: &str,
-    only: Option<&[String]>,
-    with_create: bool,
-) -> Result<SchemaDefs> {
-    alter::refuse_system(db)?;
-    let mut c = get_conn(pool).await?;
-    // `SHOW CREATE VIEW` leaves the qualifier off the tables of the current database; with
-    // another one current the text would depend on which pooled connection answered.
-    use_db(&mut c, db).await?;
-    let listed: Vec<(String, String)> = exec_rows(
-        &mut c,
-        "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES \
-         WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME",
-        (db,),
-    )
-    .await?;
-    if let Some(only) = only {
-        for name in only {
-            if !listed.iter().any(|(n, _)| n == name) {
-                return Err(AppError::NotFound(format!("{db}.{name} not found")));
-            }
-        }
-    }
-    let (views, tables): (Vec<_>, Vec<_>) = listed
-        .into_iter()
-        .filter(|(name, _)| only.is_none_or(|o| o.contains(name)))
-        .partition(|(_, kind)| kind == "VIEW");
-    if tables.len() + views.len() > SCHEMA_OBJECT_LIMIT {
-        return Err(AppError::invalid(format!(
-            "{db} has more than {SCHEMA_OBJECT_LIMIT} tables and views; compare single tables instead"
-        )));
-    }
-
-    let table_names: Vec<String> = tables.into_iter().map(|(name, _)| name).collect();
-    let scope = only.map(|_| table_names.as_slice());
-    let (loaded, srids) = alter::load_many(&mut c, db, scope).await?;
-    let mut keys = foreign_keys(&mut c, db, scope).await?;
-    let mut tables = Vec::new();
-    let mut skipped = Vec::new();
-    for (name, def) in loaded {
-        match def {
-            Ok(def) => {
-                let create_sql = if with_create {
-                    strip_auto_increment(&show_create(&mut c, "TABLE", db, &name).await?)
-                } else {
-                    String::new()
-                };
-                tables.push(TableSchema {
-                    foreign_keys: keys.remove(&name).unwrap_or_default(),
-                    name,
-                    def,
-                    create_sql,
-                });
-            }
-            Err(e) => skipped.push(Skipped {
-                name,
-                reason: e.to_string(),
-            }),
-        }
-    }
-
-    let mut definitions = Vec::new();
-    for (name, _) in views {
-        let ddl = show_create(&mut c, "VIEW", db, &name).await?;
-        definitions.push((name, strip_definer(&ddl)));
-    }
-    let uses = if definitions.len() > 1 {
-        view_dependencies(&mut c, db).await
-    } else {
-        Vec::new()
-    };
-    let views = order_views(definitions, &uses)
-        .into_iter()
-        .map(|(name, create_sql)| ViewSchema { name, create_sql })
-        .collect();
-    // MariaDB 11.3+ lists its `uca1400` collations without a character set in COLLATIONS; the
-    // applicability view has their full names. MySQL lacks that column and takes COLLATIONS.
-    let collations: Vec<String> = match exec_rows(
-        &mut c,
-        "SELECT LOWER(FULL_COLLATION_NAME) \
-         FROM information_schema.COLLATION_CHARACTER_SET_APPLICABILITY",
-        (),
-    )
-    .await
-    {
-        Ok(names) => names,
-        Err(_) => {
-            exec_rows(
-                &mut c,
-                "SELECT LOWER(COLLATION_NAME) FROM information_schema.COLLATIONS",
-                (),
-            )
-            .await?
-        }
-    };
-    Ok(SchemaDefs {
-        database: db.to_string(),
-        tables,
-        views,
-        skipped,
-        collations,
-        srids,
-    })
 }
 
 // --- The plan ---
@@ -1386,65 +1230,6 @@ impl SyncPlan {
         }
         alter::script(&warnings, &statements)
     }
-
-    /// Runs the statements of the items with these ids on one connection, stopping at the first error.
-    async fn run(&self, pool: &Pool, selected: &[String]) -> Result<SyncReport> {
-        let (_, statements) = self.statements(selected);
-        let mut c = get_conn(pool).await?;
-        use_db(&mut c, &self.database).await?;
-        let mut done = 0;
-        let mut error = None;
-        for sql in &statements {
-            if let Err(e) = c.query_drop(sql).await {
-                error = Some(AppError::query(e).to_string());
-                break;
-            }
-            done += 1;
-        }
-        // A cycle turns foreign key checks off for this session; the connection goes back to the pool.
-        c.query_drop("SET FOREIGN_KEY_CHECKS = 1").await.ok();
-        Ok(SyncReport {
-            statements,
-            done,
-            error,
-        })
-    }
-}
-
-/// What `apply` did: the statements it meant to run, how many ran, and the server's error for
-/// statement `done + 1` when it stopped there. DDL commits per statement, so nothing is undone.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncReport {
-    pub statements: Vec<String>,
-    pub done: usize,
-    pub error: Option<String>,
-}
-
-/// Runs the chosen items on B (`pool`, database `db_b`) one statement at a time. B is read again
-/// first and must still be what `b` says, so the plan the user reviewed is the plan that runs.
-pub async fn apply(
-    pool: &Pool,
-    db_b: &str,
-    a: &SchemaDefs,
-    b: &SchemaDefs,
-    options: &SyncOptions,
-    selected: &[String],
-) -> Result<SyncReport> {
-    if b.database != db_b {
-        return Err(AppError::invalid(format!(
-            "The plan is for {}, not {db_b}",
-            b.database
-        )));
-    }
-    let plan = plan(a, b, options)?;
-    let only = options.pair.as_ref().map(|(_, y)| vec![y.clone()]);
-    if schema_defs(pool, db_b, only.as_deref(), false).await? != *b {
-        return Err(AppError::invalid(format!(
-            "{db_b} changed since it was compared. Reload the comparison and review again."
-        )));
-    }
-    plan.run(pool, selected).await
 }
 
 #[cfg(test)]

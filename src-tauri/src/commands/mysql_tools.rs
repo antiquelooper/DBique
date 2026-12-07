@@ -7,11 +7,13 @@ use tauri::{State, WebviewWindow};
 
 use super::{pick_path, required};
 use crate::AppState;
-use crate::db::mysql::tools::alter::{self, AlterPreview, TableDef};
+use crate::db::mysql::tools::alter::apply::AlterPreview;
+use crate::db::mysql::tools::alter::{self, TableDef};
 use crate::db::mysql::tools::edit::{self, EditReport, RowEdit};
 use crate::db::mysql::tools::query_export;
 use crate::db::mysql::tools::sql::{Condition, RowColumn, Statement};
-use crate::db::mysql::tools::sync::{self, SchemaDefs, SyncOptions, SyncPlan, SyncReport};
+use crate::db::mysql::tools::sync::apply::SyncReport;
+use crate::db::mysql::tools::sync::{self, SchemaDefs, SyncOptions, SyncPlan};
 use crate::db::mysql::tools::transfer::{
     ExportFormat, ExportReport, ImportOptions, ImportPick, ImportReport, export_file_name,
 };
@@ -166,7 +168,7 @@ pub async fn mysql_create_table(
     state.writable(&id)?;
     required(&database, "Database")?;
     required(&table, "Table")?;
-    alter::create(&pool(&state, &id).await?, &database, &table, &def).await
+    alter::apply::create(&pool(&state, &id).await?, &database, &table, &def).await
 }
 
 #[tauri::command]
@@ -204,7 +206,7 @@ pub async fn mysql_table_def(
 ) -> Result<TableDef> {
     required(&database, "Database")?;
     required(&table, "Table")?;
-    alter::table_def(&pool(&state, &id).await?, &database, &table).await
+    alter::load::table_def(&pool(&state, &id).await?, &database, &table).await
 }
 
 /// The `ALTER TABLE` text that `mysql_alter_apply` would run for these two definitions, with
@@ -220,7 +222,7 @@ pub async fn mysql_alter_preview(
 ) -> Result<AlterPreview> {
     required(&database, "Database")?;
     required(&table, "Table")?;
-    alter::preview(
+    alter::apply::preview(
         &pool(&state, &id).await?,
         &database,
         &table,
@@ -244,7 +246,7 @@ pub async fn mysql_alter_apply(
     state.writable(&id)?;
     required(&database, "Database")?;
     required(&table, "Table")?;
-    alter::apply(
+    alter::apply::apply(
         &pool(&state, &id).await?,
         &database,
         &table,
@@ -266,7 +268,7 @@ pub async fn mysql_schema_defs(
     with_create: bool,
 ) -> Result<SchemaDefs> {
     required(&database, "Database")?;
-    sync::schema_defs(
+    sync::load::schema_defs(
         &pool(&state, &id).await?,
         &database,
         tables.as_deref(),
@@ -313,7 +315,7 @@ pub async fn mysql_sync_apply(
 ) -> Result<SyncReport> {
     state.writable(&id)?;
     required(&database, "Database")?;
-    sync::apply(
+    sync::apply::apply(
         &pool(&state, &id).await?,
         &database,
         &a,

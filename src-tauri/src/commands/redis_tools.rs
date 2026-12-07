@@ -8,10 +8,11 @@ use tauri::{State, WebviewWindow};
 use super::{pick_path, required};
 use crate::AppState;
 use crate::db::protect;
+use crate::db::redis::tools::streams::{StreamPoll, StreamStart};
+use crate::db::redis::tools::transfer::{ExportReport, ImportReport};
 use crate::db::redis::tools::{
-    self as redis_tools, BulkReport, ClientsPage, ExportReport, ImportReport, InfoSection,
-    KeyCount, KeyScript, KeyStats, MemoryReport, PubsubChannels, SlowlogPage, StreamPoll,
-    StreamStart,
+    self as redis_tools, BulkReport, ClientsPage, InfoSection, KeyCount, KeyScript, KeyStats,
+    MemoryReport, PubsubChannels, SlowlogPage,
 };
 use crate::db::redis::{CommandInfo, command_info};
 use crate::error::Result;
@@ -84,7 +85,7 @@ pub async fn redis_monitor_start(state: State<'_, AppState>, id: String) -> Resu
     let conn = state.connection(&id)?;
     protect::monitor_allowed(&conn)?;
     let password = state.secrets.get(&Secrets::conn_account(&conn.id))?;
-    redis_tools::start_monitor(&state.endpoint(&conn).await?, password.as_deref()).await
+    redis_tools::streams::start_monitor(&state.endpoint(&conn).await?, password.as_deref()).await
 }
 
 /// Subscribes to channels and patterns on its own connection; read with `redis_stream_poll`.
@@ -97,7 +98,7 @@ pub async fn redis_subscribe_start(
 ) -> Result<StreamStart> {
     let conn = state.connection(&id)?;
     let password = state.secrets.get(&Secrets::conn_account(&conn.id))?;
-    redis_tools::start_subscribe(
+    redis_tools::streams::start_subscribe(
         &state.endpoint(&conn).await?,
         password.as_deref(),
         &channels,
@@ -109,12 +110,12 @@ pub async fn redis_subscribe_start(
 /// Lines after `since`; reading keeps the stream alive. `notFound` once it was stopped.
 #[tauri::command]
 pub async fn redis_stream_poll(stream: String, since: u64) -> Result<StreamPoll> {
-    redis_tools::poll_stream(&stream, since)
+    redis_tools::streams::poll_stream(&stream, since)
 }
 
 #[tauri::command]
 pub async fn redis_stream_stop(stream: String) -> Result<()> {
-    redis_tools::stop_stream(&stream).await;
+    redis_tools::streams::stop_stream(&stream).await;
     Ok(())
 }
 
@@ -142,11 +143,11 @@ pub async fn redis_export(
 ) -> Result<Option<ExportReport>> {
     let manager = manager(&state, &id).await?;
     let prefix = prefix.unwrap_or_default();
-    let name = redis_tools::export_file_name(&db, &prefix);
+    let name = redis_tools::transfer::export_file_name(&db, &prefix);
     let Some(path) = pick_path(&window, "Export keys", JSON_LINES, Some(name)).await? else {
         return Ok(None);
     };
-    redis_tools::export_keys(&manager, &db, &prefix, &path)
+    redis_tools::transfer::export_keys(&manager, &db, &prefix, &path)
         .await
         .map(Some)
 }
@@ -166,7 +167,7 @@ pub async fn redis_import(
     let Some(path) = pick_path(&window, "Choose an export file", JSON_LINES, None).await? else {
         return Ok(None);
     };
-    redis_tools::import_keys(&manager, &db, &path, overwrite)
+    redis_tools::transfer::import_keys(&manager, &db, &path, overwrite)
         .await
         .map(Some)
 }

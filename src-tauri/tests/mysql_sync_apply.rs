@@ -2,7 +2,8 @@
 //! `DBIQUE_MYSQL=host:port`, like its MySQL 5.7). Skipped unless DBIQUE_IT=1. Every test works in
 //! its own pair of `it_mysql_sync_apply_<name>_a` / `_b` databases and drops them first and last.
 
-use dbique_lib::db::mysql::tools::sync::{self, SchemaDefs, SyncOptions, SyncReport};
+use dbique_lib::db::mysql::tools::sync::apply::SyncReport;
+use dbique_lib::db::mysql::tools::sync::{self, SchemaDefs, SyncOptions};
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::error::AppError;
 use dbique_lib::store::{Connection, Kind};
@@ -97,7 +98,7 @@ impl Ctx {
     }
 
     async fn defs(&self, db: &str, with_create: bool) -> SchemaDefs {
-        sync::schema_defs(self.pool(), db, None, with_create)
+        sync::load::schema_defs(self.pool(), db, None, with_create)
             .await
             .unwrap_or_else(|e| panic!("{db}: {e}"))
     }
@@ -111,7 +112,7 @@ impl Ctx {
             .iter()
             .map(|i| i.id.clone())
             .collect();
-        sync::apply(self.pool(), &self.b, a, b, &options, &ids).await
+        sync::apply::apply(self.pool(), &self.b, a, b, &options, &ids).await
     }
 
     async fn table_names(&self, db: &str) -> Vec<String> {
