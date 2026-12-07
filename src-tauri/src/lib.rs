@@ -17,6 +17,7 @@ use std::sync::{Mutex, MutexGuard};
 use serde::Serialize;
 use tauri::window::Color;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::db::Session;
 use crate::error::{AppError, Result};
@@ -46,6 +47,10 @@ struct Sessions {
     open: HashMap<String, Open>,
     failed: HashSet<String>,
     next_seq: u64,
+    /// Per connection id, how often it was closed, edited or deleted. A connect that runs without
+    /// the cache lock cannot see that in `open` (there was nothing for `close` to remove), so it
+    /// compares this before and after.
+    epochs: HashMap<String, u64>,
 }
 
 /// The `sessions` event and `open_sessions`: connection ids by state.
@@ -67,10 +72,31 @@ impl Sessions {
             failed: self.failed.iter().cloned().collect(),
         }
     }
+
+    fn epoch(&self, id: &str) -> u64 {
+        self.epochs.get(id).copied().unwrap_or(0)
+    }
+
+    /// Forgets the cached session and failed mark of `id` and ends every connect still running
+    /// for it. Whether the tree's marks changed.
+    fn close(&mut self, id: &str) -> bool {
+        *self.epochs.entry(id.to_string()).or_default() += 1;
+        let had = self.open.remove(id).is_some();
+        self.failed.remove(id) || had
+    }
+
+    /// A connect of `id` that began at `epoch` failed: marks it failed, unless the connection was
+    /// closed meanwhile or a session is open again. Whether the tree's marks changed.
+    fn connect_failed(&mut self, id: &str, epoch: u64) -> bool {
+        self.epoch(id) == epoch
+            && !self.open.get(id).is_some_and(Open::usable)
+            && self.failed.insert(id.to_string())
+    }
 }
 
 /// How often open sessions are pinged, so a server that went away turns its row red without
-/// anyone using it. Longer than `CONNECT_TIMEOUT`, which bounds one ping, so pings never pile up.
+/// anyone using it. Longer than `CONNECT_TIMEOUT`, which `check_session` holds one ping to, so
+/// pings never pile up.
 const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Shared state behind every command.
@@ -119,7 +145,7 @@ impl AppState {
     /// Cached session for `conn`, connecting with the stored password (through the SSH tunnel,
     /// if it has one) when none is open. A failed connect marks the connection failed.
     async fn session(&self, conn: &Connection) -> Result<Session> {
-        {
+        let epoch = {
             let mut sessions = self.sessions.lock().await;
             match sessions.open.get(&conn.id) {
                 Some(open) if open.usable() => return Ok(open.session.clone()),
@@ -131,7 +157,8 @@ impl AppState {
                 }
                 None => {}
             }
-        }
+            sessions.epoch(&conn.id)
+        };
         // Connect without holding the cache lock so other connections stay usable meanwhile.
         let password = self.secrets.get(&Secrets::conn_account(&conn.id))?;
         let ssh_secret = self.secrets.get(&Secrets::ssh_account(&conn.id))?;
@@ -141,7 +168,7 @@ impl AppState {
         let (session, tunnel) = match connected {
             Ok(pair) => pair,
             Err(e) => {
-                if sessions.failed.insert(conn.id.clone()) {
+                if sessions.connect_failed(&conn.id, epoch) {
                     self.announce(&sessions);
                 }
                 return Err(e);
@@ -152,6 +179,12 @@ impl AppState {
             && open.usable()
         {
             return Ok(open.session.clone());
+        }
+        // Closed, edited or deleted while connecting: ours belongs to the old settings.
+        if sessions.epoch(&conn.id) != epoch {
+            return Err(AppError::Connection(
+                "The connection changed while connecting; try again".into(),
+            ));
         }
         sessions.next_seq += 1;
         let seq = sessions.next_seq;
@@ -186,17 +219,18 @@ impl AppState {
     }
 
     /// Drops the cached handle and the tunnel, and any failed mark: the connection was closed,
-    /// edited or deleted on purpose. In-flight calls keep their clone until they finish.
+    /// edited or deleted on purpose. In-flight calls keep their clone until they finish; a
+    /// connect still running is discarded when it ends.
     async fn drop_session(&self, id: &str) {
         let mut sessions = self.sessions.lock().await;
-        let had = sessions.open.remove(id).is_some();
-        if sessions.failed.remove(id) || had {
+        if sessions.close(id) {
             self.announce(&sessions);
         }
     }
 
-    /// Pings `id`'s cached session; when the server no longer answers, drops it and marks the
-    /// connection failed. Runs after a failed call and every `PING_EVERY`. No session, no-op.
+    /// Pings `id`'s cached session; when the server no longer answers within `CONNECT_TIMEOUT`,
+    /// drops it and marks the connection failed. Runs after a failed call and every
+    /// `PING_EVERY`. No session, no-op.
     async fn check_session(&self, id: &str) {
         let open = self
             .sessions
@@ -208,7 +242,13 @@ impl AppState {
         let Some((session, seq, usable)) = open else {
             return;
         };
-        if usable && session.ping().await.is_ok() {
+        // The drivers bound only connecting; a route that swallows packets would otherwise keep
+        // the ping, and the row's green dot, waiting.
+        if usable
+            && tokio::time::timeout(db::CONNECT_TIMEOUT, session.ping())
+                .await
+                .is_ok_and(|ping| ping.is_ok())
+        {
             return;
         }
         let mut sessions = self.sessions.lock().await;
@@ -261,6 +301,24 @@ pub fn run() {
         // Rust-side only as well: the commands below check and install, nothing else can.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            let config_dir = app.path().app_config_dir()?;
+            let store = match Store::load(config_dir.clone()) {
+                Ok(store) => store,
+                Err(e) => {
+                    // A release build has no console and a failing `setup` only panics, so nothing
+                    // would say why DBique does not open. The dialog is not blocking: it needs
+                    // this thread, the main one, to run its event loop.
+                    let handle = app.handle().clone();
+                    app.dialog()
+                        .message(format!(
+                            "DBique cannot read its saved connections or settings.\n\n{e}"
+                        ))
+                        .title("DBique")
+                        .kind(MessageDialogKind::Error)
+                        .show(move |_| handle.exit(1));
+                    return Ok(());
+                }
+            };
             // The window is built here rather than in tauri.conf.json so that its WebView starts
             // with the OS theme's background (App.css's --bg). Set later, WebView2's default white
             // shows until the page paints, a flash in dark mode. A theme forced
@@ -276,8 +334,6 @@ pub fn run() {
                 .min_inner_size(800.0, 500.0)
                 .background_color(background)
                 .build()?;
-            let config_dir = app.path().app_config_dir()?;
-            let store = Store::load(config_dir.clone())?;
             app.manage(AppState {
                 store: Mutex::new(store),
                 secrets: Secrets::new(secrets::SERVICE),
@@ -481,4 +537,32 @@ fn os_prefers_dark() -> bool {
         .args(["get", "org.gnome.desktop.interface", "color-scheme"])
         .output()
         .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("dark"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_connect_that_outlives_a_close_cannot_mark_the_connection_failed() {
+        let mut sessions = Sessions::default();
+        let started = sessions.epoch("a");
+
+        // The user edits or deletes the connection while it connects: nothing cached to remove.
+        assert!(!sessions.close("a"));
+        assert!(!sessions.connect_failed("a", started));
+        assert!(sessions.failed.is_empty());
+
+        // A connect that began after that one counts, once.
+        let current = sessions.epoch("a");
+        assert!(sessions.connect_failed("a", current));
+        assert!(!sessions.connect_failed("a", current));
+        assert_eq!(sessions.status().failed, ["a"]);
+
+        // Closing clears the mark, and only for that connection.
+        let other = sessions.epoch("b");
+        assert!(sessions.close("a"));
+        assert!(sessions.failed.is_empty());
+        assert_eq!(sessions.epoch("b"), other);
+    }
 }

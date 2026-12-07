@@ -108,12 +108,18 @@ impl Secrets {
             self.apply(&Self::ssh_account(id), secrets.ssh.as_deref())
         });
         if saved.is_err() {
-            for (id, _) in items {
-                let _ = self.delete(&Self::conn_account(id));
-                let _ = self.delete(&Self::ssh_account(id));
-            }
+            self.discard(items);
         }
         saved
+    }
+
+    /// Removes what `restore` saved for `items`, for a caller whose import failed after it.
+    /// Best effort: an entry that cannot be removed is only an unused one under a new id.
+    pub fn discard(&self, items: &[(String, ConnSecrets)]) {
+        for (id, _) in items {
+            let _ = self.delete(&Self::conn_account(id));
+            let _ = self.delete(&Self::ssh_account(id));
+        }
     }
 }
 

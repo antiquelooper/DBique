@@ -333,6 +333,12 @@ impl Server {
     }
 
     async fn session(&mut self) -> Result<Session> {
+        // A tunnel whose SSH session died carries nothing any more; the agent's next call must
+        // reconnect instead of failing until this process is restarted.
+        if self.tunnel.as_ref().is_some_and(Tunnel::is_closed) {
+            self.session = None;
+            self.tunnel = None;
+        }
         if let Some(session) = &self.session {
             return Ok(session.clone());
         }

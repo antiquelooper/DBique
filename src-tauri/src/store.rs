@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
@@ -179,10 +180,13 @@ impl Default for AiSettings {
 }
 
 /// Folders, connections and AI settings on disk. Holds no secrets.
+#[derive(Clone)]
 pub struct Store {
     dir: PathBuf,
     tree: Tree,
     ai: AiSettings,
+    /// How often the connections file was written; an `ImportPlan` made before a write is stale.
+    rev: u64,
 }
 
 impl Store {
@@ -211,7 +215,12 @@ impl Store {
         if ai.acp_agent == AcpAgent::Custom {
             ai.acp_agent = AcpAgent::from_command(&ai.acp_command);
         }
-        Ok(Self { dir, tree, ai })
+        Ok(Self {
+            dir,
+            tree,
+            ai,
+            rev: 0,
+        })
     }
 
     pub fn tree(&self) -> &Tree {
@@ -374,6 +383,37 @@ impl Store {
         self.merge(bundle).map(|merged| merged.preview)
     }
 
+    /// First of the three steps of an import that never holds the store through the slow ones:
+    /// works out what adding `bundle` would do, writing nothing. `ImportPlan::secrets` and the
+    /// keyring come next, then `apply_import`.
+    pub fn plan_import(&self, bundle: ConnectionBundle) -> Result<ImportPlan> {
+        Ok(ImportPlan {
+            merged: self.merge(bundle)?,
+            rev: self.rev,
+        })
+    }
+
+    /// Last step: adds what `plan` worked out, once its `secrets` are saved. Refused if the
+    /// connections were written since the plan was made: its tree would undo that write.
+    pub fn apply_import(
+        &mut self,
+        plan: ImportPlan,
+        secrets: &ImportSecrets,
+    ) -> Result<ImportReport> {
+        if plan.rev != self.rev {
+            return Err(AppError::Invalid(
+                "The connections changed during the import; try again".into(),
+            ));
+        }
+        let Merged { tree, preview, .. } = plan.merged;
+        self.commit(tree)?;
+        Ok(ImportReport {
+            secrets_restored: secrets.items.len(),
+            secrets_rejected: secrets.rejected,
+            ..preview.report()
+        })
+    }
+
     /// Adds the folders and connections of an import file. New ids everywhere;
     /// a folder with the same name under the same parent is reused, and a connection with the
     /// same name, host and port as an existing one is skipped.
@@ -383,55 +423,22 @@ impl Store {
     /// under their new ids; skipped connections keep what the keyring has. A connection's
     /// secrets are only restored if its entry in the file still has the endpoint they were
     /// saved for; otherwise it is imported without them and counted in `secrets_rejected`.
-    /// Written once, so a failure leaves the store as it was: when `save_secrets` fails, the
-    /// connections file is put back, so no connection arrives without the passwords it was
-    /// exported with.
+    /// The secrets are saved before the connections are written, so when `save_secrets` fails
+    /// the store is as it was: no connection arrives without the passwords it was exported
+    /// with. That is the three steps above in a row, for a caller that may hold the store
+    /// throughout; one whose later write can still fail must remove the saved secrets itself.
     pub fn import_bundle(
         &mut self,
         bundle: ConnectionBundle,
         passphrase: Option<&str>,
         save_secrets: impl FnOnce(&[(String, ConnSecrets)]) -> Result<()>,
     ) -> Result<ImportReport> {
-        let Merged {
-            tree,
-            preview,
-            created,
-        } = self.merge(bundle)?;
-        let mut sealed: HashMap<String, SealedEntry> = match (passphrase, &preview.bundle.secrets) {
-            (Some(passphrase), Some(sealed)) if !passphrase.is_empty() => {
-                bundle_crypto::open(passphrase, sealed)?
-            }
-            _ => HashMap::new(),
-        };
-        let mut restored = Vec::new();
-        let mut rejected = 0;
-        for (at, id) in created {
-            let in_file = &preview.bundle.connections[at];
-            let Some(entry) = sealed.remove(&in_file.id) else {
-                continue;
-            };
-            // The file's entries are not authenticated: one edited to point at another server
-            // must not take its password along.
-            if entry.endpoint == Endpoint::of(in_file) {
-                restored.push((id, entry.secrets));
-            } else {
-                rejected += 1;
-            }
+        let plan = self.plan_import(bundle)?;
+        let secrets = plan.secrets(passphrase)?;
+        if !secrets.items.is_empty() {
+            save_secrets(&secrets.items)?;
         }
-        let before = (!restored.is_empty()).then(|| self.tree.clone());
-        self.commit(tree)?;
-        if let Some(before) = before
-            && let Err(e) = save_secrets(&restored)
-        {
-            // Best effort: if this write fails too, the connections stay without passwords.
-            let _ = self.commit(before);
-            return Err(e);
-        }
-        Ok(ImportReport {
-            secrets_restored: restored.len(),
-            secrets_rejected: rejected,
-            ..preview.report()
-        })
+        self.apply_import(plan, &secrets)
     }
 
     fn merge(&self, bundle: ConnectionBundle) -> Result<Merged> {
@@ -527,6 +534,7 @@ impl Store {
         };
         write_json(&self.dir.join(CONNECTIONS_FILE), &file)?;
         self.tree = file.tree;
+        self.rev += 1;
         Ok(())
     }
 }
@@ -600,11 +608,7 @@ pub fn validate_ai_settings(ai: &mut AiSettings) -> Result<()> {
     match ai.provider {
         Provider::Openai => {
             required(&ai.base_url, "Base URL")?;
-            if !(ai.base_url.starts_with("http://") || ai.base_url.starts_with("https://")) {
-                return Err(AppError::Invalid(
-                    "Base URL must start with http:// or https://".into(),
-                ));
-            }
+            check_base_url(&ai.base_url)?;
             required(&ai.model, "Model")?;
         }
         Provider::Acp => {
@@ -614,6 +618,36 @@ pub fn validate_ai_settings(ai: &mut AiSettings) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The API key travels in every request, so plain `http://` is only for a server on this
+/// machine or the local network; anything else must be `https://`.
+fn check_base_url(base_url: &str) -> Result<()> {
+    let url = reqwest::Url::parse(base_url)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .ok_or_else(|| AppError::Invalid("Base URL must start with http:// or https://".into()))?;
+    if url.scheme() == "http" && !is_local_host(&url) {
+        return Err(AppError::Invalid(
+            "Base URL must use https:// unless the server is on this machine or the local network"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Loopback, private or link-local address, `localhost` or an mDNS `.local` name.
+fn is_local_host(url: &reqwest::Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    match host.trim_matches(['[', ']']).parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        Ok(IpAddr::V6(ip)) => {
+            ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local()
+        }
+        Err(_) => host == "localhost" || host.ends_with(".local"),
+    }
 }
 
 fn required(value: &str, what: &str) -> Result<String> {
@@ -872,6 +906,52 @@ struct Merged {
     tree: Tree,
     preview: ImportPreview,
     created: Vec<(usize, String)>,
+}
+
+/// An import worked out against the store as it was; see `Store::plan_import`.
+pub struct ImportPlan {
+    merged: Merged,
+    rev: u64,
+}
+
+/// The saved passwords an import brings along.
+pub struct ImportSecrets {
+    /// Those of the connections it creates, under their new ids.
+    pub items: Vec<(String, ConnSecrets)>,
+    /// Connections imported without theirs: their entry in the file no longer points at the
+    /// server the passwords were saved for.
+    pub rejected: usize,
+}
+
+impl ImportPlan {
+    /// Opens the file's sealed secrets with `passphrase`; a wrong one fails here, before
+    /// anything is added. Deriving the key takes seconds and needs no store, so the caller
+    /// should not hold the store's lock for it.
+    pub fn secrets(&self, passphrase: Option<&str>) -> Result<ImportSecrets> {
+        let preview = &self.merged.preview;
+        let mut sealed: HashMap<String, SealedEntry> = match (passphrase, &preview.bundle.secrets) {
+            (Some(passphrase), Some(sealed)) if !passphrase.is_empty() => {
+                bundle_crypto::open(passphrase, sealed)?
+            }
+            _ => HashMap::new(),
+        };
+        let mut items = Vec::new();
+        let mut rejected = 0;
+        for (at, id) in &self.merged.created {
+            let in_file = &preview.bundle.connections[*at];
+            let Some(entry) = sealed.remove(&in_file.id) else {
+                continue;
+            };
+            // The file's entries are not authenticated: one edited to point at another server
+            // must not take its password along.
+            if entry.endpoint == Endpoint::of(in_file) {
+                items.push((id.clone(), entry.secrets));
+            } else {
+                rejected += 1;
+            }
+        }
+        Ok(ImportSecrets { items, rejected })
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -1319,6 +1399,53 @@ mod tests {
         );
         let reloaded = Store::load(dir.path().to_path_buf()).unwrap();
         assert_eq!(reloaded.ai_settings().model, "llama3");
+    }
+
+    #[test]
+    fn plain_http_is_for_this_machine_and_the_local_network_only() {
+        let check = |url: &str| {
+            validate_ai_settings(&mut AiSettings {
+                base_url: url.into(),
+                ..AiSettings::default()
+            })
+        };
+        for fine in [
+            "https://api.openai.com/v1",
+            "http://localhost:11434/v1",
+            "http://LOCALHOST/v1",
+            "http://127.0.0.1:8080",
+            "http://127.1/v1",
+            "http://[::1]:11434/v1",
+            "http://10.1.2.3/v1",
+            "http://172.16.0.9",
+            "http://172.31.255.1",
+            "http://192.168.1.5:1234/v1",
+            "http://169.254.1.1",
+            "http://[fd12:3456::1]/v1",
+            "http://[fe80::1]/v1",
+            "http://nas.local:11434/v1",
+        ] {
+            check(fine).unwrap_or_else(|e| panic!("{fine}: {e}"));
+        }
+        for refused in [
+            "http://api.openai.com/v1",
+            "http://8.8.8.8/v1",
+            "http://11.0.0.1",
+            "http://172.15.0.1",
+            "http://172.32.0.1",
+            "http://[2001:db8::1]/v1",
+            "http://localhost.evil.com/v1",
+            "http://127.0.0.1.evil.com",
+            "http://localhost@evil.com/v1",
+            "ftp://localhost",
+            "localhost:11434",
+            "http://",
+        ] {
+            assert!(
+                matches!(check(refused), Err(AppError::Invalid(_))),
+                "{refused}"
+            );
+        }
     }
 
     #[test]
@@ -1979,5 +2106,31 @@ mod tests {
         );
         let reloaded = Store::load(dir.path().join("b")).unwrap();
         assert_eq!(reloaded.tree(), &before);
+    }
+
+    #[test]
+    fn an_import_planned_before_a_change_is_not_applied_over_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut source = Store::load(dir.path().join("a")).unwrap();
+        source.save_connection(conn("db", None)).unwrap();
+        let file = source.export_bundle(PASSPHRASE, saved).unwrap();
+
+        let mut target = Store::load(dir.path().join("b")).unwrap();
+        let plan = target.plan_import(file.clone()).unwrap();
+        let secrets = plan.secrets(Some(PASSPHRASE)).unwrap();
+        assert_eq!((secrets.items.len(), secrets.rejected), (1, 0));
+
+        // The key derivation ran without the store, so it can have been written meanwhile.
+        target.save_connection(conn("meanwhile", None)).unwrap();
+        let refused = target.apply_import(plan, &secrets);
+        assert!(matches!(refused, Err(AppError::Invalid(_))));
+        let names: Vec<_> = target.tree().connections.iter().map(|c| &c.name).collect();
+        assert_eq!(names, ["meanwhile"]);
+
+        let plan = target.plan_import(file).unwrap();
+        let secrets = plan.secrets(Some(PASSPHRASE)).unwrap();
+        let report = target.apply_import(plan, &secrets).unwrap();
+        assert_eq!((report.added, report.secrets_restored), (1, 1));
+        assert_eq!(target.tree().connections.len(), 2);
     }
 }

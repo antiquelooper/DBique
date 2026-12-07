@@ -69,20 +69,25 @@ pub async fn save_connection(
     ssh_secret: Option<String>,
 ) -> Result<Connection> {
     let saved = state.store()?.save_connection(conn)?;
-    state
-        .secrets
-        .apply(&Secrets::conn_account(&saved.id), password.as_deref())?;
     // A connection without a tunnel keeps no SSH secret.
     let ssh_secret = if saved.ssh.is_some() {
         ssh_secret
     } else {
         Some(String::new())
     };
-    state
+    // Both are tried; the first error is returned once the session is dropped, whose cleanup
+    // a keyring failure must not skip: the store already has the new settings.
+    let applied = state
         .secrets
-        .apply(&Secrets::ssh_account(&saved.id), ssh_secret.as_deref())?;
+        .apply(&Secrets::conn_account(&saved.id), password.as_deref())
+        .and(
+            state
+                .secrets
+                .apply(&Secrets::ssh_account(&saved.id), ssh_secret.as_deref()),
+        );
     state.drop_session(&saved.id).await;
     forget_chat(&state, &saved.id).await;
+    applied?;
     Ok(saved)
 }
 
@@ -116,11 +121,15 @@ pub async fn move_folder(
 #[tauri::command]
 pub async fn delete_connection(state: State<'_, AppState>, id: String) -> Result<()> {
     state.store()?.delete_connection(&id)?;
-    state.secrets.delete(&Secrets::conn_account(&id))?;
-    state.secrets.delete(&Secrets::ssh_account(&id))?;
+    // The connection is gone, so a retry would only find NotFound: leave nothing behind that
+    // an error on the way could skip, and report the first one.
+    let deleted = state
+        .secrets
+        .delete(&Secrets::conn_account(&id))
+        .and(state.secrets.delete(&Secrets::ssh_account(&id)));
     state.drop_session(&id).await;
     forget_chat(&state, &id).await;
-    Ok(())
+    deleted
 }
 
 #[tauri::command]
@@ -256,7 +265,9 @@ pub async fn export_connections(
     else {
         return Ok(None);
     };
-    let bundle = state.store()?.export_bundle(&passphrase, |c| {
+    // A copy, so deriving the key and reading the keyring run without the store locked.
+    let store = state.store()?.clone();
+    let bundle = store.export_bundle(&passphrase, |c| {
         state.secrets.connection(&c.id, c.ssh.is_some())
     })?;
     store::write_bundle(&path, &bundle)?;
@@ -290,11 +301,17 @@ pub async fn import_connections(
     bundle: store::ConnectionBundle,
     passphrase: Option<String>,
 ) -> Result<store::ImportReport> {
-    state
-        .store()?
-        .import_bundle(bundle, passphrase.as_deref(), |items| {
-            state.secrets.restore(items)
-        })
+    // Plan and apply take the store lock; the key derivation and the keyring in between do not.
+    let plan = state.store()?.plan_import(bundle)?;
+    let secrets = plan.secrets(passphrase.as_deref())?;
+    if !secrets.items.is_empty() {
+        state.secrets.restore(&secrets.items)?;
+    }
+    let applied = state.store()?.apply_import(plan, &secrets);
+    if applied.is_err() {
+        state.secrets.discard(&secrets.items);
+    }
+    applied
 }
 
 /// Does `query` write? Production connections ask before running one. Read off

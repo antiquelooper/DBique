@@ -1,12 +1,12 @@
 //! Query history: what ran in a query tab, per connection. One JSON line per
-//! statement in `<config>/history/<connection id>.jsonl`, appended and synced, trimmed to the
-//! newest `MAX_ENTRIES`. Whether a connection records at all is a preference kept beside the
-//! files (`enabled.json`); unset, it is on unless the connection is Production, whose statements
-//! often carry real data in their literals.
+//! statement in `<config>/history/<connection id>.jsonl`, appended and synced, cut back to the
+//! newest `MAX_ENTRIES` once `TRIM_SLACK` more have piled up. Whether a connection records at
+//! all is a preference kept beside the files (`enabled.json`); unset, it is on unless the
+//! connection is Production, whose statements often carry real data in their literals.
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -15,8 +15,11 @@ use serde::{Deserialize, Serialize};
 use crate::error::{AppError, Result};
 use crate::store::{Connection, read_json, write_atomic};
 
-/// Statements kept per connection; older ones are cut off the front.
+/// Statements `list` returns per connection; the file may hold up to `TRIM_SLACK` more.
 pub const MAX_ENTRIES: usize = 1000;
+/// Rewriting the file costs a full read, write and sync (statements run to 20 KB), so it is
+/// done once per this many appends instead of on every one past the cap.
+const TRIM_SLACK: usize = 100;
 /// Bytes of one statement that are kept, so one huge paste cannot fill the disk.
 const MAX_STATEMENT: usize = 20_000;
 const MAX_ERROR: usize = 500;
@@ -155,7 +158,8 @@ pub fn record(dir: &Path, conn: &Connection, entries: Vec<Entry>) -> Result<bool
     append(dir, &conn.id, entries)
 }
 
-/// Appends the statements (blank ones are skipped) and trims the file to `MAX_ENTRIES`.
+/// Appends the statements (blank ones are skipped) and cuts the file back once it has grown
+/// `TRIM_SLACK` past `MAX_ENTRIES`.
 fn append(dir: &Path, conn_id: &str, entries: Vec<Entry>) -> Result<bool> {
     let path = file(dir, conn_id)?;
     let mut lines = String::new();
@@ -187,14 +191,26 @@ fn append(dir: &Path, conn_id: &str, entries: Vec<Entry>) -> Result<bool> {
     Ok(true)
 }
 
-/// Rewrites the file with only its newest `MAX_ENTRIES` lines when it holds more.
-/// ponytail: reads the whole file per append (~200 KB at the cap); count in memory if that shows up.
+/// Rewrites the file with only its newest `MAX_ENTRIES` lines once it holds `MAX_ENTRIES +
+/// TRIM_SLACK`.
+// shortcut: counts lines by reading the whole file per append (up to ~20 MB at the cap with
+// 20 KB statements), without keeping it; keep the count in memory if that shows up.
 fn trim(path: &Path) -> Result<()> {
-    let text = fs::read_to_string(path).map_err(|e| io_err(path, e))?;
-    let count = text.lines().count();
-    if count <= MAX_ENTRIES {
+    let source = fs::File::open(path).map_err(|e| io_err(path, e))?;
+    let mut reader = BufReader::new(source);
+    let (mut line, mut count) = (Vec::new(), 0);
+    while reader
+        .read_until(b'\n', &mut line)
+        .map_err(|e| io_err(path, e))?
+        > 0
+    {
+        line.clear();
+        count += 1;
+    }
+    if count < MAX_ENTRIES + TRIM_SLACK {
         return Ok(());
     }
+    let text = fs::read_to_string(path).map_err(|e| io_err(path, e))?;
     let mut kept = text
         .lines()
         .skip(count - MAX_ENTRIES)
@@ -310,5 +326,42 @@ mod tests {
         assert!(file(dir, "a/b").is_err());
         assert!(file(dir, "").is_err());
         assert!(file(dir, "3f2a-77_b").is_ok());
+    }
+
+    #[test]
+    fn the_file_is_rewritten_once_per_slack_not_per_append() {
+        let dir = tempfile::tempdir().unwrap();
+        let rows = |n: usize| (0..n).map(|i| entry(&format!("q{i}"))).collect::<Vec<_>>();
+        let lines = || {
+            fs::read_to_string(file(dir.path(), "c").unwrap())
+                .unwrap()
+                .lines()
+                .count()
+        };
+
+        // Over the cap but inside the slack: nothing is cut, `list` still shows the newest 1000.
+        append(dir.path(), "c", rows(MAX_ENTRIES + TRIM_SLACK - 1)).unwrap();
+        assert_eq!(lines(), MAX_ENTRIES + TRIM_SLACK - 1);
+        let listed = list(dir.path(), "c").unwrap();
+        assert_eq!(listed.len(), MAX_ENTRIES);
+        assert_eq!(
+            listed[0].statement,
+            format!("q{}", MAX_ENTRIES + TRIM_SLACK - 2)
+        );
+        assert_eq!(
+            listed[MAX_ENTRIES - 1].statement,
+            format!("q{}", TRIM_SLACK - 1)
+        );
+
+        // The slack is used up: back to the newest `MAX_ENTRIES`.
+        append(dir.path(), "c", vec![entry("last")]).unwrap();
+        assert_eq!(lines(), MAX_ENTRIES);
+        let listed = list(dir.path(), "c").unwrap();
+        assert_eq!(listed.len(), MAX_ENTRIES);
+        assert_eq!(listed[0].statement, "last");
+        assert_eq!(
+            listed[1].statement,
+            format!("q{}", MAX_ENTRIES + TRIM_SLACK - 2)
+        );
     }
 }

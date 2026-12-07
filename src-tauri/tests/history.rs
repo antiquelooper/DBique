@@ -102,7 +102,7 @@ fn statements_with_passwords_are_not_recorded() {
 #[test]
 fn keeps_only_the_newest_thousand() {
     let (dir, _store, c) = store(false);
-    // 1100 statements over several calls, so the file is trimmed more than once.
+    // 1100 statements over several calls, so the file reaches the trim threshold.
     for start in (0..1100).step_by(100) {
         let batch = (start..start + 100).map(entry).collect();
         history::record(dir.path(), &c, batch).unwrap();
