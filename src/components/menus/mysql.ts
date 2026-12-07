@@ -1,6 +1,7 @@
 import { api } from "../../lib/api";
 import type { Host } from "../../lib/host";
 import { locale, type TextKey, t } from "../../lib/i18n";
+import { confirmProduction } from "../../lib/protect";
 import type {
   Connection,
   ExportFormat,
@@ -131,6 +132,8 @@ async function createDatabase(conn: Connection, host: Host) {
   });
   if (!values) return;
   const name = values.name.trim();
+  const what = t("conn.write.createDb", { name });
+  if (!(await confirmProduction(host, conn, what))) return;
   await api.mysqlCreateDatabase(
     conn.id,
     name,

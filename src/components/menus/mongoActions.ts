@@ -2,6 +2,7 @@ import { api } from "../../lib/api";
 import type { Editing } from "../../lib/editing";
 import type { Host } from "../../lib/host";
 import { locale, type TextKey, t } from "../../lib/i18n";
+import { confirmProduction } from "../../lib/protect";
 import type {
   Connection,
   MongoExportFormat,
@@ -53,6 +54,8 @@ export async function createDatabase(conn: Connection, host: Host) {
   if (!v) return;
   const db = v.db.trim();
   const collection = v.collection.trim();
+  const what = t("conn.write.createDb", { name: db });
+  if (!(await confirmProduction(host, conn, what))) return;
   await api.mongoCreateDatabase(conn.id, db, collection);
   host.refresh(conn.id);
   host.notify(t("mgmenu.created", { name: `${db}.${collection}` }));
@@ -115,6 +118,8 @@ export async function createCollection(
   const size = positive(v.size, "mgmenu.cappedBad");
   const max = positive(v.max, "mgmenu.maxBad");
   const name = v.name.trim();
+  const what = t("conn.write.createCollection", { name: `${db}.${name}` });
+  if (!(await confirmProduction(host, conn, what))) return;
   await api.mongoCreateCollection(conn.id, db, name, {
     cappedSize: size === null ? null : Math.round(size * MB),
     cappedMax: max === null ? null : Math.round(max),
@@ -225,7 +230,10 @@ export async function importIntoDatabase(
     submitLabel: t("menus.chooseFile"),
   });
   if (!v) return;
-  await runImport(conn, db, v.collection.trim(), "json", host);
+  const collection = v.collection.trim();
+  const what = t("conn.write.importDocs", { name: `${db}.${collection}` });
+  if (!(await confirmProduction(host, conn, what))) return;
+  await runImport(conn, db, collection, "json", host);
 }
 
 // ---- Collection ----
@@ -340,6 +348,8 @@ export async function duplicateCollection(
   });
   const to = v?.to.trim();
   if (!to) return;
+  const what = t("conn.write.copyCollection", { from: collection, to });
+  if (!(await confirmProduction(host, conn, what))) return;
   await host.background(
     t("mgmenu.copying", { from: collection, to }),
     t("mgmenu.dupFailed"),

@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { api } from "../../../lib/api";
 import type { PanelProps } from "../../../lib/host";
 import { locale, useT } from "../../../lib/i18n";
+import { confirmProduction } from "../../../lib/protect";
 import type { AppError, PubsubChannels } from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
@@ -51,6 +52,8 @@ export function PubSubPanel({ conn, active, host, font }: PanelProps) {
     );
   };
   const publish = async () => {
+    const what = t("conn.write.publish", { channel: pubChannel });
+    if (!(await confirmProduction(host, conn, what))) return;
     setSending(true);
     try {
       const n = await api.redisPublish(conn.id, pubChannel, pubMessage);

@@ -1,6 +1,7 @@
 import { api } from "../../../lib/api";
 import type { Host } from "../../../lib/host";
 import { t, useT } from "../../../lib/i18n";
+import { confirmProduction } from "../../../lib/protect";
 import type { Connection, MongoIndex } from "../../../lib/types";
 import { formatBytes, toAppError } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
@@ -89,6 +90,8 @@ export function IndexesSection({
       submitLabel: t("mongo.coll.ixCreate"),
     });
     if (!v) return;
+    const what = t("conn.write.createIndex", { name: `${db}.${collection}` });
+    if (!(await confirmProduction(host, conn, what))) return;
     try {
       const name = await api.mongoCreateIndex(conn.id, db, collection, {
         keys: v.keys,

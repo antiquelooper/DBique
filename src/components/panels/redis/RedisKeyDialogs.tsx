@@ -14,7 +14,7 @@ import type {
 } from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
 import { Icon, IconButton } from "../../Icon";
-import { ErrorBox, Modal } from "../../Modal";
+import { ConfirmDialog, ErrorBox, Modal } from "../../Modal";
 
 /** Form state for one row, or a new key's first value. */
 export interface Draft {
@@ -242,7 +242,8 @@ export function RowDialog({
   type: string;
   row: KeyItem | null;
   onClose: () => void;
-  onSave: (edit: KeyEdit) => Promise<void>;
+  /** False when the save was declined: the dialog stays open. */
+  onSave: (edit: KeyEdit) => Promise<boolean>;
 }) {
   const tr = useT();
   const [draft, setDraft] = useState<Draft>({
@@ -259,8 +260,8 @@ export function RowDialog({
     setBusy(true);
     setError(null);
     try {
-      await onSave(toEdit(type, draft, row));
-      onClose();
+      if (await onSave(toEdit(type, draft, row))) onClose();
+      else setBusy(false);
     } catch (e) {
       setError(toAppError(e));
       setBusy(false);
@@ -533,14 +534,15 @@ export function NewKeyDialog({
   const [rows, setRows] = useState<NewRow[]>(() => [blank()]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
+  // App shows one dialog at a time, so host.confirm would replace this form: ask here.
+  const [asking, setAsking] = useState(false);
 
   const layout = ROW_LAYOUT[type];
   const issues = layout ? checkRows(type, rows) : null;
   const ready =
     key !== "" && (!issues || (issues.filled > 0 && !issues.blocked));
 
-  const save = async () => {
-    if (!ready) return;
+  const create = async () => {
     setBusy(true);
     setError(null);
     try {
@@ -558,94 +560,113 @@ export function NewKeyDialog({
       setBusy(false);
     }
   };
+  const save = () => {
+    if (!ready) return;
+    if (conn.production) setAsking(true);
+    else create();
+  };
 
   return (
-    <Modal
-      title={tr("rkey.newKey", { db })}
-      className="wide"
-      onClose={onClose}
-      onSubmit={save}
-      actions={
-        <>
-          <button type="button" className="btn" onClick={onClose}>
-            {tr("common.cancel")}
-          </button>
-          <button
-            type="submit"
-            className="btn primary"
-            disabled={busy || !ready}
-          >
-            {busy ? tr("rkey.creating") : tr("menus.create")}
-          </button>
-        </>
-      }
-    >
-      <label className="field">
-        <span>{tr("rkey.type")}</span>
-        <select
-          value={type}
-          onChange={(e) => {
-            setType(e.target.value);
-            setRows([blank()]);
-          }}
-        >
-          {NEW_TYPES.map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="field">
-        <span>{tr("rkey.key")}</span>
-        <input
-          type="text"
-          required
-          spellCheck={false}
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-        />
-      </label>
-      <label className="field">
-        <span>{tr("rdmenu.ttlSeconds")}</span>
-        <input
-          type="number"
-          min={1}
-          step={1}
-          placeholder={tr("rkey.noExpiry")}
-          value={ttl}
-          onChange={(e) => setTtl(e.target.value)}
-        />
-      </label>
-      {type === "stream" && (
+    <>
+      <Modal
+        title={tr("rkey.newKey", { db })}
+        className="wide"
+        onClose={onClose}
+        onSubmit={save}
+        actions={
+          <>
+            <button type="button" className="btn" onClick={onClose}>
+              {tr("common.cancel")}
+            </button>
+            <button
+              type="submit"
+              className="btn primary"
+              disabled={busy || !ready}
+            >
+              {busy ? tr("rkey.creating") : tr("menus.create")}
+            </button>
+          </>
+        }
+      >
         <label className="field">
-          <span>ID</span>
+          <span>{tr("rkey.type")}</span>
+          <select
+            value={type}
+            onChange={(e) => {
+              setType(e.target.value);
+              setRows([blank()]);
+            }}
+          >
+            {NEW_TYPES.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>{tr("rkey.key")}</span>
           <input
             type="text"
+            required
             spellCheck={false}
-            placeholder={tr("rkey.idPlaceholder")}
-            value={draft.id}
-            onChange={(e) => setDraft((d) => ({ ...d, id: e.target.value }))}
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
           />
         </label>
-      )}
-      {layout && issues ? (
-        <RowsEditor
-          type={type}
-          rows={rows}
-          issues={issues.cells}
-          onChange={(next) => setRows(withSpare(next, blank))}
+        <label className="field">
+          <span>{tr("rdmenu.ttlSeconds")}</span>
+          <input
+            type="number"
+            min={1}
+            step={1}
+            placeholder={tr("rkey.noExpiry")}
+            value={ttl}
+            onChange={(e) => setTtl(e.target.value)}
+          />
+        </label>
+        {type === "stream" && (
+          <label className="field">
+            <span>ID</span>
+            <input
+              type="text"
+              spellCheck={false}
+              placeholder={tr("rkey.idPlaceholder")}
+              value={draft.id}
+              onChange={(e) => setDraft((d) => ({ ...d, id: e.target.value }))}
+            />
+          </label>
+        )}
+        {layout && issues ? (
+          <RowsEditor
+            type={type}
+            rows={rows}
+            issues={issues.cells}
+            onChange={(next) => setRows(withSpare(next, blank))}
+          />
+        ) : (
+          <ValueFields
+            type={type}
+            draft={draft}
+            set={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+            position={false}
+          />
+        )}
+        {error && <ErrorBox error={error} />}
+      </Modal>
+      {asking && (
+        <ConfirmDialog
+          title={tr("conn.write.title", { name: conn.name })}
+          message={tr("conn.write.actionMessage", {
+            name: conn.name,
+            what: tr("conn.write.createKey", { key }),
+          })}
+          confirmLabel={tr("conn.write.apply")}
+          onConfirm={create}
+          onClose={() => setAsking(false)}
         />
-      ) : (
-        <ValueFields
-          type={type}
-          draft={draft}
-          set={(patch) => setDraft((d) => ({ ...d, ...patch }))}
-          position={false}
-        />
       )}
-      {error && <ErrorBox error={error} />}
-    </Modal>
+    </>
   );
 }
 

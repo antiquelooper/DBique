@@ -60,6 +60,21 @@ export const en = {
     "The edited cells and the deleted rows will be written.",
   "conn.write.alter": "The structure of {table} will change.",
   "conn.write.createTable": "The table {table} will be created.",
+  "conn.write.createDb": "The database {name} will be created.",
+  "conn.write.createCollection": "The collection {name} will be created.",
+  "conn.write.copyCollection":
+    "{from} will be copied to a new collection {to}.",
+  "conn.write.importDocs":
+    "Documents from a file will be imported into {name}.",
+  "conn.write.createIndex": "An index will be created on {name}.",
+  "conn.write.createKey": "The key {key} will be created.",
+  "conn.write.renameKey": "The key {from} will be renamed to {to}.",
+  "conn.write.copyKey": "The key {from} will be copied to {to} in db{db}.",
+  "conn.write.moveKey": "The key {key} will be moved to db{db}.",
+  "conn.write.keyTtl": "The expiry of the key {key} will change.",
+  "conn.write.keyValue": "The value of the key {key} will change.",
+  "conn.write.importKeys": "Keys from a file will be imported into db{db}.",
+  "conn.write.publish": "A message will be published to {channel}.",
 
   // SSH tunnel
   "conn.ssh.use": "Connect through an SSH tunnel",
@@ -196,6 +211,19 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.write.applyEdits": "고친 셀과 지운 행이 데이터베이스에 쓰입니다.",
   "conn.write.alter": "{table}의 구조가 바뀝니다.",
   "conn.write.createTable": "{table} 테이블이 만들어집니다.",
+  "conn.write.createDb": "{name} 데이터베이스가 만들어집니다.",
+  "conn.write.createCollection": "{name} 컬렉션이 만들어집니다.",
+  "conn.write.copyCollection": "{from}이(가) 새 컬렉션 {to}(으)로 복사됩니다.",
+  "conn.write.importDocs": "파일의 문서를 {name}에 가져옵니다.",
+  "conn.write.createIndex": "{name}에 인덱스가 만들어집니다.",
+  "conn.write.createKey": "{key} 키가 만들어집니다.",
+  "conn.write.renameKey": "{from} 키의 이름이 {to}(으)로 바뀝니다.",
+  "conn.write.copyKey": "{from} 키가 db{db}의 {to}(으)로 복사됩니다.",
+  "conn.write.moveKey": "{key} 키가 db{db}로 옮겨집니다.",
+  "conn.write.keyTtl": "{key} 키의 만료 시간이 바뀝니다.",
+  "conn.write.keyValue": "{key} 키의 값이 바뀝니다.",
+  "conn.write.importKeys": "파일의 키를 db{db}에 가져옵니다.",
+  "conn.write.publish": "{channel} 채널에 메시지를 발행합니다.",
 
   "conn.ssh.use": "SSH 터널로 접속",
   "conn.ssh.useHint":

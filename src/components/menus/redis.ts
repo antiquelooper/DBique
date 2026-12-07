@@ -2,7 +2,7 @@ import { createElement, Fragment, type ReactNode } from "react";
 import { api } from "../../lib/api";
 import type { Host, PromptField } from "../../lib/host";
 import { locale, type TextKey, t as translate } from "../../lib/i18n";
-import { confirmMonitor } from "../../lib/protect";
+import { confirmMonitor, confirmProduction } from "../../lib/protect";
 import type {
   Connection,
   KeyEdit,
@@ -139,12 +139,17 @@ async function importKeys(conn: Connection, db: string, host: Host) {
   if (!values) return;
   const overwrite = values.mode === "overwrite";
   if (
-    overwrite &&
-    !(await host.confirm({
-      title: translate("rdmenu.replaceTitle"),
-      message: translate("rdmenu.replaceText", { db, conn: conn.name }),
-      confirmLabel: translate("menus.chooseFile"),
-    }))
+    overwrite
+      ? !(await host.confirm({
+          title: translate("rdmenu.replaceTitle"),
+          message: translate("rdmenu.replaceText", { db, conn: conn.name }),
+          confirmLabel: translate("menus.chooseFile"),
+        }))
+      : !(await confirmProduction(
+          host,
+          conn,
+          translate("conn.write.importKeys", { db }),
+        ))
   ) {
     return;
   }
@@ -344,6 +349,8 @@ async function renameKey({ conn, db, key }: Target, host: Host) {
     submitLabel: translate("menus.rename"),
   });
   if (!v || v.to === key) return;
+  const what = translate("conn.write.renameKey", { from: key, to: v.to });
+  if (!(await confirmProduction(host, conn, what))) return;
   await api.redisKeyRename(conn.id, db, key, v.to, v.overwrite === "true");
   host.keysChanged(conn.id);
   host.notify(translate("rdmenu.renamedTo", { name: v.to }));
@@ -380,6 +387,12 @@ async function copyKey(
   });
   if (!v) return;
   const toDb = duplicate ? db : dbNumber(v.db);
+  const what = translate("conn.write.copyKey", {
+    from: key,
+    to: v.to,
+    db: toDb,
+  });
+  if (!(await confirmProduction(host, conn, what))) return;
   await api.redisKeyCopy(conn.id, db, key, toDb, v.to, v.replace === "true");
   host.keysChanged(conn.id);
   host.notify(
@@ -398,6 +411,8 @@ async function moveKey({ conn, db, key }: Target, host: Host) {
   });
   if (!v) return;
   const toDb = dbNumber(v.db);
+  const what = translate("conn.write.moveKey", { key, db: toDb });
+  if (!(await confirmProduction(host, conn, what))) return;
   await api.redisKeyMove(conn.id, db, key, toDb);
   host.keysChanged(conn.id);
   host.notify(translate("rdmenu.moved", { key, db: toDb }));
@@ -422,6 +437,8 @@ async function setTtl({ conn, db, key }: Target, host: Host) {
   if (!Number.isInteger(seconds) || seconds <= 0) {
     throw new Error(translate("rdmenu.ttlBad"));
   }
+  const what = translate("conn.write.keyTtl", { key });
+  if (!(await confirmProduction(host, conn, what))) return;
   const edit: KeyEdit = { op: "expire", ttlMs: seconds * 1000 };
   await api.redisKeyEdit(conn.id, db, key, edit);
   host.notify(translate("rdmenu.expiresIn", { key, seconds }));
@@ -716,6 +733,8 @@ export const redisMenus: EngineMenus = {
       {
         label: translate("rdmenu.removeTtl"),
         onSelect: run(async () => {
+          const what = translate("conn.write.keyTtl", { key: t.key });
+          if (!(await confirmProduction(host, conn, what))) return;
           await api.redisKeyEdit(conn.id, t.db, t.key, { op: "persist" });
           host.notify(translate("rdmenu.noLongerExpires", { key: t.key }));
         }),

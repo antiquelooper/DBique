@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../../lib/api";
 import type { Host } from "../../../lib/host";
 import { locale, type TextKey, useT } from "../../../lib/i18n";
+import { confirmProduction } from "../../../lib/protect";
 import type {
   AppError,
   Connection,
@@ -181,6 +182,12 @@ export function RedisKeyView({
     onKeep();
     reload();
   };
+  /** `edit` after a production connection asks; false when the user declines. */
+  const write = async (change: KeyEdit, what: TextKey) => {
+    const ok = await confirmProduction(host, conn, tr(what, { key: keyName }));
+    if (ok) await edit(change);
+    return ok;
+  };
   /** Header actions show their errors above the value. */
   const act = async (run: () => Promise<void>) => {
     setError(null);
@@ -195,6 +202,8 @@ export function RedisKeyView({
     const to = name;
     if (!to || to === keyName) return;
     act(async () => {
+      const what = tr("conn.write.renameKey", { from: keyName, to });
+      if (!(await confirmProduction(host, conn, what))) return;
       await api.redisKeyEdit(conn.id, db, keyName, { op: "rename", to });
       onRenamed(to);
     });
@@ -208,13 +217,14 @@ export function RedisKeyView({
       });
       return;
     }
-    act(() =>
-      edit(
+    act(async () => {
+      await write(
         seconds === -1
           ? { op: "persist" }
           : { op: "expire", ttlMs: seconds * 1000 },
-      ),
-    );
+        "conn.write.keyTtl",
+      );
+    });
   };
   const loadMore = async () => {
     if (!page) return;
@@ -417,10 +427,11 @@ export function RedisKeyView({
           item={page.items[0]}
           truncated={page.truncated}
           onSave={(value) =>
-            edit(
+            write(
               type === "ReJSON-RL"
                 ? { op: "jsonSet", value }
                 : { op: "stringSet", value },
+              "conn.write.keyValue",
             )
           }
         />
@@ -583,7 +594,7 @@ export function RedisKeyView({
           type={type}
           row={dialog.row}
           onClose={() => setDialog(null)}
-          onSave={edit}
+          onSave={(change) => write(change, "conn.write.keyValue")}
         />
       )}
       {dialog?.type === "view" && (
@@ -620,7 +631,8 @@ function ValueEditor({
   info: KeyInfo;
   item: KeyItem;
   truncated: boolean;
-  onSave: (value: string) => Promise<void>;
+  /** False when the save was declined: the draft stays. */
+  onSave: (value: string) => Promise<boolean>;
 }) {
   const tr = useT();
   const json = info.type === "ReJSON-RL";
@@ -643,8 +655,7 @@ function ValueEditor({
     setBusy(true);
     setError(null);
     try {
-      await onSave(draft);
-      setDraft(null);
+      if (await onSave(draft)) setDraft(null);
     } catch (e) {
       setError(toAppError(e));
     }
