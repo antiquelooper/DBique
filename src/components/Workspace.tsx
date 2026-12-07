@@ -2132,6 +2132,9 @@ const QueryPane = memo(function QueryPane({
       <div className="query-main">
         <div className="editor">
           <Editor
+            // With fixedOverflowWidgets, Monaco puts the right-click menu beside .monaco-editor, out of
+            // reach of its theme colors; on the container it inherits them (monaco-editor#5511).
+            className="monaco-component"
             path={tab.id}
             language={LANGUAGE[conn.kind]}
             theme={editorTheme(dark)}
