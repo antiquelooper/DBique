@@ -26,11 +26,11 @@
 
 [Releases](https://github.com/antiquelooper/DBique/releases)에서 OS에 맞는 파일을 내려받으세요. 아직 코드 서명을 하지 않아서 처음 실행할 때 OS 경고가 한 번 뜹니다. 설치한 뒤에는 실행할 때마다 새 버전을 확인하고, 버튼 하나로 업데이트할 수 있습니다.
 
-| OS                                   | 파일                          | 처음 실행할 때                                                                                                                                                                                                               |
-| ------------------------------------ | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Windows 10/11 (64비트)               | `…_x64-setup.exe` 또는 `.msi` | SmartScreen 경고가 뜨면 **추가 정보 › 실행**을 누르세요. Windows 10에서 창이 하얗게만 보이면 [WebView2 런타임](https://developer.microsoft.com/microsoft-edge/webview2/)을 설치하세요                                         |
+| OS                                   | 파일                          | 처음 실행할 때                                                                                                                                                                                                                                             |
+| ------------------------------------ | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows 10/11 (64비트)               | `…_x64-setup.exe` 또는 `.msi` | SmartScreen 경고가 뜨면 **추가 정보 › 실행**을 누르세요. Windows 10에서 창이 하얗게만 보이면 [WebView2 런타임](https://developer.microsoft.com/microsoft-edge/webview2/)을 설치하세요                                                                      |
 | macOS 11 이상 (Apple Silicon, Intel) | `…_universal.dmg`             | 앱을 응용 프로그램 폴더로 옮긴 뒤 실행하세요. "확인되지 않은 개발자" 경고가 뜨면 **시스템 설정 › 개인정보 보호 및 보안** 맨 아래의 **그래도 열기**를 누르면 됩니다. 터미널에서 `xattr -dr com.apple.quarantine /Applications/DBique.app`을 실행해도 됩니다 |
-| Linux (x86_64, glibc 2.35 이상)      | `.AppImage`, `.deb`, `.rpm`   | AppImage는 `chmod +x DBique_*.AppImage`로 실행 권한을 준 뒤 실행하세요. 비밀번호를 저장하려면 GNOME Keyring이나 KWallet 같은 Secret Service가 실행 중이어야 합니다                                                            |
+| Linux (x86_64, glibc 2.35 이상)      | `.AppImage`, `.deb`, `.rpm`   | AppImage는 `chmod +x DBique_*.AppImage`로 실행 권한을 준 뒤 실행하세요. 비밀번호를 저장하려면 GNOME Keyring이나 KWallet 같은 Secret Service가 실행 중이어야 합니다                                                                                         |
 
 > macOS와 Linux 버전은 CI 빌드와 단위 테스트만 통과했고, 실제 기기에서는 아직 확인하지 못했습니다(실험 단계). 문제가 생기면 [이슈](https://github.com/antiquelooper/DBique/issues)로 알려 주세요.
 
