@@ -40,6 +40,7 @@ import { useLang, useT } from "../lib/i18n";
 import { pressed, tip, useKeymap } from "../lib/keymap";
 import { useDark } from "../lib/theme";
 import type { QueryResult } from "../lib/types";
+import { wheelTurnsPage } from "../lib/wheelPage";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { Icon } from "./Icon";
 import {
@@ -621,6 +622,7 @@ export function ResultGrid({
   const wrap = useRef<HTMLDivElement>(null);
   const lastOffset = useRef(rowOffset);
   const turnedAt = useRef(0);
+  const wheelAt = useRef(0);
   useEffect(() => {
     const back = rowOffset < lastOffset.current;
     if (rowOffset === lastOffset.current) return;
@@ -630,18 +632,18 @@ export function ResultGrid({
   }, [rowOffset]);
   const wheelPage = (e: WheelEvent<HTMLDivElement>) => {
     if (!onWheelPage || tRow !== null) return;
+    const now = performance.now();
+    const lastWheel = wheelAt.current;
+    wheelAt.current = now;
     if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-    // One flick of a touchpad sends many wheel events: one page per flick.
-    if (performance.now() - turnedAt.current < 600) return;
     const s = e.currentTarget.querySelector(".dvn-scroller");
     if (!s) return;
-    // Only a wheel at the edge already: the one that scrolled there does not turn the page.
     const down = e.deltaY > 0;
     const atEdge = down
       ? s.scrollTop + s.clientHeight >= s.scrollHeight - 1
       : s.scrollTop <= 0;
-    if (!atEdge) return;
-    turnedAt.current = performance.now();
+    if (!wheelTurnsPage(now, lastWheel, turnedAt.current, atEdge)) return;
+    turnedAt.current = now;
     onWheelPage(down ? 1 : -1);
   };
   // Glide sizes the number column by the row count; later pages show longer numbers.
