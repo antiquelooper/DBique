@@ -464,7 +464,16 @@ async fn insert_batch(c: &mut Conn, head: &str, batch: &[(u64, String)]) -> Resu
     let Err(first) = c.query_drop(format!("{head}{}", tuples.join(", "))).await else {
         return Ok(());
     };
-    if !matches!(first, mysql_async::Error::Server(_)) {
+    // Deadlock and lock wait timeout roll back the whole transaction: a row-by-row retry would
+    // commit rows on their own and hide the batches already lost.
+    let rolled_back = matches!(
+        first,
+        mysql_async::Error::Server(mysql_async::ServerError {
+            code: 1205 | 1213,
+            ..
+        })
+    );
+    if rolled_back || !matches!(first, mysql_async::Error::Server(_)) {
         return Err(AppError::query(first));
     }
     for (line, tuple) in batch {
