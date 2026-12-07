@@ -8,10 +8,18 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { api } from "../lib/api";
 import type { Host } from "../lib/host";
 import { locale, type TextKey, t, useT } from "../lib/i18n";
+import { pressed, tip } from "../lib/keymap";
 import { needsHostKey } from "../lib/ssh";
+import {
+  filterTree,
+  listKey,
+  matcher,
+  type TreeFilter,
+} from "../lib/treeFilter";
 import {
   type Hit,
   type Place,
@@ -225,7 +233,33 @@ interface Ctx {
   links: ReadonlyMap<string, Link>;
   /** Per connection; bumped when it turns green again after red, so listings that failed meanwhile refetch. */
   reconnects: Record<string, number>;
+  /** The name filter, while it has text; null also below a row the user opened while filtering. */
+  filter: Filtering | null;
+  /** Every object list loaded so far, by `listKey`: what the filter searches. */
+  lists: ReadonlyMap<string, ObjectNode[]>;
+  listed: (connId: string, path: string[], items: ObjectNode[]) => void;
 }
+
+interface Filtering extends TreeFilter {
+  /** Rows opened or closed while filtering; the others are open when they are above a match. */
+  open: ReadonlyMap<string, boolean>;
+  toggle: (key: string) => void;
+}
+
+/** Folders start open, everything else closed; while filtering, the rows above a match are open. */
+function isOpen(ctx: Ctx, key: string, folder = false) {
+  const f = ctx.filter;
+  return f
+    ? (f.open.get(key) ?? f.through.has(key))
+    : folder !== ctx.toggled.has(key);
+}
+
+/** Opens or closes a row; while filtering, only until the filter is cleared. */
+const flip = (ctx: Ctx, key: string) => (ctx.filter ?? ctx).toggle(key);
+
+/** What a row's children see: below a row the user opened while filtering (not above a match), everything. */
+const inside = (ctx: Ctx, key: string): Ctx =>
+  ctx.filter && !ctx.filter.through.has(key) ? { ...ctx, filter: null } : ctx;
 
 type Link = "connected" | "failed";
 
@@ -323,6 +357,49 @@ export function ConnectionTree({
       else next.add(key);
       return next;
     });
+  // The name filter keeps its own open/closed rows, so clearing it brings back the tree as it was.
+  const [query, setQuery] = useState("");
+  const [overrides, setOverrides] = useState<ReadonlyMap<string, boolean>>(
+    () => new Map(),
+  );
+  const [lists, setLists] = useState<ReadonlyMap<string, ObjectNode[]>>(
+    () => new Map(),
+  );
+  const listed = useCallback(
+    (connId: string, path: string[], items: ObjectNode[]) =>
+      setLists((m) => new Map(m).set(listKey(connId, path), items)),
+    [],
+  );
+  const found = useMemo(() => {
+    const re = matcher(query);
+    return re && filterTree(tree, lists, re);
+  }, [tree, lists, query]);
+  const search = (text: string) => {
+    setQuery(text);
+    if (!text.trim()) setOverrides(new Map());
+  };
+  const input = useRef<HTMLInputElement>(null);
+  const nav = useRef<HTMLElement>(null);
+  const engine = tree.connections.find((c) => c.id === activeId)?.kind;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = input.current;
+      // Not while Settings or Help cover the sidebar, or a dialog is open.
+      if (
+        !el ||
+        el.closest("[hidden]") ||
+        document.querySelector("dialog[open]") ||
+        !pressed(e, "common.focusTree", engine)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      el.focus();
+      el.select();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [engine]);
   const [selectedKey, selectKey] = useState<KeyRef | null>(null);
   // A key a command revealed stays marked only while the same tab is shown; another tab has its
   // own path.
@@ -367,6 +444,9 @@ export function ConnectionTree({
   // Opens the folders above the connection, the connection, and the database above a table.
   useEffect(() => {
     if (!reveal) return;
+    // A filter could hide the row being revealed.
+    setQuery("");
+    setOverrides(new Map());
     const { folders, connections } = treeNow.current;
     const closed: string[] = [];
     for (
@@ -479,6 +559,16 @@ export function ConnectionTree({
     revealOn,
     links,
     reconnects,
+    filter: found && {
+      ...found,
+      open: overrides,
+      toggle: (key) =>
+        setOverrides((m) =>
+          new Map(m).set(key, !(m.get(key) ?? found.through.has(key))),
+        ),
+    },
+    lists,
+    listed,
     setRevealOn: onRevealOn,
     keyEvent,
     revealed,
@@ -504,61 +594,98 @@ export function ConnectionTree({
   const empty = tree.folders.length === 0 && tree.connections.length === 0;
 
   return (
-    <nav
-      className={[
-        "tree-scroll",
-        // Rows off the shown tab's path dim, so the path stands out.
-        activeId && "focus-path",
-        drag && "dragging",
-        drag?.over?.mark === null && "drop",
-      ]
-        .filter(Boolean)
-        .join(" ")}
-      aria-label={t("shell.connections")}
-      data-drop=""
-      // The empty area below the rows: what the header's + buttons do, at the root.
-      onContextMenu={(e) => {
-        if ((e.target as Element).closest("li")) return;
-        ctx.showMenu(e, [
-          {
-            label: t("shell.newConnection"),
-            onSelect: () => actions.newConnection(null),
-          },
-          {
-            label: t("shell.newFolder"),
-            onSelect: () => actions.newFolder(null),
-          },
-        ]);
-      }}
-    >
-      {error && <ErrorBox error={error} />}
-      {empty ? (
-        !error && (
-          <div className="tree-empty">
-            <p>{t("tree.noConnections")}</p>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => actions.newConnection(null)}
-            >
-              <Icon name="plus" /> {t("shell.newConnection")}
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={actions.importConnections}
-            >
-              {t("conn.menu.import")}
-            </button>
-          </div>
-        )
-      ) : (
-        <ul className="tree">
-          <Items parentId={null} depth={0} ctx={ctx} />
-        </ul>
+    <>
+      {!empty && (
+        <search className="tree-filter">
+          <span className="key-search">
+            <Icon name="search" />
+            <input
+              ref={input}
+              type="text"
+              value={query}
+              placeholder={t("tree.filterPlaceholder")}
+              title={tip(t("tree.filterTip"), "common.focusTree")}
+              aria-label={t("tree.filter")}
+              spellCheck={false}
+              onChange={(e) => search(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                // Rendered unfiltered first, so there is a row to land on.
+                flushSync(() => search(""));
+                nav.current?.querySelector<HTMLElement>(".row-main")?.focus();
+              }}
+            />
+            {query && (
+              <IconButton
+                icon="close"
+                label={t("tree.clearSearch")}
+                onClick={() => search("")}
+              />
+            )}
+          </span>
+        </search>
       )}
-      {menu && <ContextMenu {...menu} onClose={closeMenu} />}
-    </nav>
+      <nav
+        ref={nav}
+        className={[
+          "tree-scroll",
+          // Rows off the shown tab's path dim, so the path stands out.
+          activeId && "focus-path",
+          drag && "dragging",
+          drag?.over?.mark === null && "drop",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        aria-label={t("shell.connections")}
+        data-drop=""
+        // The empty area below the rows: what the header's + buttons do, at the root.
+        onContextMenu={(e) => {
+          if ((e.target as Element).closest("li")) return;
+          ctx.showMenu(e, [
+            {
+              label: t("shell.newConnection"),
+              onSelect: () => actions.newConnection(null),
+            },
+            {
+              label: t("shell.newFolder"),
+              onSelect: () => actions.newFolder(null),
+            },
+          ]);
+        }}
+      >
+        {error && <ErrorBox error={error} />}
+        {empty ? (
+          !error && (
+            <div className="tree-empty">
+              <p>{t("tree.noConnections")}</p>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => actions.newConnection(null)}
+              >
+                <Icon name="plus" /> {t("shell.newConnection")}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={actions.importConnections}
+              >
+                {t("conn.menu.import")}
+              </button>
+            </div>
+          )
+        ) : (
+          <ul className="tree">
+            <Items parentId={null} depth={0} ctx={ctx} />
+            {found?.shown.size === 0 && (
+              <Note depth={0}>{t("tree.noMatches")}</Note>
+            )}
+          </ul>
+        )}
+        {menu && <ContextMenu {...menu} onClose={closeMenu} />}
+      </nav>
+    </>
   );
 }
 
@@ -575,6 +702,7 @@ function Row({
   onContextMenu,
   onPointerDown,
   actions,
+  match,
 }: {
   depth: number;
   label: string;
@@ -590,6 +718,8 @@ function Row({
   onContextMenu?: (e: MouseEvent) => void;
   onPointerDown?: (e: PointerEvent) => void;
   actions?: ReactNode;
+  /** The name filter: its hits in `label` are marked. */
+  match?: RegExp;
 }) {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: contextmenu bubbles up from the focused row button, so the menu key and Shift+F10 work too.
@@ -611,7 +741,14 @@ function Row({
           {open !== undefined && <Icon name="chevron" />}
         </span>
         {icon}
-        <span className="row-label">{label}</span>
+        <span className="row-label">
+          {match
+            ? label.split(match).map((part, i) =>
+                // biome-ignore lint/suspicious/noArrayIndexKey: the parts of a split never move.
+                i % 2 ? <mark key={i}>{part}</mark> : part,
+              )
+            : label}
+        </span>
         {meta !== undefined && <span className="row-meta">{meta}</span>}
       </button>
       {actions && <span className="row-actions">{actions}</span>}
@@ -648,8 +785,13 @@ function Items({
   ctx: Ctx;
 }) {
   // The tree's own order, which the user sets by dragging.
-  const folders = ctx.tree.folders.filter((f) => f.parentId === parentId);
-  const conns = ctx.tree.connections.filter((c) => c.folderId === parentId);
+  const shown = ctx.filter?.shown;
+  const folders = ctx.tree.folders.filter(
+    (f) => f.parentId === parentId && (!shown || shown.has(`f:${f.id}`)),
+  );
+  const conns = ctx.tree.connections.filter(
+    (c) => c.folderId === parentId && (!shown || shown.has(`c:${c.id}`)),
+  );
   return (
     <>
       {folders.map((f) => (
@@ -673,7 +815,7 @@ function FolderItem({
 }) {
   const t = useT();
   const key = `f:${folder.id}`;
-  const open = !ctx.toggled.has(key);
+  const open = isOpen(ctx, key, true);
   const on = ctx.actions;
   const mark = ctx.drag?.over?.mark;
   return (
@@ -684,6 +826,7 @@ function FolderItem({
         open={open}
         icon={<Icon name="folder" />}
         label={folder.name}
+        match={ctx.filter?.re}
         className={
           [
             ctx.pathFolders.has(folder.id) && "on-path",
@@ -693,7 +836,7 @@ function FolderItem({
             .filter(Boolean)
             .join(" ") || undefined
         }
-        onClick={() => ctx.toggle(key)}
+        onClick={() => flip(ctx, key)}
         onPointerDown={(e) =>
           ctx.press(e, {
             kind: "folder",
@@ -750,7 +893,11 @@ function FolderItem({
       />
       {open && (
         <ul>
-          <Items parentId={folder.id} depth={depth + 1} ctx={ctx} />
+          <Items
+            parentId={folder.id}
+            depth={depth + 1}
+            ctx={inside(ctx, key)}
+          />
         </ul>
       )}
     </li>
@@ -768,7 +915,7 @@ function ConnectionItem({
 }) {
   const t = useT();
   const key = `c:${conn.id}`;
-  const open = ctx.toggled.has(key);
+  const open = isOpen(ctx, key);
   const current = conn.id === ctx.activeId;
   const link = ctx.links.get(conn.id);
   // The connection is the end of the path when nothing below it is shown: collapsed, no database
@@ -814,6 +961,7 @@ function ConnectionItem({
           </span>
         }
         label={conn.name}
+        match={ctx.filter?.re}
         className={
           [
             current && "on-path",
@@ -838,11 +986,11 @@ function ConnectionItem({
           on.selectConnection(conn);
           // The first connection through an SSH tunnel asks whether to trust the server's host key.
           if (!open && needsHostKey(conn)) {
-            on.trustHostKey(conn).then((ok) => ok && ctx.toggle(key));
+            on.trustHostKey(conn).then((ok) => ok && flip(ctx, key));
             return;
           }
           // An open but inactive connection is only activated, not collapsed.
-          if (!open || current) ctx.toggle(key);
+          if (!open || current) flip(ctx, key);
         }}
         onContextMenu={(e) =>
           ctx.showMenu(
@@ -891,7 +1039,7 @@ function ConnectionItem({
             key={bumps(ctx, conn.id)}
             conn={conn}
             depth={depth + 1}
-            ctx={ctx}
+            ctx={inside(ctx, key)}
           />
         ) : (
           <ObjectList
@@ -899,7 +1047,7 @@ function ConnectionItem({
             conn={conn}
             path={ROOT}
             depth={depth + 1}
-            ctx={ctx}
+            ctx={inside(ctx, key)}
           />
         ))}
     </li>
@@ -919,18 +1067,32 @@ function ObjectList({
 }) {
   const t = useT();
   const listing = useObjects(conn.id, path, null);
+  const { listed } = ctx;
+  useEffect(() => {
+    if (listing.items) listed(conn.id, path, listing.items);
+  }, [listed, conn.id, path, listing.items]);
+  // A list loaded before shows at once (the filter opens collapsed ones) while it is fetched again.
+  const items =
+    listing.items ??
+    (listing.error ? undefined : ctx.lists.get(listKey(conn.id, path)));
+  const shown = ctx.filter?.shown;
   return (
     <ul>
-      {status(depth, listing, t("tree.empty")) ??
-        listing.items?.map((node) => (
-          <ObjectItem
-            key={node.path.join("\0")}
-            conn={conn}
-            node={node}
-            depth={depth}
-            ctx={ctx}
-          />
-        ))}
+      {status(depth, { items, error: listing.error }, t("tree.empty")) ??
+        items
+          ?.filter(
+            (node) =>
+              !shown || shown.has(`o:${conn.id}\0${node.path.join("\0")}`),
+          )
+          .map((node) => (
+            <ObjectItem
+              key={node.path.join("\0")}
+              conn={conn}
+              node={node}
+              depth={depth}
+              ctx={ctx}
+            />
+          ))}
     </ul>
   );
 }
@@ -948,7 +1110,7 @@ function ObjectItem({
 }) {
   const t = useT();
   const key = `o:${conn.id}\0${node.path.join("\0")}`;
-  const open = ctx.toggled.has(key);
+  const open = isOpen(ctx, key);
   const current =
     node.kind === "database" &&
     conn.id === ctx.activeId &&
@@ -1002,6 +1164,7 @@ function ObjectItem({
           )
         }
         label={node.name}
+        match={ctx.filter?.re}
         className={
           [
             (current || isObject) && "on-path",
@@ -1028,7 +1191,7 @@ function ObjectItem({
             return;
           }
           on.selectObject(conn, node);
-          if (!open || current) ctx.toggle(key);
+          if (!open || current) flip(ctx, key);
         }}
         onDoubleClick={node.leaf ? () => on.openObject(conn, node) : undefined}
         onContextMenu={(e) =>
@@ -1052,7 +1215,7 @@ function ObjectItem({
           conn={conn}
           path={node.path}
           depth={depth + 1}
-          ctx={ctx}
+          ctx={inside(ctx, key)}
         />
       )}
     </li>

@@ -765,6 +765,19 @@ input[type="radio"] {
   text-overflow: ellipsis;
 }
 
+/* The name filter above the tree, and its hits in the rows. */
+.tree-filter {
+  display: flex;
+  flex: none;
+  padding: 6px 8px 2px;
+}
+
+.row-label mark {
+  border-radius: 2px;
+  color: inherit;
+  background: var(--find);
+}
+
 /* The shown tab's path: its folders, connection, database and table read in full
    text color and weight, its deepest visible row gets a gray fill, and every other row dims.
    Hovering a dimmed row brings it back, so the rest of the tree still scans. */

@@ -26,6 +26,7 @@ Keys marked `(default)` are defaults you can change in **Settings → Keyboard**
 | Scroll the tab bar sideways                   | Tab bar                                          | Mouse wheel                                                            |
 | Open a table or collection                    | Sidebar                                          | Double-click (or the ▶ button, or right-click → **Open in tab**)       |
 | Open a Redis key                              | Sidebar                                          | Double-click (or the ▶ button)                                         |
+| Filter the connection tree                    | Sidebar                                          | `Ctrl+P` (default) to the box, `Esc` to clear it and go back to the tree ([Screen layout](02-layout.md)) |
 | Run / clear a key search                      | Redis key search box, a key tab's row search box | `Enter` / `Esc`                                                        |
 | Apply a name or TTL immediately               | Top row of a key tab                             | `Enter` in the box                                                     |
 | Choose from / close a right-click menu        | Menu                                             | Arrow keys and `Enter` / `Esc`                                         |

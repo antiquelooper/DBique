@@ -37,6 +37,7 @@ export const ACTIONS = {
   "common.history": act("common", "keymap.act.history", "Ctrl+H"),
   "common.findResults": act("common", "keymap.act.findResults", "Ctrl+F"),
   "common.applyEdits": act("common", "keymap.act.applyEdits", "Ctrl+S"),
+  "common.focusTree": act("common", "keymap.act.focusTree", "Ctrl+P"),
   "common.help": act("common", "keymap.act.help", "F1"),
 
   "mysql.run": act("mysql", "keymap.act.run", "Ctrl+Enter"),

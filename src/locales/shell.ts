@@ -46,6 +46,11 @@ export const en = {
   "tree.empty": "Empty",
   "tree.open": "Open {name}",
   "tree.openQuery": "Open {name} (runs a read-only query)",
+  "tree.filter": "Filter the tree",
+  "tree.filterPlaceholder": "Filter by name",
+  "tree.filterTip":
+    "Shows folders, connections, databases, tables and collections whose name contains the text, among what has been loaded. Esc clears it and goes back to the tree.",
+  "tree.noMatches": "No matches",
 
   // Redis key browser
   "tree.createKey": "Create a key in db{db}",
@@ -110,6 +115,11 @@ export const ko: Record<keyof typeof en, string> = {
   "tree.empty": "비어 있음",
   "tree.open": "{name} 열기",
   "tree.openQuery": "{name} 열기 (읽기 전용 쿼리를 실행합니다)",
+  "tree.filter": "트리 거르기",
+  "tree.filterPlaceholder": "이름으로 거르기",
+  "tree.filterTip":
+    "불러온 것 가운데 이름에 이 글이 든 폴더, 커넥션, 데이터베이스, 테이블, 컬렉션을 보여 줍니다. Esc로 지우고 트리로 돌아갑니다.",
+  "tree.noMatches": "맞는 것이 없습니다",
 
   "tree.createKey": "db{db}에 키 만들기",
   "tree.newKey": "새 키",
