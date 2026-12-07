@@ -15,6 +15,15 @@ services:
       - mysql-data:/var/lib/mysql
       - ./seed/mysql:/docker-entrypoint-initdb.d:ro
 
+  # MySQL 5.7 for the sync tests (DBIQUE_MYSQL=127.0.0.1:33308). Not started by a plain `up`:
+  # `docker compose -f dev/docker-compose.yml --profile mysql57 up -d mysql57`. No seed.
+  mysql57:
+    image: mysql:5.7
+    profiles: [mysql57]
+    environment:
+      MYSQL_ROOT_PASSWORD: dbique
+    ports: ["127.0.0.1:33308:3306"]
+
   mongo:
     image: mongo:8
     restart: unless-stopped

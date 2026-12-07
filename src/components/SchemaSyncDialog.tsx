@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import type { Host } from "../lib/host";
 import { useT } from "../lib/i18n";
+import { confirmProduction } from "../lib/protect";
 import type {
   AppError,
   MysqlSchemaDefs,
@@ -23,7 +24,8 @@ type Defs = { a: MysqlSchemaDefs; b: MysqlSchemaDefs };
 
 /**
  * what it takes to make B (right) like A (left), as items to tick. Review & apply
- * shows the exact script, then runs it on B statement by statement; Copy SQL only copies it.
+ * shows the exact script, then runs it on B statement by statement; Open in query tab and Copy SQL
+ * only hand the script over.
  */
 export function SchemaSyncDialog({
   left,
@@ -161,12 +163,13 @@ export function SchemaSyncDialog({
       list.map((i) => i.id),
     );
 
-  const copy = async () => {
+  /** Hands the script of the ticked items to `use` (the clipboard, a query tab); nothing runs. */
+  const take = (use: (sql: string) => void) => async () => {
     if (!defs || !plan || chosen === 0) return;
     setBusy(true);
     setError(null);
     try {
-      host.copy(await script(defs, ticked()), t("menus.syncCopied"));
+      use(await script(defs, ticked()));
     } catch (e) {
       setError(toAppError(e));
     } finally {
@@ -198,10 +201,21 @@ export function SchemaSyncDialog({
         ),
         confirmLabel: t("menus.syncApply"),
         danger: destructive,
-        // B's name: the table when one table is compared, else the database.
-        typed: destructive ? (right.table ?? right.db) : undefined,
+        // B's name: the table when one table is compared, else the database. Production B always asks.
+        typed:
+          destructive || right.conn.production
+            ? (right.table ?? right.db)
+            : undefined,
       });
       if (!ok) return;
+      if (
+        !(await confirmProduction(
+          host,
+          right.conn,
+          t("menus.syncProdWhat", { target: rightLabel }),
+        ))
+      )
+        return;
       ran = true;
       setResult(
         await api.mysqlSyncApply(
@@ -220,6 +234,8 @@ export function SchemaSyncDialog({
       setBusy(false);
       if (ran) {
         setPlan(null);
+        // B is read again: a pairing whose rename ran would name a column B no longer has.
+        setPairs({});
         setReads((n) => n + 1);
         onApplied();
       }
@@ -241,9 +257,20 @@ export function SchemaSyncDialog({
             type="button"
             className="btn"
             disabled={!plan || chosen === 0 || busy}
-            onClick={copy}
+            onClick={take((sql) => host.copy(sql, t("menus.syncCopied")))}
           >
             {t("menus.syncCopy")}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={!plan || chosen === 0 || busy}
+            onClick={take((sql) => {
+              host.newQuery(right.conn.id, sql, right.db);
+              onClose();
+            })}
+          >
+            {t("menus.syncOpenQuery")}
           </button>
           <button
             type="submit"

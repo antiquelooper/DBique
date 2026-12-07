@@ -695,7 +695,7 @@ fn same_def(a: &ColumnDef, b: &ColumnDef) -> bool {
             .as_ref()
             .map(|g| (squash(&g.expression, false), g.stored))
     };
-    squash(&a.column_type, true) == squash(&b.column_type, true)
+    type_key(&a.column_type) == type_key(&b.column_type)
         && a.nullable == b.nullable
         && norm_default(a) == norm_default(b)
         && a.auto_increment == b.auto_increment
@@ -704,6 +704,25 @@ fn same_def(a: &ColumnDef, b: &ColumnDef) -> bool {
         && generated(a) == generated(b)
         && a.comment == b.comment
         && collation_same
+}
+
+/// A column type as compared: `squash`ed, and an integer type without its display width, which
+/// MySQL 8.0.19+ leaves out and 5.7 always prints (`int` vs `int(11)`) and which changes no value.
+/// With ZEROFILL the width pads the values, so it stays.
+fn type_key(column_type: &str) -> String {
+    let s = squash(column_type, true);
+    let base = base_of(&s);
+    let integer = matches!(
+        base.as_str(),
+        "tinyint" | "smallint" | "mediumint" | "int" | "integer" | "bigint"
+    );
+    match s[base.len()..]
+        .strip_prefix('(')
+        .and_then(|r| r.split_once(')'))
+    {
+        Some((_, rest)) if integer && !s.contains("zerofill") => format!("{base}{rest}"),
+        _ => s,
+    }
 }
 
 fn same_index(a: &IndexDef, b: &IndexDef, renamed: &HashMap<String, String>) -> bool {
@@ -1159,12 +1178,9 @@ pub fn diff(current: &TableDef, desired: &TableDef) -> Result<Plan> {
         };
         match (renamed, changed || moved) {
             (false, false) => {}
-            (true, false) => changes.push(Clause::plain(format!(
-                "RENAME COLUMN {} TO {}",
-                quote_ident(&c.name),
-                quote_ident(&d.name)
-            ))),
-            (true, true) => changes.push(rewrite(format!(
+            // CHANGE even for a pure rename: MySQL 5.7 has no RENAME COLUMN, and a CHANGE that keeps
+            // the definition renames in place all the same.
+            (true, _) => changes.push(rewrite(format!(
                 "CHANGE COLUMN {} {}{at}",
                 quote_ident(&c.name),
                 column_sql(d, table_collation)?
@@ -1590,6 +1606,7 @@ pub(super) async fn load_many(
     for row in index_rows(c, db, names).await? {
         indexes.entry(row.0.clone()).or_default().push(row);
     }
+    let srid = srid_columns(c, db, names).await;
     Ok(tables
         .into_iter()
         .map(|(name, engine, collation, comment, auto_increment)| {
@@ -1600,17 +1617,42 @@ pub(super) async fn load_many(
                 auto_increment,
                 convert: false,
             };
-            let def = assemble(
-                db,
-                &name,
-                columns.remove(&name).unwrap_or_default(),
-                indexes.remove(&name).unwrap_or_default(),
-                options,
-                mariadb,
-            );
+            let def = match srid.get(&name) {
+                Some(column) => Err(invalid(format!(
+                    "{db}.{name}.{column} has an SRID, which the sync cannot compare or keep"
+                ))),
+                None => assemble(
+                    db,
+                    &name,
+                    columns.remove(&name).unwrap_or_default(),
+                    indexes.remove(&name).unwrap_or_default(),
+                    options,
+                    mariadb,
+                ),
+            };
             (name, def)
         })
         .collect())
+}
+
+/// Table → a column of it with an SRID, which `ColumnDef` does not model. `SRS_ID` is MySQL 8.0+;
+/// older servers fail on it and have no column SRIDs, and any other failure fails the next query.
+// shortcut: MariaDB's `REF_SYSTEM_ID` is not in information_schema and goes unnoticed; read it from
+// `SHOW CREATE TABLE` if someone syncs MariaDB spatial tables.
+async fn srid_columns(c: &mut Conn, db: &str, names: Option<&[String]>) -> HashMap<String, String> {
+    let (filter, params) = scope("", db, names);
+    exec_rows::<(String, String), _, _>(
+        c,
+        format!(
+            "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS \
+             WHERE {filter} AND SRS_ID IS NOT NULL"
+        ),
+        params,
+    )
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .collect()
 }
 
 /// The table as it is now.
@@ -1833,6 +1875,21 @@ mod tests {
         d.columns[1].default = ColumnDefault::Absent;
         d.options.auto_increment = None;
         assert!(diff(&base(), &d).unwrap().is_empty());
+
+        // An integer's display width is no difference (5.7 prints it, 8.0.19+ does not)...
+        d.columns[2].column_type = "int(11)".into();
+        assert!(diff(&base(), &d).unwrap().is_empty());
+        // ...but the type after it is, and with ZEROFILL the width pads the values.
+        d.columns[2].column_type = "int(11) unsigned".into();
+        assert_eq!(
+            clauses(&base(), &d),
+            ["MODIFY COLUMN `qty` int(11) unsigned NOT NULL"]
+        );
+        let mut z = base();
+        z.columns[2].column_type = "int(5) unsigned zerofill".into();
+        let mut w = z.clone();
+        w.columns[2].column_type = "int(8) unsigned zerofill".into();
+        assert_eq!(clauses(&z, &w).len(), 1);
     }
 
     #[test]
@@ -1949,13 +2006,16 @@ mod tests {
     }
 
     #[test]
-    fn a_pure_rename_is_a_rename_and_a_rename_with_changes_is_a_change() {
+    fn a_rename_is_a_change_that_keeps_or_changes_the_definition() {
         let mut d = base();
         d.columns[1].name = "title".into();
         d.columns[1].renamed_from = Some("name".into());
         d.indexes[0].columns[0].name = "title".into();
         // The index follows the column: no DROP/ADD.
-        assert_eq!(clauses(&base(), &d), ["RENAME COLUMN `name` TO `title`"]);
+        assert_eq!(
+            clauses(&base(), &d),
+            ["CHANGE COLUMN `name` `title` varchar(50) NULL DEFAULT NULL"]
+        );
 
         d.columns[1].comment = "c".into();
         assert_eq!(
@@ -1972,7 +2032,10 @@ mod tests {
         d.indexes[0].columns[0].name = "name_old".into();
         d.columns.push(col("name", "varchar(9)"));
         let c = clauses(&base(), &d);
-        assert_eq!(c[0], "RENAME COLUMN `name` TO `name_old`");
+        assert!(
+            c[0].starts_with("CHANGE COLUMN `name` `name_old` varchar(50)"),
+            "{c:?}"
+        );
         assert!(c[1].starts_with("ADD COLUMN `name` varchar(9)"), "{c:?}");
     }
 
@@ -2021,7 +2084,9 @@ mod tests {
         renamed.columns[0].name = "pk".into();
         renamed.columns[0].renamed_from = Some("id".into());
         renamed.primary_key = vec!["pk".into()];
-        assert_eq!(clauses(&base(), &renamed), ["RENAME COLUMN `id` TO `pk`"]);
+        let c = clauses(&base(), &renamed);
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert!(c[0].starts_with("CHANGE COLUMN `id` `pk` int"), "{c:?}");
     }
 
     #[test]

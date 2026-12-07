@@ -1611,7 +1611,7 @@ mod tests {
         assert_eq!(paired.items.len(), 1, "{:?}", ids(&paired));
         assert!(!paired.items[0].destructive);
         let script = safe(&paired);
-        assert!(script.contains("RENAME COLUMN `name` TO `full_name`") && !script.contains("DROP"));
+        assert!(script.contains("CHANGE COLUMN `name` `full_name`") && !script.contains("DROP"));
         // The pairing stays on offer once made.
         assert_eq!(paired.renames.len(), 1);
 
@@ -1776,7 +1776,7 @@ mod tests {
         };
         let paired = plan(&a, &b, &options).unwrap();
         assert_eq!(ids(&paired).len(), 1, "{:?}", ids(&paired));
-        assert!(paired.items[0].label.starts_with("RENAME COLUMN"));
+        assert!(paired.items[0].label.starts_with("CHANGE COLUMN"));
         // Without the pairing the key is replaced along with the column.
         assert!(
             make(&a, &b)

@@ -11,13 +11,15 @@ export const en = {
   "menus.countingRows": "Counting…",
   "menus.countFailed": "Count failed: {error}",
   "menus.syncOpenHint":
-    "Make B (right) like A (left): review the script, then apply it to B or copy it",
+    "Make B (right) like A (left): review the script, then apply it to B, open it in a query tab or copy it",
   "menus.syncTitle": "Make B match A",
   "menus.syncShort": "Sync",
   "menus.syncLead":
     "Review shows the exact script before anything runs on B. Red changes delete data or schema objects and start unticked.",
   "menus.syncReview": "Review & apply…",
   "menus.syncCopy": "Copy SQL",
+  "menus.syncOpenQuery": "Open in query tab",
+  "menus.syncProdWhat": "The sync changes the structure of {target}.",
   "menus.syncCopied": "the sync script",
   "menus.syncConfirmTitle": "Apply to {target}",
   "menus.syncConfirmText":
@@ -440,13 +442,15 @@ export const ko: Record<keyof typeof en, string> = {
   "menus.countingRows": "세는 중…",
   "menus.countFailed": "행 수 세기에 실패했습니다: {error}",
   "menus.syncOpenHint":
-    "B(오른쪽)를 A(왼쪽)처럼 만듭니다. 스크립트를 검토한 뒤 B에 적용하거나 복사합니다",
+    "B(오른쪽)를 A(왼쪽)처럼 만듭니다. 스크립트를 검토한 뒤 B에 적용하거나, 쿼리 탭에서 열거나, 복사합니다",
   "menus.syncTitle": "B를 A에 맞추기",
   "menus.syncShort": "동기화",
   "menus.syncLead":
     "적용하기 전에 B에서 실행될 스크립트를 그대로 보여 줍니다. 빨간 항목은 데이터나 스키마 객체를 지우며 처음에는 꺼져 있습니다.",
   "menus.syncReview": "검토하고 적용…",
   "menus.syncCopy": "SQL 복사",
+  "menus.syncOpenQuery": "쿼리 탭에서 열기",
+  "menus.syncProdWhat": "동기화가 {target}의 구조를 바꿉니다.",
   "menus.syncCopied": "동기화 스크립트",
   "menus.syncConfirmTitle": "{target}에 적용",
   "menus.syncConfirmText":

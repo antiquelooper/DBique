@@ -1,7 +1,7 @@
 //! MySQL table compare and sync SQL (A → B) against the MySQL in
-//! dev/docker-compose.yml. Skipped unless DBIQUE_IT=1. Every test works in its own pair of
-//! `it_mysql_sync_<name>_a` / `_b` databases and drops them first and last. The generated script
-//! is run on B, then A and B must read the same.
+//! dev/docker-compose.yml (or `DBIQUE_MYSQL=host:port`, like its MySQL 5.7). Skipped unless
+//! DBIQUE_IT=1. Every test works in its own pair of `it_mysql_sync_<name>_a` / `_b` databases and
+//! drops them first and last. The generated script is run on B, then A and B must read the same.
 
 use dbique_lib::db::mysql_dump::restore::{RestoreOptions, restore_with};
 use dbique_lib::db::mysql_dump::schema_ddl;
@@ -17,6 +17,17 @@ fn enabled() -> bool {
     std::env::var("DBIQUE_IT").is_ok_and(|v| v == "1")
 }
 
+/// `DBIQUE_MYSQL=host:port`, else the MySQL 8.4 of dev/docker-compose.yml.
+fn server() -> (String, u16) {
+    std::env::var("DBIQUE_MYSQL")
+        .ok()
+        .and_then(|v| {
+            let (host, port) = v.rsplit_once(':')?;
+            Some((host.to_string(), port.parse().ok()?))
+        })
+        .unwrap_or_else(|| ("127.0.0.1".into(), 33306))
+}
+
 struct Ctx {
     session: Session,
     conn: Connection,
@@ -30,13 +41,14 @@ impl Ctx {
         if !enabled() {
             return None;
         }
+        let (host, port) = server();
         let conn = Connection {
             id: String::new(),
             name: "it".into(),
             folder_id: None,
             kind: Kind::Mysql,
-            host: "127.0.0.1".into(),
-            port: 33306,
+            host,
+            port,
             username: Some("root".into()),
             database: Some("mysql".into()),
             tls: false,
@@ -58,9 +70,10 @@ impl Ctx {
         for db in [&ctx.a, &ctx.b] {
             ctx.sql("mysql", &format!("DROP DATABASE IF EXISTS {db}"))
                 .await;
+            // The server's default utf8mb4 collation: 0900_ai_ci on 8.x, general_ci on 5.7.
             ctx.sql(
                 "mysql",
-                &format!("CREATE DATABASE {db} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"),
+                &format!("CREATE DATABASE {db} CHARACTER SET utf8mb4"),
             )
             .await;
         }
@@ -574,5 +587,38 @@ async fn mysql_sync_leaves_tables_it_cannot_model_alone_and_reads_only_what_is_a
         schema_ddl(ctx.pool(), &ctx.a, Some("nope")).await,
         Err(AppError::NotFound(_))
     ));
+    ctx.done().await;
+}
+
+#[tokio::test]
+async fn mysql_sync_leaves_tables_with_an_srid_alone() {
+    let Some(ctx) = Ctx::new("srid").await else {
+        return;
+    };
+    let create =
+        "CREATE TABLE place (id INT NOT NULL, at POINT NOT NULL SRID 4326, PRIMARY KEY (id))";
+    // Column SRIDs are MySQL 8.0+.
+    if ctx
+        .session
+        .execute(&ctx.conn, create, Some(&ctx.a))
+        .await
+        .is_err()
+    {
+        ctx.done().await;
+        return;
+    }
+    ctx.many(
+        &ctx.b,
+        &["CREATE TABLE place (id INT NOT NULL, at POINT NOT NULL, PRIMARY KEY (id))"],
+    )
+    .await;
+    // Read as a plain POINT, A's table would look identical to B's and the SRID would never reach B.
+    let (_, _, plan) = ctx.plan(&SyncOptions::default()).await;
+    assert!(plan.items.is_empty(), "{:?}", plan.items);
+    assert!(
+        plan.notes
+            .iter()
+            .any(|n| n.contains("place") && n.contains("SRID"))
+    );
     ctx.done().await;
 }
