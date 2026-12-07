@@ -14,6 +14,14 @@ import { mysqlGridMenu } from "./mysql-grid";
 import { importCsv } from "./mysql-import";
 import { attempt } from "./mysql-util";
 
+/** The server's own schemas; tables cannot be created in them. */
+const SYSTEM_SCHEMAS = [
+  "mysql",
+  "sys",
+  "information_schema",
+  "performance_schema",
+];
+
 /** MySQL right-click items. */
 export const mysqlMenus: EngineMenus = {
   connection: (conn, host) =>
@@ -47,18 +55,22 @@ export const mysqlMenus: EngineMenus = {
               key: db,
             }),
         },
-        {
-          label: t("menus.createTable"),
-          onSelect: () =>
-            // One new-table tab per database: opening it again shows the form being filled in.
-            host.openPanel({
-              connId: conn.id,
-              db,
-              panel: "mysql.newTable",
-              title: { key: "panels.newTable.tab" },
-              key: db,
-            }),
-        },
+        ...(conn.readOnly || SYSTEM_SCHEMAS.includes(db.toLowerCase())
+          ? []
+          : [
+              {
+                label: t("menus.createTable"),
+                onSelect: () =>
+                  // One new-table tab per database: opening it again shows the form being filled in.
+                  host.openPanel({
+                    connId: conn.id,
+                    db,
+                    panel: "mysql.newTable",
+                    title: { key: "panels.newTable.tab" },
+                    key: db,
+                  }),
+              },
+            ]),
       ],
       [
         {
