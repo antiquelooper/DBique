@@ -6,19 +6,21 @@ use std::collections::HashMap;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::future::{Either, select};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::{Mutex, OnceCell, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout, timeout_at};
 
-use super::{Message, Role, strip_think};
+use super::{Chunk, Message, Reply, Role, stopped, strip_think};
 use crate::error::{AppError, Result};
 use crate::store::AcpAgent;
 
@@ -145,10 +147,11 @@ impl Agent {
         }
     }
 
-    /// Runs one turn of the chat `key` (a connection id) and returns the answer. The chat's
-    /// session stays open for the next turn. A chat without a session (first turn, or the
-    /// agent was restarted) gets the system prompt and `history` first, so context survives,
-    /// and is switched to `model` (empty: the agent's default) when the agent offers it.
+    /// Runs one turn of the chat `key` (a connection id), streaming the answer to `on_chunk`.
+    /// Stop cancels the turn, and the reply is then the answer so far. The chat's session stays
+    /// open for the next turn. A chat without a session (first turn, or the agent was
+    /// restarted) gets the system prompt and `history` first, so context survives, and is
+    /// switched to `model` (empty: the agent's default) when the agent offers it.
     /// Turns are serialized; the process is (re)started when missing, dead or reconfigured.
     #[allow(clippy::too_many_arguments)]
     pub async fn chat(
@@ -161,12 +164,28 @@ impl Agent {
         history: &[Message],
         text: &str,
         mcp: Option<&McpServer>,
-    ) -> Result<String> {
-        let mut slot = self.process.lock().await;
+        stop: &mut watch::Receiver<bool>,
+        on_chunk: &mut (dyn FnMut(Chunk) + Send),
+    ) -> Result<Reply> {
+        // Another chat's turn may hold the agent; Stop need not wait for it.
+        let mut slot = match select(pin!(self.process.lock()), pin!(stopped(stop))).await {
+            Either::Left((slot, _)) => slot,
+            Either::Right(_) => {
+                return Ok(Reply {
+                    text: String::new(),
+                    stopped: true,
+                });
+            }
+        };
         let deadline = Instant::now() + GENERATE_TIMEOUT;
         let process = running(&mut slot, command, agent, &self.workspace, deadline).await?;
         let result = match process.sessions.get(key) {
-            Some(session) => process.rpc.prompt(session, text, deadline).await,
+            Some(session) => {
+                process
+                    .rpc
+                    .prompt(session, text, deadline, stop, on_chunk)
+                    .await
+            }
             None => {
                 let servers = json!(mcp.into_iter().map(McpServer::to_json).collect::<Vec<_>>());
                 match process
@@ -176,7 +195,10 @@ impl Agent {
                     Ok(session) => {
                         process.sessions.insert(key.to_string(), session.clone());
                         let first = first_turn(system, history, text, mcp.is_some());
-                        process.rpc.prompt(&session, &first, deadline).await
+                        process
+                            .rpc
+                            .prompt(&session, &first, deadline, stop, on_chunk)
+                            .await
                     }
                     Err(e) => Err(e),
                 }
@@ -560,6 +582,8 @@ struct Rpc<R, W> {
     reply: String,
     /// The stream is out of sync or closed; the owner must drop this connection.
     broken: bool,
+    /// The current turn was cancelled; permission requests still coming get `cancelled`.
+    cancelling: bool,
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
@@ -575,6 +599,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
             session: String::new(),
             reply: String::new(),
             broken: false,
+            cancelling: false,
         }
     }
 
@@ -663,43 +688,101 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
         Ok(format!("{} is ready", self.agent_info))
     }
 
-    /// Runs one prompt turn in `session` and returns the answer text.
-    async fn prompt(&mut self, session: &str, text: &str, deadline: Instant) -> Result<String> {
+    /// Runs one prompt turn in `session`, streaming the answer to `on_chunk`. Stop, or the
+    /// deadline, sends `session/cancel` and lets the turn wind down; a stopped turn's reply is
+    /// the answer so far.
+    async fn prompt(
+        &mut self,
+        session: &str,
+        text: &str,
+        deadline: Instant,
+        stop: &mut watch::Receiver<bool>,
+        on_chunk: &mut (dyn FnMut(Chunk) + Send),
+    ) -> Result<Reply> {
+        enum Event {
+            Message(Result<Value>),
+            Stop,
+            Late,
+        }
         self.session = session.to_string();
         self.reply.clear();
+        self.cancelling = false;
         let id = self
             .request(
                 "session/prompt",
                 json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] }),
             )
             .await?;
-        let outcome = match timeout_at(deadline, self.wait(id)).await {
-            Ok(outcome) => outcome,
-            Err(_) => {
-                self.notify("session/cancel", json!({ "sessionId": session }))
-                    .await?;
-                // Let the turn wind down so its late messages cannot leak into the next one.
-                if timeout(GRACE, self.wait(id)).await.is_err() {
-                    self.broken = true;
+        // Once `session/cancel` went out: whether the user asked for it, and until when the turn
+        // may wind down. Waiting for its end keeps late messages out of the next turn.
+        let mut cancel: Option<(bool, Instant)> = None;
+        let outcome = loop {
+            let end = cancel.map_or(deadline, |(_, until)| until);
+            let event = {
+                // Reads are cancel-safe: a partly read line stays in `self.line`.
+                let read = pin!(self.next_message());
+                let user = pin!(async {
+                    match cancel {
+                        None => stopped(stop).await,
+                        Some(_) => std::future::pending().await,
+                    }
+                });
+                match timeout_at(end, select(read, user)).await {
+                    Ok(Either::Left((msg, _))) => Event::Message(msg),
+                    Ok(Either::Right(_)) => Event::Stop,
+                    Err(_) => Event::Late,
                 }
-                Err(AppError::Ai(format!(
+            };
+            let by_user = match event {
+                Event::Message(msg) => match self.handle(msg?, id, on_chunk).await.transpose() {
+                    Some(outcome) => break outcome,
+                    None => continue,
+                },
+                Event::Stop => true,
+                Event::Late if cancel.is_none() => false,
+                Event::Late => {
+                    self.broken = true;
+                    // The outcome of a cancelled turn is not looked at.
+                    break Ok(Value::Null);
+                }
+            };
+            cancel = Some((by_user, Instant::now() + GRACE));
+            self.cancelling = true;
+            self.notify("session/cancel", json!({ "sessionId": session }))
+                .await?;
+        };
+        match cancel {
+            // Whatever the agent made of the cancel, the user gets what came so far.
+            Some((true, _)) => {
+                return Ok(Reply {
+                    text: strip_think(&self.reply),
+                    stopped: true,
+                });
+            }
+            Some((false, _)) => {
+                return Err(AppError::Ai(format!(
                     "AI agent did not answer within {} seconds",
                     GENERATE_TIMEOUT.as_secs()
-                )))
+                )));
             }
-        };
-        let stop = outcome?["stopReason"].as_str().unwrap_or("").to_string();
-        if stop == "refusal" {
+            None => {}
+        }
+        let reason = outcome?["stopReason"].as_str().unwrap_or("").to_string();
+        if reason == "refusal" {
             return Err(AppError::Ai("AI agent refused the request".into()));
         }
         let answer = strip_think(&self.reply);
         if answer.is_empty() {
             return Err(AppError::Ai(format!(
-                "AI agent returned an empty answer (stop reason: {stop})"
+                "AI agent returned an empty answer (stop reason: {reason})"
             )));
         }
-        Ok(answer)
+        Ok(Reply {
+            text: answer,
+            stopped: false,
+        })
     }
+
     async fn call(&mut self, method: &str, params: Value, deadline: Instant) -> Result<Value> {
         let id = self.request(method, params).await?;
         match timeout_at(deadline, self.wait(id)).await {
@@ -729,28 +812,51 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
     /// Reads until the response to `id`, serving agent requests and notifications meanwhile.
     async fn wait(&mut self, id: u64) -> Result<Value> {
         loop {
-            let mut msg = self.next_message().await?;
-            match (msg["method"].as_str(), msg.get("id")) {
-                (Some(method), Some(request_id)) => {
-                    self.answer(request_id.clone(), method, &msg["params"])
-                        .await?;
-                }
-                (Some(method), None) => self.on_notification(method, &msg["params"]),
-                (None, Some(reply_id)) if *reply_id == id => {
-                    if !msg["error"].is_null() {
-                        return Err(self.rpc_error(&msg["error"]));
-                    }
-                    return Ok(msg["result"].take());
-                }
-                // Late replies to requests abandoned by a timeout.
-                _ => {}
+            let msg = self.next_message().await?;
+            if let Some(result) = self.handle(msg, id, &mut |_: Chunk| {}).await? {
+                return Ok(result);
             }
         }
     }
 
+    /// Serves one message from the agent; returns the result when it is the response to `id`.
+    async fn handle(
+        &mut self,
+        mut msg: Value,
+        id: u64,
+        on_chunk: &mut (dyn FnMut(Chunk) + Send),
+    ) -> Result<Option<Value>> {
+        match (msg["method"].as_str(), msg.get("id")) {
+            (Some(method), Some(request_id)) => {
+                self.answer(request_id.clone(), method, &msg["params"])
+                    .await?;
+            }
+            (Some(method), None) => {
+                if let Some(chunk) = self.on_notification(method, &msg["params"]) {
+                    on_chunk(chunk);
+                }
+            }
+            (None, Some(reply_id)) if *reply_id == id => {
+                if !msg["error"].is_null() {
+                    return Err(self.rpc_error(&msg["error"]));
+                }
+                return Ok(Some(msg["result"].take()));
+            }
+            // Late replies to requests abandoned by a timeout.
+            _ => {}
+        }
+        Ok(None)
+    }
+
     async fn answer(&mut self, id: Value, method: &str, params: &Value) -> Result<()> {
         let reply = if method == "session/request_permission" {
-            json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": reject(params) } })
+            // ACP asks clients to answer what a cancelled turn still asks with `cancelled`.
+            let outcome = if self.cancelling {
+                json!({ "outcome": "cancelled" })
+            } else {
+                reject(params)
+            };
+            json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": outcome } })
         } else {
             // fs/*, terminal/* and anything else: DBique offers agents no client services.
             json!({
@@ -762,20 +868,24 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
         self.send(reply).await
     }
 
-    fn on_notification(&mut self, method: &str, params: &Value) {
+    /// Collects the current turn's answer; returns what the panel should see of it.
+    fn on_notification(&mut self, method: &str, params: &Value) -> Option<Chunk> {
         if method != "session/update" || params["sessionId"] != self.session {
-            return;
+            return None;
         }
         let update = &params["update"];
         match update["sessionUpdate"].as_str() {
             Some("agent_message_chunk") => {
-                if let Some(text) = update["content"]["text"].as_str() {
-                    self.reply.push_str(text);
-                }
+                let text = update["content"]["text"].as_str()?;
+                self.reply.push_str(text);
+                Some(Chunk::Text { text: text.into() })
             }
             // Text before a tool call is preamble ("Let me check..."); the answer follows it.
-            Some("tool_call") => self.reply.clear(),
-            _ => {}
+            Some("tool_call") => {
+                self.reply.clear();
+                Some(Chunk::Clear)
+            }
+            _ => None,
         }
     }
 
@@ -924,12 +1034,33 @@ mod tests {
         Instant::now() + Duration::from_millis(ms)
     }
 
-    async fn generate(rpc: &mut FakeRpc, deadline: Instant) -> Result<String> {
+    /// A turn nobody stops; the streamed chunks go to `chunks`.
+    async fn ask(
+        rpc: &mut FakeRpc,
+        session: &str,
+        text: &str,
+        deadline: Instant,
+        chunks: &mut Vec<Chunk>,
+    ) -> Result<String> {
+        let (_sender, mut stop) = watch::channel(false);
+        let mut sink = |chunk: Chunk| chunks.push(chunk);
+        let reply = rpc
+            .prompt(session, text, deadline, &mut stop, &mut sink)
+            .await?;
+        assert!(!reply.stopped);
+        Ok(reply.text)
+    }
+
+    async fn generate(
+        rpc: &mut FakeRpc,
+        deadline: Instant,
+        chunks: &mut Vec<Chunk>,
+    ) -> Result<String> {
         rpc.initialize(deadline).await?;
         let (session, _) = rpc
             .new_session(Path::new("/work"), json!([]), deadline)
             .await?;
-        rpc.prompt(&session, "count users", deadline).await
+        ask(rpc, &session, "count users", deadline, chunks).await
     }
 
     #[tokio::test]
@@ -1011,9 +1142,17 @@ mod tests {
                 .reply(&prompt, json!({ "stopReason": "end_turn" }))
                 .await;
         };
+        let mut chunks = Vec::new();
         let client = async {
-            let first = generate(&mut rpc, deadline(5000)).await?;
-            let second = rpc.prompt("s1", "only active ones", deadline(5000)).await?;
+            let first = generate(&mut rpc, deadline(5000), &mut chunks).await?;
+            let second = ask(
+                &mut rpc,
+                "s1",
+                "only active ones",
+                deadline(5000),
+                &mut Vec::new(),
+            )
+            .await?;
             Ok::<_, AppError>((first, second))
         };
         let (result, ()) = tokio::join!(client, script);
@@ -1021,6 +1160,92 @@ mod tests {
         // The preamble before the tool call is dropped; the answer keeps its code fence.
         assert_eq!(first, "```sql\nSELECT COUNT(*) FROM users;\n```");
         assert_eq!(second, "Add a filter:\n```sql\n…\n```");
+        // The panel saw the preamble as it came, then was told to drop it.
+        let text = |t: &str| Chunk::Text { text: t.into() };
+        assert_eq!(
+            chunks,
+            [
+                text("Let me look at the schema."),
+                Chunk::Clear,
+                text("```sql\nSELECT COUNT(*)"),
+                text(" FROM users;\n```"),
+            ]
+        );
+        assert!(!rpc.broken);
+    }
+
+    #[tokio::test]
+    async fn stop_cancels_the_turn_and_keeps_the_answer_so_far() {
+        let (mut rpc, mut agent) = pair();
+        let script = async {
+            let req = agent.handshake(json!({ "protocolVersion": 1 })).await;
+            agent.reply(&req, json!({ "sessionId": "s1" })).await;
+            let prompt = agent.recv().await;
+            agent.chunk("s1", "SELECT").await;
+            let cancel = agent.recv().await;
+            assert_eq!(cancel["method"], "session/cancel");
+            assert_eq!(cancel["params"]["sessionId"], "s1");
+            assert!(cancel.get("id").is_none());
+            // A permission asked for after the cancel ends cancelled, not with a choice.
+            let params = json!({ "sessionId": "s1", "toolCall": { "toolCallId": "t1" }, "options": [
+                { "optionId": "no", "name": "Reject", "kind": "reject_once" },
+            ] });
+            agent
+                .send(json!({ "jsonrpc": "2.0", "id": 7, "method": "session/request_permission", "params": params }))
+                .await;
+            let answer = agent.recv().await;
+            assert_eq!(answer["id"], 7);
+            assert_eq!(
+                answer["result"]["outcome"],
+                json!({ "outcome": "cancelled" })
+            );
+            // Updates sent before the response still belong to the stopped answer.
+            agent.chunk("s1", " 1").await;
+            agent
+                .reply(&prompt, json!({ "stopReason": "cancelled" }))
+                .await;
+
+            // The next turn starts clean, in the same session.
+            let prompt = agent.recv().await;
+            assert_eq!(prompt["method"], "session/prompt");
+            assert_eq!(prompt["params"]["sessionId"], "s1");
+            agent.chunk("s1", "Done.").await;
+            agent
+                .reply(&prompt, json!({ "stopReason": "end_turn" }))
+                .await;
+        };
+        let client = async {
+            rpc.initialize(deadline(5000)).await?;
+            let (session, _) = rpc
+                .new_session(Path::new("/work"), json!([]), deadline(5000))
+                .await?;
+            let (sender, mut stop) = watch::channel(false);
+            // The user presses Stop once the first words are in.
+            let mut sink = |_: Chunk| {
+                sender.send(true).unwrap();
+            };
+            let stopped = rpc
+                .prompt(
+                    &session,
+                    "count users",
+                    deadline(5000),
+                    &mut stop,
+                    &mut sink,
+                )
+                .await?;
+            let next = ask(&mut rpc, &session, "again", deadline(5000), &mut Vec::new()).await?;
+            Ok::<_, AppError>((stopped, next))
+        };
+        let (result, ()) = tokio::join!(client, script);
+        let (stopped, next) = result.unwrap();
+        assert_eq!(
+            stopped,
+            Reply {
+                text: "SELECT 1".into(),
+                stopped: true
+            }
+        );
+        assert_eq!(next, "Done.");
         assert!(!rpc.broken);
     }
 
@@ -1072,7 +1297,7 @@ mod tests {
                 .await;
         };
         let client = async {
-            let auth = generate(&mut rpc, deadline(5000)).await;
+            let auth = generate(&mut rpc, deadline(5000), &mut Vec::new()).await;
             let other = rpc
                 .new_session(Path::new("/work"), json!([]), deadline(5000))
                 .await;
@@ -1104,7 +1329,9 @@ mod tests {
                 .reply(&prompt, json!({ "stopReason": "cancelled" }))
                 .await;
         };
-        let (result, ()) = tokio::join!(generate(&mut rpc, deadline(300)), script);
+        let mut chunks = Vec::new();
+        let turn = generate(&mut rpc, deadline(300), &mut chunks);
+        let (result, ()) = tokio::join!(turn, script);
         assert!(matches!(result, Err(AppError::Ai(m)) if m.contains("did not answer")));
         // The cancelled turn was drained, so the connection stays reusable.
         assert!(!rpc.broken);

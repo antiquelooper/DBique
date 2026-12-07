@@ -5,6 +5,7 @@ import { locale, t, useT } from "../lib/i18n";
 import { confirmWrite } from "../lib/protect";
 import type {
   AcpModelChoice,
+  AiChunk,
   AiSettings,
   AppError,
   Connection,
@@ -17,9 +18,12 @@ import { Icon, IconButton } from "./Icon";
 import { ErrorBox } from "./Modal";
 import { setNoticeDock } from "./Notices";
 
+/** How an answer ended: `failed` keeps what came, with the error after it. */
+type ReplyEnd = "streaming" | "done" | "stopped" | "failed";
+
 type Message = { id: number } & (
   | { role: "user"; text: string }
-  | { role: "reply"; text: string }
+  | { role: "reply"; text: string; end: ReplyEnd }
   | { role: "error"; error: AppError }
 );
 
@@ -32,9 +36,14 @@ interface Chat {
   messages: Message[];
   busy: boolean;
   runs: Record<string, RunState>;
+  /** The answer being generated, for Stop. */
+  request: { id: string; stopping: boolean } | null;
 }
 
-const EMPTY: Chat = { messages: [], busy: false, runs: {} };
+const EMPTY: Chat = { messages: [], busy: false, runs: {}, request: null };
+
+/** How close to the bottom (px) still counts as reading the newest text. */
+const PINNED_SLACK = 32;
 
 let nextId = 0;
 
@@ -134,11 +143,17 @@ export function AiPanel({
   const chat = (conn && chats[conn.id]) || EMPTY;
   const { messages, busy } = chat;
 
+  // Follows the newest text while the list is at the bottom; someone reading further up stays put.
+  const pinned = useRef(true);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another chat, or the panel shown again, starts at the bottom.
+  useEffect(() => {
+    pinned.current = true;
+  }, [conn?.id, hidden]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll whenever the visible list grows or changes.
   useEffect(() => {
     const list = listRef.current;
-    if (list) list.scrollTop = list.scrollHeight;
-  }, [messages.length, busy, conn?.id, hidden]);
+    if (list && pinned.current) list.scrollTop = list.scrollHeight;
+  }, [messages, busy, conn?.id, hidden]);
 
   const update = (id: string, change: (chat: Chat) => Partial<Chat>) =>
     setChats((c) => {
@@ -153,18 +168,77 @@ export function AiPanel({
 
   /** One turn; `message` is blank right after a run, whose result the backend sends. */
   const ask = async (id: string, message: string) => {
+    const msgId = nextId++;
+    const request = { id: crypto.randomUUID(), stopping: false };
+    update(id, (c) => ({
+      request,
+      messages: [
+        ...c.messages,
+        { id: msgId, role: "reply", text: "", end: "streaming" },
+      ],
+    }));
+    // Chunks are drawn at most once a frame. The channel is this turn's own, and whatever
+    // still arrives after the turn ended is dropped.
+    let text = "";
+    let frame = 0;
+    let ended = false;
+    const onChunk = (chunk: AiChunk) => {
+      if (ended) return;
+      text = chunk.kind === "text" ? text + chunk.text : "";
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        update(id, (c) => ({
+          messages: c.messages.map(
+            (m): Message =>
+              m.id === msgId
+                ? { id: msgId, role: "reply", text, end: "streaming" }
+                : m,
+          ),
+        }));
+      });
+    };
+    let reply: Message[];
     try {
-      const text = await api.aiChat(id, message, db);
-      append(id, { id: nextId++, role: "reply", text }, false);
+      const answer = await api.aiChat(id, request.id, message, db, onChunk);
+      const end = answer.stopped ? "stopped" : "done";
+      reply = [{ id: msgId, role: "reply", text: answer.text, end }];
     } catch (e) {
-      append(id, { id: nextId++, role: "error", error: toAppError(e) }, false);
+      const error: Message = {
+        id: nextId++,
+        role: "error",
+        error: toAppError(e),
+      };
+      // What came before the error stays, with the error under it.
+      reply = text.trim()
+        ? [{ id: msgId, role: "reply", text, end: "failed" }, error]
+        : [error];
     }
+    ended = true;
+    cancelAnimationFrame(frame);
+    update(id, (c) => ({
+      busy: false,
+      request: null,
+      messages: c.messages.flatMap((m) => (m.id === msgId ? reply : m)),
+    }));
+  };
+
+  const stop = () => {
+    const request = chat.request;
+    if (!conn || !request || request.stopping) return;
+    update(conn.id, (c) => ({
+      request: c.request && { ...c.request, stopping: true },
+    }));
+    api
+      .aiCancel(request.id)
+      .catch((e) => host.notify(toAppError(e).message, "error"));
   };
 
   const send = async () => {
     const prompt = draft.trim();
     if (!conn || !prompt || busy) return;
     const id = conn.id;
+    pinned.current = true;
     append(id, { id: nextId++, role: "user", text: prompt }, true);
     setDraft("");
     await ask(id, prompt);
@@ -174,6 +248,7 @@ export function AiPanel({
     if (!conn || busy || chat.runs[key]) return;
     if (!(await confirmWrite(host, conn, query))) return;
     const id = conn.id;
+    pinned.current = true;
     update(id, (c) => ({
       busy: true,
       runs: { ...c.runs, [key]: { state: "running" } },
@@ -264,6 +339,11 @@ export function AiPanel({
     ...rest.map(modelEntry),
   ];
 
+  const last = messages[messages.length - 1];
+  // Once the answer starts coming in, it shows instead of the "Generating…" line.
+  const streaming =
+    last?.role === "reply" && last.end === "streaming" && last.text !== "";
+
   return (
     <aside
       className="ai-panel"
@@ -329,7 +409,17 @@ export function AiPanel({
         <IconButton icon="close" label={t("ai.closePanel")} onClick={onClose} />
       </header>
 
-      <ol className="ai-messages" ref={listRef} aria-live="polite">
+      <ol
+        className="ai-messages"
+        ref={listRef}
+        aria-live="polite"
+        onScroll={(e) => {
+          const list = e.currentTarget;
+          pinned.current =
+            list.scrollHeight - list.scrollTop - list.clientHeight <=
+            PINNED_SLACK;
+        }}
+      >
         {messages.length === 0 && !busy && (
           <li className="ai-empty">
             <Icon name="sparkle" />
@@ -338,79 +428,102 @@ export function AiPanel({
               : t("ai.emptyNoConn")}
           </li>
         )}
-        {messages.map((m) => (
-          <li key={m.id} className={`ai-msg ai-${m.role}`}>
-            {m.role === "user" && m.text}
-            {m.role === "reply" &&
-              splitReply(m.text).map((part, i) => {
-                const key = `${m.id}:${i}`;
-                const status = chat.runs[key];
-                const target = part.db ?? db;
-                return part.code ? (
-                  <div
-                    key={key}
-                    className={part.run ? "ai-block run" : "ai-block"}
-                  >
-                    {part.run && (
-                      <div className="ai-run-head">
-                        {t("ai.runOnPre")}
-                        <strong>{target ?? t("ai.defaultDb")}</strong>
-                        {t("ai.runOnPost")}
-                        <span className="muted"> · {t("ai.resultSent")}</span>
-                      </div>
-                    )}
-                    <pre className="ai-code">
-                      <code>{part.text}</code>
-                    </pre>
-                    <div className="ai-actions">
+        {messages.map((m) =>
+          // An answer shows once its first words are in; till then the pending line does.
+          m.role === "reply" && m.end === "streaming" && !m.text ? null : (
+            <li key={m.id} className={`ai-msg ai-${m.role}`}>
+              {m.role === "user" && m.text}
+              {m.role === "reply" &&
+                splitReply(m.text).map((part, i) => {
+                  const key = `${m.id}:${i}`;
+                  const status = chat.runs[key];
+                  const target = part.db ?? db;
+                  // A card in an answer that did not finish may hold a cut query: it never runs.
+                  const rejected =
+                    !status && (m.end === "stopped" || m.end === "failed");
+                  return part.code ? (
+                    <div
+                      key={key}
+                      className={part.run ? "ai-block run" : "ai-block"}
+                    >
                       {part.run && (
+                        <div className="ai-run-head">
+                          {t("ai.runOnPre")}
+                          <strong>{target ?? t("ai.defaultDb")}</strong>
+                          {t("ai.runOnPost")}
+                          <span className="muted"> · {t("ai.resultSent")}</span>
+                        </div>
+                      )}
+                      <pre className="ai-code">
+                        <code>{part.text}</code>
+                      </pre>
+                      <div className="ai-actions">
+                        {part.run && (
+                          <button
+                            type="button"
+                            className={
+                              status || rejected
+                                ? "btn compact"
+                                : "btn compact primary"
+                            }
+                            title={
+                              rejected
+                                ? t("ai.rejectedTip")
+                                : status?.state === "failed"
+                                  ? status.summary
+                                  : t("ai.runTip")
+                            }
+                            disabled={busy || !!status || rejected}
+                            onClick={() => run(key, part.text, target)}
+                          >
+                            <Icon
+                              name={
+                                status?.state === "done"
+                                  ? "check"
+                                  : rejected
+                                    ? "close"
+                                    : "play"
+                              }
+                            />
+                            {rejected
+                              ? t("ai.rejected")
+                              : !status
+                                ? t("run.run")
+                                : status.state === "running"
+                                  ? t("run.running")
+                                  : status.state === "done"
+                                    ? status.summary
+                                    : t("run.failed")}
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className={
-                            status ? "btn compact" : "btn compact primary"
-                          }
-                          title={
-                            status?.state === "failed"
-                              ? status.summary
-                              : t("ai.runTip")
-                          }
-                          disabled={busy || !!status}
-                          onClick={() => run(key, part.text, target)}
+                          className="btn compact"
+                          title={t("ai.insertTip")}
+                          onClick={() => onInsert(part.text)}
                         >
-                          <Icon
-                            name={status?.state === "done" ? "check" : "play"}
-                          />
-                          {!status
-                            ? t("run.run")
-                            : status.state === "running"
-                              ? t("run.running")
-                              : status.state === "done"
-                                ? status.summary
-                                : t("run.failed")}
+                          <Icon name="insert" />
+                          {t("ai.insert")}
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn compact"
-                        title={t("ai.insertTip")}
-                        onClick={() => onInsert(part.text)}
-                      >
-                        <Icon name="insert" />
-                        {t("ai.insert")}
-                      </button>
-                      <CopyButton text={part.text} />
+                        <CopyButton text={part.text} />
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  <p key={key} className="ai-text">
-                    {part.text}
-                  </p>
-                );
-              })}
-            {m.role === "error" && <ErrorBox error={m.error} />}
-          </li>
-        ))}
-        {busy && <li className="ai-msg ai-pending">{t("ai.generating")}</li>}
+                  ) : (
+                    <p key={key} className="ai-text">
+                      {part.text}
+                    </p>
+                  );
+                })}
+              {m.role === "reply" && m.end === "stopped" && (
+                <p className="ai-text muted">{t("ai.stopped")}</p>
+              )}
+              {m.role === "error" && <ErrorBox error={m.error} />}
+            </li>
+          ),
+        )}
+        {busy && !streaming && (
+          <li className="ai-msg ai-pending">{t("ai.generating")}</li>
+        )}
       </ol>
       <div className="ai-notices" ref={dockRef} />
 
@@ -440,15 +553,28 @@ export function AiPanel({
             }
           }}
         />
-        <button
-          type="submit"
-          className="btn primary ai-send"
-          aria-label={t("ai.send")}
-          title={t("ai.sendTip")}
-          disabled={!conn || busy || !draft.trim()}
-        >
-          <Icon name="send" />
-        </button>
+        {chat.request ? (
+          <button
+            type="button"
+            className="btn primary ai-send"
+            aria-label={t("ai.stop")}
+            title={t("ai.stopTip")}
+            disabled={chat.request.stopping}
+            onClick={stop}
+          >
+            <Icon name="stop" />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="btn primary ai-send"
+            aria-label={t("ai.send")}
+            title={t("ai.sendTip")}
+            disabled={!conn || busy || !draft.trim()}
+          >
+            <Icon name="send" />
+          </button>
+        )}
       </form>
     </aside>
   );

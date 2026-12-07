@@ -71,6 +71,12 @@ export const en = {
   "ai.composeNoConn": "Select a connection first",
   "ai.send": "Send",
   "ai.sendTip": "Send (Enter)",
+  "ai.stop": "Stop",
+  "ai.stopTip": "Stop generating; what came so far stays",
+  "ai.stopped": "Stopped",
+  "ai.rejected": "Rejected",
+  "ai.rejectedTip":
+    "The answer did not finish, so this query cannot run from here. Insert it to check and run it yourself.",
 } as const;
 
 export const ko: Record<keyof typeof en, string> = {
@@ -145,4 +151,10 @@ export const ko: Record<keyof typeof en, string> = {
   "ai.composeNoConn": "먼저 커넥션을 고르세요",
   "ai.send": "보내기",
   "ai.sendTip": "보내기 (Enter)",
+  "ai.stop": "중지",
+  "ai.stopTip": "생성을 멈춥니다. 그때까지 받은 글은 남습니다",
+  "ai.stopped": "중지됨",
+  "ai.rejected": "거절됨",
+  "ai.rejectedTip":
+    "답이 끝나지 않아 여기서는 이 쿼리를 실행할 수 없습니다. 에디터에 넣어 확인한 뒤 직접 실행하세요.",
 };

@@ -1366,6 +1366,15 @@ export interface AiSettings {
   hasApiKey: boolean;
 }
 
+/** Streamed by `api.aiChat` while an answer comes in. `clear`: drop the text so far (a preamble before a tool call). */
+export type AiChunk = { kind: "text"; text: string } | { kind: "clear" };
+
+/** A finished chat turn: the cleaned-up answer, or what came before Stop. */
+export interface AiReply {
+  text: string;
+  stopped: boolean;
+}
+
 /** The models an ACP agent offers. */
 export interface AcpModelChoice {
   /** The agent's own default: what a new session starts with and what "" means. */

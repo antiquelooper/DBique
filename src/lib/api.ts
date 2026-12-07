@@ -2,6 +2,8 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   AcpModelChoice,
+  AiChunk,
+  AiReply,
   AiSettings,
   BulkReport,
   Charset,
@@ -778,9 +780,26 @@ export const api = {
   /** apiKey: null keeps the stored key, "" clears it. */
   saveAiSettings: (settings: AiSettings, apiKey: string | null) =>
     invoke<void>("save_ai_settings", { settings, apiKey }),
-  /** One chat turn; the answer is text with queries in fenced code blocks. */
-  aiChat: (id: string, message: string, database: string | null) =>
-    invoke<string>("ai_chat", { id, message, database }),
+  /** One chat turn: the answer streams to `onChunk` as it comes, then resolves cleaned up (queries in fenced code blocks). `aiCancel(requestId)` stops it; it then resolves with what came so far. */
+  aiChat: (
+    id: string,
+    requestId: string,
+    message: string,
+    database: string | null,
+    onChunk: (chunk: AiChunk) => void,
+  ) => {
+    const channel = new Channel<AiChunk>();
+    channel.onmessage = onChunk;
+    return invoke<AiReply>("ai_chat", {
+      id,
+      requestId,
+      message,
+      database,
+      onChunk: channel,
+    });
+  },
+  /** Stops an `aiChat` answer; false when it already ended. */
+  aiCancel: (requestId: string) => invoke<boolean>("ai_cancel", { requestId }),
   /** Forgets the connection's chat on the backend and in the agent. */
   aiReset: (id: string) => invoke<void>("ai_reset", { id }),
   /** Runs a query the user approved on a Run card; the result also goes to the AI next turn. */

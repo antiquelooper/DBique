@@ -89,6 +89,8 @@ pub(crate) struct AppState {
     agent: ai::acp::Agent,
     /// AI chat per connection id, in memory only.
     chats: tokio::sync::Mutex<HashMap<String, ai::Chat>>,
+    /// AI answers in progress, for `ai_cancel`.
+    ai_turns: ai::Turns,
     /// Where `Store` lives; DBique's MCP server process loads it from here too.
     config_dir: PathBuf,
 }
@@ -283,6 +285,7 @@ pub fn run() {
                 mongo_runs: Default::default(),
                 agent: ai::acp::Agent::new(app.path().app_cache_dir()?.join("acp-workspace")),
                 chats: Default::default(),
+                ai_turns: Default::default(),
                 config_dir,
             });
             tauri::async_runtime::spawn(ping_sessions(app.handle().clone()));
@@ -434,6 +437,7 @@ pub fn run() {
             commands::get_ai_settings,
             commands::save_ai_settings,
             commands::ai_chat,
+            commands::ai_cancel,
             commands::ai_reset,
             commands::ai_models,
             commands::ai_set_model,

@@ -11,6 +11,7 @@ pub mod redis_tools;
 use std::path::PathBuf;
 
 use serde::Serialize;
+use tauri::ipc::Channel;
 use tauri::{State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
@@ -619,15 +620,22 @@ pub async fn save_ai_settings(
     state.secrets.apply(AI_ACCOUNT, api_key.as_deref())
 }
 
-/// One chat turn on a connection; returns the answer text (queries in fenced code blocks).
-/// `message` may be blank right after `ai_run`: the turn then carries the run's result.
+/// One chat turn on a connection. The answer streams to `on_chunk` as it comes; the result is
+/// the cleaned-up answer (queries in fenced code blocks), or after `ai_cancel(request_id)` what
+/// came until then. `message` may be blank right after `ai_run`: the turn then carries the
+/// run's result.
 #[tauri::command]
 pub async fn ai_chat(
     state: State<'_, AppState>,
     id: String,
+    request_id: String,
     message: String,
     database: Option<String>,
-) -> Result<String> {
+    on_chunk: Channel<ai::Chunk>,
+) -> Result<ai::Reply> {
+    required(&request_id, "Request id")?;
+    // Registered first, so a Stop pressed while the schema loads is not lost.
+    let mut turn = state.ai_turns.start(&request_id);
     let conn = state.connection(&id)?;
     let database = db::target_db(&conn, database.as_deref()).map(str::to_owned);
     let (history, text) = {
@@ -646,10 +654,23 @@ pub async fn ai_chat(
         .await?;
     let system = ai::system_prompt(conn.kind, database.as_deref(), &schema);
     let settings = state.store()?.ai_settings().clone();
+    // A closed panel no longer listens; the answer is still recorded.
+    let mut stream = |chunk: ai::Chunk| {
+        let _ = on_chunk.send(chunk);
+    };
     let reply = match settings.provider {
         Provider::Openai => {
             let api_key = state.secrets.get(AI_ACCOUNT)?;
-            ai::chat(&settings, api_key.as_deref(), &system, &history, &text).await?
+            ai::chat(
+                &settings,
+                api_key.as_deref(),
+                &system,
+                &history,
+                &text,
+                &mut turn.stop,
+                &mut stream,
+            )
+            .await?
         }
         // The agent authenticates itself; DBique's keyring is never handed to it.
         Provider::Acp => {
@@ -665,6 +686,8 @@ pub async fn ai_chat(
                     &history,
                     &text,
                     Some(&mcp),
+                    &mut turn.stop,
+                    &mut stream,
                 )
                 .await?
         }
@@ -675,8 +698,14 @@ pub async fn ai_chat(
         .await
         .entry(id)
         .or_default()
-        .record(text, reply.clone(), database);
+        .record(text, reply.history_text(), database);
     Ok(reply)
+}
+
+/// Stops the answer `request_id` of `ai_chat`. `false` when it already ended.
+#[tauri::command]
+pub fn ai_cancel(state: State<'_, AppState>, request_id: String) -> bool {
+    state.ai_turns.stop(&request_id)
 }
 
 /// Forgets a connection's chat, including the agent session behind it.
