@@ -62,7 +62,7 @@ test("every statement that ran becomes an entry; skipped ones have none", () => 
     ["  SELECT id FROM a ", "UPDATE a SET b = 1", "SELECT x", "SELECT skipped"],
     res,
     1000,
-    "shop",
+    ["shop", "shop", "shop", "shop"],
   );
   assert.equal(entries.length, 3);
   assert.deepEqual(entries[0], {
@@ -92,10 +92,26 @@ test("a stopped statement is recorded as cancelled", () => {
     outcomes: [outcome({ status: "cancelled" })],
     cancelled: true,
   };
-  const [e] = historyEntries(["SELECT SLEEP(9)"], res, 0, null);
+  const [e] = historyEntries(["SELECT SLEEP(9)"], res, 0, [null]);
   assert.equal(e.ok, false);
   assert.equal(e.error, "Cancelled");
   assert.equal(e.db, null);
+});
+
+test("each statement is recorded in the database it ran in", () => {
+  const res: ScriptResult = {
+    outcomes: [outcome(), outcome()],
+    cancelled: false,
+  };
+  const entries = historyEntries(["USE shop", "DELETE FROM orders"], res, 0, [
+    "test",
+    "shop",
+    "shop",
+  ]);
+  assert.deepEqual(
+    entries.map((e) => e.db),
+    ["test", "shop"],
+  );
 });
 
 test("search matches any part of a statement in any case, and the database filter narrows", () => {

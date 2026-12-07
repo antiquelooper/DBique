@@ -3,18 +3,22 @@ import type { HistoryEntry, ScriptResult } from "./types";
 
 // Query history. The backend keeps the entries; this is what the editor does with them.
 
-/** The history entries of the statements a run executed, in order. Skipped statements have no outcome, so they are left out. */
+/**
+ * The history entries of the statements a run executed, in order; `dbs[i]` is the database
+ * statement `i` ran in (a script may move on with `use`). Skipped statements have no outcome,
+ * so they are left out.
+ */
 export function historyEntries(
   statements: string[],
   res: ScriptResult,
   startedAt: number,
-  db: string | null,
+  dbs: (string | null)[],
 ): HistoryEntry[] {
   let at = startedAt;
   return res.outcomes.map((o, i) => {
     const entry: HistoryEntry = {
       at,
-      db,
+      db: dbs[i] ?? null,
       statement: (statements[i] ?? "").trim(),
       durationMs: o.elapsedMs,
       ok: o.status === "ok",

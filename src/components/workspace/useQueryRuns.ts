@@ -53,7 +53,7 @@ export function useQueryRuns({
   /** Query tabs whose result has unapplied edits. */
   dirty: RefObject<Set<string>>;
   connById: (id: string) => Connection | undefined;
-  openQuery: (connId: string) => QueryTab;
+  openQuery: (connId: string, queryDb?: string) => QueryTab;
   continueOnError: boolean;
   pageSize: number;
   host: Host;
@@ -123,26 +123,18 @@ export function useQueryRuns({
         statements,
         { continueOnError, pageSize, page: 0 },
       );
-      // What ran goes to the history and, if it changed the schema, out of the completion cache.
-      recordHistory(
-        c.id,
-        historyEntries(
-          statements,
-          res,
-          startedAt,
-          tab.db ?? c.database ?? null,
-        ),
-      );
-      if (statements.some((s) => changesSchema(c.kind, s))) {
-        invalidateSchema(c.id);
-      }
-      run = buildRun(statements, res);
       // Where each statement ran: MongoDB reports a `use`, MySQL's is read from its text.
       const dbs = [tab.db ?? c.database ?? null];
       res.outcomes.forEach((o, i) => {
         const used = o.status === "ok" ? runner.selects?.(statements[i]) : null;
         dbs.push(o.result?.mongo?.select ?? used ?? dbs[i]);
       });
+      // What ran goes to the history and, if it changed the schema, out of the completion cache.
+      recordHistory(c.id, historyEntries(statements, res, startedAt, dbs));
+      if (statements.some((s) => changesSchema(c.kind, s))) {
+        invalidateSchema(c.id);
+      }
+      run = buildRun(statements, res);
       run.sets = run.sets.map((set) => ({ ...set, db: dbs[set.statement] }));
       const last = dbs[dbs.length - 1];
       if (last && last !== dbs[0]) moved = last;
@@ -327,7 +319,10 @@ export function useQueryRuns({
     }
   };
 
-  /** An approved AI run finished: show it in the connection's query tab, without leaving another connection's. */
+  /**
+   * An approved AI run finished: show it in the connection's query tab, without leaving another
+   * connection's. A tab with unapplied edits or a run of its own keeps them: a new tab shows it.
+   */
   const showRan = (
     connId: string,
     ran: {
@@ -341,9 +336,9 @@ export function useQueryRuns({
     const cur = find(s, s.active);
     const here = connOf(cur) === connId;
     let tab = cur?.kind === "query" && here ? cur : recentQuery(s, connId);
-    if (!tab) {
+    if (!tab || dirty.current.has(tab.id) || running.current.has(tab.id)) {
       if (!here) return;
-      tab = openQuery(connId);
+      tab = openQuery(connId, ran.database ?? undefined);
     }
     const id = tab.id;
     const { query, database, ...outcome } = ran;
@@ -359,11 +354,10 @@ export function useQueryRuns({
       });
       return;
     }
-    update((s) =>
-      patchQuery(here ? show(s, id) : s, id, {
-        run: singleRun(query, outcome),
-      }),
-    );
+    // Its Export and pages run where the AI ran it, not in the tab's database.
+    const run = singleRun(query, outcome);
+    run.sets = run.sets.map((set) => ({ ...set, db: database }));
+    update((s) => patchQuery(here ? show(s, id) : s, id, { run }));
   };
 
   return {

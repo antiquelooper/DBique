@@ -1794,14 +1794,14 @@ const QueryPane = memo(function QueryPane({
 
 /**
  * What the result tools (editing, menus, export) read: a MongoDB result's own command and
- * database, whatever syntax the statement was written in, else the statement's text and the tab's
- * database.
+ * database, whatever syntax the statement was written in, else the statement's text and the
+ * database it ran in (a script may have moved the tab on with `use`).
  */
 function originOf(set: ResultSet, db: string | undefined) {
   const origin = set.result.mongo;
   return {
     query: origin?.command ? JSON.stringify(origin.command) : set.sql,
-    db: origin?.database ?? db,
+    db: origin?.database ?? set.db ?? db,
   };
 }
 
@@ -1847,8 +1847,8 @@ function ResultArea({
     );
   }
   const { result, sql: query } = set;
+  const origin = originOf(set, db);
   if (result.documents) {
-    const origin = originOf(set, db);
     return (
       <DocumentView
         result={result}
@@ -1903,10 +1903,10 @@ function ResultArea({
       menu={(at) =>
         joinGroups(
           gridEditEntries(editing, at),
-          grid?.({ ...at, conn, db, query, result, host }) ?? [],
+          grid?.({ ...at, conn, db: origin.db, query, result, host }) ?? [],
         )
       }
-      source={{ conn, db, query, host }}
+      source={{ conn, db: origin.db, query, host }}
     />
   );
 }
