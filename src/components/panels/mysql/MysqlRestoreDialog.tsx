@@ -10,6 +10,7 @@ import type {
 } from "../../../lib/types";
 import { formatBytes, formatMs } from "../../../lib/util";
 import { Modal } from "../../Modal";
+import { restorePreview } from "./restorePreview";
 
 const num = (n: number) => n.toLocaleString(locale());
 
@@ -109,8 +110,7 @@ export function MysqlRestoreDialog({
   const clash = target === "new" && existing.includes(newName.toLowerCase());
   const blocked =
     pick.statements === 0 || (target === "new" && (newName === "" || clash));
-  // A new database starts empty, so a DROP there loses nothing, unless the file may leave it.
-  const danger = pick.dropped.total > 0 && (target === "here" || !ignore);
+  const preview = restorePreview(pick, target === "new", ignore);
 
   return (
     <Modal
@@ -132,7 +132,7 @@ export function MysqlRestoreDialog({
           </button>
           <button
             type="submit"
-            className={danger ? "btn danger" : "btn primary"}
+            className={preview.dangerous ? "btn danger" : "btn primary"}
             disabled={blocked}
           >
             {tr("restore.restore")}
@@ -147,18 +147,18 @@ export function MysqlRestoreDialog({
       </p>
       <ul className="scan-list">
         <Found
-          list={pick.dropped}
+          list={preview.dropped}
           what={tr("restore.dropped")}
-          danger={danger}
+          danger={preview.dangerous}
         />
-        <Found list={pick.created} what={tr("restore.created")} />
+        <Found list={preview.created} what={tr("restore.created")} />
         <Found list={pick.routines} what={tr("restore.routines")} />
         <Found
-          list={pick.databaseStatements}
+          list={preview.outside}
           what={tr(ignore ? "restore.dbSkipped" : "restore.dbRun")}
           danger={!ignore}
         />
-        {pick.dropped.total + pick.created.total + pick.routines.total ===
+        {preview.dropped.total + preview.created.total + pick.routines.total ===
           0 && <li>{tr("restore.nothing")}</li>}
       </ul>
       <label className="field">

@@ -5,13 +5,13 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use mysql_async::{Conn, Error as MyError, Pool, prelude::Queryable};
 use serde::{Deserialize, Serialize};
 
-use super::{execute, get_conn, run_on, use_db};
-use crate::db::{Paging, QueryResult, ROW_LIMIT, TotalKind, protect};
+use super::{get_conn, kill_query, run_on, use_db};
+use crate::db::{Paging, QueryResult, ROW_LIMIT, TotalKind, elapsed_ms, protect};
 use crate::error::{AppError, Result};
 use crate::store::{Connection, Kind as Engine};
 
@@ -19,6 +19,8 @@ use crate::store::{Connection, Kind as Engine};
 pub const MAX_RESULT_SETS: usize = 20;
 /// The server's "query execution was interrupted", which `KILL QUERY` makes a statement fail with.
 const ER_QUERY_INTERRUPTED: u16 = 1317;
+/// The server's "duplicate column name", which a derived table (the `COUNT(*)` wrapper) refuses.
+const ER_DUP_FIELDNAME: u16 = 1060;
 /// Server-side limit for `Count`, so a count over a huge table gives up instead of hanging.
 const COUNT_TIMEOUT_MS: u32 = 30_000;
 
@@ -149,8 +151,8 @@ pub async fn run_script(
             break;
         }
         let started = Instant::now();
-        let ran = run_page(&mut c, sql, options.page, size).await;
-        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let ran = run_page(pool, &mut c, sql, options.page, size).await;
+        let elapsed_ms = elapsed_ms(started);
         let stopping = running.cancelled.load(Ordering::SeqCst);
         let (outcome, go_on) = match ran {
             Ok(result) if stopping && slept_through_kill(&result) => (
@@ -227,15 +229,16 @@ fn slept_through_kill(result: &QueryResult) -> bool {
 /// One statement, as page `page` of `size` rows when it is a plain SELECT (`page_sql`), else
 /// whole up to the row cap.
 async fn run_page(
+    pool: &Pool,
     c: &mut Conn,
     sql: &str,
     page: usize,
     size: usize,
 ) -> std::result::Result<QueryResult, MyError> {
     let Some(paged) = page_sql(sql, page, size) else {
-        return run_on(c, sql, ROW_LIMIT).await;
+        return run_on(pool, c, sql, ROW_LIMIT).await;
     };
-    let mut result = run_on(c, &paged, size + 1).await?;
+    let mut result = run_on(pool, c, &paged, size + 1).await?;
     let has_more = result.rows.len() > size;
     result.rows.truncate(size);
     result.truncated = false;
@@ -265,11 +268,7 @@ pub async fn cancel(pool: &Pool, runs: &Runs, request_id: &str) -> Result<bool> 
     running.cancelled.store(true, Ordering::SeqCst);
     let id = running.conn_id.load(Ordering::SeqCst);
     if id != 0 {
-        let mut killer = get_conn(pool).await?;
-        killer
-            .query_drop(format!("KILL QUERY {id}"))
-            .await
-            .map_err(AppError::query)?;
+        kill_query(pool, id).await?;
     }
     Ok(true)
 }
@@ -278,13 +277,44 @@ pub async fn cancel(pool: &Pool, runs: &Runs, request_id: &str) -> Result<bool> 
 pub async fn count_rows(pool: &Pool, db: Option<&str>, sql: &str) -> Result<u64> {
     let query = count_sql(sql)
         .ok_or_else(|| AppError::Invalid("Only a plain SELECT statement can be counted".into()))?;
-    let result = execute(pool, &query, db).await?;
-    result
-        .rows
-        .first()
-        .and_then(|row| row.first())
-        .and_then(serde_json::Value::as_u64)
-        .ok_or_else(|| AppError::internal("The server returned no count"))
+    let mut c = get_conn(pool).await?;
+    use_db(&mut c, db).await?;
+    match run_on(pool, &mut c, &query, ROW_LIMIT).await {
+        Ok(result) => result
+            .rows
+            .first()
+            .and_then(|row| row.first())
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| AppError::internal("The server returned no count")),
+        Err(MyError::Server(e)) if e.code == ER_DUP_FIELDNAME => {
+            count_streamed(pool, &mut c, sql).await
+        }
+        Err(e) => Err(AppError::query(e)),
+    }
+}
+
+/// Counts the rows of `sql` as they stream, for a statement `COUNT(*)` cannot wrap: `SELECT *`
+/// over a join repeats a column name, which a derived table does not allow. The rows are not
+/// kept. The same 30 s limit as the wrapper's; past it the statement is killed.
+async fn count_streamed(pool: &Pool, c: &mut Conn, sql: &str) -> Result<u64> {
+    let id = c.id();
+    let counted = tokio::time::timeout(Duration::from_millis(COUNT_TIMEOUT_MS.into()), async {
+        let mut result = c.query_iter(sql).await?;
+        let mut rows = 0;
+        while result.next().await?.is_some() {
+            rows += 1;
+        }
+        Ok::<u64, MyError>(rows)
+    })
+    .await;
+    match counted {
+        Ok(rows) => rows.map_err(AppError::query),
+        Err(_) => {
+            // `c` is still ours here, so the kill cannot hit a later user of the connection.
+            let _ = kill_query(pool, id).await;
+            Err(AppError::query("Counting took longer than 30 s"))
+        }
+    }
 }
 
 // --- Paging: rewriting a statement into one page of its rows ---

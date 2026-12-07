@@ -280,14 +280,22 @@ export interface RestoreScan {
   bytes: number;
   /** Statements in the file, numbered as the restore numbers them. */
   statements: number;
-  /** Tables a DROP TABLE removes. */
+  /** Tables a DROP TABLE removes, named without a database: the one restored into. */
   dropped: NameList;
-  /** Tables a CREATE TABLE makes. */
+  /** Tables dropped by a statement that names the database the scan was started on, and no other. */
+  droppedSame: NameList;
+  /** Tables dropped by a statement that names another database; a statement with several tables goes by its farthest ("a, other.b" lists both here). */
+  droppedOther: NameList;
+  /** Tables a CREATE TABLE makes, split like `dropped`. */
   created: NameList;
+  createdSame: NameList;
+  createdOther: NameList;
   /** Triggers, procedures, functions and events the file creates, as "TRIGGER name". */
   routines: NameList;
-  /** USE and CREATE/DROP/ALTER DATABASE statements, as "USE name". */
+  /** Statements reaching beyond the database the scan was started on: USE, CREATE/DROP/ALTER DATABASE, users and roles, global settings, and table statements naming another database ("USE name"). */
   databaseStatements: NameList;
+  /** Table statements naming the database the scan was started on ("DELETE db.table"): they run in a restore into it, and reach beyond a new database. */
+  sameDatabase: NameList;
 }
 
 /** A scanned file; `token` stands for it in `mysqlRestoreRun`. */

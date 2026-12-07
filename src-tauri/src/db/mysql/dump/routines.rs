@@ -4,6 +4,7 @@
 use mysql_async::{Conn, Row};
 
 use super::strip_definer;
+use crate::db::mysql::tools::sql::quote_str;
 use crate::db::mysql::{exec_rows, query_row, quote_ident};
 use crate::error::{AppError, Result};
 
@@ -120,11 +121,6 @@ pub(super) async fn definition(
     ))
 }
 
-/// A single-quoted string for a setting the server reports (`sql_mode`, `time_zone`).
-fn quote(text: &str) -> String {
-    format!("'{}'", text.replace('\\', "\\\\").replace('\'', "\\'"))
-}
-
 /// `DELIMITER ;;` ... `DELIMITER ;` around the statements that create one object. The object
 /// keeps the `sql_mode` it was made under (it changes how its body behaves) and an event its
 /// `time_zone`; both are put back afterwards for the rest of the file. `;;` ends a statement
@@ -139,12 +135,12 @@ fn block(
 ) -> String {
     let mut out = format!(
         "DELIMITER ;;\nSET @saved_sql_mode = @@sql_mode;;\nSET sql_mode = {};;\n",
-        quote(sql_mode)
+        quote_str(sql_mode)
     );
     if let Some(zone) = time_zone {
         out.push_str(&format!(
             "SET @saved_time_zone = @@time_zone;;\nSET time_zone = {};;\n",
-            quote(zone)
+            quote_str(zone)
         ));
     }
     if drop {
@@ -205,11 +201,6 @@ mod tests {
         let create = text.find("CREATE EVENT").unwrap();
         let reset = text.find("SET time_zone = @saved_time_zone;;").unwrap();
         assert!(set < create && create < reset, "{text}");
-    }
-
-    #[test]
-    fn quotes_settings_with_mysql_escapes() {
-        assert_eq!(quote("a'b\\c"), "'a\\'b\\\\c'");
     }
 
     #[test]

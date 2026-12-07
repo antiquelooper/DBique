@@ -396,7 +396,7 @@ async fn triggers_routines_and_events_round_trip_and_work() {
     );
 
     // What `restore` will say about the file, before it runs anything.
-    let scanned = scan(&path).await.unwrap();
+    let scanned = scan(&path, dst).await.unwrap();
     assert_eq!(scanned.dropped.names, ["audit", "orders", "users"]);
     assert_eq!(scanned.created.names, ["audit", "orders", "users"]);
     assert_eq!(scanned.database_statements.total, 0);
@@ -591,7 +591,7 @@ async fn use_and_database_statements_are_skipped_unless_asked_for() {
     )
     .unwrap();
 
-    let scanned = scan(&file).await.unwrap();
+    let scanned = scan(&file, dst).await.unwrap();
     assert_eq!(scanned.statements, 7);
     assert_eq!(
         scanned.database_statements.names,

@@ -7,7 +7,8 @@ mod routines;
 pub(super) mod splitter;
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use mysql_async::consts::ColumnType;
@@ -18,8 +19,9 @@ use tokio::fs::File;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
 use self::routines::Kind;
-use super::{BINARY_CHARSET, exec_rows, get_conn, query_row, quote_ident};
-use crate::db::result_export::{part_path, settle_part};
+use super::{BINARY_CHARSET, exec_rows, get_conn, query_row, quote_ident, use_db};
+use crate::db::elapsed_ms;
+use crate::db::result_export::{WRITE_BUFFER, part_path, settle_part};
 use crate::error::{AppError, Result};
 
 use self::restore::{RestoreOptions, RestoreReport};
@@ -28,7 +30,6 @@ use self::restore::{RestoreOptions, RestoreReport};
 const INSERT_TARGET: usize = 1 << 20;
 /// Tables and views `schema_ddl` includes at most.
 pub const SCHEMA_OBJECT_LIMIT: usize = 2000;
-const WRITE_BUFFER: usize = 256 << 10;
 
 /// TIMESTAMP values are read in UTC (`UTC_SESSION` on the reading connection) and loaded back in
 /// UTC (`UTC_HEADER` … `UTC_FOOTER` in the file), so a server in another zone does not shift them;
@@ -208,14 +209,54 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(month <= 2), month, day)
 }
 
-pub(super) fn millis(since: Instant) -> u64 {
-    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
-}
+type PickList = Vec<(String, PathBuf)>;
 
-pub(super) async fn use_db(c: &mut Conn, db: &str) -> Result<()> {
-    c.query_drop(format!("USE {}", quote_ident(db)))
-        .await
-        .map_err(AppError::query)
+/// Files the user picked, by token. The frontend only ever holds the token, so it cannot make
+/// the backend read or run a path of its choosing.
+pub(super) struct Picks(Mutex<PickList>);
+
+impl Picks {
+    /// Picks remembered at once; the oldest is forgotten first.
+    const MAX: usize = 8;
+
+    pub(super) const fn new() -> Self {
+        Self(Mutex::new(Vec::new()))
+    }
+
+    pub(super) fn remember(&self, path: PathBuf) -> Result<String> {
+        let token = uuid::Uuid::new_v4().to_string();
+        let mut picks = self.lock()?;
+        picks.push((token.clone(), path));
+        if picks.len() > Self::MAX {
+            picks.remove(0);
+        }
+        Ok(token)
+    }
+
+    /// The path behind `token`, which stays remembered.
+    pub(super) fn recall(&self, token: &str) -> Result<PathBuf> {
+        let picks = self.lock()?;
+        Ok(picks[Self::position(&picks, token)?].1.clone())
+    }
+
+    /// The path behind `token`, forgotten: a token works once.
+    pub(super) fn take(&self, token: &str) -> Result<PathBuf> {
+        let mut picks = self.lock()?;
+        let at = Self::position(&picks, token)?;
+        Ok(picks.remove(at).1)
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, PickList>> {
+        self.0
+            .lock()
+            .map_err(|_| AppError::Internal("The picked files are unavailable".into()))
+    }
+
+    fn position(picks: &PickList, token: &str) -> Result<usize> {
+        picks.iter().position(|(t, _)| t == token).ok_or_else(|| {
+            AppError::NotFound("The file is no longer selected; pick it again".into())
+        })
+    }
 }
 
 /// Base tables and views of `db`, each in name order.
@@ -250,32 +291,49 @@ pub(super) async fn show_create(c: &mut Conn, kind: &str, db: &str, name: &str) 
         .ok_or_else(|| AppError::query(format!("SHOW CREATE {kind} {name} returned no statement")))
 }
 
-/// The columns a row INSERT can set, as (INSERT column list, SELECT list). Generated columns are
-/// left out (the server refuses explicit values) and invisible ones are in (`SELECT *` skips them).
-/// The text protocol prints a FLOAT with 6 digits, which would change the value; as a DOUBLE it
-/// prints exactly what the FLOAT holds, and loading that into the FLOAT column gives it back.
-async fn insertable_columns(c: &mut Conn, db: &str, table: &str) -> Result<(String, String)> {
+/// The columns of `table` as (column list, SELECT list). A row INSERT cannot set generated
+/// columns (the server refuses explicit values), so they are in only with `generated`; invisible
+/// ones are always in (`SELECT *` skips them).
+pub(super) async fn column_lists(
+    c: &mut Conn,
+    db: &str,
+    table: &str,
+    generated: bool,
+) -> Result<(String, String)> {
     let columns: Vec<(String, String)> = exec_rows(
         c,
-        "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS \
-         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COALESCE(GENERATION_EXPRESSION, '') = '' \
-         ORDER BY ORDINAL_POSITION",
+        format!(
+            "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? {}ORDER BY ORDINAL_POSITION",
+            if generated {
+                ""
+            } else {
+                "AND COALESCE(GENERATION_EXPRESSION, '') = '' "
+            }
+        ),
         (db, table),
     )
     .await?;
+    Ok(select_lists(&columns))
+}
+
+/// The text protocol prints a FLOAT with 6 digits, which would change the value; as a DOUBLE it
+/// prints exactly what the FLOAT holds, and loading that into the FLOAT column gives it back. The
+/// alias keeps the column's name for the header of an export.
+fn select_lists(columns: &[(String, String)]) -> (String, String) {
     let names: Vec<String> = columns.iter().map(|(name, _)| quote_ident(name)).collect();
     let selects: Vec<String> = columns
         .iter()
         .zip(&names)
         .map(|((_, ty), name)| {
             if ty.eq_ignore_ascii_case("float") {
-                format!("{name} + 0e0")
+                format!("{name} + 0e0 AS {name}")
             } else {
                 name.clone()
             }
         })
         .collect();
-    Ok((names.join(","), selects.join(",")))
+    (names.join(","), selects.join(","))
 }
 
 /// Writes `database` to `path` as SQL with the default options. A failure leaves any earlier
@@ -297,7 +355,7 @@ type TableRow = (String, String, Option<u64>, Option<u64>, Option<u64>);
 /// Tables and views of `database` with the server's size estimates, for the dump dialog.
 pub async fn dump_plan(pool: &Pool, db: &str) -> Result<DumpPlan> {
     let mut c = get_conn(pool).await?;
-    use_db(&mut c, db).await?;
+    use_db(&mut c, Some(db)).await?;
     // MySQL 8 caches table statistics for a day; the list wants the current ones. Servers without
     // the setting (5.7, MariaDB) do not need it, so its error is ignored.
     let _ = c
@@ -342,7 +400,7 @@ pub async fn dump_with(
     // Before the file exists: a wrong database name must not truncate the user's file. Selecting
     // the database also makes SHOW CREATE VIEW leave out its name, so the dump loads into any
     // database.
-    use_db(&mut c, db).await?;
+    use_db(&mut c, Some(db)).await?;
     let outcome = dump_to(&mut c, db, path, options).await;
     // Ends the snapshot even if the pool does not reset the connection; an open transaction
     // would keep metadata locks that block other sessions' DDL.
@@ -350,7 +408,7 @@ pub async fn dump_with(
     let mut report = outcome?;
     report.path = path.display().to_string();
     report.bytes = tokio::fs::metadata(path).await.map_or(0, |m| m.len());
-    report.elapsed_ms = millis(started);
+    report.elapsed_ms = elapsed_ms(started);
     Ok(report)
 }
 
@@ -599,7 +657,7 @@ async fn dump_rows_with(
     w: &mut BufWriter<File>,
 ) -> Result<u64> {
     let name = quote_ident(table);
-    let (columns, selects) = insertable_columns(c, db, table).await?;
+    let (columns, selects) = column_lists(c, db, table, false).await?;
     let head = format!("{} {name} ({columns}) VALUES\n", mode.verb());
     let mut result = c
         .query_iter(format!("SELECT {selects} FROM {}.{name}", quote_ident(db)))
@@ -825,7 +883,7 @@ pub struct SchemaDdl {
 /// view DEFINER. Capped at `SCHEMA_OBJECT_LIMIT` objects; `shown` and `total` say when it is.
 pub async fn schema_ddl(pool: &Pool, db: &str, table: Option<&str>) -> Result<SchemaDdl> {
     let mut c = get_conn(pool).await?;
-    use_db(&mut c, db).await?;
+    use_db(&mut c, Some(db)).await?;
     let (mut tables, mut views) = list_names(&mut c, db).await?;
     if let Some(only) = table {
         tables.retain(|t| t == only);
@@ -1192,5 +1250,37 @@ mod tests {
         assert_eq!(within_limit(3, 2, 3), (3, 0));
         assert_eq!(within_limit(3, 2, 2), (2, 0));
         assert_eq!(within_limit(0, 5, 2), (0, 2));
+    }
+
+    #[test]
+    fn floats_are_selected_as_doubles_under_their_own_name() {
+        let columns = [
+            ("id".to_string(), "int".to_string()),
+            ("price".to_string(), "FLOAT".to_string()),
+            ("ratio".to_string(), "double".to_string()),
+        ];
+        assert_eq!(
+            select_lists(&columns),
+            (
+                "`id`,`price`,`ratio`".to_string(),
+                "`id`,`price` + 0e0 AS `price`,`ratio`".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn picks_are_found_by_token_and_the_oldest_is_pushed_out() {
+        let picks = Picks::new();
+        let token = picks.remember(PathBuf::from("a.sql")).unwrap();
+        assert_eq!(picks.recall(&token).unwrap(), PathBuf::from("a.sql"));
+        assert_eq!(picks.recall(&token).unwrap(), PathBuf::from("a.sql"));
+        assert!(matches!(picks.recall("nope"), Err(AppError::NotFound(_))));
+        assert_eq!(picks.take(&token).unwrap(), PathBuf::from("a.sql"));
+        assert!(picks.take(&token).is_err(), "a taken token works once");
+        let first = picks.remember(PathBuf::from("b.sql")).unwrap();
+        for i in 0..Picks::MAX {
+            picks.remember(PathBuf::from(format!("{i}.sql"))).unwrap();
+        }
+        assert!(picks.recall(&first).is_err());
     }
 }

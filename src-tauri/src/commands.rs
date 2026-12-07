@@ -487,13 +487,18 @@ pub async fn mysql_dump(
 }
 
 /// First step of a restore: the user picks a `.sql` file, which is scanned (nothing runs) so
-/// the frontend can say what it would do. `None` if they cancel the file dialog.
+/// the frontend can say what it would do in `database`, the one right-clicked. `None` if they
+/// cancel the file dialog.
 #[tauri::command]
-pub async fn mysql_restore_pick(window: WebviewWindow) -> Result<Option<RestorePick>> {
+pub async fn mysql_restore_pick(
+    window: WebviewWindow,
+    database: String,
+) -> Result<Option<RestorePick>> {
+    required(&database, "Database")?;
     let Some(path) = pick_path(&window, "Choose a .sql file", SQL_FILES, None).await? else {
         return Ok(None);
     };
-    restore::pick(path).await.map(Some)
+    restore::pick(path, &database).await.map(Some)
 }
 
 /// Second step: runs the picked file (by `token`) in `database`, or in a new database first.

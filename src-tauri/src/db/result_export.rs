@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use tokio::fs::File;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
+use super::elapsed_ms;
 use super::mysql::dump::file_safe;
 use crate::error::{AppError, Result};
 
@@ -25,7 +26,8 @@ const XLSX_MAX_ROWS: u64 = 1_048_575;
 const XLSX_MAX_CELL: usize = 32_767;
 /// Digits an Excel number keeps exactly (it is a double).
 const XLSX_EXACT_DIGITS: usize = 15;
-const WRITE_BUFFER: usize = 256 << 10;
+/// Write buffer of every file a table or result export (and a dump) streams to.
+pub(super) const WRITE_BUFFER: usize = 256 << 10;
 
 // The cap is what keeps an Excel export under the sheet limit; `xlsx_room` stays as the guard.
 const _: () = assert!(ROW_CAP <= XLSX_MAX_ROWS);
@@ -146,10 +148,6 @@ fn xlsx_error(e: XlsxError) -> AppError {
 
 fn write_error(e: std::io::Error) -> AppError {
     AppError::Internal(format!("Cannot write the export file: {e}"))
-}
-
-fn elapsed_ms(started: Instant) -> u64 {
-    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 enum Sink {

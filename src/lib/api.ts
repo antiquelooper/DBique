@@ -231,8 +231,9 @@ export const api = {
   /** Opens a native save dialog and dumps `database` there as `options` say; null when the user cancels. */
   mysqlDump: (id: string, database: string, options: DumpOptions) =>
     invoke<DumpReport | null>("mysql_dump", { id, database, options }),
-  /** Opens a native file dialog and scans the chosen .sql file (nothing runs); null when the user cancels. */
-  mysqlRestorePick: () => invoke<RestorePick | null>("mysql_restore_pick"),
+  /** Opens a native file dialog and scans the chosen .sql file as a restore into `database` would see it (nothing runs); null when the user cancels. */
+  mysqlRestorePick: (database: string) =>
+    invoke<RestorePick | null>("mysql_restore_pick", { database }),
   /** Runs the picked file (by `token`) in `database`, or in a new database created first. Confirm with the user first. */
   mysqlRestoreRun: (
     id: string,

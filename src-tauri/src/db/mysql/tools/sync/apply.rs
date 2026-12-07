@@ -7,8 +7,7 @@ use serde::Serialize;
 
 use super::load::schema_defs;
 use super::{SchemaDefs, SyncOptions, SyncPlan, plan};
-use crate::db::mysql::dump::use_db;
-use crate::db::mysql::get_conn;
+use crate::db::mysql::{get_conn, use_db};
 use crate::error::{AppError, Result};
 
 impl SyncPlan {
@@ -16,7 +15,7 @@ impl SyncPlan {
     async fn run(&self, pool: &Pool, selected: &[String]) -> Result<SyncReport> {
         let (_, statements) = self.statements(selected);
         let mut c = get_conn(pool).await?;
-        use_db(&mut c, &self.database).await?;
+        use_db(&mut c, Some(&self.database)).await?;
         let mut done = 0;
         let mut error = None;
         for sql in &statements {
@@ -46,6 +45,19 @@ pub struct SyncReport {
     pub error: Option<String>,
 }
 
+/// Whether B still holds what the plan was made from. The next AUTO_INCREMENT value is data, not
+/// structure (as in `TableDef::same_structure`): it moves with every insert, so it must not make
+/// a reviewed plan unappliable.
+fn unchanged(mut live: SchemaDefs, reviewed: &SchemaDefs) -> bool {
+    let mut reviewed = reviewed.clone();
+    for defs in [&mut live, &mut reviewed] {
+        for table in &mut defs.tables {
+            table.def.options.auto_increment = None;
+        }
+    }
+    live == reviewed
+}
+
 /// Runs the chosen items on B (`pool`, database `db_b`) one statement at a time. B is read again
 /// first and must still be what `b` says, so the plan the user reviewed is the plan that runs.
 pub async fn apply(
@@ -64,10 +76,56 @@ pub async fn apply(
     }
     let plan = plan(a, b, options)?;
     let only = options.pair.as_ref().map(|(_, y)| vec![y.clone()]);
-    if schema_defs(pool, db_b, only.as_deref(), false).await? != *b {
+    if !unchanged(schema_defs(pool, db_b, only.as_deref(), false).await?, b) {
         return Err(AppError::invalid(format!(
             "{db_b} changed since it was compared. Reload the comparison and review again."
         )));
     }
     plan.run(pool, selected).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::TableSchema;
+    use super::*;
+    use crate::db::mysql::tools::alter::{TableDef, TableOptions};
+
+    fn defs(engine: &str, counter: Option<u64>) -> SchemaDefs {
+        SchemaDefs {
+            database: "b".into(),
+            tables: vec![TableSchema {
+                name: "t".into(),
+                def: TableDef {
+                    columns: Vec::new(),
+                    primary_key: Vec::new(),
+                    indexes: Vec::new(),
+                    options: TableOptions {
+                        engine: Some(engine.into()),
+                        collation: None,
+                        comment: String::new(),
+                        auto_increment: counter,
+                        convert: false,
+                    },
+                },
+                foreign_keys: Vec::new(),
+                create_sql: String::new(),
+            }],
+            views: Vec::new(),
+            skipped: Vec::new(),
+            collations: Vec::new(),
+            srids: false,
+        }
+    }
+
+    #[test]
+    fn a_moved_auto_increment_counter_is_not_a_change_but_structure_is() {
+        assert!(unchanged(
+            defs("InnoDB", Some(901)),
+            &defs("InnoDB", Some(5))
+        ));
+        assert!(!unchanged(
+            defs("MyISAM", Some(5)),
+            &defs("InnoDB", Some(5))
+        ));
+    }
 }

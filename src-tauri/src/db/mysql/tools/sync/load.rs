@@ -7,12 +7,12 @@ use mysql_async::Pool;
 
 use super::{ForeignKeyDef, SchemaDefs, Skipped, TableSchema, ViewSchema};
 use crate::db::mysql::dump::{
-    SCHEMA_OBJECT_LIMIT, order_views, show_create, strip_auto_increment, strip_definer, use_db,
+    SCHEMA_OBJECT_LIMIT, order_views, show_create, strip_auto_increment, strip_definer,
     view_dependencies,
 };
 use crate::db::mysql::tools::alter;
 use crate::db::mysql::tools::{FK_COLUMNS, FkRow};
-use crate::db::mysql::{exec_rows, get_conn};
+use crate::db::mysql::{exec_rows, get_conn, use_db};
 use crate::error::{AppError, Result};
 
 /// (table, constraint, columns…) rows of every foreign key in the scope, grouped by table.
@@ -68,7 +68,7 @@ pub async fn schema_defs(
     let mut c = get_conn(pool).await?;
     // `SHOW CREATE VIEW` leaves the qualifier off the tables of the current database; with
     // another one current the text would depend on which pooled connection answered.
-    use_db(&mut c, db).await?;
+    use_db(&mut c, Some(db)).await?;
     let listed: Vec<(String, String)> = exec_rows(
         &mut c,
         "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES \

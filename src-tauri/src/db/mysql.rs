@@ -7,16 +7,18 @@ use std::fmt::Write;
 
 use mysql_async::consts::ColumnType;
 use mysql_async::prelude::*;
-use mysql_async::{ChangeUserOpts, Column, Conn, OptsBuilder, Params, Pool, Row, SslOpts};
+use mysql_async::{
+    ChangeUserOpts, Column, Conn, OptsBuilder, Params, Pool, Row, SslOpts, TextProtocol,
+};
 use serde::Serialize;
 use serde_json::Value as Json;
 
 use super::{
     CONNECT_TIMEOUT, Capped, FIELD_LIMIT, LIST_LIMIT, ObjectKind, ObjectNode, QueryResult,
-    ROW_LIMIT, bytes_value, float_value, hex_value, int_value, single_level, tls_ca_pem,
+    ROW_LIMIT, bytes_value, float_value, hex_value, int_value, protect, single_level, tls_ca_pem,
 };
 use crate::error::{AppError, Result};
-use crate::store::Connection;
+use crate::store::{Connection, Kind};
 
 /// Tables described to the AI at most, to keep the prompt bounded.
 const SCHEMA_TABLE_LIMIT: usize = 200;
@@ -373,19 +375,48 @@ pub(super) async fn use_db(c: &mut Conn, db: Option<&str>) -> Result<()> {
 pub async fn execute(pool: &Pool, query: &str, db: Option<&str>) -> Result<QueryResult> {
     let mut c = get_conn(pool).await?;
     use_db(&mut c, db).await?;
-    run_on(&mut c, query, ROW_LIMIT)
+    run_on(pool, &mut c, query, ROW_LIMIT)
         .await
         .map_err(AppError::query)
 }
 
-/// The first result set of `query` on `c`, at most `limit` rows (`truncated` says there were
-/// more). The server's error comes back unmapped so a script can tell a cancelled statement
-/// (error 1317) and a dead connection from an ordinary failure.
+/// `KILL QUERY` from a second connection for the statement running on server connection `id`,
+/// which ends it with error 1317 and leaves its connection usable.
+pub(super) async fn kill_query(pool: &Pool, id: u32) -> Result<()> {
+    get_conn(pool)
+        .await?
+        .query_drop(format!("KILL QUERY {id}"))
+        .await
+        .map_err(AppError::query)
+}
+
+/// Ends a result the caller has read enough of. Dropped as it is, the rest is read and thrown away
+/// before the connection is used again, which for a big table is every remaining row; killing
+/// the statement makes the server stop and the drain here swallows the error it ends with. Run
+/// while `result` still holds the connection, so the kill cannot reach another user of it. A write
+/// is left to finish (a statement cut in half is worse than a drained one), and a failed kill
+/// leaves the drain as it was.
+pub(super) async fn stop_stream(
+    pool: &Pool,
+    id: u32,
+    query: &str,
+    result: &mut mysql_async::QueryResult<'_, '_, TextProtocol>,
+) {
+    if !protect::is_write(Kind::Mysql, query) && kill_query(pool, id).await.is_ok() {
+        while result.next().await.is_ok_and(|row| row.is_some()) {}
+    }
+}
+
+/// The first result set of `query` on `c` (server connection `c.id()`), at most `limit` rows
+/// (`truncated` says there were more). The server's error comes back unmapped so a script can tell
+/// a cancelled statement (error 1317) and a dead connection from an ordinary failure.
 pub(super) async fn run_on(
+    pool: &Pool,
     c: &mut Conn,
     query: &str,
     limit: usize,
 ) -> Result<QueryResult, mysql_async::Error> {
+    let id = c.id();
     let mut result = c.query_iter(query).await?;
     let columns = result.columns().unwrap_or_default();
     if columns.is_empty() {
@@ -398,8 +429,8 @@ pub(super) async fn run_on(
     let mut truncated = false;
     while let Some(row) = result.next().await? {
         if rows.len() == limit {
-            // The rest is drained before the connection's next command, or by the pool's
-            // recycler once it is dropped.
+            // The rest of the result would be read and thrown away otherwise.
+            stop_stream(pool, id, query, &mut result).await;
             truncated = true;
             break;
         }

@@ -15,8 +15,7 @@ use serde_json::{Map, Value as Json};
 
 use super::csv;
 use super::transfer::csv_field;
-use crate::db::mysql::dump::use_db;
-use crate::db::mysql::{ColumnKind, cell, column_kind, get_conn};
+use crate::db::mysql::{ColumnKind, cell, column_kind, get_conn, stop_stream, use_db};
 use crate::db::protect;
 use crate::db::result_export::{Cell, ResultExportReport, ResultFormat, ResultWriter, number};
 use crate::error::{AppError, Result};
@@ -48,9 +47,8 @@ pub async fn export_query(
     ensure_read_only(query)?;
     let started = Instant::now();
     let mut c = get_conn(pool).await?;
-    if let Some(db) = db {
-        use_db(&mut c, db).await?;
-    }
+    use_db(&mut c, db).await?;
+    let id = c.id();
     let mut result = c.query_iter(query).await.map_err(AppError::query)?;
     let cols = result.columns().unwrap_or_default();
     if cols.is_empty() {
@@ -59,7 +57,13 @@ pub async fn export_query(
         ));
     }
     let mut w = ResultWriter::create(path, format).await?;
-    match stream(&mut result, &cols, &mut w, cap).await {
+    let outcome = stream(&mut result, &cols, &mut w, cap).await;
+    // The cap or a failure ends the export with rows still to come: have the server stop sending
+    // them instead of the pool reading them all when the connection goes back.
+    if !matches!(outcome, Ok(false)) {
+        stop_stream(pool, id, query, &mut result).await;
+    }
+    match outcome {
         Ok(capped) => w.finish(capped, started).await,
         Err(e) => {
             w.discard().await;

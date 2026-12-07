@@ -3,7 +3,6 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::Instant;
 
 use mysql_async::prelude::*;
@@ -14,15 +13,16 @@ use tokio::fs::File;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, BufWriter};
 
 use super::csv::{self, Record, RecordParser};
-use super::sql::{quote_str, table_ref};
+use super::sql::{literal, quote_str, table_ref};
+use crate::db::elapsed_ms;
 use crate::db::mysql::dump::{
-    UTC_FOOTER, UTC_HEADER, UTC_SESSION, dump_rows, file_safe, millis, put, use_db, write_error,
+    Picks, UTC_FOOTER, UTC_HEADER, UTC_SESSION, column_lists, dump_rows, file_safe, put,
+    write_error,
 };
-use crate::db::mysql::{ColumnKind, cell, column_kind, exec_rows, get_conn, quote_ident};
-use crate::db::result_export::{part_path, settle_part};
+use crate::db::mysql::{ColumnKind, cell, column_kind, exec_rows, get_conn, quote_ident, use_db};
+use crate::db::result_export::{WRITE_BUFFER, part_path, settle_part};
 use crate::error::{AppError, Result};
 
-const WRITE_BUFFER: usize = 256 << 10;
 /// An import INSERT carries at most this many rows…
 const BATCH_ROWS: usize = 500;
 /// …or about this many bytes, whichever comes first.
@@ -33,8 +33,6 @@ const MAX_LINE: u64 = 16 << 20;
 const MAX_RECORD: usize = 16 << 20;
 /// Data rows the mapping prompt shows next to the header.
 const SAMPLE_ROWS: usize = 3;
-/// Picked files remembered at once.
-const MAX_PICKS: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -88,7 +86,7 @@ pub async fn export_table(
 ) -> Result<ExportReport> {
     let started = Instant::now();
     let mut c = get_conn(pool).await?;
-    use_db(&mut c, db).await?;
+    use_db(&mut c, Some(db)).await?;
     // Before the file exists: a wrong table must not truncate a file the user chose to replace.
     c.query_drop(format!("SELECT 1 FROM {} LIMIT 0", table_ref(None, table)))
         .await
@@ -104,7 +102,7 @@ pub async fn export_table(
         path: path.display().to_string(),
         rows,
         bytes: tokio::fs::metadata(path).await.map_or(0, |m| m.len()),
-        elapsed_ms: millis(started),
+        elapsed_ms: elapsed_ms(started),
     })
 }
 
@@ -156,8 +154,14 @@ async fn stream_rows(
     format: ExportFormat,
     w: &mut BufWriter<File>,
 ) -> Result<u64> {
+    // Not `SELECT *`: the text protocol prints a FLOAT with 6 digits, so those columns go through
+    // `column_lists` as the dump's do. Generated columns are data too, so they stay.
+    let (_, selects) = column_lists(c, db, table, true).await?;
     let mut result = c
-        .query_iter(format!("SELECT * FROM {}", table_ref(Some(db), table)))
+        .query_iter(format!(
+            "SELECT {selects} FROM {}",
+            table_ref(Some(db), table)
+        ))
         .await
         .map_err(AppError::query)?;
     let cols = result.columns().unwrap_or_default();
@@ -198,31 +202,8 @@ async fn stream_rows(
     Ok(rows)
 }
 
-/// Files the user picked, by one-time token. The frontend only ever holds the token, so it
-/// cannot make the backend read a path of its choosing.
-static PICKS: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
-
-fn remember(path: PathBuf) -> Result<String> {
-    let token = uuid::Uuid::new_v4().to_string();
-    let mut picks = PICKS
-        .lock()
-        .map_err(|_| AppError::Internal("The import state is unavailable".into()))?;
-    picks.push((token.clone(), path));
-    if picks.len() > MAX_PICKS {
-        picks.remove(0);
-    }
-    Ok(token)
-}
-
-fn take(token: &str) -> Result<PathBuf> {
-    let mut picks = PICKS
-        .lock()
-        .map_err(|_| AppError::Internal("The import state is unavailable".into()))?;
-    let at = picks.iter().position(|(t, _)| t == token).ok_or_else(|| {
-        AppError::NotFound("The file is no longer selected; pick it again".into())
-    })?;
-    Ok(picks.remove(at).1)
-}
+/// Files the user picked, by one-time token (`take` forgets it).
+static PICKS: Picks = Picks::new();
 
 /// A CSV file read record by record.
 struct CsvFile {
@@ -377,7 +358,7 @@ pub async fn import_pick(pool: &Pool, db: &str, table: &str, path: PathBuf) -> R
         file_name: path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-        token: remember(path)?,
+        token: PICKS.remember(path)?,
         delimiter: delimiter.to_string(),
         header,
         sample: records,
@@ -415,14 +396,45 @@ fn parse_delimiter(text: &str) -> Result<char> {
     }
 }
 
-/// `INSERT INTO db.table (cols) VALUES `, with the mapped columns checked against the table.
+/// The kind a table column's cells are written with: what CSV export writes as `0x…` hex (see
+/// `csv_field`) is read back as binary, everything else as text.
+fn import_kind(column_type: &str) -> ColumnKind {
+    const BINARY: [&str; 16] = [
+        "binary",
+        "varbinary",
+        "tinyblob",
+        "blob",
+        "mediumblob",
+        "longblob",
+        "bit",
+        "geometry",
+        "point",
+        "linestring",
+        "polygon",
+        "multipoint",
+        "multilinestring",
+        "multipolygon",
+        "geometrycollection",
+        "geomcollection",
+    ];
+    let base = column_type.split(['(', ' ']).next().unwrap_or_default();
+    if BINARY.iter().any(|ty| base.eq_ignore_ascii_case(ty)) {
+        ColumnKind::Binary
+    } else {
+        ColumnKind::Text
+    }
+}
+
+/// `INSERT INTO db.table (cols) VALUES `, with the mapped columns checked against the table, and
+/// the kind of each mapped column's cells in mapping order.
 fn insert_head(
     db: &str,
     table: &str,
     columns: &[ImportColumn],
     mapping: &[Option<String>],
-) -> Result<String> {
+) -> Result<(String, Vec<ColumnKind>)> {
     let mut names = Vec::new();
+    let mut kinds = Vec::new();
     for target in mapping.iter().flatten() {
         let Some(column) = columns.iter().find(|c| c.name.eq_ignore_ascii_case(target)) else {
             return Err(AppError::Invalid(format!(
@@ -435,25 +447,37 @@ fn insert_head(
             )));
         }
         names.push(column.name.clone());
+        kinds.push(import_kind(&column.column_type));
     }
     if names.is_empty() {
         return Err(AppError::Invalid("Map at least one column".into()));
     }
     let list: Vec<String> = names.iter().map(|n| quote_ident(n)).collect();
-    Ok(format!(
+    let head = format!(
         "INSERT INTO {} ({}) VALUES ",
         table_ref(Some(db), table),
         list.join(", ")
-    ))
+    );
+    Ok((head, kinds))
 }
 
-/// One `(…)` tuple of a record, or the reason the record does not fit.
-fn tuple(record: &Record, mapping: &[Option<String>], empty_as_null: bool) -> String {
+/// One `(…)` tuple of a record; `kinds` is that of each mapped column, in mapping order.
+fn tuple(
+    record: &Record,
+    mapping: &[Option<String>],
+    kinds: &[ColumnKind],
+    empty_as_null: bool,
+) -> String {
     let cells: Vec<String> = record
         .iter()
         .zip(mapping)
         .filter(|(_, target)| target.is_some())
-        .map(|(field, _)| match field {
+        .zip(kinds)
+        .map(|((field, _), kind)| match field {
+            // `0x…` hex becomes `X'…'`, as the export wrote it.
+            Some(text) if *kind == ColumnKind::Binary => {
+                literal(&Json::String(text.clone()), *kind)
+            }
             Some(text) => quote_str(text),
             None if empty_as_null => "NULL".into(),
             None => "''".into(),
@@ -502,18 +526,18 @@ pub async fn import_csv(
     let delimiter = parse_delimiter(&options.delimiter)?;
     let mut c = get_conn(pool).await?;
     let columns = writable_columns(&mut c, db, table).await?;
-    let head = insert_head(db, table, &columns, &options.mapping)?;
-    let path = take(token)?;
+    let (head, kinds) = insert_head(db, table, &columns, &options.mapping)?;
+    let path = PICKS.take(token)?;
     let mut file = CsvFile::open(&path, delimiter).await?;
     c.query_drop("START TRANSACTION")
         .await
         .map_err(AppError::query)?;
-    match copy_rows(&mut c, &mut file, &head, options).await {
+    match copy_rows(&mut c, &mut file, &head, &kinds, options).await {
         Ok(rows) => {
             c.query_drop("COMMIT").await.map_err(AppError::query)?;
             Ok(ImportReport {
                 rows,
-                elapsed_ms: millis(started),
+                elapsed_ms: elapsed_ms(started),
             })
         }
         Err(e) => {
@@ -527,6 +551,7 @@ async fn copy_rows(
     c: &mut Conn,
     file: &mut CsvFile,
     head: &str,
+    kinds: &[ColumnKind],
     options: &ImportOptions,
 ) -> Result<u64> {
     let mut batch: Vec<(u64, String)> = Vec::new();
@@ -545,7 +570,7 @@ async fn copy_rows(
                 record.len()
             )));
         }
-        let tuple = tuple(&record, &options.mapping, options.empty_as_null);
+        let tuple = tuple(&record, &options.mapping, kinds, options.empty_as_null);
         bytes += tuple.len();
         batch.push((line, tuple));
         rows += 1;
@@ -590,7 +615,7 @@ mod tests {
     #[test]
     fn insert_head_checks_the_mapping() {
         let columns = [column("id"), column("Name")];
-        let head = insert_head(
+        let (head, kinds) = insert_head(
             "shop",
             "t",
             &columns,
@@ -599,6 +624,7 @@ mod tests {
         .unwrap();
         // Table spelling wins over what the prompt sent, and skipped fields are not listed.
         assert_eq!(head, "INSERT INTO `shop`.`t` (`Name`, `id`) VALUES ");
+        assert_eq!(kinds, [ColumnKind::Text, ColumnKind::Text]);
         for mapping in [
             vec![Some("missing".to_string())],
             vec![Some("id".into()), Some("ID".into())],
@@ -623,10 +649,61 @@ mod tests {
             Some("it's".into()),
         ];
         let mapping = [Some("a".into()), None, Some("b".into()), Some("c".into())];
-        assert_eq!(tuple(&record, &mapping, true), r"('1', NULL, 'it\'s')");
-        assert_eq!(tuple(&record, &mapping, false), r"('1', '', 'it\'s')");
+        let kinds = [ColumnKind::Text; 3];
+        assert_eq!(
+            tuple(&record, &mapping, &kinds, true),
+            r"('1', NULL, 'it\'s')"
+        );
+        assert_eq!(
+            tuple(&record, &mapping, &kinds, false),
+            r"('1', '', 'it\'s')"
+        );
         // Quoted-empty is a value, not NULL.
         let record: Record = vec![Some(String::new())];
-        assert_eq!(tuple(&record, &[Some("a".into())], true), "('')");
+        assert_eq!(
+            tuple(&record, &[Some("a".into())], &[ColumnKind::Text], true),
+            "('')"
+        );
+    }
+
+    #[test]
+    fn hex_goes_back_into_a_binary_column_as_bytes_and_stays_text_in_a_text_column() {
+        let columns = [
+            "blob",
+            "varbinary(16)",
+            "bit(8)",
+            "point",
+            "varchar(10)",
+            "text",
+        ]
+        .map(import_kind);
+        assert_eq!(
+            columns,
+            [
+                ColumnKind::Binary,
+                ColumnKind::Binary,
+                ColumnKind::Binary,
+                ColumnKind::Binary,
+                ColumnKind::Text,
+                ColumnKind::Text
+            ]
+        );
+        let record: Record = vec![Some("0x00FF10".into()), Some("0x00FF10".into())];
+        let mapping = [Some("a".into()), Some("b".into())];
+        assert_eq!(
+            tuple(
+                &record,
+                &mapping,
+                &[ColumnKind::Binary, ColumnKind::Text],
+                false
+            ),
+            "(X'00FF10', '0x00FF10')"
+        );
+        // Not hex (odd length): kept as the text it is.
+        let record: Record = vec![Some("0x0F1".into())];
+        assert_eq!(
+            tuple(&record, &[Some("a".into())], &[ColumnKind::Binary], false),
+            "('0x0F1')"
+        );
     }
 }

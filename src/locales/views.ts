@@ -179,8 +179,10 @@ export const en = {
   "restore.dropped": "Tables dropped",
   "restore.created": "Tables created",
   "restore.routines": "Triggers, routines and events created",
-  "restore.dbSkipped": "USE / DATABASE statements, skipped",
-  "restore.dbRun": "USE / DATABASE statements, will run",
+  "restore.dbSkipped":
+    "Statements reaching beyond the database (USE, DATABASE, users, global settings, other databases' tables), skipped",
+  "restore.dbRun":
+    "Statements reaching beyond the database (USE, DATABASE, users, global settings, other databases' tables), will run",
   "restore.nothing": "The file does not drop or create tables or routines.",
   "restore.into": "Restore into",
   "restore.here": "This database ({db})",
@@ -188,9 +190,9 @@ export const en = {
   "restore.clash": "A database with this name exists already.",
   "restore.createdFirst":
     "Created first with the server's default character set.",
-  "restore.ignore": "Ignore USE / CREATE DATABASE statements in the file",
+  "restore.ignore": "Ignore statements that reach beyond the target database",
   "restore.ignoreHint":
-    "The file's USE and DATABASE statements run, so it may change other databases.",
+    "The file's USE and DATABASE statements, user and global-setting changes, and writes to other databases' tables run, so it may change more than this database.",
   "restore.carryOn": "Continue on errors",
   "restore.carryOnHint":
     "Without it the restore stops at the first failing statement. DROP and CREATE commit at once and cannot be rolled back, so what ran before a failure stays.",
@@ -375,17 +377,19 @@ export const ko: Record<keyof typeof en, string> = {
   "restore.dropped": "삭제되는 테이블",
   "restore.created": "생성되는 테이블",
   "restore.routines": "생성되는 트리거, 루틴, 이벤트",
-  "restore.dbSkipped": "USE / DATABASE 문장, 건너뜀",
-  "restore.dbRun": "USE / DATABASE 문장, 실행됨",
+  "restore.dbSkipped":
+    "대상 밖에 닿는 문장(USE, DATABASE, 사용자, 전역 설정, 다른 데이터베이스의 테이블), 건너뜀",
+  "restore.dbRun":
+    "대상 밖에 닿는 문장(USE, DATABASE, 사용자, 전역 설정, 다른 데이터베이스의 테이블), 실행됨",
   "restore.nothing": "이 파일은 테이블이나 루틴을 삭제하거나 만들지 않습니다.",
   "restore.into": "복원 대상",
   "restore.here": "이 데이터베이스 ({db})",
   "restore.new": "새 데이터베이스",
   "restore.clash": "같은 이름의 데이터베이스가 이미 있습니다.",
   "restore.createdFirst": "서버 기본 문자 집합으로 먼저 만듭니다.",
-  "restore.ignore": "파일의 USE / CREATE DATABASE 문장 무시",
+  "restore.ignore": "대상 데이터베이스 밖에 닿는 문장 무시",
   "restore.ignoreHint":
-    "파일의 USE와 DATABASE 문장이 실행되므로 다른 데이터베이스가 바뀔 수 있습니다.",
+    "파일의 USE와 DATABASE 문장, 사용자와 전역 설정 변경, 다른 데이터베이스 테이블에 대한 쓰기가 실행되므로 이 데이터베이스 밖도 바뀔 수 있습니다.",
   "restore.carryOn": "오류가 나도 계속",
   "restore.carryOnHint":
     "끄면 처음 실패한 문장에서 복원이 멈춥니다. DROP과 CREATE는 즉시 커밋되어 롤백할 수 없으므로, 실패 전에 실행된 내용은 그대로 남습니다.",

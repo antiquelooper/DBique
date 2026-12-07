@@ -648,7 +648,7 @@ export default function App() {
         t("shell.restoreReading", { name }),
         t("shell.restoreFailed", { name }),
         async () => {
-          const pick = await api.mysqlRestorePick();
+          const pick = await api.mysqlRestorePick(name);
           if (pick) setDialog({ type: "restore", conn, db: name, pick });
           return null;
         },

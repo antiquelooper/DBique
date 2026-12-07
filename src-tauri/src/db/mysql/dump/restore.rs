@@ -4,7 +4,6 @@
 use std::collections::VecDeque;
 use std::iter::Peekable;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::Instant;
 
 use mysql_async::prelude::*;
@@ -13,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use tokio::fs::File;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+use super::Picks;
 use super::splitter::Splitter;
-use super::{millis, use_db};
-use crate::db::mysql::{get_conn, quote_ident};
+use crate::db::elapsed_ms;
+use crate::db::mysql::{get_conn, quote_ident, use_db};
 use crate::error::{AppError, Result};
 
 /// Characters of a failed statement quoted in an error.
@@ -24,8 +24,6 @@ const STATEMENT_PREVIEW: usize = 200;
 const SCAN_NAMES: usize = 200;
 /// Failed statements a report lists; the rest is only counted.
 const FAILURE_LIST: usize = 100;
-/// Picked files remembered at once.
-const MAX_PICKS: usize = 8;
 /// Editors on Windows like to start UTF-8 files with a byte order mark.
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 
@@ -53,14 +51,28 @@ pub struct RestoreScan {
     pub bytes: u64,
     /// Statements in the file, numbered as `restore` numbers them.
     pub statements: u64,
-    /// Tables a `DROP TABLE` removes.
+    /// Tables a `DROP TABLE` removes, named without a database: the one restored into.
     pub dropped: NameList,
-    /// Tables a `CREATE TABLE` makes.
+    /// Tables dropped by a statement that names the scanned database, and no other.
+    pub dropped_same: NameList,
+    /// Tables dropped by a statement that names another database. A statement is run or left
+    /// out whole, so one with several tables goes by its farthest: `DROP TABLE a, other.b`
+    /// lists both here. Which list a restore leaves out depends on its target and on
+    /// `ignore_database_statements`; the dialog works that out.
+    pub dropped_other: NameList,
+    /// Tables a `CREATE TABLE` makes, split like `dropped`.
     pub created: NameList,
+    pub created_same: NameList,
+    pub created_other: NameList,
     /// Triggers, procedures, functions and events the file creates, as `TRIGGER name`.
     pub routines: NameList,
-    /// `USE` and `CREATE`/`DROP`/`ALTER DATABASE` statements, as `USE name`.
+    /// `USE`, `CREATE`/`DROP`/`ALTER DATABASE`, accounts and server settings (`GRANT`,
+    /// `CREATE USER`, `SET GLOBAL`, …), and writes to a table named with another database than
+    /// the one scanned for, as `USE name` or `DELETE db.table`.
     pub database_statements: NameList,
+    /// Writes to a table named with the database scanned for (`DELETE db.table`). A restore into
+    /// that database runs them; one into a new database leaves them out like the ones above.
+    pub same_database: NameList,
 }
 
 /// A scanned file the user picked; `token` stands for it in `run`.
@@ -77,8 +89,9 @@ pub struct RestorePick {
 pub struct RestoreOptions {
     /// Create this database first, and restore into it instead of the right-clicked one.
     pub new_database: Option<String>,
-    /// Skip `USE` and `CREATE`/`DROP`/`ALTER DATABASE` statements, so the file cannot write
-    /// into another database.
+    /// Skip what reaches past the database restored into: `USE` and `CREATE`/`DROP`/`ALTER
+    /// DATABASE`, accounts and server settings (`GRANT`, `CREATE USER`, `SET GLOBAL`, …), and
+    /// table statements named with another database (`DELETE FROM other.orders`).
     pub ignore_database_statements: bool,
     /// Record statements the server refuses and carry on, instead of stopping at the first.
     pub continue_on_errors: bool,
@@ -110,7 +123,7 @@ pub struct RestoreReport {
     pub database: String,
     /// Statements in the file, the skipped and failed ones included.
     pub statements: u64,
-    /// `USE` and `DATABASE` statements left out.
+    /// Statements left out by `ignore_database_statements`.
     pub skipped: u64,
     pub failed: u64,
     /// The first `FAILURE_LIST` failures.
@@ -174,8 +187,9 @@ impl Statements {
     }
 }
 
-/// Reads the whole file once and reports what its statements do. Nothing runs.
-pub async fn scan(path: &Path) -> Result<RestoreScan> {
+/// Reads the whole file once and reports what its statements do, for a restore the user started
+/// on `db`. Nothing runs.
+pub async fn scan(path: &Path, db: &str) -> Result<RestoreScan> {
     let bytes = tokio::fs::metadata(path)
         .await
         .map_err(|e| AppError::Invalid(format!("Cannot open {}: {e}", path.display())))?
@@ -188,12 +202,49 @@ pub async fn scan(path: &Path) -> Result<RestoreScan> {
         bytes,
         ..RestoreScan::default()
     };
+    // A run of statements on one table is listed once but counted per statement, as the restore
+    // counts what it skips.
+    let mut last_reach = String::new();
     while let Some(statement) = statements.next().await? {
         scan.statements += 1;
         match classify(&statement) {
             Effect::Database(text) => scan.database_statements.push(text),
-            Effect::DropTables(names) => names.into_iter().for_each(|n| scan.dropped.push(n)),
-            Effect::CreateTable(name) => scan.created.push(name),
+            Effect::Reaches { database, text } => {
+                let list = if database == db {
+                    &mut scan.same_database
+                } else {
+                    &mut scan.database_statements
+                };
+                if text == last_reach {
+                    list.total += 1;
+                } else {
+                    list.push(text.clone());
+                    last_reach = text;
+                }
+            }
+            Effect::DropTables(tables) => match reach_of(&tables, db) {
+                Reach::Own => tables
+                    .into_iter()
+                    .for_each(|table| scan.dropped.push(table.to_string())),
+                // Left out whole by Ignore, so one entry per statement, as the restore counts.
+                reach => {
+                    let list = if matches!(reach, Reach::Named) {
+                        &mut scan.dropped_same
+                    } else {
+                        &mut scan.dropped_other
+                    };
+                    let names: Vec<String> = tables.iter().map(ToString::to_string).collect();
+                    list.push(names.join(", "));
+                }
+            },
+            Effect::CreateTable(table) => {
+                let list = match reach_of(std::slice::from_ref(&table), db) {
+                    Reach::Own => &mut scan.created,
+                    Reach::Named => &mut scan.created_same,
+                    Reach::Other => &mut scan.created_other,
+                };
+                list.push(table.to_string());
+            }
             Effect::CreateRoutine(text) => scan.routines.push(text),
             Effect::Other => {}
         }
@@ -201,39 +252,15 @@ pub async fn scan(path: &Path) -> Result<RestoreScan> {
     Ok(scan)
 }
 
-/// Files the user picked, by token. The frontend only ever holds the token, so it cannot make
-/// the backend run a path of its choosing.
-static PICKS: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
+/// Files the user picked, by token. The path stays remembered when it is run: the dialog may be
+/// confirmed again after an error.
+static PICKS: Picks = Picks::new();
 
-fn remember(path: PathBuf) -> Result<String> {
-    let token = uuid::Uuid::new_v4().to_string();
-    let mut picks = PICKS
-        .lock()
-        .map_err(|_| AppError::Internal("The restore state is unavailable".into()))?;
-    picks.push((token.clone(), path));
-    if picks.len() > MAX_PICKS {
-        picks.remove(0);
-    }
-    Ok(token)
-}
-
-/// The path stays remembered: the dialog may be confirmed again after an error.
-fn recall(token: &str) -> Result<PathBuf> {
-    let picks = PICKS
-        .lock()
-        .map_err(|_| AppError::Internal("The restore state is unavailable".into()))?;
-    picks
-        .iter()
-        .find(|(t, _)| t == token)
-        .map(|(_, path)| path.clone())
-        .ok_or_else(|| AppError::NotFound("The file is no longer selected; pick it again".into()))
-}
-
-/// Scans a file the user picked and remembers it for `run`.
-pub async fn pick(path: PathBuf) -> Result<RestorePick> {
-    let scan = scan(&path).await?;
+/// Scans a file the user picked, for a restore started on `db`, and remembers it for `run`.
+pub async fn pick(path: PathBuf, db: &str) -> Result<RestorePick> {
+    let scan = scan(&path, db).await?;
     Ok(RestorePick {
-        token: remember(path)?,
+        token: PICKS.remember(path)?,
         scan,
     })
 }
@@ -245,7 +272,7 @@ pub async fn run(
     token: &str,
     options: &RestoreOptions,
 ) -> Result<RestoreReport> {
-    restore_with(pool, db, &recall(token)?, options).await
+    restore_with(pool, db, &PICKS.recall(token)?, options).await
 }
 
 /// Runs the statements of the SQL file at `path` in order on one connection: in `db`, or in a
@@ -275,7 +302,7 @@ pub async fn restore_with(
         }
         None => db,
     };
-    use_db(&mut c, target).await?;
+    use_db(&mut c, Some(target)).await?;
     let mut report = RestoreReport {
         path: path.display().to_string(),
         database: target.to_string(),
@@ -287,8 +314,7 @@ pub async fn restore_with(
     };
     while let Some(statement) = statements.next().await? {
         report.statements += 1;
-        if options.ignore_database_statements && matches!(classify(&statement), Effect::Database(_))
-        {
+        if options.ignore_database_statements && classify(&statement).leaves_out(target) {
             report.skipped += 1;
             continue;
         }
@@ -310,7 +336,7 @@ pub async fn restore_with(
             });
         }
     }
-    report.elapsed_ms = millis(started);
+    report.elapsed_ms = elapsed_ms(started);
     Ok(report)
 }
 
@@ -339,25 +365,112 @@ async fn run_statement(c: &mut Conn, statement: Vec<u8>) -> std::result::Result<
     })
 }
 
-/// What the scan and the database guard need to know about a statement.
+/// A table named in a statement, with the database it is qualified with, if any.
 #[derive(Debug, PartialEq, Eq)]
-enum Effect {
-    /// `USE db`, or `CREATE`/`DROP`/`ALTER DATABASE`: it picks, makes, removes or changes a
-    /// database. Described as written, e.g. `USE shop`.
-    Database(String),
-    DropTables(Vec<String>),
-    CreateTable(String),
-    /// `TRIGGER name`, `PROCEDURE name`, `FUNCTION name` or `EVENT name`.
-    CreateRoutine(String),
+struct Table {
+    database: Option<String>,
+    name: String,
+}
+
+impl std::fmt::Display for Table {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.database {
+            Some(database) => write!(f, "{database}.{}", self.name),
+            None => f.write_str(&self.name),
+        }
+    }
+}
+
+/// How far a table statement reaches from the database a scan was started on. A restore into
+/// that database leaves out `Other` only; one into a new database leaves out `Named` too.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Reach {
+    /// No database named.
+    #[default]
+    Own,
+    /// Qualified with the scanned database.
+    Named,
+    /// Qualified with another database.
     Other,
 }
 
+/// The farthest reach among the tables of one statement: the statement is kept or left out whole.
+fn reach_of(tables: &[Table], db: &str) -> Reach {
+    tables
+        .iter()
+        .map(|table| match table.database.as_deref() {
+            None => Reach::Own,
+            Some(d) if d == db => Reach::Named,
+            Some(_) => Reach::Other,
+        })
+        .max()
+        .unwrap_or_default()
+}
+
+/// What the scan and the database guard need to know about a statement.
+#[derive(Debug, PartialEq, Eq)]
+enum Effect {
+    /// `USE db`, `CREATE`/`DROP`/`ALTER DATABASE`, an account (`GRANT`, `REVOKE`, `CREATE USER`,
+    /// …) or a server-wide setting (`SET GLOBAL`): it picks, makes, removes or changes something
+    /// that is not the database restored into. Described as written, e.g. `USE shop`.
+    Database(String),
+    DropTables(Vec<Table>),
+    CreateTable(Table),
+    /// `TRIGGER name`, `PROCEDURE name`, `FUNCTION name` or `EVENT name`.
+    CreateRoutine(String),
+    /// `INSERT`, `REPLACE`, `UPDATE`, `DELETE`, `TRUNCATE`, `ALTER TABLE` or `RENAME TABLE` on a
+    /// table named with a database, e.g. `DELETE prod.orders`. Left alone when the name is not
+    /// qualified: that is the database restored into.
+    Reaches {
+        database: String,
+        text: String,
+    },
+    Other,
+}
+
+impl Effect {
+    /// Whether `ignore_database_statements` leaves this statement out of a restore into `target`.
+    fn leaves_out(&self, target: &str) -> bool {
+        let elsewhere = |table: &Table| table.database.as_deref().is_some_and(|d| d != target);
+        match self {
+            Self::Database(_) => true,
+            Self::Reaches { database, .. } => database != target,
+            Self::DropTables(tables) => tables.iter().any(elsewhere),
+            Self::CreateTable(table) => elsewhere(table),
+            Self::CreateRoutine(_) | Self::Other => false,
+        }
+    }
+}
+
+/// The modifiers that may stand between each writing verb and its table.
+const WRITES: [(&str, &[&str]); 5] = [
+    (
+        "INSERT",
+        &["low_priority", "delayed", "high_priority", "ignore", "into"],
+    ),
+    ("REPLACE", &["low_priority", "delayed", "into"]),
+    ("UPDATE", &["low_priority", "ignore"]),
+    ("DELETE", &["low_priority", "quick", "ignore", "from"]),
+    ("TRUNCATE", &["table"]),
+];
+
 /// Looks at the head of a statement (from the splitter, so comments outside `/*! */` are gone).
 /// Everything past the first few words is left unread, so a huge INSERT costs one word.
+// shortcut: only table statements are checked for another database's name; views, routines,
+// triggers, events and `CREATE INDEX … ON db.t` are not, add them when a file is seen to use them.
 fn classify(statement: &[u8]) -> Effect {
     let mut head = Head::new(statement);
     if head.eat("use") {
         return Effect::Database(format!("USE {}", head.name().unwrap_or_default()));
+    }
+    if head.eat("grant") {
+        return Effect::Database("GRANT".into());
+    }
+    if head.eat("revoke") {
+        return Effect::Database("REVOKE".into());
+    }
+    if head.eat("set") {
+        return head.setting();
     }
     if head.eat("drop") {
         head.eat("temporary");
@@ -365,17 +478,28 @@ fn classify(statement: &[u8]) -> Effect {
             return head.database("DROP");
         }
         head.if_exists();
-        let mut names = Vec::new();
-        while let Some(name) = head.name() {
-            names.push(name);
+        let mut tables = Vec::new();
+        while let Some(table) = head.table() {
+            tables.push(table);
             if !head.eat_punct(b',') {
                 break;
             }
         }
-        return Effect::DropTables(names);
+        return Effect::DropTables(tables);
     }
     if head.eat("alter") {
+        head.eat("online");
+        head.eat("ignore");
+        if head.eat("table") {
+            return head.reaches("ALTER TABLE", &[]);
+        }
         return head.database("ALTER");
+    }
+    if head.eat("rename") {
+        if head.eat("table") {
+            return head.reaches("RENAME TABLE", &[]);
+        }
+        return head.database("RENAME");
     }
     if head.eat("create") {
         if head.eat("or") {
@@ -384,7 +508,7 @@ fn classify(statement: &[u8]) -> Effect {
         head.eat("temporary");
         if head.eat("table") {
             head.if_exists();
-            return head.name().map_or(Effect::Other, Effect::CreateTable);
+            return head.table().map_or(Effect::Other, Effect::CreateTable);
         }
         if head.at_database() {
             return head.database("CREATE");
@@ -397,6 +521,12 @@ fn classify(statement: &[u8]) -> Effect {
                     Effect::CreateRoutine(format!("{kind} {name}"))
                 });
             }
+        }
+        return Effect::Other;
+    }
+    for (verb, modifiers) in WRITES {
+        if head.eat(verb) {
+            return head.reaches(verb, modifiers);
         }
     }
     Effect::Other
@@ -553,17 +683,72 @@ impl<'a> Head<'a> {
         Some(name)
     }
 
-    fn at_database(&mut self) -> bool {
-        self.words
-            .peek()
-            .is_some_and(|word| word.is("database") || word.is("schema"))
+    /// A table name and the database it is qualified with, if any: `` `db`.`t` `` is `db.t`.
+    fn table(&mut self) -> Option<Table> {
+        let first = self.words.next_if(Word::is_name)?.text;
+        if !self.eat_punct(b'.') {
+            return Some(Table {
+                database: None,
+                name: first,
+            });
+        }
+        let name = self.words.next_if(Word::is_name)?.text;
+        Some(Table {
+            database: Some(first),
+            name,
+        })
     }
 
-    /// `DATABASE|SCHEMA [IF [NOT] EXISTS] [name]` after `verb`; anything else (`DROP VIEW`,
-    /// `ALTER TABLE`) is not a database statement.
+    /// A database, or an account (`USER`, `ROLE`), comes next.
+    fn at_database(&mut self) -> bool {
+        self.words.peek().is_some_and(|word| {
+            ["database", "schema", "user", "role"]
+                .iter()
+                .any(|kind| word.is(kind))
+        })
+    }
+
+    /// After `SET`: `GLOBAL`, `PERSIST` and `PERSIST_ONLY` change the server, `SET @@global.x`
+    /// too; the session's own settings and `@x` variables are the file's business.
+    fn setting(&mut self) -> Effect {
+        if self.eat_punct(b'@') && !self.eat_punct(b'@') {
+            return Effect::Other;
+        }
+        for scope in ["GLOBAL", "PERSIST", "PERSIST_ONLY"] {
+            if self.eat(scope) {
+                return Effect::Database(format!("SET {scope}"));
+            }
+        }
+        Effect::Other
+    }
+
+    /// The table a writing statement names after its `modifiers`. Only a name qualified with a
+    /// database says where it writes.
+    fn reaches(&mut self, verb: &str, modifiers: &[&str]) -> Effect {
+        while modifiers.iter().any(|modifier| self.eat(modifier)) {}
+        match self.table() {
+            Some(Table {
+                database: Some(database),
+                name,
+            }) => Effect::Reaches {
+                text: format!("{verb} {database}.{name}"),
+                database,
+            },
+            _ => Effect::Other,
+        }
+    }
+
+    /// `DATABASE|SCHEMA [IF [NOT] EXISTS] [name]` after `verb`, or `USER`/`ROLE`, which belong to
+    /// the server; anything else (`DROP VIEW`, `ALTER TABLE`) is not a database statement.
     fn database(&mut self, verb: &str) -> Effect {
         if !self.at_database() {
             return Effect::Other;
+        }
+        if let Some(account) = self
+            .words
+            .next_if(|word| word.is("user") || word.is("role"))
+        {
+            return Effect::Database(format!("{verb} {}", account.text.to_uppercase()));
         }
         self.words.next();
         self.if_exists();
@@ -706,27 +891,119 @@ mod tests {
         assert_eq!(effects(text), [database("USE other"), Effect::Other]);
     }
 
+    fn table(text: &str) -> Table {
+        match text.split_once('.') {
+            Some((database, name)) => Table {
+                database: Some(database.into()),
+                name: name.into(),
+            },
+            None => Table {
+                database: None,
+                name: text.into(),
+            },
+        }
+    }
+
+    /// Whether a restore into `shop` that ignores database statements leaves `sql` out.
+    fn left_out(sql: &str) -> bool {
+        classify(sql.as_bytes()).leaves_out("shop")
+    }
+
+    #[test]
+    fn statements_that_write_into_another_database_are_left_out() {
+        for sql in [
+            "DELETE FROM prod.orders",
+            "DELETE FROM `prod`.`orders` WHERE id = 1",
+            "delete low_priority quick ignore from prod . orders",
+            "INSERT INTO prod.orders VALUES (1)",
+            "INSERT IGNORE INTO `prod`.`orders` (a) VALUES (1)",
+            "REPLACE prod.orders VALUES (1)",
+            "UPDATE LOW_PRIORITY prod.orders SET a = 1",
+            "TRUNCATE TABLE prod.orders",
+            "TRUNCATE prod.orders",
+            "ALTER TABLE prod.orders ADD c int",
+            "RENAME TABLE prod.orders TO prod.old",
+            "DROP TABLE IF EXISTS shop.a, prod.b",
+            "CREATE TABLE prod.orders (a int)",
+        ] {
+            assert!(left_out(sql), "{sql}");
+        }
+        assert_eq!(
+            classify(b"DELETE FROM `prod`.`orders`"),
+            Effect::Reaches {
+                database: "prod".into(),
+                text: "DELETE prod.orders".into()
+            }
+        );
+    }
+
+    #[test]
+    fn statements_for_the_restored_database_run() {
+        for sql in [
+            "DELETE FROM orders",
+            "DELETE FROM `orders` WHERE id = 1",
+            "INSERT INTO orders VALUES (1)",
+            "DELETE FROM shop.orders",
+            "DELETE FROM `shop`.`orders`",
+            "CREATE TABLE shop.orders (a int)",
+            "DROP TABLE orders, shop.items",
+            "ALTER TABLE orders ADD c int",
+            "SET NAMES utf8mb4",
+            "SET @x = 1",
+            "SET @global = 1",
+            "SET @@session.sql_mode = ''",
+            "SET SESSION sql_mode = ''",
+            "SELECT * FROM prod.orders",
+            "CREATE TABLE t LIKE prod.orders",
+            "INSERT INTO orders SELECT * FROM prod.orders",
+        ] {
+            assert!(!left_out(sql), "{sql}");
+        }
+    }
+
+    #[test]
+    fn accounts_and_server_settings_are_left_out_whatever_the_target() {
+        for (sql, text) in [
+            ("GRANT ALL ON *.* TO 'a'@'%'", "GRANT"),
+            ("revoke select on shop.* from a", "REVOKE"),
+            (
+                "CREATE USER IF NOT EXISTS 'a'@'%' IDENTIFIED BY 'x'",
+                "CREATE USER",
+            ),
+            ("DROP USER 'a'@'%'", "DROP USER"),
+            ("ALTER USER 'a'@'%' ACCOUNT LOCK", "ALTER USER"),
+            ("RENAME USER 'a'@'%' TO 'b'@'%'", "RENAME USER"),
+            ("CREATE ROLE r", "CREATE ROLE"),
+            ("SET GLOBAL max_connections = 1", "SET GLOBAL"),
+            ("SET PERSIST max_connections = 1", "SET PERSIST"),
+            ("SET @@GLOBAL.GTID_PURGED = 'x'", "SET GLOBAL"),
+        ] {
+            assert_eq!(classify(sql.as_bytes()), database(text), "{sql}");
+            assert!(left_out(sql), "{sql}");
+        }
+    }
+
     #[test]
     fn lists_dropped_and_created_tables() {
         assert_eq!(
             classify(b"DROP TABLE IF EXISTS `users`"),
-            Effect::DropTables(vec!["users".into()])
+            Effect::DropTables(vec![table("users")])
         );
         assert_eq!(
             classify(b"DROP TABLE a, `b c`, other.d CASCADE"),
-            Effect::DropTables(vec!["a".into(), "b c".into(), "other.d".into()])
+            Effect::DropTables(vec![table("a"), table("b c"), table("other.d")])
         );
         assert_eq!(
             classify(b"DROP TEMPORARY TABLE t"),
-            Effect::DropTables(vec!["t".into()])
+            Effect::DropTables(vec![table("t")])
         );
         assert_eq!(
             classify(b"CREATE TABLE IF NOT EXISTS `db`.`t` (\n  `a` int\n)"),
-            Effect::CreateTable("db.t".into())
+            Effect::CreateTable(table("db.t"))
         );
         assert_eq!(
             classify(b"CREATE TEMPORARY TABLE t (a int)"),
-            Effect::CreateTable("t".into())
+            Effect::CreateTable(table("t"))
         );
         assert_eq!(classify(b"CREATE VIEW v AS SELECT 1"), Effect::Other);
     }
@@ -788,22 +1065,6 @@ mod tests {
         assert_eq!(list.names[0], "t0");
     }
 
-    #[test]
-    fn a_picked_file_is_found_by_its_token_until_it_is_pushed_out() {
-        let token = remember(PathBuf::from("a.sql")).unwrap();
-        assert_eq!(recall(&token).unwrap(), PathBuf::from("a.sql"));
-        assert_eq!(
-            recall(&token).unwrap(),
-            PathBuf::from("a.sql"),
-            "not consumed"
-        );
-        assert!(matches!(recall("nope"), Err(AppError::NotFound(_))));
-        for i in 0..MAX_PICKS {
-            remember(PathBuf::from(format!("{i}.sql"))).unwrap();
-        }
-        assert!(recall(&token).is_err(), "the oldest pick is forgotten");
-    }
-
     #[tokio::test]
     async fn scans_a_file_without_running_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -812,18 +1073,119 @@ mod tests {
             &path,
             "\u{feff}-- USE nope;\nUSE `other`;\nDROP TABLE IF EXISTS `a`;\nCREATE TABLE `a` (x int);\n\
              INSERT INTO `a` VALUES (1),(2);\nDELIMITER ;;\nCREATE DEFINER=`r`@`h` TRIGGER `t` BEFORE INSERT ON `a` FOR EACH ROW SET NEW.x = 1;;\nDELIMITER ;\n\
-             CREATE DATABASE x;\n",
+             CREATE DATABASE x;\nGRANT ALL ON *.* TO 'u'@'%';\nDELETE FROM prod.orders;\nDELETE FROM prod.orders WHERE id = 1;\nDELETE FROM orders;\n",
         )
         .unwrap();
-        let scan = scan(&path).await.unwrap();
+        let scan = scan(&path, "shop").await.unwrap();
         assert_eq!(scan.file_name, "dump.sql");
-        assert_eq!(scan.statements, 6);
+        assert_eq!(scan.statements, 10);
         assert_eq!(scan.dropped.names, ["a"]);
         assert_eq!(scan.created.names, ["a"]);
         assert_eq!(scan.routines.names, ["TRIGGER t"]);
+        // A run of statements on one table is listed once; `orders` without a database is the
+        // restored one and is not listed.
         assert_eq!(
             scan.database_statements.names,
-            ["USE other", "CREATE DATABASE x"]
+            [
+                "USE other",
+                "CREATE DATABASE x",
+                "GRANT",
+                "DELETE prod.orders"
+            ]
         );
+        assert_eq!(scan.same_database.total, 0);
+    }
+
+    /// Which list a write to a named table lands in depends on the database the restore was
+    /// started on: a restore into it runs those statements, the dialog needs them apart to say
+    /// so, and to list them as skipped once the user picks a new database.
+    #[tokio::test]
+    async fn splits_writes_to_the_started_database_from_those_to_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dump.sql");
+        std::fs::write(
+            &path,
+            "DELETE FROM shop.orders;\nINSERT INTO `shop`.`items` VALUES (1);\nDELETE FROM prod.orders;\n\
+             UPDATE shop.items SET a = 1;\nTRUNCATE shop.items;\nTRUNCATE TABLE items;\n\
+             INSERT INTO prod.t VALUES (1);\nINSERT INTO prod.t VALUES (2);\n",
+        )
+        .unwrap();
+        let scan = scan(&path, "shop").await.unwrap();
+        assert_eq!(scan.statements, 8);
+        assert_eq!(
+            scan.same_database.names,
+            [
+                "DELETE shop.orders",
+                "INSERT shop.items",
+                "UPDATE shop.items",
+                "TRUNCATE shop.items"
+            ]
+        );
+        // A run on one table is listed once and counted per statement, as the restore skips it.
+        assert_eq!(
+            scan.database_statements.names,
+            ["DELETE prod.orders", "INSERT prod.t"]
+        );
+        assert_eq!(scan.database_statements.total, 3);
+        // Started on another database, the same file reads the other way round.
+        let scan = super::scan(&path, "prod").await.unwrap();
+        assert_eq!(
+            scan.same_database.names,
+            ["DELETE prod.orders", "INSERT prod.t"]
+        );
+        assert_eq!(scan.same_database.total, 3);
+        assert_eq!(scan.database_statements.total, 4);
+    }
+
+    /// The dialog works out what a restore skips from these lists, so a statement must be in the
+    /// one that says what its restore does with it.
+    #[tokio::test]
+    async fn splits_dropped_and_created_tables_by_the_database_they_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dump.sql");
+        std::fs::write(
+            &path,
+            "DROP TABLE a;\nDROP TABLE IF EXISTS shop.b;\nDROP TABLE prod.c;\nDROP TABLE d, prod.e;\n\
+             DROP TABLE shop.f, g;\nDROP TABLE shop.h, prod.i;\nCREATE TABLE j (x int);\n\
+             CREATE TABLE IF NOT EXISTS `shop`.`k` (x int);\nCREATE TABLE prod.l (x int);\n",
+        )
+        .unwrap();
+        let scan = scan(&path, "shop").await.unwrap();
+        assert_eq!(scan.statements, 9);
+        assert_eq!(scan.dropped.names, ["a"]);
+        // A statement Ignore may leave out is one entry, however many tables it names.
+        assert_eq!(scan.dropped_same.names, ["shop.b", "shop.f, g"]);
+        assert_eq!(
+            scan.dropped_other.names,
+            ["prod.c", "d, prod.e", "shop.h, prod.i"]
+        );
+        assert_eq!(scan.created.names, ["j"]);
+        assert_eq!(scan.created_same.names, ["shop.k"]);
+        assert_eq!(scan.created_other.names, ["prod.l"]);
+    }
+
+    /// The lists above decide what the dialog calls skipped; `leaves_out` decides what the restore
+    /// skips. They must agree, in the scanned database and in a new one.
+    #[test]
+    fn a_table_statement_is_left_out_by_its_farthest_table() {
+        for (sql, reach) in [
+            ("DROP TABLE a, b", Reach::Own),
+            ("DROP TABLE shop.a, b", Reach::Named),
+            ("DROP TABLE a, prod.b", Reach::Other),
+            ("DROP TABLE shop.a, prod.b", Reach::Other),
+            ("CREATE TABLE a (x int)", Reach::Own),
+            ("CREATE TABLE shop.a (x int)", Reach::Named),
+            ("CREATE TABLE prod.a (x int)", Reach::Other),
+        ] {
+            let effect = classify(sql.as_bytes());
+            let tables = match &effect {
+                Effect::DropTables(tables) => tables.as_slice(),
+                Effect::CreateTable(table) => std::slice::from_ref(table),
+                other => panic!("{sql}: {other:?}"),
+            };
+            assert_eq!(reach_of(tables, "shop"), reach, "{sql}");
+            assert_eq!(effect.leaves_out("shop"), reach == Reach::Other, "{sql}");
+            assert_eq!(effect.leaves_out("fresh"), reach != Reach::Own, "{sql}");
+        }
     }
 }

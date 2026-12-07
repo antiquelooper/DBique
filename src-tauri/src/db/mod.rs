@@ -262,7 +262,7 @@ impl Session {
             Self::Mongo(client) => mongo::execute(client, query, db).await,
             Self::Redis(manager) => redis::execute(manager, query, db).await,
         }?;
-        result.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        result.elapsed_ms = elapsed_ms(started);
         Ok(result)
     }
 
@@ -279,6 +279,11 @@ impl Session {
             Self::Redis(_) => Ok(String::new()),
         }
     }
+}
+
+/// Milliseconds since `since`, saturating.
+pub(crate) fn elapsed_ms(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// The explicit database wins over the connection default; blank means unset.
