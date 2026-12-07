@@ -46,15 +46,45 @@ pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Pool> 
         }
         opts = opts.ssl_opts(ssl);
     }
+    // `setup`, not `init`: the pool resets a connection when it takes it back, which drops what
+    // `init` set once.
+    let mut setup = vec![sql_mode_setup()];
     if conn.read_only {
-        // `setup`, not `init`: the pool resets a connection when it takes it back, which drops
-        // what `init` set once. Every connection starts read-only, so the server refuses writes
-        // from any command, not only from queries typed in the editor.
-        opts = opts.setup(vec!["SET SESSION TRANSACTION READ ONLY"]);
+        // Every connection starts read-only, so the server refuses writes from any command, not
+        // only from queries typed in the editor.
+        setup.push("SET SESSION TRANSACTION READ ONLY".into());
     }
+    opts = opts.setup(setup);
     let pool = Pool::new(opts);
     ping(&pool).await?;
     Ok(pool)
+}
+
+/// Session modes under which the SQL this app builds and splits means something else: with
+/// NO_BACKSLASH_ESCAPES the `\'` of `quote_str` ends the string (a CSV cell could inject SQL), and
+/// with ANSI_QUOTES `"x"` is a name and `SHOW CREATE` quotes names that way. The combination
+/// modes that include ANSI_QUOTES go too: `@@sql_mode` lists them beside their parts, and setting
+/// one back would bring ANSI_QUOTES back. Their other parts stay.
+const FOREIGN_SQL_MODES: [&str; 8] = [
+    "NO_BACKSLASH_ESCAPES",
+    "ANSI_QUOTES",
+    "ANSI",
+    "DB2",
+    "MAXDB",
+    "MSSQL",
+    "ORACLE",
+    "POSTGRESQL",
+];
+
+/// The statement that drops `FOREIGN_SQL_MODES` from the session's `sql_mode` and keeps every
+/// other mode. Each is matched as `,MODE,` in the comma-wrapped list, so `ANSI` leaves
+/// `ANSI_QUOTES` alone and no empty entry is left behind.
+pub fn sql_mode_setup() -> String {
+    let modes = FOREIGN_SQL_MODES.iter().fold(
+        "CONCAT(',', @@SESSION.sql_mode, ',')".to_string(),
+        |list, mode| format!("REPLACE({list}, ',{mode},', ',')"),
+    );
+    format!("SET SESSION sql_mode = TRIM(BOTH ',' FROM {modes})")
 }
 
 pub(super) async fn ping(pool: &Pool) -> Result<()> {
