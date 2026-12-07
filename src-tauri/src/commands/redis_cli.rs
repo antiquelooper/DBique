@@ -1,11 +1,11 @@
 //! The Redis CLI's command. Thin: check the connection allows it,
-//! then call `db::redis_cli`.
+//! then call `db::redis::cli`.
 
 use tauri::State;
 
 use super::required;
 use crate::AppState;
-use crate::db::redis_cli::{self, CliOutput};
+use crate::db::redis::cli::{self as redis_cli, CliOutput};
 use crate::db::{self, protect};
 use crate::error::Result;
 

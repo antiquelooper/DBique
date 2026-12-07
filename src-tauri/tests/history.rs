@@ -4,7 +4,7 @@
 //! `schema_names` test runs against the MySQL in dev/docker-compose.yml and is skipped unless
 //! DBIQUE_IT=1; it works in its own `it_hist_names` database.
 
-use dbique_lib::db::schema_names;
+use dbique_lib::db::mysql::schema_names;
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::history::{self, Entry, MAX_ENTRIES};
 use dbique_lib::store::{Connection, Kind, Store};

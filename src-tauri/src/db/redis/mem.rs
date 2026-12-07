@@ -17,8 +17,8 @@ use redis::Value;
 use redis::aio::ConnectionManager;
 use serde::Serialize;
 
-use super::redis::{SCAN_COUNT, db_index, on_db, optional, query};
-use super::redis_tools::parse_info;
+use super::tools::parse_info;
+use super::{SCAN_COUNT, db_index, on_db, optional, query};
 use crate::error::{AppError, Result};
 
 /// Largest sample a run may ask for.
@@ -456,7 +456,7 @@ struct Job {
 }
 
 /// Every running or recently ended job by id. A global because the session cache belongs to the
-/// app state, which jobs must not add to (like the live streams of `redis_tools`).
+/// app state, which jobs must not add to (like the live streams of `redis::tools`).
 static JOBS: LazyLock<Mutex<HashMap<String, Arc<Job>>>> = LazyLock::new(Default::default);
 
 #[derive(Debug, Serialize)]

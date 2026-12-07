@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use dbique_lib::db::Session;
-use dbique_lib::db::mongo_tools::{
-    self, CollectionOptions, IndexSpec, NewUser, RoleRef, Validation,
+use dbique_lib::db::mongo::tools::{
+    self as mongo_tools, CollectionOptions, IndexSpec, NewUser, RoleRef, Validation,
 };
 use dbique_lib::error::AppError;
 use dbique_lib::store::{Connection, Kind};

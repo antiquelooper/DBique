@@ -5,7 +5,7 @@ use mysql_async::Pool;
 use mysql_async::prelude::*;
 use serde::Serialize;
 
-use super::mysql::get_conn;
+use super::get_conn;
 use crate::error::{AppError, Result};
 
 /// Tables of one database that are listed at most.

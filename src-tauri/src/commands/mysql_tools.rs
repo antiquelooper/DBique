@@ -1,5 +1,5 @@
 //! MySQL tool commands behind the context menus. Thin: validate, then
-//! call `db::mysql_tools`.
+//! call `db::mysql::tools`.
 
 use mysql_async::Pool;
 use serde_json::Value;
@@ -7,18 +7,18 @@ use tauri::{State, WebviewWindow};
 
 use super::{pick_path, required};
 use crate::AppState;
-use crate::db::mysql_tools::alter::{self, AlterPreview, TableDef};
-use crate::db::mysql_tools::edit::{self, EditReport, RowEdit};
-use crate::db::mysql_tools::query_export;
-use crate::db::mysql_tools::sql::{Condition, RowColumn, Statement};
-use crate::db::mysql_tools::sync::{self, SchemaDefs, SyncOptions, SyncPlan, SyncReport};
-use crate::db::mysql_tools::transfer::{
+use crate::db::mysql::tools::alter::{self, AlterPreview, TableDef};
+use crate::db::mysql::tools::edit::{self, EditReport, RowEdit};
+use crate::db::mysql::tools::query_export;
+use crate::db::mysql::tools::sql::{Condition, RowColumn, Statement};
+use crate::db::mysql::tools::sync::{self, SchemaDefs, SyncOptions, SyncPlan, SyncReport};
+use crate::db::mysql::tools::transfer::{
     ExportFormat, ExportReport, ImportOptions, ImportPick, ImportReport, export_file_name,
 };
-use crate::db::mysql_tools::users::{self, NewUser};
-use crate::db::mysql_tools::{
-    self, ColumnStats, DatabaseInfo, Generate, Grants, ProcessList, ServerInfo, TableDetails,
-    TableKeys, Users,
+use crate::db::mysql::tools::users::{self, NewUser};
+use crate::db::mysql::tools::{
+    self as mysql_tools, ColumnStats, DatabaseInfo, Generate, Grants, ProcessList, ServerInfo,
+    TableDetails, TableKeys, Users,
 };
 use crate::db::result_export::{ROW_CAP, ResultExportReport, ResultFormat};
 use crate::db::target_db;

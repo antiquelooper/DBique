@@ -17,8 +17,8 @@ use serde_json::{Value as Json, json};
 use tokio::fs::File;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, BufWriter};
 
-use super::CONNECT_TIMEOUT;
-use super::redis::{SCAN_COUNT, client, db_index, missing, on_db, optional, pairs, query};
+use super::{SCAN_COUNT, client, db_index, missing, on_db, optional, pairs, query};
+use crate::db::CONNECT_TIMEOUT;
 use crate::db::result_export::{part_path, settle_part};
 use crate::error::{AppError, Result};
 use crate::store::Connection;
@@ -256,8 +256,8 @@ pub async fn clients(manager: &ConnectionManager) -> Result<ClientsPage> {
         .await
         .map_err(AppError::query)?;
     let mut clients = parse_clients(&text);
-    let truncated = clients.len() > super::ROW_LIMIT;
-    clients.truncate(super::ROW_LIMIT);
+    let truncated = clients.len() > crate::db::ROW_LIMIT;
+    clients.truncate(crate::db::ROW_LIMIT);
     Ok(ClientsPage {
         clients,
         truncated,

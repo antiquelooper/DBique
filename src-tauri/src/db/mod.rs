@@ -1,18 +1,8 @@
 pub mod mongo;
-pub mod mongo_exec;
-pub mod mongo_shell;
-pub mod mongo_tools;
 pub mod mysql;
-pub mod mysql_dump;
-pub mod mysql_exec;
-pub mod mysql_tools;
 pub mod protect;
 pub mod redis;
-pub mod redis_cli;
-pub mod redis_mem;
-pub mod redis_tools;
 pub mod result_export;
-pub mod schema_names;
 
 use std::fmt::Write;
 use std::time::{Duration, Instant};

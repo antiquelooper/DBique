@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use dbique_lib::db::Session;
-use dbique_lib::db::redis_mem::{self, MemReport, Progress, scan_sample};
-use dbique_lib::db::redis_tools::delete_keys;
+use dbique_lib::db::redis::mem::{self as redis_mem, MemReport, Progress, scan_sample};
+use dbique_lib::db::redis::tools::delete_keys;
 use dbique_lib::error::AppError;
 use dbique_lib::store::Connection;
 use redis::aio::ConnectionManager;

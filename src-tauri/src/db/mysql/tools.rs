@@ -18,12 +18,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use self::sql::{RowColumn, Statement, TableColumn, Template, table_ref};
-use super::mysql::{
+use super::dump::show_create;
+use super::{
     SYSTEM_SCHEMAS, cell, exec_row, exec_rows, field, get_conn, is_mariadb, plain_default,
     query_row, query_rows, quote_ident,
 };
-use super::mysql_dump::show_create;
-use super::{Capped, ROW_LIMIT};
+use crate::db::{Capped, ROW_LIMIT};
 use crate::error::{AppError, Result};
 
 /// Name/value rows of SHOW STATUS and SHOW VARIABLES, each at most.

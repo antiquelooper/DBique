@@ -1,6 +1,6 @@
 //! Runs against the databases in dev/docker-compose.yml. Skipped unless DBIQUE_IT=1.
 
-use dbique_lib::db::mysql_dump;
+use dbique_lib::db::mysql::dump as mysql_dump;
 use dbique_lib::db::redis::{
     KEY_LIMIT, KeyItem, VALUE_CAP, create_key, edit_key, key_info, key_page,
 };
@@ -1427,7 +1427,7 @@ fn uuid_like() -> String {
 
 // --- MongoDB tools ---
 
-use dbique_lib::db::mongo_tools as mt;
+use dbique_lib::db::mongo::tools as mt;
 use mongodb::bson::{Bson, Document, doc};
 
 async fn mt_session() -> (Session, Connection) {
@@ -1985,7 +1985,7 @@ fn mt_rich_docs() -> Vec<Document> {
 
 #[tokio::test]
 async fn mongo_tools_json_export_and_import_round_trip() {
-    use dbique_lib::db::mongo_tools::{ExportFormat, ImportFormat};
+    use dbique_lib::db::mongo::tools::{ExportFormat, ImportFormat};
     if !enabled() {
         return;
     }
@@ -2087,7 +2087,7 @@ async fn mongo_tools_json_export_and_import_round_trip() {
 
 #[tokio::test]
 async fn mongo_tools_csv_export_and_import() {
-    use dbique_lib::db::mongo_tools::{ExportFormat, ImportFormat};
+    use dbique_lib::db::mongo::tools::{ExportFormat, ImportFormat};
     use mongodb::bson::oid::ObjectId;
     if !enabled() {
         return;
@@ -2321,7 +2321,7 @@ async fn mongo_tools_generated_queries_run_on_the_server() {
 // Database 14 holds the source keys (prefix `it:redis_tools:`), 12 the import target, 13 the
 // copy/move target and 11 the FLUSHDB victim. Each test cleans up its own prefix.
 
-use dbique_lib::db::redis_tools as tools;
+use dbique_lib::db::redis::tools;
 use redis::aio::ConnectionManager;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -3260,12 +3260,12 @@ mod mysql_tools_it {
     use std::time::Duration;
 
     use dbique_lib::db::mysql::ColumnKind;
-    use dbique_lib::db::mysql_dump;
-    use dbique_lib::db::mysql_tools::sql::{Condition, RowColumn, Statement, select_where};
-    use dbique_lib::db::mysql_tools::transfer::{
+    use dbique_lib::db::mysql::dump as mysql_dump;
+    use dbique_lib::db::mysql::tools::sql::{Condition, RowColumn, Statement, select_where};
+    use dbique_lib::db::mysql::tools::transfer::{
         ExportFormat, ImportOptions, export_table, import_csv, import_pick,
     };
-    use dbique_lib::db::mysql_tools::{self, Generate};
+    use dbique_lib::db::mysql::tools::{self as mysql_tools, Generate};
 
     use super::*;
 
@@ -4676,7 +4676,7 @@ mod mysql_tools_it {
 
 mod mysql_edit_it {
     use dbique_lib::db::mysql::ColumnKind;
-    use dbique_lib::db::mysql_tools::edit::{EditReport, RowEdit, apply, preview_sql};
+    use dbique_lib::db::mysql::tools::edit::{EditReport, RowEdit, apply, preview_sql};
 
     use super::*;
 
@@ -5136,7 +5136,7 @@ mod mysql_edit_it {
 // seed data is never touched.
 
 mod mongo_edit_it {
-    use dbique_lib::db::mongo_tools::{DocumentEdit, EditReport, apply_edits};
+    use dbique_lib::db::mongo::tools::{DocumentEdit, EditReport, apply_edits};
     use mongodb::bson::oid::ObjectId;
     use mongodb::bson::{DateTime, Decimal128};
 

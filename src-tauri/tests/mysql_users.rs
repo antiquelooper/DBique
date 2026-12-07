@@ -1,8 +1,8 @@
 //! Creating a MySQL account with grants. Runs against the database in
 //! dev/docker-compose.yml. Skipped unless DBIQUE_IT=1.
 
-use dbique_lib::db::mysql_tools;
-use dbique_lib::db::mysql_tools::users::{NewUser, Scope, create};
+use dbique_lib::db::mysql::tools as mysql_tools;
+use dbique_lib::db::mysql::tools::users::{NewUser, Scope, create};
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::store::{Connection, Kind};
 

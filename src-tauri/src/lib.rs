@@ -82,9 +82,9 @@ pub(crate) struct AppState {
     sessions: tokio::sync::Mutex<Sessions>,
     app: AppHandle,
     /// Editor executions in flight, for `cancel_query`.
-    runs: db::mysql_exec::Runs,
+    runs: db::mysql::exec::Runs,
     /// MongoDB editor executions in flight, for `cancel_query`.
-    mongo_runs: db::mongo_exec::Runs,
+    mongo_runs: db::mongo::exec::Runs,
     /// Local ACP agent process for `Provider::Acp`; started on first use.
     agent: ai::acp::Agent,
     /// AI chat per connection id, in memory only.

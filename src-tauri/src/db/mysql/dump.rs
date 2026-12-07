@@ -18,8 +18,8 @@ use tokio::fs::File;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
 use self::routines::Kind;
-use super::mysql::{BINARY_CHARSET, exec_rows, get_conn, query_row, quote_ident};
-use super::result_export::{part_path, settle_part};
+use super::{BINARY_CHARSET, exec_rows, get_conn, query_row, quote_ident};
+use crate::db::result_export::{part_path, settle_part};
 use crate::error::{AppError, Result};
 
 use self::restore::{RestoreOptions, RestoreReport};
@@ -165,7 +165,7 @@ pub fn dump_file_name(db: &str) -> String {
 }
 
 /// Database names may hold characters a file name cannot.
-pub(super) fn file_safe(name: &str) -> String {
+pub(crate) fn file_safe(name: &str) -> String {
     name.chars()
         .map(|c| {
             if c.is_control() || "<>:\"/\\|?*".contains(c) {

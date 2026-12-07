@@ -14,11 +14,11 @@ use serde::{Deserialize, Serialize};
 use super::alter::{self, TableDef};
 use super::sql::table_ref;
 use super::{FK_COLUMNS, FkRow};
-use crate::db::mysql::{exec_rows, get_conn, quote_ident};
-use crate::db::mysql_dump::{
+use crate::db::mysql::dump::{
     SCHEMA_OBJECT_LIMIT, order_views, show_create, strip_auto_increment, strip_definer, use_db,
     view_dependencies,
 };
+use crate::db::mysql::{exec_rows, get_conn, quote_ident};
 use crate::error::{AppError, Result};
 
 /// Referential actions MySQL accepts.

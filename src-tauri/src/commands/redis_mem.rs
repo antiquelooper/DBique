@@ -1,10 +1,10 @@
 //! Redis memory analysis commands. Thin: the panel starts a background scan,
-//! polls it and stops it; the logic is in `db::redis_mem`.
+//! polls it and stops it; the logic is in `db::redis::mem`.
 
 use tauri::State;
 
 use crate::AppState;
-use crate::db::redis_mem::{self, MemPoll, MemStart};
+use crate::db::redis::mem::{self as redis_mem, MemPoll, MemStart};
 use crate::error::Result;
 
 /// Starts sampling `db`: `sample` keys at most (1 to 100000).

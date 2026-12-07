@@ -1,3 +1,7 @@
+pub mod cli;
+pub mod mem;
+pub mod tools;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::str::FromStr;
 use std::time::Duration;
@@ -394,7 +398,7 @@ pub async fn execute(
         return Err(AppError::Invalid("Enter a Redis command".into()));
     }
     // Streaming and connection-state commands would break the connection every tab shares.
-    super::redis_cli::refuse(&tokens)?;
+    cli::refuse(&tokens)?;
     let mut cmd = Cmd::new();
     for token in &tokens {
         cmd.arg(token.as_slice());

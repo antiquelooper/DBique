@@ -5,8 +5,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbique_lib::db::mongo_exec::{self, Runs};
-use dbique_lib::db::mysql_exec::{ScriptOptions, ScriptResult, Status};
+use dbique_lib::db::mongo::exec::{self as mongo_exec, Runs};
+use dbique_lib::db::mysql::exec::{ScriptOptions, ScriptResult, Status};
 use dbique_lib::db::{QueryResult, Session, TotalKind};
 use dbique_lib::error::AppError;
 use dbique_lib::store::{Connection, Kind};

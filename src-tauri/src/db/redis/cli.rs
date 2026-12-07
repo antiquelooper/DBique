@@ -11,8 +11,8 @@ use redis::aio::ConnectionManager;
 use redis::{Cmd, FromRedisValue, Value};
 use serde::Serialize;
 
-use super::ROW_LIMIT;
-use super::redis::{VALUE_CAP, db_index, on_db, pairs, redis_error, server_error, tokenize};
+use super::{VALUE_CAP, db_index, on_db, pairs, redis_error, server_error, tokenize};
+use crate::db::ROW_LIMIT;
 use crate::error::{AppError, Result};
 
 /// Elements of a collection one page asks the server for.

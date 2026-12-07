@@ -3,9 +3,9 @@
 //! DBIQUE_IT=1. Every test works in its own pair of `it_mysql_sync_<name>_a` / `_b` databases and
 //! drops them first and last. The generated script is run on B, then A and B must read the same.
 
-use dbique_lib::db::mysql_dump::restore::{RestoreOptions, restore_with};
-use dbique_lib::db::mysql_dump::schema_ddl;
-use dbique_lib::db::mysql_tools::sync::{self, ColumnPair, SchemaDefs, SyncOptions, SyncPlan};
+use dbique_lib::db::mysql::dump::restore::{RestoreOptions, restore_with};
+use dbique_lib::db::mysql::dump::schema_ddl;
+use dbique_lib::db::mysql::tools::sync::{self, ColumnPair, SchemaDefs, SyncOptions, SyncPlan};
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::error::AppError;
 use dbique_lib::store::{Connection, Kind};

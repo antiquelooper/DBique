@@ -4,8 +4,8 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::db::mysql::dump::push_quoted;
 use crate::db::mysql::{ColumnKind, quote_ident};
-use crate::db::mysql_dump::push_quoted;
 use crate::error::{AppError, Result};
 
 /// Rows a starter SELECT asks for.

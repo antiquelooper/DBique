@@ -8,12 +8,12 @@
 //! `Progress` column in the process list, column defaults that are SQL text, password hashes in
 //! `SHOW GRANTS`.
 
+use dbique_lib::db::mysql::dump::{dump_plan, schema_ddl};
+use dbique_lib::db::mysql::schema_names;
+use dbique_lib::db::mysql::tools::alter::{self, ColumnDefault};
+use dbique_lib::db::mysql::tools::sync::{self, SchemaDefs, SyncOptions};
+use dbique_lib::db::mysql::tools::{self as tools, Generate};
 use dbique_lib::db::mysql::{describe_table, list_databases, list_objects, list_tables};
-use dbique_lib::db::mysql_dump::{dump_plan, schema_ddl};
-use dbique_lib::db::mysql_tools::alter::{self, ColumnDefault};
-use dbique_lib::db::mysql_tools::sync::{self, SchemaDefs, SyncOptions};
-use dbique_lib::db::mysql_tools::{self as tools, Generate};
-use dbique_lib::db::schema_names;
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::store::{Connection, Kind};
 use serde_json::Value;

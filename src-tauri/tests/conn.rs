@@ -129,7 +129,7 @@ async fn read_only_mysql_refuses_writes_in_the_app_and_in_the_server() {
         );
     }
     assert!(
-        dbique_lib::db::mysql_tools::truncate_table(pool, "dbique", "it_conn_ro")
+        dbique_lib::db::mysql::tools::truncate_table(pool, "dbique", "it_conn_ro")
             .await
             .is_err()
     );

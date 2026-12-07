@@ -2,11 +2,11 @@
 //! dev/docker-compose.yml. Skipped unless DBIQUE_IT=1. Every test works in its own
 //! `it_mysql_schema_*` database and drops it at the end; nothing is seeded.
 
-use dbique_lib::db::mysql_tools::alter::{
+use dbique_lib::db::mysql::tools::alter::{
     self, ColumnDef, ColumnDefault, Generated, IndexColumn, IndexDef, IndexKind, TableDef,
     TableOptions,
 };
-use dbique_lib::db::mysql_tools::database_info;
+use dbique_lib::db::mysql::tools::database_info;
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::error::AppError;
 use dbique_lib::store::{Connection, Kind};

@@ -8,7 +8,7 @@
 
 use mongodb::bson::{Bson, Document};
 
-use super::mongo_shell::{self, Statement};
+use super::mongo::shell::{self, Statement};
 use crate::error::AppError;
 use crate::store::{Connection, Kind};
 
@@ -220,10 +220,7 @@ const MONGO_READS: &[&str] = &[
 /// Every statement the text holds is read the way the editor reads it (shell syntax or a JSON
 /// command document). Text that does not parse is not run, so there is nothing to protect.
 fn mongo_writes(query: &str) -> bool {
-    mongo_shell::parse_all(query)
-        .0
-        .iter()
-        .any(mongo_statement_writes)
+    shell::parse_all(query).0.iter().any(mongo_statement_writes)
 }
 
 /// Does running this statement change anything? `use`, `show dbs` and `db.getName()` do not.

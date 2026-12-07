@@ -1,11 +1,11 @@
 //! Editor support commands: query history and the names behind completion
-//!. Thin: find the connection, then call `history` or `db::schema_names`.
+//!. Thin: find the connection, then call `history` or `db::mysql::schema_names`.
 
 use tauri::State;
 
 use super::required;
 use crate::AppState;
-use crate::db::schema_names::{self, SchemaNames};
+use crate::db::mysql::schema_names::{self, SchemaNames};
 use crate::error::Result;
 use crate::history::{self, Entry};
 

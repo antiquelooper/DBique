@@ -10,8 +10,8 @@ use std::time::Instant;
 use mysql_async::{Conn, Error as MyError, Pool, prelude::Queryable};
 use serde::{Deserialize, Serialize};
 
-use super::mysql::{execute, get_conn, run_on, use_db};
-use super::{Paging, QueryResult, ROW_LIMIT, TotalKind, protect};
+use super::{execute, get_conn, run_on, use_db};
+use crate::db::{Paging, QueryResult, ROW_LIMIT, TotalKind, protect};
 use crate::error::{AppError, Result};
 use crate::store::{Connection, Kind as Engine};
 

@@ -18,8 +18,8 @@ pub use self::transfer::{
     import_file,
 };
 pub use self::users::{NewUser, create_user, create_user_preview, custom_roles};
-use super::ROW_LIMIT;
-use super::mongo::{FieldInfo, bson_to_json, sample_fields};
+use super::{FieldInfo, bson_to_json, sample_fields};
+use crate::db::ROW_LIMIT;
 use crate::error::{AppError, Result};
 
 /// Databases the server owns; dropping them would break authentication or replication.

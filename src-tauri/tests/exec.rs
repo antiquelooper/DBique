@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use dbique_lib::db::mysql_exec::{
+use dbique_lib::db::mysql::exec::{
     MAX_RESULT_SETS, Runs, ScriptOptions, ScriptResult, Status, cancel, count_rows, run_script,
 };
 use dbique_lib::db::{QueryResult, Session};

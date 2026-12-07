@@ -4,8 +4,10 @@
 
 use std::path::PathBuf;
 
-use dbique_lib::db::mysql_dump::restore::{RestoreOptions, restore_with, scan};
-use dbique_lib::db::mysql_dump::{self, DumpContent, DumpOptions, DumpReport, InsertMode};
+use dbique_lib::db::mysql::dump::restore::{RestoreOptions, restore_with, scan};
+use dbique_lib::db::mysql::dump::{
+    self as mysql_dump, DumpContent, DumpOptions, DumpReport, InsertMode,
+};
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::error::AppError;
 use dbique_lib::store::{Connection, Kind};

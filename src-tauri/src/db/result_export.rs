@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tokio::fs::File;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
-use super::mysql_dump::file_safe;
+use super::mysql::dump::file_safe;
 use crate::error::{AppError, Result};
 
 /// Rows an export writes at most; a longer result stops here and the report says so.

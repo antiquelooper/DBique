@@ -7,8 +7,8 @@ use std::io::Read;
 use std::path::Path;
 
 use dbique_lib::db::Session;
-use dbique_lib::db::mongo_tools::query_export as mongo_export;
-use dbique_lib::db::mysql_tools::query_export as mysql_export;
+use dbique_lib::db::mongo::tools::query_export as mongo_export;
+use dbique_lib::db::mysql::tools::query_export as mysql_export;
 use dbique_lib::db::result_export::{ROW_CAP, ResultFormat};
 use dbique_lib::store::{Connection, Kind};
 use mongodb::bson::{Bson, Document, doc};

@@ -1,3 +1,7 @@
+pub mod exec;
+pub mod shell;
+pub mod tools;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use mongodb::bson::spec::BinarySubtype;
@@ -7,13 +11,13 @@ use mongodb::{Client, Collection, Database};
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use super::mongo_shell::{self, Statement};
 use super::{
     CONNECT_TIMEOUT, Capped, FIELD_LIMIT, LIST_LIMIT, ObjectKind, ObjectNode, QueryResult,
-    ROW_LIMIT, int_value, mongo_exec, single_level, tls_ca_pem,
+    ROW_LIMIT, int_value, single_level, tls_ca_pem,
 };
 use crate::error::{AppError, Result};
 use crate::store::Connection;
+use shell::Statement;
 
 /// Collections sampled for the AI prompt at most.
 const SCHEMA_COLLECTION_LIMIT: usize = 100;
@@ -118,10 +122,10 @@ pub async fn list_objects(client: &Client, path: &[String]) -> Result<Vec<Object
 }
 
 /// Runs one statement, in the shell's syntax or as a JSON command document, whole up to the row
-/// cap. One-shot callers (the AI Run card) use this; the editor goes through `mongo_exec::run_script`.
+/// cap. One-shot callers (the AI Run card) use this; the editor goes through `exec::run_script`.
 pub async fn execute(client: &Client, query: &str, db: Option<&str>) -> Result<QueryResult> {
-    let statement = mongo_shell::parse(query)?;
-    mongo_exec::run_statement(client, db, &statement, None, None)
+    let statement = shell::parse(query)?;
+    exec::run_statement(client, db, &statement, None, None)
         .await
         .map_err(|failed| failed.error)
 }
@@ -391,7 +395,7 @@ fn type_name(value: &Bson) -> &'static str {
 /// The command document of a statement written in the shell's syntax or as JSON. Statements that
 /// are not one command (`use`, `show dbs`, `db.getName()`) are refused.
 pub(crate) fn parse_command(query: &str) -> Result<Document> {
-    match mongo_shell::parse(query)? {
+    match shell::parse(query)? {
         Statement::Command(command) => Ok(command),
         _ => Err(AppError::Invalid(
             "This statement is not a database command; use a find, aggregate or another command"

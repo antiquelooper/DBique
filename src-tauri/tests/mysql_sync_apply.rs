@@ -2,7 +2,7 @@
 //! `DBIQUE_MYSQL=host:port`, like its MySQL 5.7). Skipped unless DBIQUE_IT=1. Every test works in
 //! its own pair of `it_mysql_sync_apply_<name>_a` / `_b` databases and drops them first and last.
 
-use dbique_lib::db::mysql_tools::sync::{self, SchemaDefs, SyncOptions, SyncReport};
+use dbique_lib::db::mysql::tools::sync::{self, SchemaDefs, SyncOptions, SyncReport};
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::error::AppError;
 use dbique_lib::store::{Connection, Kind};

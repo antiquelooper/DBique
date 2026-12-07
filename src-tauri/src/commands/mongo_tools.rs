@@ -1,14 +1,14 @@
-//! MongoDB tool commands behind the context menus. Thin: validate, then call `db::mongo_tools`.
+//! MongoDB tool commands behind the context menus. Thin: validate, then call `db::mongo::tools`.
 
 use serde_json::Value;
 use tauri::{State, WebviewWindow};
 
 use super::{pick_path, required};
 use crate::AppState;
-use crate::db::mongo_tools::query_export;
-use crate::db::mongo_tools::{
-    self, CollectionOptions, CurrentOps, DocumentEdit, DuplicateReport, EditReport, ExportFormat,
-    HostInfo, ImportFormat, ImportReport, IndexDetail, IndexSpec, MongoUser, NewUser,
+use crate::db::mongo::tools::query_export;
+use crate::db::mongo::tools::{
+    self as mongo_tools, CollectionOptions, CurrentOps, DocumentEdit, DuplicateReport, EditReport,
+    ExportFormat, HostInfo, ImportFormat, ImportReport, IndexDetail, IndexSpec, MongoUser, NewUser,
     SchemaAnalysis, ServerStatus, Stats, TransferReport, Validation,
 };
 use crate::db::result_export::{ROW_CAP, ResultExportReport, ResultFormat};

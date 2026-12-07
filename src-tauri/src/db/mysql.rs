@@ -1,3 +1,8 @@
+pub mod dump;
+pub mod exec;
+pub mod schema_names;
+pub mod tools;
+
 use std::fmt::Write;
 
 use mysql_async::consts::ColumnType;

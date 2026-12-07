@@ -1,6 +1,6 @@
 //! Running the editor's MongoDB text (-06, -07): a script of statements, one page of
 //! a `find` or `aggregate`, the total of its documents, and stopping it. The frontend cuts the
-//! editor text into statements; each one is read by `mongo_shell` into a command document and
+//! editor text into statements; each one is read by `shell` into a command document and
 //! runs through `runCommand`.
 //!
 //! A page is fetched by running the command again with `skip`/`limit` (an `aggregate` gets
@@ -17,10 +17,12 @@ use mongodb::bson::{Bson, Document, doc};
 use mongodb::error::ErrorKind;
 use mongodb::{Client, Database};
 
-use super::mongo::{canonical, default_batch_size, docs_to_table, kill_cursor};
-use super::mongo_shell::{self, Statement};
-use super::mysql_exec::{MAX_RESULT_SETS, ScriptOptions, ScriptResult, StatementOutcome, Status};
-use super::{MongoMeta, Paging, QueryResult, ROW_LIMIT, TotalKind, protect};
+use super::shell::{self, Statement};
+use super::{canonical, default_batch_size, docs_to_table, kill_cursor};
+use crate::db::mysql::exec::{
+    MAX_RESULT_SETS, ScriptOptions, ScriptResult, StatementOutcome, Status,
+};
+use crate::db::{MongoMeta, Paging, QueryResult, ROW_LIMIT, TotalKind, protect};
 use crate::error::{AppError, Result};
 use crate::store::Connection;
 
@@ -213,7 +215,7 @@ async fn run_text(
     page: usize,
     size: usize,
 ) -> Ran<QueryResult> {
-    let statement = mongo_shell::parse(text)?;
+    let statement = shell::parse(text)?;
     if conn.read_only && protect::mongo_statement_writes(&statement) {
         return Err(protect::refused(conn).into());
     }

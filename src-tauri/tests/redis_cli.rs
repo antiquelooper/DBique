@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use dbique_lib::db::Session;
-use dbique_lib::db::redis_cli::{CliOutput, Join, Reply, run};
+use dbique_lib::db::redis::cli::{CliOutput, Join, Reply, run};
 use dbique_lib::error::AppError;
 use dbique_lib::store::{Connection, Kind};
 

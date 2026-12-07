@@ -1,5 +1,5 @@
 //! Redis tool commands behind the context menus. Thin: validate, then
-//! call `db::redis_tools`.
+//! call `db::redis::tools`.
 
 use ::redis::aio::ConnectionManager;
 use serde::Deserialize;
@@ -8,11 +8,12 @@ use tauri::{State, WebviewWindow};
 use super::{pick_path, required};
 use crate::AppState;
 use crate::db::protect;
-use crate::db::redis::{CommandInfo, command_info};
-use crate::db::redis_tools::{
-    self, BulkReport, ClientsPage, ExportReport, ImportReport, InfoSection, KeyCount, KeyScript,
-    KeyStats, MemoryReport, PubsubChannels, SlowlogPage, StreamPoll, StreamStart,
+use crate::db::redis::tools::{
+    self as redis_tools, BulkReport, ClientsPage, ExportReport, ImportReport, InfoSection,
+    KeyCount, KeyScript, KeyStats, MemoryReport, PubsubChannels, SlowlogPage, StreamPoll,
+    StreamStart,
 };
+use crate::db::redis::{CommandInfo, command_info};
 use crate::error::Result;
 use crate::secrets::Secrets;
 
