@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { api } from "../lib/api";
-import { useT } from "../lib/i18n";
-import type { AcpAgent, AiSettings, AppError } from "../lib/types";
-import { toAppError } from "../lib/util";
-import { AGENTS, AgentLogo, withCode } from "./AgentLogo";
-import { Icon } from "./Icon";
-import { ErrorBox } from "./Modal";
+import { api } from "../../lib/api";
+import { useT } from "../../lib/i18n";
+import type { AcpAgent, AiSettings, AppError } from "../../lib/types";
+import { toAppError } from "../../lib/util";
+import { AGENTS, AgentLogo, withCode } from "../ai/AgentLogo";
+import { Icon } from "../Icon";
+import { ErrorBox } from "../Modal";
 
 /** A preset agent, a custom ACP command, or the OpenAI-compatible HTTP API. */
 type Choice = AcpAgent | "openai";

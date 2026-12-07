@@ -9,15 +9,15 @@ import {
   PANELS,
   type Panel,
   useFonts,
-} from "../lib/fonts";
-import { LANGS, setLang, type TextKey, useLang, useT } from "../lib/i18n";
+} from "../../lib/fonts";
+import { LANGS, setLang, type TextKey, useLang, useT } from "../../lib/i18n";
 import {
   RESTORE_MODES,
   type RestoreMode,
   setRestoreMode,
   useRestoreMode,
-} from "../lib/tabsStore";
-import { setTheme, THEME_CHOICES, useThemeChoice } from "../lib/theme";
+} from "../../lib/tabsStore";
+import { setTheme, THEME_CHOICES, useThemeChoice } from "../../lib/theme";
 
 const SIZES = Array.from(
   { length: MAX_SIZE - MIN_SIZE + 1 },

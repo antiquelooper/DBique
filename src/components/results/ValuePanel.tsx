@@ -1,12 +1,12 @@
 import Editor from "@monaco-editor/react";
 import type { editor } from "monaco-editor/editor";
 import { useEffect, useMemo, useState } from "react";
-import type { PanelFont } from "../lib/fonts";
-import { locale, t, useT } from "../lib/i18n";
-import { useDark } from "../lib/theme";
-import { editorFamily, editorTheme } from "../monaco";
-import { IconButton } from "./Icon";
-import { Splitter } from "./Splitter";
+import type { PanelFont } from "../../lib/fonts";
+import { locale, t, useT } from "../../lib/i18n";
+import { useDark } from "../../lib/theme";
+import { editorFamily, editorTheme } from "../../monaco";
+import { IconButton } from "../Icon";
+import { Splitter } from "../Splitter";
 
 /** The panel's width limits; the app stores the chosen width. */
 export const VALUE_PANEL = { initial: 340, min: 180, max: 1000 };

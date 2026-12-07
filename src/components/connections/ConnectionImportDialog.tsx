@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { useT } from "../lib/i18n";
-import type { AppError, ImportPreview } from "../lib/types";
-import { KIND_LABEL, toAppError } from "../lib/util";
-import { EngineIcon } from "./Icon";
-import { ErrorBox, Modal } from "./Modal";
+import { useT } from "../../lib/i18n";
+import type { AppError, ImportPreview } from "../../lib/types";
+import { KIND_LABEL, toAppError } from "../../lib/util";
+import { EngineIcon } from "../Icon";
+import { ErrorBox, Modal } from "../Modal";
 
 /** What importing a connections file would do; nothing is added until "Import". */
 export function ConnectionImportDialog({

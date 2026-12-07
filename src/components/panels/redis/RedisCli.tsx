@@ -9,14 +9,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { api } from "../lib/api";
-import type { PanelFont } from "../lib/fonts";
-import { onHistoryCleared, recordHistory } from "../lib/history";
-import type { Host } from "../lib/host";
-import { useT } from "../lib/i18n";
-import { actionOf, keysOf, pressed, tip, useKeymap } from "../lib/keymap";
-import { openKeyNamed } from "../lib/openKey";
-import { confirmWrite } from "../lib/protect";
+import { api } from "../../../lib/api";
+import type { PanelFont } from "../../../lib/fonts";
+import { onHistoryCleared, recordHistory } from "../../../lib/history";
+import type { Host } from "../../../lib/host";
+import { useT } from "../../../lib/i18n";
+import { actionOf, keysOf, pressed, tip, useKeymap } from "../../../lib/keymap";
+import { openKeyNamed } from "../../../lib/openKey";
+import { confirmWrite } from "../../../lib/protect";
 import {
   commandCandidates,
   commonPrefix,
@@ -24,15 +24,15 @@ import {
   prefixPattern,
   type Target,
   targetAt,
-} from "../lib/redisCli/complete";
+} from "../../../lib/redisCli/complete";
 import {
   type Browse,
   newer,
   older,
   remember,
   search,
-} from "../lib/redisCli/history";
-import { commandsOf } from "../lib/redisCli/lines";
+} from "../../../lib/redisCli/history";
+import { commandsOf } from "../../../lib/redisCli/lines";
 import {
   countItems,
   formatReply,
@@ -40,13 +40,13 @@ import {
   type Line,
   replyToResult,
   tableReply,
-} from "../lib/redisCli/reply";
+} from "../../../lib/redisCli/reply";
 import {
   type Request,
   setCliInput,
   takeRequests,
   useCliTab,
-} from "../lib/redisCli/store";
+} from "../../../lib/redisCli/store";
 import {
   addPage,
   blank,
@@ -57,11 +57,11 @@ import {
   noteEntry,
   patchEntry,
   pushEntry,
-} from "../lib/redisCli/transcript";
-import type { CommandInfo, Connection } from "../lib/types";
-import { KIND_LABEL, redisArg, toAppError } from "../lib/util";
-import { ConnBadges } from "./ConnBadges";
-import { ResultGrid } from "./ResultGrid";
+} from "../../../lib/redisCli/transcript";
+import type { CommandInfo, Connection } from "../../../lib/types";
+import { KIND_LABEL, redisArg, toAppError } from "../../../lib/util";
+import { ConnBadges } from "../../connections/ConnBadges";
+import { ResultGrid } from "../../results/ResultGrid";
 
 /** Stands in a hint for an action that has no shortcut. */
 const DASH = "–";

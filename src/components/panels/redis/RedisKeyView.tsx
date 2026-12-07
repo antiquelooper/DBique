@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../lib/api";
-import type { Host } from "../lib/host";
-import { locale, type TextKey, useT } from "../lib/i18n";
+import { api } from "../../../lib/api";
+import type { Host } from "../../../lib/host";
+import { locale, type TextKey, useT } from "../../../lib/i18n";
 import type {
   AppError,
   Connection,
@@ -9,12 +9,12 @@ import type {
   KeyInfo,
   KeyItem,
   KeyPage,
-} from "../lib/types";
-import { starterQuery, toAppError } from "../lib/util";
-import { ContextMenu, type MenuEntry } from "./ContextMenu";
-import { Icon, IconButton, KeyType } from "./Icon";
-import { ConfirmDialog, ErrorBox } from "./Modal";
-import { rowMenu } from "./menus/redisRow";
+} from "../../../lib/types";
+import { starterQuery, toAppError } from "../../../lib/util";
+import { ContextMenu, type MenuEntry } from "../../ContextMenu";
+import { Icon, IconButton, KeyType } from "../../Icon";
+import { ConfirmDialog, ErrorBox } from "../../Modal";
+import { rowMenu } from "../../menus/redisRow";
 import { prettyJson, RowDialog, ValueDialog } from "./RedisKeyDialogs";
 
 /** Rows per request. */

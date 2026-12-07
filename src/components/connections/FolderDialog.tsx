@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { api } from "../lib/api";
-import { useT } from "../lib/i18n";
-import type { AppError, Folder } from "../lib/types";
-import { folderOptions, toAppError } from "../lib/util";
-import { ErrorBox, Modal } from "./Modal";
+import { api } from "../../lib/api";
+import { useT } from "../../lib/i18n";
+import type { AppError, Folder } from "../../lib/types";
+import { folderOptions, toAppError } from "../../lib/util";
+import { ErrorBox, Modal } from "../Modal";
 
 export function FolderDialog({
   folder,

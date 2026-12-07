@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { api } from "../lib/api";
-import { useT } from "../lib/i18n";
-import type { AppError, Connection } from "../lib/types";
-import { toAppError } from "../lib/util";
-import { ErrorBox, Modal } from "./Modal";
+import { api } from "../../../lib/api";
+import { useT } from "../../../lib/i18n";
+import type { AppError, Connection } from "../../../lib/types";
+import { toAppError } from "../../../lib/util";
+import { ErrorBox, Modal } from "../../Modal";
 import { type Side, sideLabel } from "./SchemaDiff";
 
 /**

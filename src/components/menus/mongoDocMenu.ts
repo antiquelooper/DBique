@@ -10,7 +10,7 @@ import { locale, t } from "../../lib/i18n";
 import type { Connection } from "../../lib/types";
 import type { MenuEntry } from "../ContextMenu";
 import { clearRow } from "../editing/mongo";
-import type { GridMenuAt } from "../ResultGrid";
+import type { GridMenuAt } from "../results/ResultGrid";
 import { joinGroups } from ".";
 import { attempt, editDocumentJson } from "./mongoActions";
 import * as q from "./mongoQuery";

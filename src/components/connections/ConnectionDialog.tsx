@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { api } from "../lib/api";
-import { recordsHistory } from "../lib/history";
-import { type TextKey, useT } from "../lib/i18n";
-import { NEW_SSH, withSshRoute } from "../lib/sshRoute";
+import { api } from "../../lib/api";
+import { recordsHistory } from "../../lib/history";
+import { type TextKey, useT } from "../../lib/i18n";
+import { NEW_SSH, withSshRoute } from "../../lib/sshRoute";
 import type {
   AppError,
   Connection,
@@ -11,15 +11,15 @@ import type {
   Folder,
   Kind,
   SshTunnel,
-} from "../lib/types";
+} from "../../lib/types";
 import {
   DEFAULT_PORT,
   folderOptions,
   KIND_LABEL,
   toAppError,
-} from "../lib/util";
-import { EngineIcon, Icon, type IconName } from "./Icon";
-import { ErrorBox, Modal } from "./Modal";
+} from "../../lib/util";
+import { EngineIcon, Icon, type IconName } from "../Icon";
+import { ErrorBox, Modal } from "../Modal";
 
 // A stable ref callback runs once, when the element mounts: the dialog body scrolls, so the trust
 // question with its buttons is brought into view as it appears (not on every later render).

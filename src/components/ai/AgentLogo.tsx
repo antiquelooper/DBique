@@ -1,6 +1,6 @@
 import { type ReactNode, useId } from "react";
-import { type TextKey, t } from "../lib/i18n";
-import type { AcpAgent, AiSettings } from "../lib/types";
+import { type TextKey, t } from "../../lib/i18n";
+import type { AcpAgent, AiSettings } from "../../lib/types";
 
 type Preset = Exclude<AcpAgent, "custom">;
 

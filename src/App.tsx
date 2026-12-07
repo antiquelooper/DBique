@@ -1,31 +1,37 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
-import { ConnectionDialog } from "./components/ConnectionDialog";
-import { ConnectionImportDialog } from "./components/ConnectionImportDialog";
+import { ContextMenu } from "./components/ContextMenu";
+import { ConnectionDialog } from "./components/connections/ConnectionDialog";
+import { ConnectionImportDialog } from "./components/connections/ConnectionImportDialog";
 import {
   ConnectionTree,
   type KeyEvent,
   type RevealRequest,
   refreshKey,
   type TreeActions,
-} from "./components/ConnectionTree";
-import { ContextMenu } from "./components/ContextMenu";
-import { FolderDialog } from "./components/FolderDialog";
+} from "./components/connections/ConnectionTree";
+import { FolderDialog } from "./components/connections/FolderDialog";
 import { HelpScreen } from "./components/HelpScreen";
 import { Icon, IconButton } from "./components/Icon";
 import { type KeepChoice, KeepTabsDialog } from "./components/KeepTabsDialog";
 import { ConfirmDialog, ErrorBox, PromptDialog } from "./components/Modal";
-import { dumpSummary, MysqlDumpDialog } from "./components/MysqlDumpDialog";
+import { type Notice, Notices } from "./components/Notices";
+import {
+  dumpSummary,
+  MysqlDumpDialog,
+} from "./components/panels/mysql/MysqlDumpDialog";
 import {
   MysqlRestoreDialog,
   restoreSummary,
-} from "./components/MysqlRestoreDialog";
-import { type Notice, Notices } from "./components/Notices";
-import { NewKeyDialog } from "./components/RedisKeyDialogs";
-import { SchemaCompareDialog } from "./components/SchemaCompareDialog";
-import { type SectionId, SettingsScreen } from "./components/SettingsScreen";
+} from "./components/panels/mysql/MysqlRestoreDialog";
+import { SchemaCompareDialog } from "./components/panels/mysql/SchemaCompareDialog";
+import { NewKeyDialog } from "./components/panels/redis/RedisKeyDialogs";
 import { type SplitSize, Splitter, useStored } from "./components/Splitter";
+import {
+  type SectionId,
+  SettingsScreen,
+} from "./components/settings/SettingsScreen";
 import { Workspace, type WorkspaceHandle } from "./components/Workspace";
 import { api } from "./lib/api";
 import { invalidateSchema } from "./lib/complete/cache";

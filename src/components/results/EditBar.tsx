@@ -10,17 +10,17 @@ import {
   REVERT,
   setCell,
   toggleDeleted,
-} from "../lib/editing";
-import type { Host } from "../lib/host";
-import { locale, t, useLang } from "../lib/i18n";
-import { pressed, tip, useKeymap } from "../lib/keymap";
-import { confirmProduction } from "../lib/protect";
-import type { Connection } from "../lib/types";
-import { toAppError } from "../lib/util";
-import { LANGUAGE } from "../monaco";
-import { CodePreview } from "./CodePreview";
-import type { MenuEntry } from "./ContextMenu";
-import { ENGINE_EDITING } from "./editing";
+} from "../../lib/editing";
+import type { Host } from "../../lib/host";
+import { locale, t, useLang } from "../../lib/i18n";
+import { pressed, tip, useKeymap } from "../../lib/keymap";
+import { confirmProduction } from "../../lib/protect";
+import type { Connection } from "../../lib/types";
+import { toAppError } from "../../lib/util";
+import { LANGUAGE } from "../../monaco";
+import { CodePreview } from "../CodePreview";
+import type { MenuEntry } from "../ContextMenu";
+import { ENGINE_EDITING } from "../editing";
 import type { GridEdit, GridMenuAt } from "./ResultGrid";
 
 /**

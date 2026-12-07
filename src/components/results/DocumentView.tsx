@@ -15,31 +15,31 @@ import {
   REVERT,
   setCell,
   toggleDeleted,
-} from "../lib/editing";
-import type { PanelFont } from "../lib/fonts";
-import type { Host } from "../lib/host";
-import { locale, type TextKey, useT } from "../lib/i18n";
-import { isDeleteKey, pressed, tip, useKeymap } from "../lib/keymap";
-import type { Connection, QueryResult } from "../lib/types";
-import { ContextMenu, type MenuEntry } from "./ContextMenu";
-import { gridEdit, gridEditEntries } from "./EditBar";
+} from "../../lib/editing";
+import type { PanelFont } from "../../lib/fonts";
+import type { Host } from "../../lib/host";
+import { locale, type TextKey, useT } from "../../lib/i18n";
+import { isDeleteKey, pressed, tip, useKeymap } from "../../lib/keymap";
+import type { Connection, QueryResult } from "../../lib/types";
+import { ContextMenu, type MenuEntry } from "../ContextMenu";
 import {
   addressable,
   effective,
   getPath,
   plainText,
   sameJson,
-} from "./editing/mongo";
-import { Icon, IconButton } from "./Icon";
-import { joinGroups } from "./menus";
+} from "../editing/mongo";
+import { Icon, IconButton } from "../Icon";
+import { joinGroups } from "../menus";
 import {
   docEditEntries,
   documentEditEntries,
   documentEntries,
   fieldEntries,
   gridEntries,
-} from "./menus/mongoDocMenu";
-import { relaxed } from "./menus/mongoQuery";
+} from "../menus/mongoDocMenu";
+import { relaxed } from "../menus/mongoQuery";
+import { gridEdit, gridEditEntries } from "./EditBar";
 import { ResultGrid } from "./ResultGrid";
 import { ExportButton, FindBar, stepIndex } from "./ResultTools";
 import { PAGE_SIZES } from "./RunResults";

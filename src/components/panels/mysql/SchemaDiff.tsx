@@ -1,14 +1,14 @@
 import { DiffEditor } from "@monaco-editor/react";
 import type { editor } from "monaco-editor/editor";
 import { useEffect, useRef, useState } from "react";
-import { api } from "../lib/api";
-import type { Host } from "../lib/host";
-import { useT } from "../lib/i18n";
-import type { AppError, Connection, MysqlSchemaDdl } from "../lib/types";
-import { toAppError } from "../lib/util";
-import { editorTheme } from "../monaco";
-import { Icon } from "./Icon";
-import { ErrorBox } from "./Modal";
+import { api } from "../../../lib/api";
+import type { Host } from "../../../lib/host";
+import { useT } from "../../../lib/i18n";
+import type { AppError, Connection, MysqlSchemaDdl } from "../../../lib/types";
+import { toAppError } from "../../../lib/util";
+import { editorTheme } from "../../../monaco";
+import { Icon } from "../../Icon";
+import { ErrorBox } from "../../Modal";
 import { SchemaSyncDialog } from "./SchemaSyncDialog";
 
 /** One side of a comparison: a database, or one table or view of it. */

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useT } from "../lib/i18n";
+import { useT } from "../../lib/i18n";
 import {
   ACTION_IDS,
   ACTIONS,
@@ -20,8 +20,8 @@ import {
   scopeOf,
   setBindings,
   useKeymap,
-} from "../lib/keymap";
-import { KIND_LABEL } from "../lib/util";
+} from "../../lib/keymap";
+import { KIND_LABEL } from "../../lib/util";
 
 /** A chord that collides with other actions, waiting for the user to say what to do. */
 interface Clash {

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { api } from "../lib/api";
-import type { Host } from "../lib/host";
-import { useT } from "../lib/i18n";
-import { confirmProduction } from "../lib/protect";
+import { api } from "../../../lib/api";
+import type { Host } from "../../../lib/host";
+import { useT } from "../../../lib/i18n";
+import { confirmProduction } from "../../../lib/protect";
 import type {
   AppError,
   MysqlSchemaDefs,
@@ -10,11 +10,11 @@ import type {
   MysqlSyncOptions,
   MysqlSyncPlan,
   MysqlSyncReport,
-} from "../lib/types";
-import { toAppError } from "../lib/util";
-import { CodePreview } from "./CodePreview";
-import { Icon } from "./Icon";
-import { ErrorBox, Modal } from "./Modal";
+} from "../../../lib/types";
+import { toAppError } from "../../../lib/util";
+import { CodePreview } from "../../CodePreview";
+import { Icon } from "../../Icon";
+import { ErrorBox, Modal } from "../../Modal";
 import type { Side } from "./SchemaDiff";
 
 /** Where a column pairing is kept: B's table and A's column. */

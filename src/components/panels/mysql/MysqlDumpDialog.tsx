@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { api } from "../lib/api";
-import { locale, type TextKey, t, useT } from "../lib/i18n";
+import { api } from "../../../lib/api";
+import { locale, type TextKey, t, useT } from "../../../lib/i18n";
 import type {
   AppError,
   Connection,
@@ -9,9 +9,9 @@ import type {
   DumpPlan,
   DumpReport,
   InsertMode,
-} from "../lib/types";
-import { formatBytes, formatMs, toAppError } from "../lib/util";
-import { ErrorBox, Modal } from "./Modal";
+} from "../../../lib/types";
+import { formatBytes, formatMs, toAppError } from "../../../lib/util";
+import { ErrorBox, Modal } from "../../Modal";
 
 const unit = (n: number, one: TextKey, many: TextKey) =>
   t(n === 1 ? one : many, { n: n.toLocaleString(locale()) });

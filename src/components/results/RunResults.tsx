@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
-import { locale, t, useT } from "../lib/i18n";
-import { LOG, type LogEntry, type ResultSet, type Run } from "../lib/run/model";
-import { Icon } from "./Icon";
+import { locale, t, useT } from "../../lib/i18n";
+import {
+  LOG,
+  type LogEntry,
+  type ResultSet,
+  type Run,
+} from "../../lib/run/model";
+import { Icon } from "../Icon";
 
 /** Rows per page to choose from. The default, 100, is Workspace's. */
 export const PAGE_SIZES = [50, 100, 200];

@@ -1,8 +1,8 @@
 import { useEffect } from "react";
-import { useT } from "../lib/i18n";
+import { useT } from "../../lib/i18n";
+import { Icon } from "../Icon";
 import { AiSection } from "./AiSection";
 import { AppearanceSection } from "./AppearanceSection";
-import { Icon } from "./Icon";
 import { KeymapSection } from "./KeymapSection";
 
 /** To add a section: one entry here plus its component (which owns or shares its own state). */

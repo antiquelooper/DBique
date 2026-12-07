@@ -1,5 +1,5 @@
-import { useT } from "../lib/i18n";
-import type { Connection } from "../lib/types";
+import { useT } from "../../lib/i18n";
+import type { Connection } from "../../lib/types";
 
 /** Small tags after a connection's name: Production, read-only, and the SSH tunnel. */
 export function ConnBadges({ conn }: { conn: Connection }) {

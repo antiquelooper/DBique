@@ -5,13 +5,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { api } from "../lib/api";
-import type { Host } from "../lib/host";
-import { locale, t, useT } from "../lib/i18n";
-import type { Connection, ResultFormat } from "../lib/types";
-import { formatBytes, formatMs } from "../lib/util";
-import { ContextMenu, type MenuEntry } from "./ContextMenu";
-import { Icon, IconButton } from "./Icon";
+import { api } from "../../lib/api";
+import type { Host } from "../../lib/host";
+import { locale, t, useT } from "../../lib/i18n";
+import type { Connection, ResultFormat } from "../../lib/types";
+import { formatBytes, formatMs } from "../../lib/util";
+import { ContextMenu, type MenuEntry } from "../ContextMenu";
+import { Icon, IconButton } from "../Icon";
 
 /** What a result needs to export the statement that produced it. */
 export interface ExportSource {

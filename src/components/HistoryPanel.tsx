@@ -15,7 +15,7 @@ import { locale, useT } from "../lib/i18n";
 import type { Connection, HistoryEntry } from "../lib/types";
 import { toAppError } from "../lib/util";
 import { Icon, IconButton } from "./Icon";
-import { rowsText } from "./RunResults";
+import { rowsText } from "./results/RunResults";
 import { type SplitSize, Splitter } from "./Splitter";
 
 /** The history panel's width limits; the app stores the chosen width. */

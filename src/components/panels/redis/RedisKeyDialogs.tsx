@@ -4,12 +4,17 @@ import {
   useRef,
   useState,
 } from "react";
-import { api } from "../lib/api";
-import { type TextKey, t, useT } from "../lib/i18n";
-import type { AppError, Connection, KeyEdit, KeyItem } from "../lib/types";
-import { toAppError } from "../lib/util";
-import { Icon, IconButton } from "./Icon";
-import { ErrorBox, Modal } from "./Modal";
+import { api } from "../../../lib/api";
+import { type TextKey, t, useT } from "../../../lib/i18n";
+import type {
+  AppError,
+  Connection,
+  KeyEdit,
+  KeyItem,
+} from "../../../lib/types";
+import { toAppError } from "../../../lib/util";
+import { Icon, IconButton } from "../../Icon";
+import { ErrorBox, Modal } from "../../Modal";
 
 /** Form state for one row, or a new key's first value. */
 export interface Draft {

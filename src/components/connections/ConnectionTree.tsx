@@ -9,24 +9,24 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { api } from "../lib/api";
-import type { Host } from "../lib/host";
-import { locale, type TextKey, t, useT } from "../lib/i18n";
-import { pressed, tip } from "../lib/keymap";
-import { needsHostKey } from "../lib/ssh";
+import { api } from "../../lib/api";
+import type { Host } from "../../lib/host";
+import { locale, type TextKey, t, useT } from "../../lib/i18n";
+import { pressed, tip } from "../../lib/keymap";
+import { needsHostKey } from "../../lib/ssh";
 import {
   filterTree,
   listKey,
   matcher,
   type TreeFilter,
-} from "../lib/treeFilter";
-import { closeOtherDbs } from "../lib/treeOpen";
+} from "../../lib/treeFilter";
+import { closeOtherDbs } from "../../lib/treeOpen";
 import {
   type Hit,
   type Place,
   placeFor,
   type TreeMove,
-} from "../lib/treeOrder";
+} from "../../lib/treeOrder";
 import type {
   AppError,
   Connection,
@@ -34,13 +34,13 @@ import type {
   ObjectNode,
   SessionStatus,
   Tree,
-} from "../lib/types";
-import { redisDb, toAppError } from "../lib/util";
+} from "../../lib/types";
+import { redisDb, toAppError } from "../../lib/util";
+import { ContextMenu, type MenuEntry } from "../ContextMenu";
+import { EngineIcon, Icon, IconButton, KeyType } from "../Icon";
+import { ErrorBox } from "../Modal";
+import { ENGINE_MENUS, joinGroups } from "../menus";
 import { ConnBadges } from "./ConnBadges";
-import { ContextMenu, type MenuEntry } from "./ContextMenu";
-import { EngineIcon, Icon, IconButton, KeyType } from "./Icon";
-import { ErrorBox } from "./Modal";
-import { ENGINE_MENUS, joinGroups } from "./menus";
 
 /** The `refreshes` key of a connection, or of one of its databases. */
 export const refreshKey = (connId: string, db?: string) =>

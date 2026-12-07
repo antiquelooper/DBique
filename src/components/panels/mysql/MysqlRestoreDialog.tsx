@@ -1,15 +1,15 @@
 import { useEffect, useState } from "react";
-import { api } from "../lib/api";
-import { locale, t, useT } from "../lib/i18n";
+import { api } from "../../../lib/api";
+import { locale, t, useT } from "../../../lib/i18n";
 import type {
   Connection,
   NameList,
   RestoreOptions,
   RestorePick,
   RestoreReport,
-} from "../lib/types";
-import { formatBytes, formatMs } from "../lib/util";
-import { Modal } from "./Modal";
+} from "../../../lib/types";
+import { formatBytes, formatMs } from "../../../lib/util";
+import { Modal } from "../../Modal";
 
 const num = (n: number) => n.toLocaleString(locale());
 

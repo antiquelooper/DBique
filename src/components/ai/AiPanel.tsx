@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { splitReply } from "../lib/aiReply";
-import { api } from "../lib/api";
-import type { Host } from "../lib/host";
-import { locale, t, useT } from "../lib/i18n";
-import { confirmWrite } from "../lib/protect";
+import { splitReply } from "../../lib/aiReply";
+import { api } from "../../lib/api";
+import type { Host } from "../../lib/host";
+import { locale, t, useT } from "../../lib/i18n";
+import { confirmWrite } from "../../lib/protect";
 import type {
   AcpModelChoice,
   AiChunk,
@@ -11,13 +11,13 @@ import type {
   AppError,
   Connection,
   QueryResult,
-} from "../lib/types";
-import { KIND_LABEL, toAppError } from "../lib/util";
+} from "../../lib/types";
+import { KIND_LABEL, toAppError } from "../../lib/util";
+import { ContextMenu, type MenuEntry } from "../ContextMenu";
+import { Icon, IconButton } from "../Icon";
+import { ErrorBox } from "../Modal";
+import { setNoticeDock } from "../Notices";
 import { AgentLogo, providerLabel } from "./AgentLogo";
-import { ContextMenu, type MenuEntry } from "./ContextMenu";
-import { Icon, IconButton } from "./Icon";
-import { ErrorBox } from "./Modal";
-import { setNoticeDock } from "./Notices";
 
 /** How an answer ended: `failed` keeps what came, with the error after it. */
 type ReplyEnd = "streaming" | "done" | "stopped" | "failed";

@@ -34,22 +34,22 @@ import {
   REVERT,
   setCell,
   toggleDeleted,
-} from "../lib/editing";
-import { familyList, type PanelFont } from "../lib/fonts";
-import { useLang, useT } from "../lib/i18n";
-import { pressed, tip, useKeymap } from "../lib/keymap";
-import { useDark } from "../lib/theme";
-import type { QueryResult } from "../lib/types";
-import { wheelTurnsPage } from "../lib/wheelPage";
-import { ContextMenu, type MenuEntry } from "./ContextMenu";
-import { Icon } from "./Icon";
+} from "../../lib/editing";
+import { familyList, type PanelFont } from "../../lib/fonts";
+import { useLang, useT } from "../../lib/i18n";
+import { pressed, tip, useKeymap } from "../../lib/keymap";
+import { useDark } from "../../lib/theme";
+import type { QueryResult } from "../../lib/types";
+import { wheelTurnsPage } from "../../lib/wheelPage";
+import { ContextMenu, type MenuEntry } from "../ContextMenu";
+import { Icon } from "../Icon";
+import { useStored } from "../Splitter";
 import {
   ExportButton,
   type ExportSource,
   FindBar,
   stepIndex,
 } from "./ResultTools";
-import { useStored } from "./Splitter";
 import { jsonObject, VALUE_PANEL, ValuePanel } from "./ValuePanel";
 
 /** Where a grid menu opened: `row` is -1 on a column header; `rows`/`cols` are the selection. */

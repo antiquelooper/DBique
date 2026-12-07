@@ -81,28 +81,28 @@ import {
   setCompletionTarget,
   setQueryText,
 } from "../monaco";
-import { AiPanel } from "./AiPanel";
-import { ConnBadges } from "./ConnBadges";
+import { AiPanel } from "./ai/AiPanel";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
-import { DocumentView } from "./DocumentView";
-import {
-  EditBar,
-  gridEdit,
-  gridEditEntries,
-  useResultEditing,
-} from "./EditBar";
+import { ConnBadges } from "./connections/ConnBadges";
 import { HISTORY_PANEL, HistorySide } from "./HistoryPanel";
 import { EngineIcon, Icon, IconButton, KeyType } from "./Icon";
 import { ErrorBox } from "./Modal";
 import { ENGINE_MENUS, joinGroups } from "./menus";
 import { PANELS } from "./panels";
+import { SchemaDiff, sideLabel } from "./panels/mysql/SchemaDiff";
+import { RedisCli } from "./panels/redis/RedisCli";
+import { RedisKeyView } from "./panels/redis/RedisKeyView";
 import { PanelRefresh } from "./panels/refresh";
-import { RedisCli } from "./RedisCli";
-import { RedisKeyView } from "./RedisKeyView";
-import { ResultGrid } from "./ResultGrid";
 import { RunButton } from "./RunButton";
-import { Pager, ResultTabs, RunLog, rowsText } from "./RunResults";
-import { SchemaDiff, sideLabel } from "./SchemaDiff";
+import { DocumentView } from "./results/DocumentView";
+import {
+  EditBar,
+  gridEdit,
+  gridEditEntries,
+  useResultEditing,
+} from "./results/EditBar";
+import { ResultGrid } from "./results/ResultGrid";
+import { Pager, ResultTabs, RunLog, rowsText } from "./results/RunResults";
 import { type SplitSize, Splitter, useStored } from "./Splitter";
 import { trackStatement } from "./statementHighlight";
 import { TabList } from "./TabList";
