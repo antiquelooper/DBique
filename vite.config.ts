@@ -9,6 +9,10 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [react()],
 
+  // The bundle loads from disk inside the app, not over a network, and bundled Monaco alone
+  // (the CSP forbids its CDN) is several MB, so Vite's 500 kB web warning does not apply.
+  build: { chunkSizeWarningLimit: 8000 },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors
