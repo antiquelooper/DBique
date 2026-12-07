@@ -6,7 +6,7 @@
 
 <p align="center">
   <em>An antique compass for modern databases.</em><br>
-  A lightweight desktop client for <b>MySQL</b>, <b>MongoDB</b>, and <b>Redis</b>, with an AI assistant that never runs anything on its own.
+  A lightweight desktop client for <b>MySQL</b>, <b>MongoDB</b>, and <b>Redis</b>. The AI assistant drafts queries; you decide what runs.
 </p>
 
 <p align="center">
@@ -19,11 +19,11 @@
 
 ![DBique: connection tree, MySQL query and results, and the AI panel with Claude](docs/images/screenshot.png)
 
-> **Status: beta (0.3.0).** Under active development. Organize connections in folders, run queries, browse and edit data, and let an AI assistant draft queries that you review and run yourself.
+> **Beta (0.3.0).** Under active development, so expect rough edges. Please [report what you find](https://github.com/antiquelooper/DBique/issues).
 
 ## Install
 
-Download the file for your OS from [Releases](https://github.com/antiquelooper/DBique/releases). The installers are not code-signed yet, so the OS warns once on first launch.
+Download the file for your OS from [Releases](https://github.com/antiquelooper/DBique/releases). The installers are not code-signed yet, so the OS warns once on first launch. After that, DBique checks Releases on launch and updates itself in one click.
 
 | OS                               | File                        | First launch                                                                                                                                                                                                                                |
 | -------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -31,15 +31,15 @@ Download the file for your OS from [Releases](https://github.com/antiquelooper/D
 | macOS 11+ (Apple Silicon, Intel) | `…_universal.dmg`           | Move the app to Applications and open it; on the "unidentified developer" warning, go to **System Settings › Privacy & Security** and click **Open Anyway** at the bottom. Or run `xattr -dr com.apple.quarantine /Applications/DBique.app` |
 | Linux (x86_64, glibc 2.35+)      | `.AppImage`, `.deb`, `.rpm` | For the AppImage, `chmod +x DBique_*.AppImage` and run it. Saving passwords needs a running Secret Service (GNOME Keyring, KWallet)                                                                                                         |
 
-> The macOS and Linux builds have only passed CI builds and unit tests and have not been tried on real machines yet (experimental). Please report problems as issues.
+> The macOS and Linux builds pass CI builds and unit tests but have not been tried on real machines yet (experimental). Please report problems as [issues](https://github.com/antiquelooper/DBique/issues).
 
 ## Features
 
-- **Connections**: nested folders, SSH tunnels, production guard (confirmations before writes), encrypted export and import, live status dots
+- **Connections**: nested folders, SSH tunnels, TLS with your own CA, a production guard that confirms every write, encrypted export and import, live status dots
 - **MySQL**: SQL editor with autocomplete, paged result grid with in-place editing, dump and restore, schema compare and sync, table tools
 - **MongoDB**: `db.users.find({})`-style statements (JSON command documents work too), document view, schema view, export and import
-- **Redis**: CLI console, key tree grouped by `:` with `SCAN` (never `KEYS`), key tabs for every type, bulk operations by pattern
-- **AI assistant**: turns plain language into queries through a local coding agent (Codex, Claude, Grok, OMP, or any ACP command, no API key) or an OpenAI-compatible API (OpenAI, Ollama, LM Studio, OpenRouter). Nothing runs by itself: insert a query into the editor or approve each Run
+- **Redis**: CLI console, key tree grouped by `:` and built with `SCAN` (never `KEYS`), key tabs for every type, bulk operations by pattern
+- **AI assistant**: turns plain language into queries through a local coding agent (Codex, Claude, Grok, OMP, or any ACP command; no API key) or an OpenAI-compatible API (OpenAI, Ollama, LM Studio, OpenRouter). Nothing runs on its own: you insert a query into the editor or approve each Run
 - **Secrets stay in the OS keyring** (Windows Credential Manager, macOS Keychain, Secret Service), never in plain files
 - Query history, per-panel fonts and colors, light and dark themes, English and Korean UI, built-in Help
 
@@ -50,7 +50,7 @@ Download the file for your OS from [Releases](https://github.com/antiquelooper/D
 
 ## Development
 
-Needs Rust stable, Node.js LTS, and pnpm (platform prerequisites and checks are in [CONTRIBUTING.md](CONTRIBUTING.md)).
+Built with Tauri 2: a Rust backend and a React + TypeScript frontend. You need Rust stable, Node.js LTS, and pnpm (platform prerequisites and checks are in [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ```sh
 pnpm install
