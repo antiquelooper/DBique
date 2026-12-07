@@ -40,6 +40,9 @@ const LIGHT: Theme = {
     { token: "string.sql", foreground: "0a3069" },
     { token: "predefined.sql", foreground: "953800" },
     { token: "operator.sql", foreground: "8250df" },
+    // JSON in the value panel: the base theme makes keys red.
+    { token: "string.key.json", foreground: "0550ae" },
+    { token: "string.value.json", foreground: "0a3069" },
   ],
   colors: {
     "editor.background": "#ffffff",
@@ -58,6 +61,10 @@ const LIGHT: Theme = {
     "diffEditorGutter.insertedLineBackground": "#ccffd8",
     "diffEditorGutter.removedLineBackground": "#ffd7d5",
     "diffEditor.diagonalFill": "#d0d7de80",
+    // Nested brackets cycle through the syntax colors instead of the base theme's green.
+    "editorBracketHighlight.foreground1": "#0550ae",
+    "editorBracketHighlight.foreground2": "#8250df",
+    "editorBracketHighlight.foreground3": "#953800",
   },
 };
 const DARK: Theme = {
@@ -74,6 +81,8 @@ const DARK: Theme = {
     { token: "string.sql", foreground: "96d0ff" },
     { token: "predefined.sql", foreground: "f69d50" },
     { token: "operator.sql", foreground: "b083f0" },
+    { token: "string.key.json", foreground: "6cb6ff" },
+    { token: "string.value.json", foreground: "96d0ff" },
   ],
   colors: {
     "editor.background": "#0a0a0b",
@@ -91,6 +100,9 @@ const DARK: Theme = {
     "diffEditorGutter.insertedLineBackground": "#57ab5a4d",
     "diffEditorGutter.removedLineBackground": "#e5534b4d",
     "diffEditor.diagonalFill": "#2a2a2e80",
+    "editorBracketHighlight.foreground1": "#6cb6ff",
+    "editorBracketHighlight.foreground2": "#b083f0",
+    "editorBracketHighlight.foreground3": "#f69d50",
   },
 };
 
