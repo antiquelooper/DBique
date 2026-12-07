@@ -25,6 +25,15 @@ test("backtick names, placeholders and strings keep their text", () => {
   );
 });
 
+test("operators are upper-case keywords; plain and backtick names keep their case", () => {
+  assert.equal(
+    text(
+      "select `like`, is_null from users where name like 'a%' and email is not null and v regexp '^a' and d > now() - interval 1 day",
+    ),
+    "SELECT\n  `like`,\n  is_null\nFROM\n  users\nWHERE\n  name LIKE 'a%'\n  AND email IS NOT NULL\n  AND v REGEXP '^a'\n  AND d > now() - INTERVAL 1 day",
+  );
+});
+
 test("comments stay", () => {
   const out = text("select 1 -- one\n, 2 # two\n/* three */");
   assert.match(out, /-- one/);

@@ -10,6 +10,29 @@ export type Formatted =
 
 const DELIMITER_LINE = /^[ \t]*delimiter[ \t]/im;
 
+// sql-formatter also lists these MySQL operators as functions, and leaves a function name with no
+// `(` after it in the case it was typed in. Taken off the list they are keywords, so upper case.
+const OPERATORS = [
+  "IS",
+  "IS NOT",
+  "IS NULL",
+  "IS NOT NULL",
+  "LIKE",
+  "REGEXP",
+  "RLIKE",
+  "INTERVAL",
+  "DIV",
+];
+const dialect = {
+  ...mysql,
+  tokenizerOptions: {
+    ...mysql.tokenizerOptions,
+    reservedFunctionNames: mysql.tokenizerOptions.reservedFunctionNames.filter(
+      (name) => !OPERATORS.includes(name),
+    ),
+  },
+};
+
 /**
  * MySQL text laid out for reading: upper-case keywords, 2-space indents, a blank line between
  * statements. Anything but `text` means the caller leaves the text as it is.
@@ -20,7 +43,7 @@ export function formatSql(sql: string): Formatted {
     return {
       // formatDialect, not format({ language }): the bundle then carries only the MySQL grammar.
       text: formatDialect(sql, {
-        dialect: mysql,
+        dialect,
         keywordCase: "upper",
         tabWidth: 2,
         linesBetweenQueries: 1,
