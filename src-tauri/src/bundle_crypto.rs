@@ -2,10 +2,8 @@
 //!
 //! The key comes from a passphrase the user types at export time (PBKDF2-HMAC-SHA256 over a random
 //! salt) and the secrets are encrypted with ChaCha20-Poly1305, so the file is only as readable as
-//! the passphrase is guessable. Nothing here is logged or put in an error message.
-//!
-//! shortcut: the decrypted bytes and the passphrase are not zeroized after use, upgrade when a
-//! crate that already is in the tree (or a threat model) asks for it.
+//! the passphrase is guessable. Nothing here is logged or put in an error message, and this
+//! module's own plaintext buffers and derived key bytes are zeroed when dropped.
 
 use std::fmt::Write;
 use std::num::NonZeroU32;
@@ -15,6 +13,7 @@ use ring::pbkdf2;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::error::{AppError, Result};
 
@@ -69,7 +68,10 @@ pub fn seal<T: Serialize>(passphrase: &str, plain: &T) -> Result<SealedSecrets> 
     rng.fill(&mut salt)
         .and_then(|()| rng.fill(&mut nonce))
         .map_err(|_| AppError::internal("The system random number generator failed"))?;
-    let mut data = serde_json::to_vec(plain).map_err(AppError::internal)?;
+    let plain = Zeroizing::new(serde_json::to_vec(plain).map_err(AppError::internal)?);
+    // Room for the tag up front: growing the buffer would leave a copy of the plaintext behind.
+    let mut data = Vec::with_capacity(plain.len() + TAG_LEN);
+    data.extend_from_slice(&plain);
     key(passphrase, &salt, ITERATIONS)?
         .seal_in_place_append_tag(
             Nonce::assume_unique_for_key(nonce),
@@ -89,11 +91,8 @@ pub fn seal<T: Serialize>(passphrase: &str, plain: &T) -> Result<SealedSecrets> 
 /// Decrypts what `seal` made. A wrong passphrase and a changed file look the same to the AEAD,
 /// so the error names both.
 pub fn open<T: DeserializeOwned>(passphrase: &str, sealed: &SealedSecrets) -> Result<T> {
-    let Parts {
-        salt,
-        nonce,
-        mut data,
-    } = sealed.parts()?;
+    let Parts { salt, nonce, data } = sealed.parts()?;
+    let mut data = Zeroizing::new(data);
     let plain = key(passphrase, &salt, sealed.iterations)?
         .open_in_place(nonce, Aad::from(AAD), &mut data)
         .map_err(|_| {
@@ -140,15 +139,15 @@ fn key(passphrase: &str, salt: &[u8], iterations: u32) -> Result<LessSafeKey> {
     let iterations = NonZeroU32::new(iterations).ok_or_else(|| {
         AppError::Invalid("The file asks for an unreasonable key derivation cost".into())
     })?;
-    let mut key = [0u8; KEY_LEN];
+    let mut key = Zeroizing::new([0u8; KEY_LEN]);
     pbkdf2::derive(
         pbkdf2::PBKDF2_HMAC_SHA256,
         iterations,
         salt,
         passphrase.as_bytes(),
-        &mut key,
+        &mut *key,
     );
-    UnboundKey::new(&CHACHA20_POLY1305, &key)
+    UnboundKey::new(&CHACHA20_POLY1305, &*key)
         .map(LessSafeKey::new)
         .map_err(|_| AppError::internal("Deriving the encryption key failed"))
 }

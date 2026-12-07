@@ -1139,6 +1139,7 @@ dependencies = [
  "tokio",
  "uuid",
  "windows-registry",
+ "zeroize",
  "zip",
 ]
 

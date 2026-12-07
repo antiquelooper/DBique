@@ -53,6 +53,8 @@ russh = { version = "0.65", default-features = false, features = ["ring", "rsa",
 # Seals the saved passwords of a connections export file: PBKDF2 + ChaCha20-Poly1305.
 # Already in the lockfile through rustls and russh, so this adds no crate.
 ring = "0.17"
+# Zeroes the export plaintext and derived key; already in the lockfile through rustls, so no new crate.
+zeroize = "1"
 # One app instance at a time: connections.json is rewritten whole by each instance.
 tauri-plugin-single-instance = "2"
 # Auto-update: checks the GitHub release's latest.json, verifies the minisign signature against the
