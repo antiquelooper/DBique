@@ -107,6 +107,8 @@ export default function App() {
   const [epoch, setEpoch] = useState(0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [activeObject, setActiveObject] = useState<string | null>(null);
+  // The shown workspace tab: the sidebar brings its row into view when another tab is shown.
+  const [shownTab, setShownTab] = useState<string | null>(null);
   // Database picked in the tree per connection; unset falls back to the connection's default.
   const [dbs, setDbs] = useState<Record<string, string | undefined>>({});
   // Redis tree: what the latest command or key tab did to keys; the tree takes it and clears it.
@@ -265,9 +267,11 @@ export default function App() {
       name: string | undefined,
       keepDb: boolean,
       object: string | null,
+      tabId: string,
     ) => {
       setActiveId(id);
       setActiveObject(object);
+      setShownTab(tabId);
       if (!keepDb) setDbs((d) => (d[id] === name ? d : { ...d, [id]: name }));
     },
     [],
@@ -686,6 +690,7 @@ export default function App() {
             epoch={epoch}
             activeId={activeId}
             activeObject={activeObject}
+            shownTab={shownTab}
             activeDb={db}
             dbs={dbs}
             keyEvent={keyEvent}

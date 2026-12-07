@@ -393,12 +393,13 @@ export function Workspace({
   aiSettings: AiSettings | null;
   onNewConnection: () => void;
   onOpenSettings: () => void;
-  /** A tab of `connId` was shown, in `db`: the tree follows (unless `keepDb`: Redis, whose sidebar database only the sidebar changes). `object` is the table or collection a query tab came from. Must be stable. */
+  /** A tab of `connId` was shown, in `db`: the tree follows (unless `keepDb`: Redis, whose sidebar database only the sidebar changes). `object` is the table or collection a query tab came from; `tabId` tells another tab from a change to the same one. Must be stable. */
   onActivate: (
     connId: string,
     db: string | undefined,
     keepDb: boolean,
     object: string | null,
+    tabId: string,
   ) => void;
   /** Keys were created, renamed or deleted on a connection, so the tree refetches them. */
   onKeysChanged: (connId: string) => void;
@@ -511,10 +512,11 @@ export function Workspace({
       : activeTab?.kind === "key"
         ? `${activeTab.connId}\0${activeTab.db}\0${activeTab.key}`
         : null;
+  const tabId = activeTab?.id;
   useEffect(() => {
-    if (tabConnId)
-      onActivate(tabConnId, tabDb, tabConn?.kind === "redis", tabObject);
-  }, [tabConnId, tabDb, tabConn?.kind, tabObject, onActivate]);
+    if (tabConnId && tabId)
+      onActivate(tabConnId, tabDb, tabConn?.kind === "redis", tabObject, tabId);
+  }, [tabConnId, tabDb, tabConn?.kind, tabObject, tabId, onActivate]);
 
   // Showing a key tab tells the sidebar, which reveals the key if the user asked for that.
   const shownKey = activeTab?.kind === "key" ? activeTab : null;

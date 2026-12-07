@@ -255,6 +255,34 @@ function isOpen(ctx: Ctx, key: string, folder = false) {
     : folder !== ctx.toggled.has(key);
 }
 
+/**
+ * `open` plus what leads to a row: the folders above the connection, the connection, and the rows
+ * above the last name of `path` (opening a database closes the connection's other databases).
+ */
+function openTo(
+  open: ReadonlySet<string>,
+  { folders, connections }: Tree,
+  connId: string,
+  path: string[],
+): Set<string> {
+  const next = new Set(open);
+  for (
+    let id = connections.find((c) => c.id === connId)?.folderId;
+    id;
+    id = folders.find((f) => f.id === id)?.parentId
+  ) {
+    // Folders are open unless toggled.
+    next.delete(`f:${id}`);
+  }
+  next.add(`c:${connId}`);
+  for (let n = 1; n < path.length; n++) {
+    const key = `o:${connId}\0${path.slice(0, n).join("\0")}`;
+    next.add(key);
+    closeOtherDbs(next, key);
+  }
+  return next;
+}
+
 /** Opens or closes a row; while filtering, only until the filter is cleared. */
 const flip = (ctx: Ctx, key: string) => (ctx.filter ?? ctx).toggle(key);
 
@@ -272,12 +300,16 @@ const LINK_LABEL: Record<Link, TextKey> = {
 // Stable identity: ObjectList refetches whenever its `path` prop changes.
 const ROOT: string[] = [];
 
+// Seqs of the sidebar following the shown tab; negative so they never equal a "Reveal in sidebar" seq.
+let follows = 0;
+
 export function ConnectionTree({
   tree,
   error,
   epoch,
   activeId,
   activeObject,
+  shownTab,
   activeDb,
   dbs,
   keyEvent,
@@ -295,6 +327,8 @@ export function ConnectionTree({
   epoch: number;
   activeId: string | null;
   activeObject: string | null;
+  /** The shown workspace tab's id: another one brings its row into view. */
+  shownTab: string | null;
   activeDb: string | null;
   dbs: Record<string, string | undefined>;
   keyEvent: KeyEvent | null;
@@ -361,10 +395,23 @@ export function ConnectionTree({
       }
       return next;
     });
+  // The shown tab's row: its table or key, else its database, else its connection. A tab moved to
+  // another database since it was opened from a table shows that database instead.
+  const shownPath = () => {
+    const object = activeObject?.startsWith(`${activeId}\0`)
+      ? activeObject.split("\0").slice(1)
+      : null;
+    return object && (!activeDb || object[0] === activeDb)
+      ? object
+      : activeDb
+        ? [activeDb]
+        : [];
+  };
   const collapseAll = () => {
     search("");
-    // Folders are open unless toggled; everything else is closed unless toggled.
-    setToggled(new Set(tree.folders.map((f) => `f:${f.id}`)));
+    // Folders are open unless toggled; everything else is closed unless toggled. The shown tab's row stays in view.
+    const closed = new Set(tree.folders.map((f) => `f:${f.id}`));
+    setToggled(activeId ? openTo(closed, tree, activeId, shownPath()) : closed);
   };
   // The name filter keeps its own open/closed rows, so clearing it brings back the tree as it was.
   const [query, setQuery] = useState("");
@@ -450,34 +497,25 @@ export function ConnectionTree({
     treeNow.current = tree;
   });
   const [revealed, setRevealed] = useState<RevealRequest | null>(null);
-  // Opens the folders above the connection, the connection, and the database above a table.
   useEffect(() => {
     if (!reveal) return;
     // A filter could hide the row being revealed.
     setQuery("");
     setOverrides(new Map());
-    const { folders, connections } = treeNow.current;
-    const closed: string[] = [];
-    for (
-      let id = connections.find((c) => c.id === reveal.connId)?.folderId;
-      id;
-      id = folders.find((f) => f.id === id)?.parentId
-    ) {
-      closed.push(`f:${id}`);
-    }
-    setToggled((s) => {
-      const next = new Set(s);
-      for (const f of closed) next.delete(f);
-      next.add(`c:${reveal.connId}`);
-      for (let n = 1; n < reveal.path.length; n++) {
-        const key = `o:${reveal.connId}\0${reveal.path.slice(0, n).join("\0")}`;
-        next.add(key);
-        closeOtherDbs(next, key);
-      }
-      return next;
-    });
+    setToggled((s) => openTo(s, treeNow.current, reveal.connId, reveal.path));
     setRevealed(reveal);
   }, [reveal]);
+  // The sidebar follows the shown tab: when another tab is shown, the rows above its row open and
+  // the row scrolls into view once its list has loaded. Changes to the same tab (picking another
+  // database in the tree) leave the rows as the user set them.
+  const known = tree.connections.some((c) => c.id === activeId);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only another shown tab, or its connection appearing in the tree, moves the sidebar.
+  useEffect(() => {
+    if (!activeId || !known || query.trim()) return;
+    const path = shownPath();
+    setToggled((s) => openTo(s, tree, activeId, path));
+    setRevealed({ seq: --follows, connId: activeId, path });
+  }, [shownTab, known]);
   const [menu, setMenu] = useState<{
     x: number;
     y: number;
@@ -1185,7 +1223,8 @@ function ObjectItem({
           [
             (current || isObject) && "on-path",
             end && "path-end",
-            (picked || revealSeq !== null) && "selected",
+            // Following the shown tab (negative seqs) only scrolls; "Reveal in sidebar" also selects.
+            (picked || (revealSeq !== null && revealSeq > 0)) && "selected",
           ]
             .filter(Boolean)
             .join(" ") || undefined
