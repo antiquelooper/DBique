@@ -51,10 +51,11 @@
   --mysql: #4479a1;
   --mongodb: #47a248;
   --redis: #ff4438;
-  /* BSON value colors in the MongoDB document view */
-  --bson-num: #0b5fbf;
-  --bson-str: #a8401c;
-  --bson-kw: #8241b0;
+  /* BSON value colors in the MongoDB document view: the editor's number, string and keyword
+     colors (monaco.ts), so a value reads the same as in the query and the value panel. */
+  --bson-num: #0550ae;
+  --bson-str: #0a3069;
+  --bson-kw: #8250df;
   color-scheme: light;
   font-family: var(--font-ui);
   font-size: var(--fs);
@@ -95,7 +96,7 @@
   /* The brand #4479a1 is too dim on the dark panel for the thin-lined dolphin. */
   --mysql: #6fa3d1;
   --bson-num: #6cb6ff;
-  --bson-str: #f69d50;
+  --bson-str: #96d0ff;
   --bson-kw: #b083f0;
 }
 
