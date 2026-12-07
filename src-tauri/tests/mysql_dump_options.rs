@@ -780,3 +780,26 @@ async fn continue_on_errors_runs_to_the_end_and_lists_the_failures() {
 
     ctx.drop_db(dst).await;
 }
+
+#[tokio::test]
+async fn raw_binary_bytes_in_a_dump_round_trip() {
+    let Some(ctx) = Ctx::new().await else { return };
+    let dst = "it_dopt_b_dst";
+    ctx.fresh(dst).await;
+    // What mysqldump writes for a binary column without --hex-blob: the bytes as they are.
+    let file = ctx.file("raw.sql");
+    std::fs::write(
+        &file,
+        b"CREATE TABLE bin (b VARBINARY(8));\nINSERT INTO bin VALUES (_binary'a\xFFb');\n",
+    )
+    .unwrap();
+
+    let report = mysql_dump::restore(ctx.pool(), dst, &file).await.unwrap();
+    assert_eq!((report.statements, report.failed), (2, 0));
+    assert_eq!(
+        ctx.scalar(dst, "SELECT HEX(b) FROM bin").await,
+        json!("61FF62")
+    );
+
+    ctx.drop_db(dst).await;
+}

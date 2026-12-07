@@ -323,11 +323,9 @@ struct Refused {
 }
 
 async fn run_statement(c: &mut Conn, statement: Vec<u8>) -> std::result::Result<(), Refused> {
-    let sql = String::from_utf8(statement).map_err(|_| Refused {
-        message: "the statement is not valid UTF-8".into(),
-        fatal: false,
-    })?;
-    c.query_drop(&sql).await.map_err(|e| {
+    // Sent as bytes: dumps may hold raw binary or latin1 text, which is not valid UTF-8.
+    c.query_drop(&statement).await.map_err(|e| {
+        let sql = String::from_utf8_lossy(&statement);
         let preview: String = sql.chars().take(STATEMENT_PREVIEW).collect();
         let more = if sql.chars().nth(STATEMENT_PREVIEW).is_some() {
             "…"
