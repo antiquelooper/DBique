@@ -2178,7 +2178,19 @@ pub async fn key_script(manager: &ConnectionManager, db: &str, key: &str) -> Res
         return Err(missing(key));
     }
     let mut reader = Reader::new(&type_name, key.as_bytes())?;
-    let first = reader.next(m, db).await?.ok_or_else(|| missing(key))?;
+    let mut first = reader.next(m, db).await?.ok_or_else(|| missing(key))?;
+    // SCAN's COUNT is only a hint: a hash or set batch can hold a few more than CHUNK.
+    let over = match &mut first {
+        Chunk::Pairs(v) if v.len() > CHUNK => {
+            v.truncate(CHUNK);
+            true
+        }
+        Chunk::Items(v) if v.len() > CHUNK => {
+            v.truncate(CHUNK);
+            true
+        }
+        _ => false,
+    };
     let more = reader.next(m, db).await?.is_some();
     let (mut lines, cut) = script_lines(key.as_bytes(), reader.kind, first)?;
     if ttl > 0 {
@@ -2186,7 +2198,7 @@ pub async fn key_script(manager: &ConnectionManager, db: &str, key: &str) -> Res
     }
     Ok(KeyScript {
         text: lines.join("\n"),
-        truncated: cut || more,
+        truncated: cut || more || over,
     })
 }
 
