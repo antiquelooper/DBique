@@ -2281,6 +2281,12 @@ input[type="radio"] {
   background: var(--edited);
 }
 
+/* The stored value of a changed field, struck through before the new one like a changed grid cell. */
+.doc-was {
+  color: var(--danger);
+  text-decoration: line-through;
+}
+
 .doc-json .deleted {
   background: var(--deleted-row);
 }

@@ -246,13 +246,16 @@ function Field({
     }
   }, [typing]);
   const shown = bson(value);
-  const edited = env.compare && !sameJson(getPath(env.stored, path), value);
+  const stored = env.compare ? getPath(env.stored, path) : undefined;
+  const edited = env.compare && !sameJson(stored, value);
   // The innermost field wins: the event does not reach the enclosing field or card.
   const onContextMenu = (e: MouseEvent) => {
     e.stopPropagation();
     env.menus.field(e, env.row, path, value);
   };
   if (shown) {
+    // Like a changed grid cell: the stored value struck through before the new one.
+    const was = edited && stored !== undefined ? bson(stored) : null;
     // Only a one-line scalar of an editable card is edited in place.
     const text = env.commit && editable ? plainText(value) : undefined;
     const start = () => setTyping(true);
@@ -263,6 +266,11 @@ function Field({
         onContextMenu={onContextMenu}
       >
         <span className="doc-key">{name}:</span>{" "}
+        {was && (
+          <>
+            <span className="doc-was">{was.text}</span>{" "}
+          </>
+        )}
         {typing && text !== undefined ? (
           <ValueInput
             initial={text}
