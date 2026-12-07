@@ -1438,7 +1438,7 @@ export interface HistoryEntry {
   statement: string;
   durationMs: number;
   ok: boolean;
-  /** First line of the error message when `ok` is false. */
+  /** First line of the error message when `ok` is false; null for a statement that was stopped. */
   error: string | null;
   /** Rows a row-returning statement returned. */
   rows: number | null;

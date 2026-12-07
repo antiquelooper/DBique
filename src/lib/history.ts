@@ -1,5 +1,23 @@
 import { api } from "./api.ts";
-import type { HistoryEntry, ScriptResult } from "./types";
+import { carriesSecret } from "./redisCli/history.ts";
+import type { HistoryEntry, Kind, ScriptResult } from "./types";
+
+// Markers of `carries_secret` in src-tauri/src/history.rs that are not Redis commands.
+const SQL_MONGO_SECRET =
+  /identified\s+(by|with)|set\s+password|password\(|master_password|source_password|createuser|updateuser|changeuserpassword/i;
+
+/**
+ * The text to keep in saved tabs (localStorage, plain text): blank when it sets or sends a password,
+ * as the history does not record such statements either.
+ */
+export const persistable = (text: string, kind?: Kind) =>
+  (
+    kind === "redis"
+      ? text.split(/\r?\n/).some((l) => carriesSecret(l.trim()))
+      : SQL_MONGO_SECRET.test(text)
+  )
+    ? ""
+    : text;
 
 // Query history. The backend keeps the entries; this is what the editor does with them.
 
@@ -22,11 +40,8 @@ export function historyEntries(
       statement: (statements[i] ?? "").trim(),
       durationMs: o.elapsedMs,
       ok: o.status === "ok",
-      error: o.error
-        ? o.error.message.split(/\r?\n/, 1)[0]
-        : o.status === "cancelled"
-          ? "Cancelled"
-          : null,
+      // A stopped statement has no error text: the panel words it in the reader's language.
+      error: o.error ? o.error.message.split(/\r?\n/, 1)[0] : null,
       rows: o.result && o.result.columns.length > 0 ? o.rows : null,
       affected: o.result?.affected ?? null,
     };

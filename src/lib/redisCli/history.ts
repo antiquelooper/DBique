@@ -8,7 +8,7 @@ export const HISTORY_MAX = 500;
  * Does the command send or set a password? Such commands are kept nowhere, not even in this
  * session's list. Mirrors the Redis part of `carries_secret` in src-tauri/src/history.rs.
  */
-function carriesSecret(line: string): boolean {
+export function carriesSecret(line: string): boolean {
   const lower = line.toLowerCase();
   const first = lower.split(/\s+/, 1)[0];
   return (

@@ -279,7 +279,7 @@ export function HistoryPanel({
                   ]
                     .filter(Boolean)
                     .join(" · ")
-                : picked.error}
+                : (picked.error ?? t("run.cancelled"))}
             </p>
             <div className="history-actions">
               <button

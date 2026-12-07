@@ -42,14 +42,15 @@ export interface EngineRunner {
    * Runs the statements in order. A script shares one connection where the engine pins one, and
    * a failed statement is an outcome, not a rejection; the promise rejects only when nothing ran
    * (no connection). `requestId` names the run for `cancel`. Row-returning statements come back
-   * as pages of `options.pageSize` rows when the engine can page (`result.paging`).
+   * as pages of `options.pageSize` rows when the engine can page (`result.paging`). Absent: the
+   * engine runs through its own view (the Redis CLI).
    */
-  run(
+  run?: (
     target: RunTarget,
     requestId: string,
     statements: string[],
     options: ScriptOptions,
-  ): Promise<ScriptResult>;
+  ) => Promise<ScriptResult>;
   /** Stops the run `requestId`. Absent: it cannot be stopped, so there is no Stop button. */
   cancel?: (connId: string, requestId: string) => Promise<unknown>;
   /** All rows a paged statement returns, for the result's Count. Absent: no Count button. */

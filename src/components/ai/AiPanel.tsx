@@ -4,6 +4,7 @@ import { api } from "../../lib/api";
 import type { Host } from "../../lib/host";
 import { locale, t, useT } from "../../lib/i18n";
 import { confirmWrite } from "../../lib/protect";
+import { RUNNERS } from "../../lib/run";
 import type {
   AcpModelChoice,
   AiChunk,
@@ -230,7 +231,10 @@ export function AiPanel({
 
   const run = async (key: string, query: string, database: string | null) => {
     if (!conn || busy || chat.runs[key]) return;
-    if (!(await confirmWrite(host, conn, query))) return;
+    const statements = RUNNERS[conn.kind]
+      .split(query)
+      .map((r) => query.slice(r.start, r.end));
+    if (!(await confirmWrite(host, conn, statements))) return;
     const id = conn.id;
     const requestId = crypto.randomUUID();
     // Redis commands cannot be stopped.

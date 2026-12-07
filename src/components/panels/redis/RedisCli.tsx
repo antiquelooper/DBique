@@ -229,10 +229,7 @@ export const RedisCli = memo(function RedisCli({
           writes.push(l);
         }
       }
-      if (
-        writes.length > 0 &&
-        !(await confirmWrite(host, conn, writes.join("\n")))
-      ) {
+      if (writes.length > 0 && !(await confirmWrite(host, conn, writes))) {
         return;
       }
     }

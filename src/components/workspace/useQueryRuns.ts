@@ -99,14 +99,14 @@ export function useQueryRuns({
     if (!(await discardOk(tabId, t("run.discardRun")))) return;
     // A production connection asks before a write.
     const owner = connById(current.connId);
-    if (owner && !(await confirmWrite(host, owner, statements.join(";\n"))))
-      return;
+    if (owner && !(await confirmWrite(host, owner, statements))) return;
     // The tab may have changed while the question was open.
     const tab = find(live.current, tabId);
     if (tab?.kind !== "query" || running.current.has(tabId)) return;
     const target = runnerFor(tab);
     if (!target) return;
     const { c, runner } = target;
+    if (!runner.run) return;
     const requestId = crypto.randomUUID();
     running.current.add(tabId);
     update((s) =>
@@ -238,6 +238,7 @@ export function useQueryRuns({
       return;
     }
     const { c, runner } = target;
+    if (!runner.run) return;
     const requestId = crypto.randomUUID();
     running.current.add(tabId);
     update((s) =>

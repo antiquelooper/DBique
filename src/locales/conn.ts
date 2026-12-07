@@ -53,6 +53,7 @@ export const en = {
   "conn.write.title": "Write on {name}?",
   "conn.write.message":
     "{name} is a production connection and this changes data: {what}",
+  "conn.write.more": "… and {n} more",
   "conn.write.run": "Run",
   "conn.write.apply": "Apply",
   "conn.write.actionMessage": "{name} is a production connection. {what}",
@@ -205,6 +206,7 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.write.title": "{name}에 쓸까요?",
   "conn.write.message":
     "{name}은(는) 운영 커넥션이고, 이 작업은 데이터를 바꿉니다: {what}",
+  "conn.write.more": "… 외 {n}개",
   "conn.write.run": "실행",
   "conn.write.apply": "적용",
   "conn.write.actionMessage": "{name}은(는) 운영 커넥션입니다. {what}",

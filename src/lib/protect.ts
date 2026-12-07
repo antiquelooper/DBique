@@ -12,24 +12,35 @@ const excerpt = (text: string) => {
   return line.length > 160 ? `${line.slice(0, 160)}…` : line;
 };
 
+/** Excerpts shown in the dialog; the rest of the writes are only counted. */
+const SHOWN = 3;
+
 /**
- * Before running `query`: a production connection asks first when the statement writes.
- * True = go ahead. Other connections never ask, and never call the backend.
+ * Before running `statements`: a production connection asks first when one of them writes, and
+ * the dialog shows the writes (not the reads in front of them). True = go ahead. Other
+ * connections never ask, and never call the backend.
  */
 export async function confirmWrite(
   host: Host,
   conn: Connection,
-  query: string,
+  statements: string[],
 ): Promise<boolean> {
   if (!conn.production) return true;
-  // When the text cannot be classified, ask.
-  const writes = await api.classifyWrite(conn.kind, query).catch(() => true);
-  if (!writes) return true;
+  // A statement that cannot be classified counts as a write: ask.
+  const classify = (text: string) =>
+    api.classifyWrite(conn.kind, text).catch(() => true);
+  // One call for the whole script; only a script that writes is classified statement by statement.
+  if (!(await classify(statements.join(";\n")))) return true;
+  const flags = await Promise.all(statements.map(classify));
+  const writes = statements.filter((_, i) => flags[i]);
+  if (writes.length === 0) return true;
+  const more = writes.length - SHOWN;
+  const what = writes.slice(0, SHOWN).map(excerpt).join(" ; ");
   return host.confirm({
     title: t("conn.write.title", { name: conn.name }),
     message: t("conn.write.message", {
       name: conn.name,
-      what: excerpt(query),
+      what: more > 0 ? `${what} ${t("conn.write.more", { n: more })}` : what,
     }),
     confirmLabel: t("conn.write.run"),
   });

@@ -15,6 +15,7 @@ import type { Editing } from "../../lib/editing";
 import { bindEditorKeys } from "../../lib/editorKeys";
 import type { PanelFont } from "../../lib/fonts";
 import { formatMongo, formatSql } from "../../lib/format";
+import { persistable } from "../../lib/history";
 import type { Host, PanelSpec } from "../../lib/host";
 import { labelText, t, useT } from "../../lib/i18n";
 import {
@@ -800,6 +801,7 @@ export function Workspace({
       const tabs = s.tabs.map((t): SavedTab => {
         const pinned = t.pinned === true;
         if (t.kind === "query") {
+          const kind = connById(t.connId)?.kind;
           return {
             kind: "query",
             pinned,
@@ -808,7 +810,7 @@ export function Workspace({
             title: t.title,
             object: t.object,
             seq: t.seq,
-            text: textOf(t.id, connById(t.connId)?.kind),
+            text: persistable(textOf(t.id, kind), kind),
           };
         }
         if (t.kind === "key") {

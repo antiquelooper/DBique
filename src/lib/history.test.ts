@@ -8,6 +8,7 @@ import {
   groupByDay,
   historyEntries,
   oneLine,
+  persistable,
   recordsHistory,
 } from "./history.ts";
 import type { HistoryEntry, ScriptResult, StatementOutcome } from "./types.ts";
@@ -94,8 +95,20 @@ test("a stopped statement is recorded as cancelled", () => {
   };
   const [e] = historyEntries(["SELECT SLEEP(9)"], res, 0, [null]);
   assert.equal(e.ok, false);
-  assert.equal(e.error, "Cancelled");
+  assert.equal(e.error, null);
   assert.equal(e.db, null);
+});
+
+test("saved tabs drop text that sets or sends a password", () => {
+  assert.equal(persistable("ALTER USER a IDENTIFIED  BY 'x'", "mysql"), "");
+  assert.equal(persistable("db.createUser({user:'a',pwd:'x'})", "mongodb"), "");
+  assert.equal(persistable("SELECT 1;\nSET PASSWORD = 'x'", "mysql"), "");
+  assert.equal(persistable("GET a\n  AUTH secret", "redis"), "");
+  assert.equal(
+    persistable("SELECT password FROM users", "mysql"),
+    "SELECT password FROM users",
+  );
+  assert.equal(persistable("GET auth:token", "redis"), "GET auth:token");
 });
 
 test("each statement is recorded in the database it ran in", () => {
