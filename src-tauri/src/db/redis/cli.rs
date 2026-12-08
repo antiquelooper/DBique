@@ -331,10 +331,12 @@ fn restrict(tokens: &[Vec<u8>]) -> Result<Bound> {
     let by_score_or_lex =
         |t: &Vec<u8>| t.eq_ignore_ascii_case(b"BYSCORE") || t.eq_ignore_ascii_case(b"BYLEX");
     let sized = |len, fold| Ok(Bound::Sized { len, fold });
-    // A rank range that may hold more than a page; the CLI windows these (`plan`).
+    // A rank range whose typed bounds do not cap the reply: counted from both ends, or longer
+    // than the cap itself. The CLI windows rank ranges before this (`plan`).
     let wide = || {
         matches!((int(&args[1]), int(&args[2])),
-            (Some(start), Some(stop)) if needs_windows(start, stop))
+            (Some(start), Some(stop))
+                if (start >= 0) != (stop >= 0) || stop.saturating_sub(start) >= WHOLE_READ_CAP)
     };
     match (name.as_str(), args.len()) {
         ("KEYS", _) => Err(AppError::Invalid(
@@ -1190,9 +1192,10 @@ mod tests {
             sized("ZCARD", Fold::First)
         );
         assert_eq!(
-            restricted("ZREVRANGE z 0 500").unwrap(),
+            restricted("ZREVRANGE z 0 100000").unwrap(),
             sized("ZCARD", Fold::First)
         );
+        assert_eq!(restricted("ZREVRANGE z 0 500").unwrap(), Bound::None);
         assert_eq!(restricted("LRANGE l 0 99").unwrap(), Bound::None);
         assert_eq!(restricted("LRANGE l a b").unwrap(), Bound::None);
         assert_eq!(restricted("HGETALL a b").unwrap(), Bound::None);
