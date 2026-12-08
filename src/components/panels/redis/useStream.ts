@@ -58,6 +58,8 @@ export function useStream(
   /** Ends the current stream, if any, and tells the backend to close its connection. */
   const halt = useCallback((reason: string) => {
     clearTimeout(timer.current);
+    // A start still waiting for the backend sees this and stops what it gets.
+    runs.current++;
     const c = current.current;
     current.current = null;
     if (!c) return;
@@ -73,14 +75,19 @@ export function useStream(
       setLines([]);
       setTotal(0);
       setStopped(null);
+      const run = ++runs.current;
       let started: StreamStart;
       try {
         started = await begin();
       } catch (e) {
-        setError(toAppError(e));
+        if (runs.current === run) setError(toAppError(e));
         return;
       }
-      const run = ++runs.current;
+      // Stopped, hidden, closed or started again while it was opening.
+      if (runs.current !== run) {
+        api.redisStreamStop(started.stream).catch(() => {});
+        return;
+      }
       current.current = { id: started.stream, run };
       setLimits(started);
       setRunning(true);
