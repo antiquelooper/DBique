@@ -79,9 +79,11 @@ const REDIS_TOOLS: [Tool; 2] = [
     },
     Tool {
         name: "key_patterns",
-        description: "Group up to 1000 sampled keys (SCAN) into patterns, where id-like `:` segments \
-                      (digits, `@`, long tokens) become `*`, with each pattern's key count and type. \
-                      Key names and values are never returned.",
+        description: "Group up to 1000 sampled keys (SCAN) into `:`-separated patterns, with each \
+                      pattern's key count and type. Only structure words stay: the first segment \
+                      when it is a short word, a later word when it follows two or more different \
+                      prefixes. Every other segment, the last one always, and every pattern only \
+                      one key has are `*`. Key names and values are never returned.",
         arg: None,
     },
 ];
@@ -480,7 +482,7 @@ fn key_sample(s: &KeySample) -> String {
     let mut out = format!("db{}: {} keys sampled ({scope})\n", s.db, s.sampled);
     section(
         &mut out,
-        "Patterns (`*` = id-like segment)",
+        "Patterns (`*` = hidden segment)",
         s.patterns
             .iter()
             .map(|p| format!("{} ({}, {} keys)", p.pattern, p.types.join("/"), p.count)),
@@ -645,7 +647,7 @@ mod tests {
         };
         assert_eq!(
             key_sample(&sample),
-            "db2: 5 keys sampled (all keys)\nPatterns (`*` = id-like segment):\n  user:* (hash, 5 keys)\n"
+            "db2: 5 keys sampled (all keys)\nPatterns (`*` = hidden segment):\n  user:* (hash, 5 keys)\n"
         );
     }
 }
