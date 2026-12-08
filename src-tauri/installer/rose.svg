@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>DBique rose (the app icon without its tile)</title>
+  <g transform="translate(512 512)">
+    <circle r="338" fill="none" stroke="#000" stroke-width="14"/>
+    <g stroke="#000" stroke-width="5">
+      <line x1="80.8" y1="-301.4" x2="87.5" y2="-326.5"/>
+      <line x1="220.6" y1="-220.6" x2="239.0" y2="-239.0"/>
+      <line x1="301.4" y1="-80.8" x2="326.5" y2="-87.5"/>
+      <line x1="301.4" y1="80.8" x2="326.5" y2="87.5"/>
+      <line x1="220.6" y1="220.6" x2="239.0" y2="239.0"/>
+      <line x1="80.8" y1="301.4" x2="87.5" y2="326.5"/>
+      <line x1="-80.8" y1="301.4" x2="-87.5" y2="326.5"/>
+      <line x1="-220.6" y1="220.6" x2="-239.0" y2="239.0"/>
+      <line x1="-301.4" y1="80.8" x2="-326.5" y2="87.5"/>
+      <line x1="-301.4" y1="-80.8" x2="-326.5" y2="-87.5"/>
+      <line x1="-220.6" y1="-220.6" x2="-239.0" y2="-239.0"/>
+      <line x1="-80.8" y1="-301.4" x2="-87.5" y2="-326.5"/>
+    </g>
+    <g fill="#000">
+      <polygon points="141.0,-244.2 159.4,-298.1 196.0,-339.5 178.4,-287.1"/>
+      <polygon points="244.2,-141.0 287.1,-178.4 339.5,-196.0 298.1,-159.4"/>
+      <polygon points="244.2,141.0 298.1,159.4 339.5,196.0 287.1,178.4"/>
+      <polygon points="141.0,244.2 178.4,287.1 196.0,339.5 159.4,298.1"/>
+      <polygon points="-141.0,244.2 -159.4,298.1 -196.0,339.5 -178.4,287.1"/>
+      <polygon points="-244.2,141.0 -287.1,178.4 -339.5,196.0 -298.1,159.4"/>
+      <polygon points="-244.2,-141.0 -298.1,-159.4 -339.5,-196.0 -287.1,-178.4"/>
+      <polygon points="-141.0,-244.2 -178.4,-287.1 -196.0,-339.5 -159.4,-298.1"/>
+    </g>
+    <g fill="#000">
+      <path id="d" d="M0 0 L40 -72 L0 -290 L-40 -72 Z" transform="rotate(45)"/>
+      <use href="#d" transform="rotate(90)"/>
+      <use href="#d" transform="rotate(180)"/>
+      <use href="#d" transform="rotate(270)"/>
+      <path id="c" d="M0 0 L38 -72 L0 -425 L-38 -72 Z" transform="rotate(90)"/>
+      <use href="#c" transform="rotate(90)"/>
+      <use href="#c" transform="rotate(180)"/>
+    </g>
+    <path d="M0 0 L38 -72 L0 -425 L-38 -72 Z" fill="#8d000d"/>
+  </g>
+</svg>

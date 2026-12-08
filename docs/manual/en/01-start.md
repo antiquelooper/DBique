@@ -13,6 +13,8 @@ Download the file for your operating system from the GitHub Releases page.
 | Linux (x86_64)                           | `.AppImage`, `.deb`, `.rpm`                | Make the AppImage executable with `chmod +x`, then run it. Install `.deb`/`.rpm` with your package manager. |
 
 - The downloads are not code-signed yet, so the operating system warns once. On Windows, click **More info › Run anyway** in the SmartScreen window. On macOS, when it says the developer cannot be verified, click **Open Anyway** at the bottom of **System Settings › Privacy & Security**.
+- The Windows installer (`setup.exe`) is one window: pick the install folder and the desktop shortcut, then click **Install**. DBique opens when it is done. The installer follows Windows' display language (Korean or English).
+- To remove DBique, pick it in Windows **Settings › Apps** (or Uninstall a program in Control Panel). Unless **Also delete connections and settings** is checked, connections and settings stay, and a new install picks them up. Saved passwords stay in Windows Credential Manager.
 - On Windows, DBique uses WebView2 for rendering. WebView2 is included with Windows 11. On Windows 10, if the app does not open or shows a blank window, install Microsoft's WebView2 runtime.
 - On Linux, saving passwords needs a secret service such as GNOME Keyring or KWallet to be running.
 - The macOS and Linux builds are experimental (not yet tried much on real machines).

@@ -1,0 +1,42 @@
+<!doctype html>
+<!--
+  The MSI's artwork, one image per #hash at its exact size, saved as a 24-bit BMP: dialog 493x312
+  and banner 493x58 (WiX). Screenshot each in Edge or Chrome at device scale 1 with LCD text
+  antialiasing off. The NSIS installer draws the same panel with controls (hooks.nsh) and
+  rose.ico: rose.svg rendered on transparent at 48, 64, 96, 128, 192 and 256 px, as PNG frames.
+-->
+<meta charset="utf-8" />
+<style>
+  * { margin: 0; box-sizing: border-box; }
+  html, body { width: 100vw; height: 100vh; overflow: hidden; background: #fff; }
+  body { font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; color: #000; }
+  /* The icon's own cream tile matches the panel, so only its rose shows there. */
+  .panel {
+    position: absolute; inset: 0 auto 0 0; width: 164px; background: #fceed2;
+    flex-direction: column; align-items: center;
+  }
+  .panel img { width: 132px; height: 132px; margin-top: 67px; }
+  .panel .name { margin-top: 15px; font-size: 24px; font-weight: 600; letter-spacing: -0.2px; }
+  .panel .rule { width: 20px; height: 2px; margin-top: 10px; background: #8d000d; }
+  .mark { position: absolute; }
+  .mark img { width: 36px; height: 36px; }
+  [data-only] { display: none; }
+</style>
+<div data-only="dialog" class="panel">
+  <img src="rose.svg" alt="" />
+  <div class="name">DBique</div>
+  <div class="rule"></div>
+</div>
+<!-- WiX puts the page title left of the banner. -->
+<div data-only="banner" class="mark" style="right: 14px; top: 11px">
+  <img src="../icons/app-icon.svg" alt="" />
+</div>
+<script>
+  const show = () => {
+    const view = location.hash.slice(1);
+    for (const el of document.querySelectorAll("[data-only]"))
+      el.style.display = el.dataset.only.split(" ").includes(view) ? "flex" : "none";
+  };
+  addEventListener("hashchange", show);
+  show();
+</script>
