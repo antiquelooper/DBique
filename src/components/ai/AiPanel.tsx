@@ -284,9 +284,13 @@ export function AiPanel({
   const [model, setModel] = useState(settings?.acpModel ?? "");
   useEffect(() => setModel(settings?.acpModel ?? ""), [settings?.acpModel]);
   const [models, setModels] = useState<AcpModelChoice | null>(null);
-  // A list belongs to one agent; another command may offer other models.
+  // A list and a picked model belong to one agent; another command offers other models, and
+  // the backend clears the stored pick when the command changes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the agent changes.
-  useEffect(() => setModels(null), [settings?.acpCommand, acp]);
+  useEffect(() => {
+    setModels(null);
+    setModel(settings?.acpModel ?? "");
+  }, [settings?.acpCommand, acp]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelMenu, setModelMenu] = useState<{ x: number; y: number } | null>(
     null,
