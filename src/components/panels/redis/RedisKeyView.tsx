@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../lib/api";
 import type { Host } from "../../../lib/host";
 import { locale, type TextKey, useT } from "../../../lib/i18n";
@@ -137,6 +137,8 @@ export function RedisKeyView({
   const [name, setName] = useState(keyName);
   const [ttl, setTtl] = useState("");
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  // Bumped by each reload: a Load more begun before it belongs to the old rows.
+  const loads = useRef(0);
   const [menu, setMenu] = useState<{
     x: number;
     y: number;
@@ -149,6 +151,7 @@ export function RedisKeyView({
   const scanFilter = scanned && filter ? filter : null;
 
   useEffect(() => {
+    loads.current++;
     let live = true;
     Promise.all([
       api.redisKeyInfo(conn.id, db, keyName),
@@ -228,6 +231,7 @@ export function RedisKeyView({
   };
   const loadMore = async () => {
     if (!page) return;
+    const gen = loads.current;
     setBusy(true);
     try {
       const next = await api.redisKeyPage(
@@ -238,14 +242,16 @@ export function RedisKeyView({
         PAGE,
         scanFilter,
       );
-      // SCAN may return an element twice; keep the first.
-      setRows((loaded) => {
-        const seen = new Set(loaded.map(rowId));
-        return [...loaded, ...next.items.filter((r) => !seen.has(rowId(r)))];
-      });
-      setPage(next);
+      if (gen === loads.current) {
+        // SCAN may return an element twice; keep the first.
+        setRows((loaded) => {
+          const seen = new Set(loaded.map(rowId));
+          return [...loaded, ...next.items.filter((r) => !seen.has(rowId(r)))];
+        });
+        setPage(next);
+      }
     } catch (e) {
-      setError(toAppError(e));
+      if (gen === loads.current) setError(toAppError(e));
     }
     setBusy(false);
   };
