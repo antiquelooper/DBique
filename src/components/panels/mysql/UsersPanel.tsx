@@ -15,14 +15,19 @@ export function UsersPanel({ conn, host, font }: PanelProps) {
   const [filter, setFilter] = useState("");
   const [picked, setPicked] = useState<UserAccount | null>(null);
   const [creating, setCreating] = useState(false);
+  // Tagged with the account they belong to: a load keeps the last data until its own arrives.
   const loadGrants = useCallback(
-    () =>
+    async () =>
       picked
-        ? api.mysqlGrants(conn.id, picked.user, picked.host)
-        : Promise.resolve(null),
+        ? {
+            ...(await api.mysqlGrants(conn.id, picked.user, picked.host)),
+            of: picked,
+          }
+        : null,
     [conn.id, picked],
   );
   const grants = useLoad(loadGrants);
+  const granted = grants.data?.of === picked ? grants.data : null;
 
   // The listed row has the plugin and flags a just-created placeholder lacks.
   const shown =
@@ -136,9 +141,9 @@ export function UsersPanel({ conn, host, font }: PanelProps) {
                   <button
                     type="button"
                     className="btn compact"
-                    disabled={!grants.data}
+                    disabled={!granted}
                     onClick={() =>
-                      host.newQuery(conn.id, grants.data?.script ?? "")
+                      host.newQuery(conn.id, granted?.script ?? "")
                     }
                   >
                     {t("panels.users.generate")}
@@ -146,11 +151,10 @@ export function UsersPanel({ conn, host, font }: PanelProps) {
                   <button
                     type="button"
                     className="btn compact"
-                    disabled={!grants.data}
+                    disabled={!granted}
                     onClick={() =>
                       host.copy(
-                        grants.data?.grants.map((g) => `${g};`).join("\n") ??
-                          "",
+                        granted?.grants.map((g) => `${g};`).join("\n") ?? "",
                         t("panels.users.grantsWhat"),
                       )
                     }
@@ -158,12 +162,18 @@ export function UsersPanel({ conn, host, font }: PanelProps) {
                     {t("panels.users.copyGrants")}
                   </button>
                 </div>
-                {grants.error && <ErrorBox error={grants.error} />}
-                {grants.data && (
+                {grants.error && !grants.loading && (
+                  <ErrorBox error={grants.error} />
+                )}
+                {granted ? (
                   <pre className="my-pre">
-                    {grants.data.grants.join(";\n")}
-                    {grants.data.grants.length > 0 && ";"}
+                    {granted.grants.join(";\n")}
+                    {granted.grants.length > 0 && ";"}
                   </pre>
+                ) : (
+                  grants.loading && (
+                    <p className="my-note">{t("common.loading")}</p>
+                  )
                 )}
               </>
             )}

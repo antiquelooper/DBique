@@ -29,11 +29,16 @@ export function UsersPanel({ conn, db, active, host }: PanelProps) {
     ],
     [databases.data, selected],
   );
+  // Tagged with their database: a load keeps the last list until its own arrives.
   const load = useCallback(
-    () => api.mongoUsers(conn.id, selected),
+    async () => ({
+      db: selected,
+      users: await api.mongoUsers(conn.id, selected),
+    }),
     [conn.id, selected],
   );
-  const { data, error, loading, reload } = useLoad(load, active, null);
+  const { data: loaded, error, loading, reload } = useLoad(load, active, null);
+  const data = loaded?.db === selected ? loaded.users : null;
 
   return (
     <div className="mp">
@@ -80,7 +85,7 @@ export function UsersPanel({ conn, db, active, host }: PanelProps) {
         />
       )}
       <div className="mp-body">
-        {error && <ErrorBox error={error} />}
+        {error && !loading && <ErrorBox error={error} />}
         {data && data.length === 0 && (
           <p className="mp-note">{t("mongo.users.none", { db: selected })}</p>
         )}
