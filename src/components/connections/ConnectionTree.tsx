@@ -1452,6 +1452,10 @@ function RedisBrowser({
     added: [],
     gone: new Set(),
   });
+  // A listing fresh from the server already holds what the commands did: the edits start over.
+  useEffect(() => {
+    if (keys.items) setEdits((e) => ({ db: e.db, added: [], gone: new Set() }));
+  }, [keys.items]);
   const searchText = search.text;
   const nodes = useMemo(
     () => patched(keys.items, edits, db, searchText === null),
