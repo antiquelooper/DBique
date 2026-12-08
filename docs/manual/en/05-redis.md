@@ -99,7 +99,7 @@ A table appears per type. The first column header shows the total count, like `I
 - Large keys are loaded 200 at a time. Click **Load more** below the table to load more; progress is shown like `200 of 1000 loaded`.
 - The table shows only the first 300 characters of a value. The eye button on a row (**View the whole value**) shows the whole value in a popup, nicely formatted if it is JSON. Copy with **Copy** in the popup.
 - Clicking a column title sorts the loaded rows. One click is ascending, two clicks descending, three clicks the original order.
-- Search rows with the `Search (Enter)` box at the top right of the table. For Hash, Set, and ZSet the server searches by partial match or glob pattern (`user:*`); for List and Stream it searches among the rows already loaded. Clear with `Esc`.
+- Search rows with the `Search (Enter)` box at the top right of the table. For Hash, Set, and ZSet the server searches by partial match or glob pattern (`user:*`); for List and Stream it searches among the rows already loaded. Clear with `Esc`. A server search looks for at most 10 seconds at a time and shows the rows found by then. If it has found none yet, `No matches so far; Load more searches further` appears; click **Load more** to keep searching.
 - Each row has four buttons: view, **Edit**, **Delete**, and **Copy the value**.
 - Right-clicking a row also gives the same actions plus a menu of copy formats and command templates. See [Redis tools](08-redis-tools.md).
 

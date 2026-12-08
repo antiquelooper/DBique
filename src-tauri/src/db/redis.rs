@@ -25,7 +25,8 @@ use crate::store::Connection;
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Keys listed per database at most.
 pub const KEY_LIMIT: usize = 5000;
-/// The key tree stops scanning after this long, however few keys it found.
+/// The key tree, and a key's filtered page, stop scanning after this long, however few matches
+/// they found.
 pub const LIST_BUDGET: Duration = Duration::from_secs(10);
 /// Keys the server examines per SCAN round trip.
 pub(super) const SCAN_COUNT: usize = 1000;
@@ -1213,8 +1214,9 @@ fn xadd_args<'a>(
     Ok(args)
 }
 
-/// Calls the SCAN-family `command` until `values` reply elements arrived or the scan ended:
-/// with MATCH, a call can return few or none. Returns the next cursor, 0 when done.
+/// Calls the SCAN-family `command` until `values` reply elements arrived, the scan ended or
+/// `LIST_BUDGET` ran out: with MATCH, a call can return few or none, and a rare pattern in a huge
+/// collection takes very many calls. Returns the next cursor, 0 when done.
 async fn scan(
     m: &mut ConnectionManager,
     db: u32,
@@ -1225,6 +1227,7 @@ async fn scan(
     pattern: Option<&str>,
 ) -> Result<(Vec<Value>, u64)> {
     let mut cursor: u64 = parse_cursor(cursor)?;
+    let deadline = Instant::now() + LIST_BUDGET;
     let mut out = Vec::new();
     loop {
         let mut pipe = on_db(db);
@@ -1236,7 +1239,8 @@ async fn scan(
         let ((next, batch),): ((u64, Vec<Value>),) = query(m, &pipe).await?;
         out.extend(batch);
         cursor = next;
-        if cursor == 0 || out.len() >= values {
+        // Out of time, the cursor lets Load more go on from here.
+        if cursor == 0 || out.len() >= values || Instant::now() >= deadline {
             return Ok((out, cursor));
         }
     }

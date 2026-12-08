@@ -92,6 +92,7 @@ export const en = {
   "rkey.edit": "Edit",
   "rkey.copyValue": "Copy the value",
   "rkey.noMatch": "No matching rows",
+  "rkey.noMatchYet": "No matches so far; Load more searches further",
   "rkey.empty": "Empty",
   "rkey.loaded": "{n} of {total} loaded",
   "rkey.lossy":
@@ -289,6 +290,7 @@ export const ko: Record<keyof typeof en, string> = {
   "rkey.edit": "편집",
   "rkey.copyValue": "값 복사",
   "rkey.noMatch": "일치하는 행이 없습니다",
+  "rkey.noMatchYet": "아직 일치하는 행이 없습니다. 더 불러오기로 계속 찾습니다",
   "rkey.empty": "비어 있음",
   "rkey.loaded": "{total}개 중 {n}개 불러옴",
   "rkey.lossy":

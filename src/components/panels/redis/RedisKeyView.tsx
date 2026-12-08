@@ -546,7 +546,11 @@ export function RedisKeyView({
               {shown.length === 0 && (
                 <tr>
                   <td className="key-empty" colSpan={columns.length + 2}>
-                    {filter ? tr("rkey.noMatch") : tr("rkey.empty")}
+                    {!filter
+                      ? tr("rkey.empty")
+                      : page.done
+                        ? tr("rkey.noMatch")
+                        : tr("rkey.noMatchYet")}
                   </td>
                 </tr>
               )}
