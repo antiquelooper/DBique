@@ -1706,8 +1706,9 @@ const QueryPane = memo(function QueryPane({
         : editorOptions,
     [conn.kind, editorOptions],
   );
+  // Read-only while a run or page load is out: its result replaces the grid and would drop edits.
   const { support, editing } = useResultEditing(
-    set && !run.error
+    set && !run.error && !run.running
       ? { conn, ...originOf(set, db), result: set.result, host }
       : null,
     tabDirty,
