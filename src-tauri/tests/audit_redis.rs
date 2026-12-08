@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use dbique_lib::db::redis::tools::transfer::{ImportReport, import_keys};
+use dbique_lib::db::redis::tools::transfer::{ImportReport, export_keys, import_keys};
 use dbique_lib::db::redis::tools::{copy_to, delete_keys};
 use dbique_lib::db::redis::{self as db_redis, KEY_LIMIT, LIST_BUDGET, Truncation};
 use dbique_lib::db::{QueryResult, ROW_LIMIT, Session};
@@ -532,6 +532,105 @@ async fn the_tree_says_why_a_listing_is_short() {
     assert!(none.keys.is_empty());
     assert_eq!(none.truncated, None);
     assert_eq!(serde_json::to_value(none.truncated).unwrap(), Value::Null);
+
+    clean(&manager).await;
+}
+
+/// A temporary file name for an export.
+fn temp_file() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!(
+        "dbique_audit_redis_{}.jsonl",
+        uuid::Uuid::new_v4().simple()
+    ))
+}
+
+#[tokio::test]
+async fn an_export_writes_only_lines_an_import_reads() {
+    if !enabled() {
+        return;
+    }
+    let _serial = SERIAL.lock().await;
+    let (_, manager) = fresh().await;
+    // 40 fields of 300 KB: one read of the hash is more than a line holds.
+    let hash = format!("{PREFIX}big");
+    let value = |i: usize| format!("{i}:{}", "v".repeat(300_000));
+    send(&manager, |p| {
+        let cmd = p.cmd("HSET").arg(&hash);
+        for i in 0..40 {
+            cmd.arg(format!("f{i}")).arg(value(i));
+        }
+        cmd.ignore();
+    })
+    .await;
+    // A field no import line could hold.
+    send(&manager, |p| {
+        p.cmd("HSET")
+            .arg(format!("{PREFIX}huge"))
+            .arg("f")
+            .arg("h".repeat(64 << 20))
+            .ignore();
+    })
+    .await;
+
+    let file = temp_file();
+    let report = export_keys(&manager, DB, PREFIX, &file).await.unwrap();
+    assert_eq!((report.keys, report.skipped), (1, 1), "{report:?}");
+    assert!(
+        report.errors[0].contains("huge") && report.errors[0].contains("64 MiB"),
+        "{report:?}"
+    );
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.lines().count() > 2, "the hash takes several lines");
+    assert!(text.lines().all(|line| line.len() <= 4 << 20));
+
+    let imported = import_keys(&manager, TARGET_DB, &file, false).await;
+    let _ = std::fs::remove_file(&file);
+    let imported = imported.unwrap();
+    assert_eq!((imported.written, imported.failed), (1, 0), "{imported:?}");
+    let mut pipe = redis::pipe();
+    pipe.cmd("SELECT").arg(TARGET_DB).ignore();
+    pipe.cmd("HGETALL").arg(&hash);
+    let (copied,): (std::collections::HashMap<String, String>,) =
+        pipe.query_async(&mut manager.clone()).await.unwrap();
+    assert_eq!(copied.len(), 40);
+    assert!((0..40).all(|i| copied[&format!("f{i}")] == value(i)));
+
+    clean(&manager).await;
+}
+
+#[tokio::test]
+async fn an_import_that_stops_leaves_no_half_key() {
+    if !enabled() {
+        return;
+    }
+    let _serial = SERIAL.lock().await;
+    let (session, manager) = fresh().await;
+    let list = format!("{PREFIX}ls");
+    let header = json!({ "format": "dbique-redis-jsonl", "version": 1 });
+    let first = json!({ "key": list, "type": "list", "ttlMs": null, "value": ["a"] });
+    let long =
+        json!({ "key": list, "type": "list", "cont": true, "value": ["x".repeat(64 << 20)] });
+    let file = temp_file();
+    std::fs::write(&file, format!("{header}\n{first}\n{long}\n")).unwrap();
+
+    // Replacing a key: the old value stays.
+    run(&session, &format!("RPUSH {list} old")).await;
+    let stopped = import_keys(&manager, DB, &file, true).await;
+    assert!(
+        matches!(&stopped, Err(AppError::Invalid(m)) if m.contains("Line 3") && m.contains("64 MiB")),
+        "{stopped:?}"
+    );
+    assert_eq!(
+        column(&session, &format!("LRANGE {list} 0 -1")).await,
+        ["old"]
+    );
+    assert_eq!(scratch_keys(&manager).await, 0);
+
+    // A new key: nothing of it stays.
+    run(&session, &format!("DEL {list}")).await;
+    assert!(import_keys(&manager, DB, &file, false).await.is_err());
+    let _ = std::fs::remove_file(&file);
+    assert!(!exists(&session, &list).await);
 
     clean(&manager).await;
 }

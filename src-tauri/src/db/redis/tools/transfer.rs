@@ -20,8 +20,11 @@ const FORMAT_VERSION: u64 = 1;
 /// A key's lines are held back until it is complete, or its text reaches this size; after
 /// that a failure aborts the export instead of leaving half a key in the file.
 const COMMIT_BYTES: usize = 8 << 20;
-/// The importer refuses lines longer than this (a chunk is a few MiB at most).
+/// The importer refuses lines longer than this.
 const MAX_LINE: usize = 64 << 20;
+/// A collection chunk whose line would pass this is written as several lines, so lines stay well
+/// under `MAX_LINE` and an import holds little at a time.
+const LINE_BYTES: usize = 4 << 20;
 /// Failures (keys skipped or lines refused) before a run gives up.
 const MAX_FAILURES: u64 = 100;
 const ERROR_SAMPLES: usize = 10;
@@ -149,7 +152,7 @@ pub struct ExportReport {
     pub path: String,
     /// Keys written to the file.
     pub keys: u64,
-    /// Keys left out: unsupported type, gone meanwhile, or unreadable.
+    /// Keys left out: unsupported type, unreadable, or holding an element too long for a line.
     pub skipped: u64,
     /// The first few reasons.
     pub errors: Vec<String>,
@@ -275,10 +278,15 @@ async fn export_key(
     let mut out: Vec<u8> = Vec::new();
     let mut first = true;
     while let Some(chunk) = reader.next(m, db).await.map_err(|e| fail(e, committed))? {
-        let line = record(key, type_name, ttl_ms, first, chunk.to_json());
-        first = false;
-        out.extend_from_slice(line.to_string().as_bytes());
-        out.push(b'\n');
+        push_lines(
+            &mut out,
+            key,
+            type_name,
+            ttl_ms,
+            &mut first,
+            chunk.to_json(),
+        )
+        .map_err(|e| fail(e, committed))?;
         if out.len() >= COMMIT_BYTES {
             w.write_all(&out)
                 .await
@@ -296,6 +304,47 @@ async fn export_key(
         .map_err(|e| fail(write_error(e), committed))?;
     *written += out.len() as u64;
     Ok(true)
+}
+
+/// Appends `value` to `out` as a line of the key, or as several when the line would pass
+/// `LINE_BYTES`: a collection splits between its elements, which the importer appends in order.
+/// An element too long for the importer's `MAX_LINE` on its own fails the key.
+fn push_lines(
+    out: &mut Vec<u8>,
+    key: &[u8],
+    type_name: &str,
+    ttl_ms: Option<i64>,
+    first: &mut bool,
+    value: Json,
+) -> Result<()> {
+    let mut line = record(key, type_name, ttl_ms, *first, value);
+    let text = line.to_string();
+    if text.len() > LINE_BYTES {
+        match line["value"].take() {
+            Json::Array(items) if items.len() > 1 => {
+                // Even pieces by count; a piece that is still too long splits again.
+                let per = items.len().div_ceil(text.len().div_ceil(LINE_BYTES));
+                let mut items = items.into_iter().peekable();
+                while items.peek().is_some() {
+                    let piece = items.by_ref().take(per).collect();
+                    push_lines(out, key, type_name, ttl_ms, first, Json::Array(piece))?;
+                }
+                return Ok(());
+            }
+            // The importer counts the newline too.
+            _ if text.len() >= MAX_LINE => {
+                return Err(AppError::Invalid(format!(
+                    "one element takes more than the {} MiB a line of the file may hold",
+                    MAX_LINE >> 20
+                )));
+            }
+            _ => {}
+        }
+    }
+    *first = false;
+    out.extend_from_slice(text.as_bytes());
+    out.push(b'\n');
+    Ok(())
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -424,7 +473,7 @@ async fn read_line(reader: &mut BufReader<File>, line: &mut Vec<u8>, number: u64
         .map_err(|e| AppError::Internal(format!("Cannot read the file: {e}")))?;
     if line.len() > MAX_LINE {
         return Err(AppError::Invalid(format!(
-            "Line {number} is longer than {} MiB",
+            "Line {number} is longer than {} MiB, so the import stopped there",
             MAX_LINE >> 20
         )));
     }
@@ -526,8 +575,12 @@ pub async fn import_keys(
     let mut line = Vec::new();
     let (mut number, mut header_seen) = (0u64, false);
     let mut open: Option<OpenKey> = None;
-    while read_line(&mut reader, &mut line, number + 1).await? {
-        number += 1;
+    let stopped = loop {
+        match read_line(&mut reader, &mut line, number + 1).await {
+            Ok(true) => number += 1,
+            Ok(false) => break None,
+            Err(e) => break Some(e),
+        }
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
@@ -555,11 +608,19 @@ pub async fn import_keys(
             report.fail(number, e);
         }
         if report.failed >= MAX_FAILURES {
-            return Err(AppError::Invalid(format!(
+            break Some(AppError::Invalid(format!(
                 "Import stopped after {MAX_FAILURES} failures; first: {}",
                 report.errors.first().map_or("unknown", String::as_str)
             )));
         }
+    };
+    if let Some(e) = stopped {
+        // How much of the key being written is still to come is unknown, and a key cut short is
+        // worse than none: a new key goes, a replaced one keeps its old value.
+        if let Some(open) = open.as_mut() {
+            abandon(m, db, open).await;
+        }
+        return Err(e);
     }
     if !header_seen {
         return Err(AppError::Invalid("The file is empty".into()));
@@ -754,6 +815,49 @@ mod tests {
         assert!(write_commands("hash", b"h", json!("oops"), true).is_err());
         assert!(write_commands("ReJSON-RL", b"j", json!("{}"), false).is_err());
         assert!(write_commands("MBbloom--", b"b", json!([]), true).is_err());
+    }
+
+    #[test]
+    fn splits_long_chunks_into_lines_the_importer_reads() {
+        let lines = |out: &[u8]| -> Vec<Record> {
+            out.split(|b| *b == b'\n')
+                .filter(|l| !l.is_empty())
+                .map(|l| serde_json::from_slice(l).unwrap())
+                .collect()
+        };
+        // Ten elements of a third of a line each: several lines of whole elements, in order.
+        let items: Vec<Json> = (0..10)
+            .map(|i| json!(format!("{i}{}", "a".repeat(LINE_BYTES / 3))))
+            .collect();
+        let (mut out, mut first) = (Vec::new(), true);
+        push_lines(&mut out, b"l", "list", Some(5), &mut first, json!(items)).unwrap();
+        assert!(!first);
+        assert!(out.split(|b| *b == b'\n').all(|l| l.len() <= LINE_BYTES));
+        let read = lines(&out);
+        assert!(read.len() > 1);
+        assert_eq!((read[0].ttl_ms, read[0].cont), (Some(5), false));
+        assert!(read[1..].iter().all(|r| r.cont && r.ttl_ms.is_none()));
+        let back: Vec<Json> = read
+            .into_iter()
+            .flat_map(|r| match r.value {
+                Json::Array(values) => values,
+                other => panic!("{other}"),
+            })
+            .collect();
+        assert_eq!(back, items);
+
+        // An element past a line's size but within what the importer reads gets a line of its own.
+        let mut out = Vec::new();
+        let big = "b".repeat(LINE_BYTES + 1);
+        push_lines(&mut out, b"l", "list", None, &mut true, json!([big, "c"])).unwrap();
+        let read = lines(&out);
+        assert_eq!(read.len(), 2);
+        assert_eq!(read[0].value, json!([big]));
+        assert_eq!(read[1].value, json!(["c"]));
+
+        // One the importer would refuse fails the key instead of making a file it cannot read.
+        let huge = json!(["d".repeat(MAX_LINE)]);
+        assert!(push_lines(&mut Vec::new(), b"l", "list", None, &mut true, huge).is_err());
     }
 
     #[test]

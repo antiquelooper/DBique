@@ -198,7 +198,7 @@ Use **Export keys…** in the DB menu or folder menu and **Import keys…** in t
 
 - It contains String, Hash, List, Set, ZSet, Stream, and JSON keys, and their TTLs.
 - Even keys with large values are read in small chunks and written straight to the file, so it does not use much memory.
-- Unsupported types (module types other than JSON) and empty Streams are skipped.
+- Unsupported types (module types other than JSON) and empty Streams are skipped. A key with a single element (a field value, a member, …) that takes over 64 MiB in the file (binary values are written as hex, so from about 32 MiB) is skipped too, with the reason, because an import could not read it back.
 - Stream consumer groups are not included. TTLs are set again relative to the time of import.
 
 ### File format (JSON lines)
@@ -224,7 +224,7 @@ It is a text file, so you can open and look at it. The first line is the format 
 3. Click **Choose file…** and choose a file. If you chose to overwrite, a confirmation dialog (`Replace existing keys?`) appears first once more. Cancelling does nothing.
 4. The notice `Importing keys…` appears, and when finished the result appears, like `Imported 300 of 300 keys from path. 2 already existed and were kept`. If some keys failed, the count and the first reason are shown. The tree refreshes.
 
-> **Caution**: choosing **Replace them…** **overwrites keys of the same name with the file's values, and the original values are lost.** A file whose first line is not in this format (`dbique-redis-jsonl`) is refused. Bad lines and failed keys are skipped and the rest continue to be imported; it stops when 100 have accumulated.
+> **Caution**: choosing **Replace them…** **overwrites keys of the same name with the file's values, and the original values are lost.** A file whose first line is not in this format (`dbique-redis-jsonl`) is refused. Bad lines and failed keys are skipped and the rest continue to be imported; it stops when 100 have accumulated. It also stops at a line longer than 64 MiB. When it stops, the key it was writing is removed rather than left half written (a key it was replacing keeps its old value), and the keys before it stay imported.
 
 ## Right-click menu for rows in a key tab
 
