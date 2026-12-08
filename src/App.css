@@ -1110,10 +1110,6 @@ input[type="radio"] {
   font-family: inherit;
 }
 
-.key-table .icon-btn {
-  color: var(--accent);
-}
-
 .key-actions input[type="text"] {
   width: 100%;
   height: calc(var(--fs) * 26 / 13);
