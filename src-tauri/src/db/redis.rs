@@ -244,7 +244,7 @@ pub async fn list_keys(
         .into_iter()
         .zip(types)
         .map(|(key, kind)| {
-            let name = String::from_utf8_lossy(&key).into_owned();
+            let name = key_name(&key);
             ObjectNode {
                 path: vec![db.clone(), name.clone()],
                 name,
@@ -255,6 +255,16 @@ pub async fn list_keys(
         })
         .collect();
     Ok(KeyList { keys, truncated })
+}
+
+/// A key's name for display: the text when it is UTF-8, else `redis-cli`'s escaped form
+/// (`\xac\xed…`), which keeps different binary keys apart and reads back in the CLI. The key
+/// APIs take names as text, so a key shown this way is reached only from the CLI (`missing`).
+fn key_name(key: &[u8]) -> String {
+    match std::str::from_utf8(key) {
+        Ok(name) => name.to_string(),
+        Err(_) => cli::repr_body(key),
+    }
 }
 
 /// A filter with glob characters is used as is; anything else matches as a substring.
@@ -1019,7 +1029,11 @@ pub async fn edit_key(
             let (set,): (bool,) = query(m, on_db(db).cmd("PEXPIRE").arg(key).arg(ttl_ms)).await?;
             if set { Ok(()) } else { Err(missing(key)) }
         }
-        KeyEdit::Persist => query(m, on_db(db).cmd("PERSIST").arg(key).ignore()).await,
+        KeyEdit::Persist => {
+            let (exists, _): (bool, Value) =
+                query(m, on_db(db).cmd("EXISTS").arg(key).cmd("PERSIST").arg(key)).await?;
+            if exists { Ok(()) } else { Err(missing(key)) }
+        }
         KeyEdit::Rename { to } => {
             if to.is_empty() {
                 return Err(AppError::Invalid("The new key name is empty".into()));
@@ -1033,7 +1047,14 @@ pub async fn edit_key(
                 )))
             }
         }
-        KeyEdit::Delete => removed(query(m, on_db(db).cmd("UNLINK").arg(key)).await?, key),
+        KeyEdit::Delete => {
+            let (count,): (u64,) = query(m, on_db(db).cmd("UNLINK").arg(key)).await?;
+            if count == 0 {
+                Err(missing(key))
+            } else {
+                Ok(())
+            }
+        }
     }
 }
 
@@ -1414,12 +1435,19 @@ fn existed(reply: Value, key: &str) -> Result<()> {
     }
 }
 
-/// Takes the one-command pipeline reply of HDEL, SREM, ZREM, XDEL or UNLINK.
+/// Takes the one-command pipeline reply of HDEL, SREM, ZREM or XDEL.
 fn removed((count,): (u64,), name: &str) -> Result<()> {
     if count == 0 { Err(gone(name)) } else { Ok(()) }
 }
 
 pub(super) fn missing(key: &str) -> AppError {
+    // A name `key_name` escaped is not the key's bytes, so the server never has it.
+    if key.contains("\\x") {
+        return AppError::NotFound(format!(
+            "Key \"{key}\" does not exist. A name shown with \\xHH escapes is not valid UTF-8 \
+             and can only be used in the Redis CLI, inside double quotes: TYPE \"{key}\""
+        ));
+    }
     AppError::NotFound(format!("Key {key:?} does not exist"))
 }
 
@@ -1790,6 +1818,23 @@ mod tests {
             tokenize(r#"GET "\xZZ""#),
             Err(AppError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn binary_key_names_read_like_redis_cli() {
+        assert_eq!(key_name("user:한".as_bytes()), "user:한");
+        assert_eq!(key_name(br#"a\b"c"#), r#"a\b"c"#);
+        let java = b"\xac\xed\x00\x05t\x00\x04user\"\\";
+        let name = key_name(java);
+        assert_eq!(name, r#"\xac\xed\x00\x05t\x00\x04user\"\\"#);
+        // The way the "does not exist" error says to reach it gives back the key's bytes.
+        let AppError::NotFound(message) = missing(&name) else {
+            panic!()
+        };
+        let command = format!("TYPE \"{name}\"");
+        assert!(message.contains(&command), "{message}");
+        assert_eq!(tokenize(&command).unwrap()[1], java);
+        assert!(matches!(missing("k"), AppError::NotFound(m) if m == r#"Key "k" does not exist"#));
     }
 
     #[test]

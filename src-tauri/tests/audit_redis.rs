@@ -669,3 +669,53 @@ async fn an_import_that_stops_leaves_no_half_key() {
 
     clean(&manager).await;
 }
+
+#[tokio::test]
+async fn a_binary_key_name_says_how_to_reach_it() {
+    if !enabled() {
+        return;
+    }
+    let _serial = SERIAL.lock().await;
+    let (_, manager) = fresh().await;
+    // A Java-serialized name, as Spring's default RedisTemplate writes it.
+    let key = [PREFIX.as_bytes(), b"\xac\xed\x00\x05t\x00\x04user"].concat();
+    send(&manager, |p| {
+        p.cmd("SET").arg(key.as_slice()).arg("v").ignore();
+    })
+    .await;
+
+    // The tree shows its bytes the way redis-cli prints them, not as replacement characters.
+    let list = db_redis::list_keys(&manager, DB, Some(PREFIX), LIST_BUDGET)
+        .await
+        .unwrap();
+    let names: Vec<&str> = list.keys.iter().map(|k| k.name.as_str()).collect();
+    let name = format!(r"{PREFIX}\xac\xed\x00\x05t\x00\x04user");
+    assert_eq!(names, [name.as_str()]);
+
+    // Opening it says how to reach it, and that way works in the CLI.
+    let opened = db_redis::key_info(&manager, DB, &name).await;
+    let command = format!("TYPE \"{name}\"");
+    assert!(
+        matches!(&opened, Err(AppError::NotFound(m)) if m.contains(&command)),
+        "{opened:?}"
+    );
+    let typed = db_redis::cli::run(&manager, &command, Some(DB), None)
+        .await
+        .unwrap();
+    assert_eq!(serde_json::to_value(typed.reply).unwrap()["v"], "string");
+
+    // Deleting it or removing its TTL from the app says the same, and leaves it alone.
+    for edit in [db_redis::KeyEdit::Delete, db_redis::KeyEdit::Persist] {
+        let result = db_redis::edit_key(&manager, DB, &name, edit).await;
+        assert!(
+            matches!(&result, Err(AppError::NotFound(m)) if m.contains(&command)),
+            "{result:?}"
+        );
+    }
+    let exists = db_redis::cli::run(&manager, &format!("EXISTS \"{name}\""), Some(DB), None)
+        .await
+        .unwrap();
+    assert_eq!(serde_json::to_value(exists.reply).unwrap()["v"], "1");
+
+    clean(&manager).await;
+}

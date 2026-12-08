@@ -153,7 +153,7 @@ fn key_order(a: &MemKey, b: &MemKey) -> std::cmp::Ordering {
 
 impl Aggregator {
     pub fn add(&mut self, key: &[u8], kind: &str, bytes: u64, elements: Option<u64>) {
-        let name = String::from_utf8_lossy(key);
+        let name = super::key_name(key);
         self.sampled += 1;
         self.bytes += bytes;
         tally(&mut self.types, kind, bytes);
@@ -161,7 +161,7 @@ impl Aggregator {
             tally(map, prefix_of(&name, i + 1), bytes);
         }
         self.top.push(MemKey {
-            key: name.into_owned(),
+            key: name,
             kind: kind.to_owned(),
             bytes,
             elements,

@@ -402,7 +402,7 @@ pub(super) async fn bounded(
 
 /// `redis-cli`'s quoted form of `bytes`, without the quotes: UTF-8 stays readable, control
 /// characters and invalid bytes are escaped.
-fn repr_body(bytes: &[u8]) -> String {
+pub(super) fn repr_body(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len());
     for chunk in bytes.utf8_chunks() {
         for c in chunk.valid().chars() {
