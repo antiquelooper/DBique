@@ -381,19 +381,19 @@ The result grid knows **which column of which table each column came from**, whi
 
 The **Copy** menu of a cell:
 
-| Item                              | What is copied                                                                                                             |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| **Value**                         | The value of the cell you right-clicked. Shown when one cell is selected                                                   |
-| **Selected cells**                | The values of the range you dragged (tab-separated, no header). Shown instead of **Value** when several cells are selected |
-| **Row** / **N rows**              | Every column of the selected rows (tab-separated, no header, one line per row)                                             |
-| **Row as** › / **N rows as** ›    | The selected rows as one of **TSV**, **CSV**, **JSON**, **Markdown table**, **SQL INSERT**, **SQL UPDATE**, **SQL DELETE** |
+| Item                           | What is copied                                                                                                             |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| **Value**                      | The value of the cell you right-clicked. Shown when one cell is selected                                                   |
+| **Selected cells**             | The values of the range you dragged (tab-separated, no header). Shown instead of **Value** when several cells are selected |
+| **Row** / **N rows**           | Every column of the selected rows (tab-separated, no header, one line per row)                                             |
+| **Row as** › / **N rows as** › | The selected rows as one of **TSV**, **CSV**, **JSON**, **Markdown table**, **SQL INSERT**, **SQL UPDATE**, **SQL DELETE** |
 
 The **Copy** menu of a column header:
 
-| Item                               | What is copied                                                                    |
-| ---------------------------------- | --------------------------------------------------------------------------------- |
-| **Column name** / **Column names** | The column name(s), separated by commas                                           |
-| **Column values**                  | Every value of the column(s) (one line per row, tab-separated for several columns) |
+| Item                               | What is copied                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------------------------- |
+| **Column name** / **Column names** | The column name(s), separated by commas                                               |
+| **Column values**                  | Every value of the column(s) (one line per row, tab-separated for several columns)    |
 | **Result as** ›                    | The whole result as **TSV**, **CSV**, **JSON**, **Markdown table**, or **SQL INSERT** |
 
 - Shift+click several column headers, then right-click one of them, and the menu applies to all of them.
