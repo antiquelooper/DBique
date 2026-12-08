@@ -68,6 +68,7 @@ pub async fn save_connection(
     password: Option<String>,
     ssh_secret: Option<String>,
 ) -> Result<Connection> {
+    let is_new = conn.id.is_empty();
     let saved = state.store()?.save_connection(conn)?;
     // A connection without a tunnel keeps no SSH secret.
     let ssh_secret = if saved.ssh.is_some() {
@@ -87,6 +88,9 @@ pub async fn save_connection(
         );
     state.drop_session(&saved.id).await;
     forget_chat(&state, &saved.id).await;
+    if is_new && applied.is_err() {
+        discard_connection(&state, &saved.id);
+    }
     applied?;
     Ok(saved)
 }
@@ -144,8 +148,23 @@ pub async fn duplicate_connection(
         let secret = state.secrets.get(&account(&id))?;
         state.secrets.apply(&account(&copy.id), secret.as_deref())
     };
-    copy_secret(Secrets::conn_account).and(copy_secret(Secrets::ssh_account))?;
+    let copied = copy_secret(Secrets::conn_account).and(copy_secret(Secrets::ssh_account));
+    if copied.is_err() {
+        discard_connection(&state, &copy.id);
+    }
+    copied?;
     Ok(copy)
+}
+
+/// Takes back a connection just created whose secrets did not reach the keyring, so it is not
+/// left without its password and a retry does not add another copy. Best effort: the caller
+/// reports the keyring error.
+fn discard_connection(state: &AppState, id: &str) {
+    let _ = state
+        .store()
+        .and_then(|mut store| store.delete_connection(id));
+    let _ = state.secrets.delete(&Secrets::conn_account(id));
+    let _ = state.secrets.delete(&Secrets::ssh_account(id));
 }
 
 #[tauri::command]
