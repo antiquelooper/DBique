@@ -9,7 +9,6 @@ import type {
   Charset,
   ClientsPage,
   CliOutput,
-  ColumnStats,
   CommandInfo,
   Condition,
   Connection,
@@ -470,13 +469,6 @@ export const api = {
       token,
       options,
     }),
-  mysqlColumnStats: (
-    id: string,
-    database: string,
-    table: string,
-    column: string,
-  ) =>
-    invoke<ColumnStats>("mysql_column_stats", { id, database, table, column }),
   /**
    * INSERT/UPDATE/DELETE text for result rows. database/table: the result's one origin table, or
    * null (INSERT then uses a placeholder table name; UPDATE and DELETE reject).

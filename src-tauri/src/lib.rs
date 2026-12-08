@@ -441,7 +441,6 @@ pub fn run() {
             commands::mysql_tools::mysql_export_query,
             commands::mysql_tools::mysql_import_pick,
             commands::mysql_tools::mysql_import_run,
-            commands::mysql_tools::mysql_column_stats,
             commands::mysql_tools::mysql_row_sql,
             commands::mysql_tools::mysql_where_sql,
             commands::mysql_tools::mysql_edit_preview,

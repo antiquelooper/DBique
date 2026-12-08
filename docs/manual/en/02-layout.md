@@ -163,13 +163,13 @@ An item with `›` on its right is a submenu (for example **Generate** ›, **Ex
 
 - Hovering, or pressing `Enter` or `→`, opens it to the side. At the right edge of the screen it opens to the left.
 - `←` goes back one level, and `Esc` closes the menu.
-- Submenus can go one level deeper (for example **Copy** › **1 row as** › **CSV**).
+- Submenus can go one level deeper (for example **Copy** › **Row as** › **CSV**).
 - Dimmed items cannot be used right now. Sometimes the label says why.
 - Dangerous items such as delete are shown in red.
 
 ### Right-click menus in the results area
 
-- Cells and column headers of a **MySQL result grid**: copy formats, filter by value, follow a foreign key, generate SQL, column statistics, and so on ([MySQL tools](06-mysql-tools.md))
+- Cells and column headers of a **MySQL result grid**: copy formats, filter by value, follow a foreign key, copy SQL statements, and so on ([MySQL tools](06-mysql-tools.md))
 - Documents and fields of a **MongoDB result**: copy, filter and sort by field, generate queries ([MongoDB tools](07-mongodb-tools.md))
 - Table rows of a **Redis key tab**: copy, edit, delete, command templates ([Redis tools](08-redis-tools.md))
 

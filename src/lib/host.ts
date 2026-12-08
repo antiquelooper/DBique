@@ -114,6 +114,8 @@ export interface GridMenuContext {
   rows: number[];
   /** Selected column indexes, always including `col`. */
   cols: number[];
+  /** `rows` × `cols` is exactly the selection: a range of cells, not whole rows or columns. */
+  range: boolean;
   host: Host;
 }
 

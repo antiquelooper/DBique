@@ -1,17 +1,23 @@
 import { api } from "../../lib/api";
-import type { GridMenuContext, Host } from "../../lib/host";
+import type { GridMenuContext } from "../../lib/host";
 import { locale, t } from "../../lib/i18n";
 import type {
   ColumnSource,
-  ColumnStats,
   Condition,
   RowColumn,
   RowStatement,
   TableKeys,
 } from "../../lib/types";
 import type { MenuEntry } from "../ContextMenu";
-import { cellText, toCsv, toJson, toMarkdown, toTsv } from "./mysql-copy";
-import { attempt, showInfo } from "./mysql-util";
+import {
+  cellText,
+  toCsv,
+  toJson,
+  toMarkdown,
+  toTsv,
+  tsvRows,
+} from "./mysql-copy";
+import { attempt } from "./mysql-util";
 
 /** Rows a filter or key lookup opens with. */
 const LOOKUP_LIMIT = 100;
@@ -224,38 +230,6 @@ async function referencing(
 
 const num = (n: number) => n.toLocaleString(locale());
 
-const statsText = (s: ColumnStats) =>
-  [
-    t("menus.statsRows", { n: num(s.total) }),
-    t("menus.statsDistinct", { n: num(s.distinct) }),
-    t("menus.statsNulls", { n: num(s.nulls) }),
-    s.min !== null && t("menus.statsMin", { v: s.min }),
-    s.max !== null && t("menus.statsMax", { v: s.max }),
-    s.avg !== null && t("menus.statsAvg", { v: s.avg }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
-async function columnStats(host: Host, here: Origin, connId: string) {
-  const box: { stats?: ColumnStats } = {};
-  await host.background(
-    t("menus.statsRunning", { name: `${here.table}.${here.column}` }),
-    t("menus.statsFailed"),
-    async () => {
-      box.stats = await api.mysqlColumnStats(
-        connId,
-        here.db,
-        here.table,
-        here.column,
-      );
-      return null;
-    },
-  );
-  if (box.stats) {
-    await showInfo(host, `${here.table}.${here.column}`, statsText(box.stats));
-  }
-}
-
 /**
  * Copy submenu entries for `rows` of the result, named `what` in the notice. UPDATE and DELETE
  * need the one table (and its key) the rows come from, so they are offered for `table` only.
@@ -315,56 +289,72 @@ export function mysqlGridMenu(ctx: GridMenuContext): MenuEntry[] {
   }));
   const here = originOf(sources?.[col]);
 
-  const chosenRows = header
-    ? result.rows
-    : [...ctx.rows].sort((a, b) => a - b).map((i) => result.rows[i]);
+  const picked = [...ctx.rows].sort((a, b) => a - b);
+  const rowCount = header ? result.rows.length : picked.length;
+  const chosenRows = header ? result.rows : picked.map((i) => result.rows[i]);
   const rowsWhat = header
     ? t("menus.theResult")
-    : t(chosenRows.length === 1 ? "menus.rowOne" : "menus.rowMany", {
-        n: num(chosenRows.length),
+    : t(rowCount === 1 ? "menus.rowOne" : "menus.rowMany", {
+        n: num(rowCount),
       });
-  const colValues = (cols: number[]) =>
-    cols.length === 1
-      ? result.rows.map((r) => cellText(r[cols[0]])).join("\n")
-      : toTsv(
-          cols.map((c) => result.columns[c]),
-          result.rows.map((r) => cols.map((c) => r[c])),
-        );
-  const colNames = ctx.cols.map((c) => result.columns[c]).join(", ");
+  const cols = [...ctx.cols].sort((a, b) => a - b);
+  const colNames = cols.map((c) => result.columns[c]).join(", ");
 
-  const copy: MenuEntry[] = [
-    ...(header
-      ? []
-      : [
-          {
-            label: t("menus.gridValue"),
-            onSelect: () =>
-              host.copy(cellText(result.rows[row][col]), t("menus.whatValue")),
-          },
-        ]),
-    {
-      label: header
-        ? t("menus.gridResultAs")
-        : t("menus.gridWhatAs", { what: rowsWhat }),
-      items: copyFormats(ctx, rowsWhat, chosenRows, columns, single, !header),
-    },
-    {
-      label: t(
-        ctx.cols.length === 1 ? "menus.colValuesOne" : "menus.colValuesMany",
-      ),
-      onSelect: () =>
-        host.copy(
-          colValues(ctx.cols),
-          t("menus.valuesOf", { names: colNames }),
-        ),
-    },
-    {
-      label: t(
-        ctx.cols.length === 1 ? "menus.colNamesOne" : "menus.colNamesMany",
-      ),
-      onSelect: () => host.copy(colNames, t("menus.columnNames")),
-    },
-  ];
+  // A header copies its columns; a cell copies itself, its selection and its rows.
+  const copy: MenuEntry[] = header
+    ? [
+        {
+          label: t(cols.length === 1 ? "menus.colNameOne" : "menus.colNames"),
+          onSelect: () => host.copy(colNames, t("menus.columnNames")),
+        },
+        {
+          label: t("menus.colValues"),
+          onSelect: () =>
+            host.copy(
+              tsvRows(result.rows.map((r) => cols.map((c) => r[c]))),
+              t("menus.valuesOf", { names: colNames }),
+            ),
+        },
+        {
+          label: t("menus.gridResultAs"),
+          items: copyFormats(ctx, rowsWhat, chosenRows, columns, single, false),
+        },
+      ]
+    : [
+        ctx.range && picked.length * cols.length > 1
+          ? {
+              label: t("menus.selectedCells"),
+              onSelect: () =>
+                host.copy(
+                  tsvRows(
+                    picked.map((r) => cols.map((c) => result.rows[r][c])),
+                  ),
+                  t("menus.cellsWhat", { n: num(picked.length * cols.length) }),
+                ),
+            }
+          : {
+              label: t("menus.gridValue"),
+              onSelect: () =>
+                host.copy(
+                  cellText(result.rows[row][col]),
+                  t("menus.whatValue"),
+                ),
+            },
+        {
+          label:
+            rowCount === 1
+              ? t("menus.gridRow")
+              : t("menus.gridRows", { n: num(rowCount) }),
+          onSelect: () => host.copy(tsvRows(chosenRows), rowsWhat),
+        },
+        {
+          label:
+            rowCount === 1
+              ? t("menus.gridRowAs")
+              : t("menus.gridRowsAs", { n: num(rowCount) }),
+          items: copyFormats(ctx, rowsWhat, chosenRows, columns, single, true),
+        },
+      ];
 
   const keys = here && keysOf(conn.id, here.db, here.table);
   const known = keys?.value;
@@ -429,23 +419,8 @@ export function mysqlGridMenu(ctx: GridMenuContext): MenuEntry[] {
     }
   }
 
-  // Statistics are about the column, so only its header offers them.
-  const tools: MenuEntry[] =
-    here && header
-      ? [
-          {
-            label: t("menus.statsItem"),
-            onSelect: () =>
-              attempt(host, t("menus.statsFailed"), () =>
-                columnStats(host, here, conn.id),
-              ),
-          },
-        ]
-      : [];
-
   return [
     { label: t("common.copy"), items: copy },
     ...(rowActions.length > 0 ? ["separator" as const, ...rowActions] : []),
-    ...(tools.length > 0 ? ["separator" as const, ...tools] : []),
   ];
 }

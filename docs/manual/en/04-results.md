@@ -9,8 +9,8 @@ When you run a query, the result appears in the results area below the editor. M
 | Row numbers       | Shown on the left starting from 1. Clicking a number selects that whole row.                                                                                     |
 | Column width      | Drag the border between column headers. The widths are kept when you run again with the same columns.                                                            |
 | View a whole cell | Double-click a cell to show the full value in a popup. If the value is long or JSON, the value panel opens instead of the popup ([Result tools](#result-tools)). |
-| Selection         | Click or drag cells to choose a range. Clicking a column header selects the whole column.                                                                        |
-| Copy              | Select a cell or range and press `Ctrl+C`.                                                                                                                       |
+| Selection         | Click or drag cells to choose a range. Clicking a column header selects the whole column, and clicking the top of the row number column (the top-left corner) selects every row. Click it again to clear. |
+| Copy              | Select a cell or range and press `Ctrl+C`. Values are tab-separated; `NULL` is copied as `NULL` and an empty string as an empty field.                                                                    |
 
 - A `NULL` value is shown as `NULL` in faded text. An empty string is simply empty.
 - Right-clicking a cell or column header in a result table opens a menu with copy formats, filter by value, follow a foreign key, generate SQL, and so on. These are available on MySQL results. See [MySQL tools](06-mysql-tools.md).

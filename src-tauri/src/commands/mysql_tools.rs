@@ -19,8 +19,8 @@ use crate::db::mysql::tools::transfer::{
 };
 use crate::db::mysql::tools::users::{self, NewUser};
 use crate::db::mysql::tools::{
-    self as mysql_tools, ColumnStats, DatabaseInfo, Generate, Grants, ProcessList, ServerInfo,
-    TableDetails, TableKeys, Users,
+    self as mysql_tools, DatabaseInfo, Generate, Grants, ProcessList, ServerInfo, TableDetails,
+    TableKeys, Users,
 };
 use crate::db::result_export::{ROW_CAP, ResultExportReport, ResultFormat};
 use crate::db::target_db;
@@ -487,20 +487,6 @@ pub async fn mysql_import_run(
     let pool = pool(&state, &id).await?;
     let job = state.runs.start(&request_id);
     mysql_tools::transfer::import_csv(&pool, &database, &table, &token, &options, &job).await
-}
-
-#[tauri::command]
-pub async fn mysql_column_stats(
-    state: State<'_, AppState>,
-    id: String,
-    database: String,
-    table: String,
-    column: String,
-) -> Result<ColumnStats> {
-    required(&database, "Database")?;
-    required(&table, "Table")?;
-    required(&column, "Column")?;
-    mysql_tools::column_stats(&pool(&state, &id).await?, &database, &table, &column).await
 }
 
 /// INSERT, UPDATE or DELETE statements for result rows, as text for an editor. `database` and

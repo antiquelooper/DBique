@@ -58,6 +58,8 @@ export interface GridMenuAt {
   col: number;
   rows: number[];
   cols: number[];
+  /** `rows` × `cols` is exactly the selection: a range of cells, not whole rows or columns. */
+  range: boolean;
 }
 
 const NO_SELECTION: GridSelection = {
@@ -100,8 +102,15 @@ function contains(sel: GridSelection, col: number, row: number): boolean {
   );
 }
 
-/** Long values (binary hex, big documents) are cut for drawing; copy and the overlay keep the full text. */
+/** Long values (binary hex, big documents) are cut for drawing; copy, Ctrl+C and the overlay keep the full text. */
 const MAX_DISPLAY = 500;
+
+// The corner selects every row on a click, like a spreadsheet's; Glide's checkbox there only
+// shows on hover and reads as a stray control, so it is not drawn.
+const drawHeader: DataEditorProps["drawHeader"] = (args, draw) => {
+  const c = args.column;
+  if (!("rowMarker" in c) || c.rowMarker === undefined) draw();
+};
 
 /** Objects and arrays render as compact JSON. */
 export const cellText = (v: unknown) =>
@@ -461,6 +470,8 @@ export function ResultGrid({
         data: text,
         displayData:
           text.length > MAX_DISPLAY ? `${text.slice(0, MAX_DISPLAY)}…` : text,
+        // Ctrl+C copies `displayData` unless this is set, which would copy the cut text.
+        copyData: text,
         // Long and JSON values open the value panel instead of the viewer (unless something else claims them).
         allowOverlay: editable || (!opensTest?.(v) && !worthPanel(v)),
         readonly: !editable,
@@ -753,7 +764,13 @@ export function ResultGrid({
               const x = e.bounds.x + e.localEventX;
               const y = e.bounds.y + e.localEventY;
               if (tRow !== null) {
-                openMenu(x, y, { row: tRow, col: r, rows: [tRow], cols: [r] });
+                openMenu(x, y, {
+                  row: tRow,
+                  col: r,
+                  rows: [tRow],
+                  cols: [r],
+                  range: false,
+                });
                 return;
               }
               const { rows, cols } = selected(sel);
@@ -762,6 +779,7 @@ export function ResultGrid({
                 col: c,
                 rows: rows.includes(r) ? rows : [r],
                 cols: cols.includes(c) ? cols : [c],
+                range: sel.rows.length === 0 && sel.columns.length === 0,
               });
             }}
             onHeaderContextMenu={(col, e) => {
@@ -775,6 +793,7 @@ export function ResultGrid({
                 col,
                 rows: [],
                 cols,
+                range: false,
               });
             }}
             onColumnResize={(_col, size, index) =>
@@ -784,6 +803,7 @@ export function ResultGrid({
             }
             theme={theme}
             drawCell={drawCell}
+            drawHeader={drawHeader}
             rowMarkers={{
               kind: "number",
               startIndex: rowOffset + 1,

@@ -38,10 +38,7 @@ const COLUMN_LIMIT: usize = 1000;
 const OBJECT_LIMIT: usize = 1000;
 /// Foreign keys listed per direction at most.
 const FK_LIMIT: usize = 1000;
-/// Longest min/max value of the column stats, in characters.
-const STAT_VALUE_LIMIT: usize = 200;
-/// Server-side time limit of the scans (row count, column stats), in milliseconds. A hint
-/// MariaDB ignores.
+/// Server-side time limit of the row count scan, in milliseconds. A hint MariaDB ignores.
 const SCAN_LIMIT_MS: u32 = 60_000;
 
 /// MySQL 8 caches table statistics for a day; the panels want the current ones. Servers without
@@ -1071,84 +1068,4 @@ pub async fn rename_table(pool: &Pool, db: &str, from: &str, to: &str) -> Result
     ))
     .await
     .map_err(AppError::query)
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ColumnStats {
-    pub total: u64,
-    pub distinct: u64,
-    pub nulls: u64,
-    pub min: Option<String>,
-    pub max: Option<String>,
-    /// Numeric columns only.
-    pub avg: Option<String>,
-}
-
-fn is_numeric_type(data_type: &str) -> bool {
-    matches!(
-        data_type.to_ascii_lowercase().as_str(),
-        "tinyint"
-            | "smallint"
-            | "mediumint"
-            | "int"
-            | "integer"
-            | "bigint"
-            | "decimal"
-            | "numeric"
-            | "float"
-            | "double"
-            | "real"
-    )
-}
-
-fn stat_text(value: Value) -> Option<String> {
-    let text = match value {
-        Value::Null => return None,
-        Value::String(s) => s,
-        other => other.to_string(),
-    };
-    if text.chars().nth(STAT_VALUE_LIMIT).is_some() {
-        let mut cut: String = text.chars().take(STAT_VALUE_LIMIT).collect();
-        cut.push('…');
-        return Some(cut);
-    }
-    Some(text)
-}
-
-/// Row, distinct and NULL counts, min/max and (numeric columns) the average, in one scan.
-pub async fn column_stats(pool: &Pool, db: &str, table: &str, column: &str) -> Result<ColumnStats> {
-    let mut c = get_conn(pool).await?;
-    let data_type = exec_row::<String, _, _>(
-        &mut c,
-        "SELECT DATA_TYPE FROM information_schema.COLUMNS \
-         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?",
-        (db, table, column),
-    )
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("Column {db}.{table}.{column} not found")))?;
-    let name = quote_ident(column);
-    let avg = if is_numeric_type(&data_type) {
-        format!("AVG({name})")
-    } else {
-        "NULL".into()
-    };
-    let row = query_row::<Row>(
-        &mut c,
-        format!(
-            "SELECT /*+ MAX_EXECUTION_TIME({SCAN_LIMIT_MS}) */ COUNT(*), COUNT(DISTINCT {name}), \
-             COALESCE(SUM({name} IS NULL), 0), MIN({name}), MAX({name}), {avg} FROM {}",
-            table_ref(Some(db), table)
-        ),
-    )
-    .await?
-    .ok_or_else(|| AppError::query("The statistics query returned no row"))?;
-    Ok(ColumnStats {
-        total: count(&row_json(&row, 0)),
-        distinct: count(&row_json(&row, 1)),
-        nulls: count(&row_json(&row, 2)),
-        min: stat_text(row_json(&row, 3)),
-        max: stat_text(row_json(&row, 4)),
-        avg: stat_text(row_json(&row, 5)),
-    })
 }

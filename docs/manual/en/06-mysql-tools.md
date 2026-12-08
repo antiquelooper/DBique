@@ -371,22 +371,33 @@ Choosing **Drop table…** (**Drop view…** for views) shows a confirmation dia
 
 ## Result grid right-click menu
 
-Right-clicking a cell or column header in a MySQL query result grid opens a menu. If you right-click a cell outside the selection, that cell is selected first; if you right-click inside the selection, the menu applies to the several selected rows (or columns).
+Right-clicking a cell or column header in a MySQL query result grid opens a menu. If you right-click a cell outside the selection, that cell is selected first; if you right-click inside the selection, the menu applies to the selected cells (or rows, or columns).
 
 ![Result grid cell right-click menu with the Copy submenu](../images/grid-menu.png)
 
-The result grid knows **which column of which table each column came from**, which is what makes these menus possible. For **computed columns** such as `COUNT(*)` or expressions, items like filter and statistics do not appear.
+The result grid knows **which column of which table each column came from**, which is what makes these menus possible. For **computed columns** such as `COUNT(*)` or expressions, items like filter do not appear.
 
 ### Copy
 
-| Item                                                | What is copied                                                                                                             |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| **Value**                                           | The value of the selected cell (`NULL` as `NULL`). Appears only in the cell menu.                                          |
-| **N rows as** › (`1 row as` if one row is selected) | The selected rows as one of **TSV**, **CSV**, **JSON**, **Markdown table**, **SQL INSERT**, **SQL UPDATE**, **SQL DELETE** |
-| **Column values** / **Columns' values**             | All values of the column(s) (one per line)                                                                                 |
-| **Column name** / **Column names**                  | The column name(s)                                                                                                         |
+The **Copy** menu of a cell:
 
-- The column header menu has **Result as** ›, which copies the whole result in the same formats.
+| Item                              | What is copied                                                                                                             |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| **Value**                         | The value of the cell you right-clicked. Shown when one cell is selected                                                   |
+| **Selected cells**                | The values of the range you dragged (tab-separated, no header). Shown instead of **Value** when several cells are selected |
+| **Row** / **N rows**              | Every column of the selected rows (tab-separated, no header, one line per row)                                             |
+| **Row as** › / **N rows as** ›    | The selected rows as one of **TSV**, **CSV**, **JSON**, **Markdown table**, **SQL INSERT**, **SQL UPDATE**, **SQL DELETE** |
+
+The **Copy** menu of a column header:
+
+| Item                               | What is copied                                                                    |
+| ---------------------------------- | --------------------------------------------------------------------------------- |
+| **Column name** / **Column names** | The column name(s), separated by commas                                           |
+| **Column values**                  | Every value of the column(s) (one line per row, tab-separated for several columns) |
+| **Result as** ›                    | The whole result as **TSV**, **CSV**, **JSON**, **Markdown table**, or **SQL INSERT** |
+
+- Shift+click several column headers, then right-click one of them, and the menu applies to all of them.
+- Value, Selected cells, Row, Column values, and TSV copy `NULL` as `NULL` and an empty string as an empty field, so the two stay apart. Tabs and line breaks become spaces (except in Value).
 - CSV follows the same rules as export (`NULL` is an empty field, an empty string is `""`). JSON is an array of objects with column names as keys, and a Markdown table escapes `|` and line breaks.
 - **SQL INSERT** is built with that table's name if the result came from one table, otherwise with a `` `table` `` placeholder.
 - **SQL UPDATE** and **SQL DELETE** appear in the cell menu only when the result came from one table and has no computed columns (otherwise the items do not exist). See [Copying SQL INSERT, UPDATE, DELETE](#copying-sql-insert-update-delete) below.
@@ -411,7 +422,7 @@ On a cell of a column such as a primary key, shows the **rows in other tables th
 
 ### Copying SQL INSERT, UPDATE, DELETE
 
-**SQL INSERT**, **SQL UPDATE**, and **SQL DELETE** under **Copy** › **N rows as** › build write statements from the selected rows and **copy them to the clipboard**. They are neither put in the editor nor run. Paste them to use them.
+**SQL INSERT**, **SQL UPDATE**, and **SQL DELETE** under **Copy** › **Row as** › build write statements from the selected rows and **copy them to the clipboard**. They are neither put in the editor nor run. Paste them to use them.
 
 | Item     | Generated statement                                                                 |
 | -------- | ----------------------------------------------------------------------------------- |
@@ -427,10 +438,6 @@ The rules are as follows.
 - If there is **no primary key**, or the result does not contain all the primary key columns, `UPDATE` and `DELETE` **build the `WHERE` from the values of all selected columns and add `LIMIT 1`**, and write the reason as an SQL comment. A column whose value is `NULL` is matched with `IS NULL`.
 - Values are escaped as SQL literals. Strings are wrapped in quotes, numeric columns are written without quotes, and binary is written as `X'…'`.
 - If the result has only some of the columns (when only some columns were `SELECT`ed), the statements are built from only the columns present. Be sure to check the generated statements.
-
-### Column stats
-
-Computes statistics of a column. Right-click the **header** of a column that has a source table and choose **Column stats…** (it is not in the cell menu). After the notice `Computing stats of table.column…`, a small dialog shows the count, number of distinct values, number of `NULL`s, minimum, and maximum (and the average for a numeric column), like `5,000 rows · 4,800 distinct · 12 NULL · min … · max … · avg …`. Copy with **Copy**. It is read-only and the server aborts it after 60 seconds. It can take a while on a large table.
 
 ## Confirmations that require typing a name
 

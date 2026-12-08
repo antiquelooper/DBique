@@ -562,10 +562,6 @@ async fn mariadb_panels_read_their_catalogs() {
     assert_eq!(keys.primary_key, ["id"]);
     assert_eq!(keys.referenced_by.len(), 1);
     assert_eq!(tools::count_rows(pool, db, "parent").await.unwrap(), 2);
-    let stats = tools::column_stats(pool, db, "parent", "code")
-        .await
-        .unwrap();
-    assert_eq!((stats.total, stats.distinct, stats.nulls), (2, 2, 0));
     for what in [
         Generate::Select,
         Generate::Insert,

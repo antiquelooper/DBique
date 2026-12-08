@@ -9,8 +9,9 @@ export const cellText = (v: unknown, nul = "NULL"): string =>
       ? JSON.stringify(v)
       : String(v);
 
-/** Tabs and line breaks would break the grid when pasted into a spreadsheet. */
-const tsvField = (v: unknown) => cellText(v, "").replace(/[\t\r\n]+/g, " ");
+/** NULL stays `NULL` so it is not mistaken for an empty string; tabs and line breaks would break
+ * the grid when pasted into a spreadsheet. */
+const tsvField = (v: unknown) => cellText(v).replace(/[\t\r\n]+/g, " ");
 
 /** Same rules as the backend's CSV export: NULL is an empty field, an empty string is `""`. */
 const csvField = (v: unknown) => {
@@ -22,8 +23,12 @@ const csvField = (v: unknown) => {
 const mdField = (v: unknown) =>
   cellText(v).replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
 
+/** Tab-separated lines without a header. */
+export const tsvRows = (rows: unknown[][]) =>
+  rows.map((r) => r.map(tsvField).join("\t")).join("\n");
+
 export const toTsv = (columns: string[], rows: unknown[][]) =>
-  [columns, ...rows].map((r) => r.map(tsvField).join("\t")).join("\n");
+  tsvRows([columns, ...rows]);
 
 export const toCsv = (columns: string[], rows: unknown[][]) =>
   `${[columns, ...rows].map((r) => r.map(csvField).join(",")).join("\n")}\n`;

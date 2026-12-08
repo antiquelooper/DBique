@@ -553,16 +553,6 @@ export interface TableDetails {
   ddl: string;
 }
 
-export interface ColumnStats {
-  total: number;
-  distinct: number;
-  nulls: number;
-  min: string | null;
-  max: string | null;
-  /** Numeric columns only. */
-  avg: string | null;
-}
-
 export type ExportFormat = "csv" | "json" | "sql";
 
 /** What `mysqlExportTable` wrote. */
