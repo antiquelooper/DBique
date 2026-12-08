@@ -8,9 +8,12 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "check": "tsc && biome check",
-    "test": "node --test \"src/**/*.test.ts\"",
-    "format": "biome format --write",
+    "test": "node --import ./src/test-setup.ts --test \"src/**/*.test.ts\"",
+    "format": "biome check --write",
     "tauri": "tauri"
+  },
+  "engines": {
+    "node": ">=22.18"
   },
   "dependencies": {
     "@glideapps/glide-data-grid": "^6.0.3",

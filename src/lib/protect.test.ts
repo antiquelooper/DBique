@@ -1,31 +1,9 @@
 // Run with `pnpm test`.
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
 import { test } from "node:test";
 
-// The app's modules import each other without extensions and read browser globals; Node does neither.
-registerHooks({
-  resolve(specifier, context, next) {
-    try {
-      return next(specifier, context);
-    } catch (e) {
-      if (!specifier.startsWith(".")) throw e;
-      for (const suffix of [".ts", "/index.ts"]) {
-        try {
-          return next(specifier + suffix, context);
-        } catch {}
-      }
-      throw e;
-    }
-  },
-});
-Object.assign(globalThis, {
-  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-  document: { documentElement: {} },
-});
-
-const { api } = await import("./api.ts");
-const { confirmWrite } = await import("./protect.ts");
+import { api } from "./api.ts";
+import { confirmWrite } from "./protect.ts";
 
 const conn = (production: boolean) =>
   ({ name: "shop", kind: "mysql", production }) as never;
