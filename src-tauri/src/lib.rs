@@ -335,17 +335,23 @@ pub fn run() {
             // with the OS theme's background (App.css's --bg). Set later, WebView2's default white
             // shows until the page paints, a flash in dark mode. A theme forced
             // opposite to the OS in Settings still shows the OS color for that moment.
-            let background = if os_prefers_dark() {
+            let dark = os_prefers_dark();
+            let background = if dark {
                 Color(0x0a, 0x0a, 0x0b, 0xff)
             } else {
                 Color(0xff, 0xff, 0xff, 0xff)
             };
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("DBique")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(800.0, 500.0)
-                .background_color(background)
-                .build()?;
+                .background_color(background);
+            // WebKitGTK's prefers-color-scheme follows GTK's dark preference, which tao sets from
+            // the settings portal. Without one (WSL) the page would paint light over the dark
+            // background; with one, tao still applies the portal's later changes over this.
+            #[cfg(all(unix, not(target_os = "macos")))]
+            let window = window.theme(dark.then_some(tauri::Theme::Dark));
+            window.build()?;
             app.manage(AppState {
                 store: Mutex::new(store),
                 secrets: Secrets::new(secrets::SERVICE),
