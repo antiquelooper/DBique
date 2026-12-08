@@ -400,6 +400,7 @@ Available on cells of columns that have a source table. **Filter** › **= this 
 On a cell of a foreign key column, shows the **row in the other table** that the value points to, in a new tab, run immediately. Example: a cell where `orders.user_id` is 8 → the row in `users` where `id = 8`.
 
 - If there are several foreign keys, a dialog asks which one to follow.
+- In a join of a table with itself (`FROM employees e JOIN employees m`), the values come from the side of the cell you clicked (`e` or `m`).
 - If the value is `NULL` or a needed column is not in the result, a notice tells you why and nothing runs (`Cannot follow …`). For a column that is not a foreign key you get `… is not a foreign key`.
 - On the first right-click, the table's key information has not been read yet, so this item may appear on every cell. Once read (remembered for 60 seconds), it appears only on foreign key columns.
 
@@ -421,7 +422,7 @@ On a cell of a column such as a primary key, shows the **rows in other tables th
 
 The rules are as follows.
 
-- For a **result mixing several tables** (JOIN, etc.) or one with **computed columns**, the **SQL UPDATE** and **SQL DELETE** items do not appear (**SQL INSERT** is built with a `` `table` `` placeholder). The column header menu does not have these two items.
+- For a **result mixing several tables** (JOIN, etc., including a join of a table with itself) or one with **computed columns**, the **SQL UPDATE** and **SQL DELETE** items do not appear (**SQL INSERT** is built with a `` `table` `` placeholder). The column header menu does not have these two items.
 - If there is **no primary key**, or the result does not contain all the primary key columns, `UPDATE` and `DELETE` **build the `WHERE` from the values of all selected columns and add `LIMIT 1`**, and write the reason as an SQL comment. A column whose value is `NULL` is matched with `IS NULL`.
 - Values are escaped as SQL literals. Strings are wrapped in quotes, numeric columns are written without quotes, and binary is written as `X'…'`.
 - If the result has only some of the columns (when only some columns were `SELECT`ed), the statements are built from only the columns present. Be sure to check the generated statements.
