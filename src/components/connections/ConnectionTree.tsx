@@ -103,6 +103,10 @@ export interface TreeActions {
   newConnection: (folderId: string | null) => void;
   editConnection: (conn: Connection) => void;
   deleteConnection: (conn: Connection) => void;
+  /** Opens the session now; an SSH connection asks to trust its host key first. */
+  connect: (conn: Connection) => void;
+  /** Closes the session (and its Redis streams); the next use connects again. */
+  disconnect: (conn: Connection) => void;
   newFolder: (parentId: string | null) => void;
   editFolder: (folder: Folder) => void;
   deleteFolder: (folder: Folder) => void;
@@ -1054,7 +1058,32 @@ function ConnectionItem({
           ctx.showMenu(
             e,
             joinGroups(
-              [{ label: t("tabs.new"), onSelect: () => on.newQuery(conn) }],
+              [
+                { label: t("tabs.new"), onSelect: () => on.newQuery(conn) },
+                ...(link === "connected"
+                  ? []
+                  : [
+                      {
+                        label: t(
+                          link === "failed" ? "tree.reconnect" : "tree.connect",
+                        ),
+                        onSelect: () => on.connect(conn),
+                      },
+                    ]),
+                // A failed one too: otherwise its red mark and error stay until it reconnects.
+                ...(link
+                  ? [
+                      {
+                        label: t("tree.disconnect"),
+                        onSelect: () => {
+                          // Its listings were read before; they load again when reopened.
+                          if (open) flip(ctx, key);
+                          on.disconnect(conn);
+                        },
+                      },
+                    ]
+                  : []),
+              ],
               ENGINE_MENUS[conn.kind].connection?.(conn, ctx.host) ?? [],
               [
                 {

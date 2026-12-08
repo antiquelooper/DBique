@@ -153,10 +153,19 @@ pub async fn test_connection(
     Ok(())
 }
 
+/// Opens the connection's session now instead of on first use.
+#[tauri::command]
+pub async fn connect_session(state: State<'_, AppState>, id: String) -> Result<()> {
+    let conn = state.connection(&id)?;
+    state.session(&conn).await?;
+    Ok(())
+}
+
+/// Disconnect: drops the session and ends its Redis streams. The AI chat stays; it holds no connection.
 #[tauri::command]
 pub async fn close_session(state: State<'_, AppState>, id: String) -> Result<()> {
     state.drop_session(&id).await;
-    forget_chat(&state, &id).await;
+    redis::tools::streams::stop_conn_streams(&id);
     Ok(())
 }
 

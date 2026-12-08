@@ -176,7 +176,9 @@ export const api = {
   classifyWrite: (kind: Kind, query: string) =>
     invoke<boolean>("classify_write", { kind, query }),
 
-  /** Sessions open lazily on first use; this drops the cached one. */
+  /** Sessions open lazily on first use; this opens one now. */
+  connectSession: (id: string) => invoke<void>("connect_session", { id }),
+  /** Drops the cached session and ends the connection's Redis streams. */
   closeSession: (id: string) => invoke<void>("close_session", { id }),
   /** Connections by session state (the tree marks them green or red). */
   openSessions: () => invoke<SessionStatus>("open_sessions"),

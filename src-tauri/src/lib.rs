@@ -361,6 +361,7 @@ pub fn run() {
             commands::move_connection,
             commands::delete_connection,
             commands::test_connection,
+            commands::connect_session,
             commands::close_session,
             commands::open_sessions,
             commands::check_session,

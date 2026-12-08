@@ -43,7 +43,7 @@ import { fontVars, panelFont, useFonts } from "./lib/fonts";
 import type { ConfirmOptions, Host, PromptOptions } from "./lib/host";
 import { useT } from "./lib/i18n";
 import { pressed, tip, useKeymap } from "./lib/keymap";
-import { trustHostKey } from "./lib/ssh";
+import { needsHostKey, trustHostKey } from "./lib/ssh";
 import {
   loadTabs,
   restoreMode,
@@ -609,6 +609,19 @@ export default function App() {
           reload();
         },
       }),
+    connect: async (conn) => {
+      if (needsHostKey(conn) && !(await actions.trustHostKey(conn))) return;
+      try {
+        await api.connectSession(conn.id);
+      } catch (e) {
+        host.notify(toAppError(e).message, "error");
+      }
+    },
+    // A query still running keeps its own handle and finishes; nothing on the server is lost.
+    disconnect: (conn) =>
+      api
+        .closeSession(conn.id)
+        .catch((e) => host.notify(toAppError(e).message, "error")),
     newFolder: (parentId) =>
       setDialog({ type: "folder", folder: { id: "", name: "", parentId } }),
     editFolder: (folder) => setDialog({ type: "folder", folder }),

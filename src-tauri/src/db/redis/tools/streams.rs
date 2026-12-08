@@ -136,6 +136,8 @@ impl Buf {
 }
 
 struct Shared {
+    /// The connection it was started on, so closing that connection's session can end it.
+    conn_id: String,
     buf: Mutex<Buf>,
     stop: AtomicBool,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -146,7 +148,7 @@ struct Shared {
 static STREAMS: LazyLock<Mutex<HashMap<String, Arc<Shared>>>> = LazyLock::new(Default::default);
 
 /// Drops long-stale streams, refuses too many live ones, and adds a new entry.
-fn register() -> Result<(String, Arc<Shared>)> {
+fn register(conn_id: &str) -> Result<(String, Arc<Shared>)> {
     let mut streams = lock(&STREAMS);
     streams.retain(|_, s| {
         let buf = lock(&s.buf);
@@ -163,6 +165,7 @@ fn register() -> Result<(String, Arc<Shared>)> {
     }
     let id = uuid::Uuid::new_v4().to_string();
     let shared = Arc::new(Shared {
+        conn_id: conn_id.to_string(),
         buf: Mutex::new(Buf::new()),
         stop: AtomicBool::new(false),
         task: Mutex::new(None),
@@ -292,7 +295,7 @@ fn spawn(
 pub async fn start_monitor(conn: &Connection, password: Option<&str>) -> Result<StreamStart> {
     let client = client(conn, password, ProtocolVersion::RESP2)?;
     let monitor = connecting(client.get_async_monitor()).await?;
-    let (stream, shared) = register()?;
+    let (stream, shared) = register(&conn.id)?;
     let limits = Limits {
         keep: MONITOR_LINES,
         max_lines: Some(MONITOR_LINES as u64),
@@ -325,7 +328,7 @@ pub async fn start_subscribe(
     for pattern in patterns {
         pubsub.psubscribe(pattern).await.map_err(setup_error)?;
     }
-    let (stream, shared) = register()?;
+    let (stream, shared) = register(&conn.id)?;
     let limits = Limits {
         keep: SUBSCRIBE_KEEP,
         max_lines: None,
@@ -352,6 +355,15 @@ pub async fn stop_stream(stream: &str) {
     let task = lock(&shared.task).take();
     if let Some(task) = task {
         let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
+    }
+}
+
+/// Ends every stream of `conn_id`; each says "Stopped" to its panel's next poll.
+pub fn stop_conn_streams(conn_id: &str) {
+    for shared in lock(&STREAMS).values() {
+        if shared.conn_id == conn_id {
+            shared.stop.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -403,6 +415,7 @@ mod tests {
     #[test]
     fn streams_stop_at_their_caps() {
         let shared = Shared {
+            conn_id: "c".into(),
             buf: Mutex::new(Buf::new()),
             stop: AtomicBool::new(false),
             task: Mutex::new(None),
