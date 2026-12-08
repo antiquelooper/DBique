@@ -3,8 +3,8 @@ import type { EditTarget, EngineEditing, Pending } from "../../lib/editing";
 import { locale, t } from "../../lib/i18n";
 import type { ColumnKind, MysqlRowEdit } from "../../lib/types";
 
-/** `0x` and whole bytes: how a binary cell is shown, and the only way to write one. */
-const HEX = /^0x([0-9a-f]{2})*$/i;
+/** `0x` and whole bytes: how a binary cell is shown, and the only way to write one (the backend takes only a lowercase `0x`). */
+const HEX = /^0x([0-9a-fA-F]{2})*$/;
 
 interface Column {
   column: string;
