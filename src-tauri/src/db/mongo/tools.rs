@@ -1022,12 +1022,9 @@ async fn copy_into(database: &Database, from: &str, to: &str) -> Result<Duplicat
     };
     // Bypassing validation needs more than readWrite, so it is asked for only when the copied
     // validator refuses documents the source already holds.
-    if let Err(e) = database.run_command(merge("fail", false)).await {
-        if super::exec::error_code(&e) != Some(121) {
-            return Err(AppError::mongo(e));
-        }
+    let reply = match database.run_command(merge("fail", false)).await {
         // "replace" takes over the documents the first attempt already inserted.
-        database
+        Err(e) if super::exec::error_code(&e) == Some(121) => database
             .run_command(merge("replace", true))
             .await
             .map_err(|e| match super::exec::error_code(&e) {
@@ -1036,8 +1033,10 @@ async fn copy_into(database: &Database, from: &str, to: &str) -> Result<Duplicat
                      bypassDocumentValidation privilege (the dbAdmin role)"
                 )),
                 _ => AppError::mongo(e),
-            })?;
-    }
+            })?,
+        other => other.map_err(AppError::mongo)?,
+    };
+    check_write_reply(&reply)?;
     let indexes: Vec<Document> = index_specs(database, from)
         .await?
         .into_iter()
