@@ -7,7 +7,7 @@ Thanks for helping out. This page covers setting up, the checks a change must pa
 You need:
 
 - Rust stable (MSVC toolchain on Windows; on macOS the Xcode Command Line Tools: `xcode-select --install`)
-- Node.js LTS and pnpm (`npm i -g pnpm`)
+- Node.js 22.18 or newer (`pnpm test` runs the TypeScript tests directly) and pnpm (`npm i -g pnpm`)
 - Windows: WebView2 (built into Windows 11)
 - Linux: Tauri's [system packages](https://v2.tauri.app/start/prerequisites/#linux) and `libdbus` for the keyring. On Debian/Ubuntu: `sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libdbus-1-dev`. Saving passwords needs a running Secret Service (GNOME Keyring, KWallet)
 - Docker for the test databases (on Windows, Docker inside WSL works too)
@@ -19,16 +19,18 @@ pnpm tauri dev
 
 ## Checks
 
-Run the checks for the side you touched before you commit. CI runs the same ones on Windows, macOS and Linux.
+Run the checks for the side you touched before you commit. CI runs all of them on Windows, macOS and Linux except the integration tests, which need the test databases: its Rust tests are `cargo test --lib --test history` (the unit tests and the history tests that need no database).
 
 | What                         | Command                                                                              |
 | ---------------------------- | ------------------------------------------------------------------------------------ |
 | Frontend check (tsc + Biome) | `pnpm check`                                                                         |
-| Frontend format              | `pnpm format`                                                                        |
+| Frontend format and fixes    | `pnpm format` (`biome check --write`: formatting, import order, safe lint fixes)     |
 | Frontend tests               | `pnpm test`                                                                          |
 | Rust format / lint           | `cargo fmt --all` / `cargo clippy --all-targets -- -D warnings` (in `src-tauri/`)    |
 | Rust unit tests              | `cargo test` (in `src-tauri/`)                                                       |
 | Integration tests            | start the test databases, then `DBIQUE_IT=1 cargo test --test '*'` (in `src-tauri/`) |
+
+In PowerShell, set the variable first: `$env:DBIQUE_IT=1; cargo test --test '*'`. It stays set for the rest of that session.
 
 ## Test databases
 
@@ -48,8 +50,19 @@ wsl docker compose -f dev/docker-compose.yml up -d
 
 - Data stays in named volumes. To reset to the sample data: `docker compose -f dev/docker-compose.yml down -v`, then `up -d` again.
 - The containers use `restart: unless-stopped`, so they come back with Docker. WSL shuts its VM down when nothing is attached, so keep `wsl -e sleep infinity` running in another terminal while you test.
-- Integration tests only use `dbique` (MySQL), `dbique_it` (MongoDB) and DB 2 (Redis), apart from the sample data.
-- An `sshd` (Alpine + OpenSSH) for SSH tunnel tests listens on `127.0.0.1:32222` (`docker compose -f dev/docker-compose.yml up -d sshd`). Log in as `dbique` / `dbique`, or with the keys the container writes to `dev/sshd-keys/` on first start (`id_ed25519`, and `id_ed25519_protected` with passphrase `dbique`). From there the databases are at `mysql:3306`, `mongo:27017` and `redis:6379`. Its integration tests: `DBIQUE_IT=1 cargo test --test conn`.
+- Integration tests leave the sample data alone and work in their own databases: MySQL `dbique` and `it_*`, MongoDB `dbique_it` and `dbique_it_conn`, and Redis DBs 2 to 15 (DB 0 and 1 hold the sample data). A new test that empties or flushes a Redis DB takes one no other test uses.
+- Further services, started by the same `up -d`: `mysql-tls` (`127.0.0.1:33307`), `mongo-tls` (`127.0.0.1:37018`) and `redis-tls` (`127.0.0.1:36380`) for the TLS tests, and MySQL 5.7 (`127.0.0.1:33308`) behind the `mysql57` profile (`docker compose -f dev/docker-compose.yml --profile mysql57 up -d`).
+- An `sshd` (Alpine + OpenSSH) for SSH tunnel tests listens on `127.0.0.1:32222` (`docker compose -f dev/docker-compose.yml up -d sshd`). Log in as `dbique` / `dbique`, or with the keys the container writes to `dev/sshd-keys/` on first start (`id_ed25519`, and `id_ed25519_protected` with passphrase `dbique`). From there the databases are at `mysql:3306`, `mongo:27017` and `redis:6379`. Its integration tests: `DBIQUE_IT=1 cargo test --test conn` (PowerShell: `$env:DBIQUE_IT=1; cargo test --test conn`).
+
+Environment variables the integration tests read:
+
+| Variable             | Effect                                                                                                                   |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `DBIQUE_IT=1`        | Runs the tests against the `dev/docker-compose.yml` databases; without it they return at once and show as passed         |
+| `DBIQUE_MYSQL`       | `host:port` of another MySQL for the table sync tests (`mysql_sync`, `mysql_sync_apply`), e.g. `127.0.0.1:33308` for 5.7 |
+| `DBIQUE_MARIADB`     | `host:port` of a MariaDB for `mariadb` and `audit_mysql` (see the header of `tests/mariadb.rs`; it uses port 33309)      |
+| `DBIQUE_ACP_IT=1`    | Runs `acp` against a real AI agent (needs network, Node and a signed-in agent CLI)                                       |
+| `DBIQUE_ACP_COMMAND` | The agent command for `acp` (default: the Claude Code ACP adapter)                                                       |
 
 ## How the code is laid out
 
@@ -85,7 +98,7 @@ The backend is Rust (`src-tauri/`), the frontend React + TypeScript (`src/`).
 
 - Pure logic gets unit tests: the store (folders, atomic writes), the Redis command tokenizer, value conversion, the AI prompt builder, and the like.
 - Integration tests live in `src-tauri/tests/` and run against the `dev/docker-compose.yml` databases. They skip themselves unless `DBIQUE_IT=1`.
-- Tests are deterministic and never touch the user's real config directory or keyring: use temporary directories and a test keyring service name.
+- Frontend tests run on Node with no browser or bundler. `pnpm test` first loads `src/test-setup.ts`, which resolves the app's extensionless imports and stubs `localStorage` and `document`, so a test imports app modules as usual (with the `.ts` extension on its own imports).
 
 ## User manual
 
@@ -103,7 +116,7 @@ The backend is Rust (`src-tauri/`), the frontend React + TypeScript (`src/`).
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push to `main` and every pull request. On Ubuntu 22.04, macOS and Windows it runs the frontend checks, `cargo fmt`, `cargo clippy` and the unit tests, then builds the three platforms' bundles (macOS: arm64 + x86_64 universal, ad-hoc signed) and uploads them as workflow artifacts.
 
-To release, bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`, commit, then `git tag v0.3.0 && git push origin v0.3.0`. The same workflow attaches the installers, their updater `.sig` files and `latest.json` to a **draft release**, which is published by hand from GitHub's Releases page after a look. A tag with a `-` (`v0.3.0-rc.1`) is marked as a pre-release. Installed apps update from the latest published full release (`releases/latest/download/latest.json`), so drafts and pre-releases never reach them. The updater signing key lives only in the repository secrets `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; its public half is `plugins.updater.pubkey` in `tauri.conf.json`. Losing the private key means installed apps can no longer update. Signing and notarizing with an Apple Developer ID would remove the macOS first-launch warning (not done yet).
+To release, bump the version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json`, `README.md` and `README.ko.md`, build once so `src-tauri/Cargo.lock` picks it up, commit all six, then `git tag v0.3.0 && git push origin v0.3.0`. The same workflow attaches the installers, their updater `.sig` files and `latest.json` to a **draft release**, which is published by hand from GitHub's Releases page after a look. A tag with a `-` (`v0.3.0-rc.1`) is marked as a pre-release. Installed apps update from the latest published full release (`releases/latest/download/latest.json`), so drafts and pre-releases never reach them. The updater signing key lives only in the repository secrets `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; its public half is `plugins.updater.pubkey` in `tauri.conf.json`. Losing the private key means installed apps can no longer update. Signing and notarizing with an Apple Developer ID would remove the macOS first-launch warning (not done yet).
 
 ## Stack
 
