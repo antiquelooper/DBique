@@ -57,6 +57,7 @@ export const en = {
   "conn.write.run": "Run",
   "conn.write.apply": "Apply",
   "conn.write.actionMessage": "{name} is a production connection. {what}",
+  "conn.write.warning": "{name} is a production connection.",
   "conn.write.applyEdits":
     "The edited cells and the deleted rows will be written.",
   "conn.write.alter": "The structure of {table} will change.",
@@ -210,6 +211,7 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.write.run": "실행",
   "conn.write.apply": "적용",
   "conn.write.actionMessage": "{name}은(는) 운영 커넥션입니다. {what}",
+  "conn.write.warning": "{name}은(는) 운영 커넥션입니다.",
   "conn.write.applyEdits": "고친 셀과 지운 행이 데이터베이스에 쓰입니다.",
   "conn.write.alter": "{table}의 구조가 바뀝니다.",
   "conn.write.createTable": "{table} 테이블이 만들어집니다.",

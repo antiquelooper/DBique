@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../../../lib/api";
 import type { Host } from "../../../lib/host";
 import { useT } from "../../../lib/i18n";
+import { confirmAction } from "../../../lib/protect";
 import type {
   AppError,
   Connection,
@@ -120,7 +121,7 @@ export function NewUserDialog({
     setError(null);
     try {
       const command = await api.mongoCreateUserPreview(spec);
-      const ok = await host.confirm({
+      const ok = await confirmAction(host, conn, {
         title: t("mongo.newUser.confirmTitle"),
         message: (
           <>

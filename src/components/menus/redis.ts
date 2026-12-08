@@ -2,7 +2,11 @@ import { createElement, Fragment, type ReactNode } from "react";
 import { api } from "../../lib/api";
 import type { Host, PromptField } from "../../lib/host";
 import { locale, type TextKey, t as translate } from "../../lib/i18n";
-import { confirmMonitor, confirmProduction } from "../../lib/protect";
+import {
+  confirmAction,
+  confirmMonitor,
+  confirmProduction,
+} from "../../lib/protect";
 import type {
   Connection,
   KeyEdit,
@@ -140,7 +144,7 @@ async function importKeys(conn: Connection, db: string, host: Host) {
   const overwrite = values.mode === "overwrite";
   if (
     overwrite
-      ? !(await host.confirm({
+      ? !(await confirmAction(host, conn, {
           title: translate("rdmenu.replaceTitle"),
           message: translate("rdmenu.replaceText", { db, conn: conn.name }),
           confirmLabel: translate("menus.chooseFile"),
@@ -166,7 +170,7 @@ async function importKeys(conn: Connection, db: string, host: Host) {
 }
 
 async function flushDb(conn: Connection, db: string, host: Host) {
-  const ok = await host.confirm({
+  const ok = await confirmAction(host, conn, {
     title: translate("rdmenu.flushTitle", { db }),
     message: translate("rdmenu.flushText", { db, conn: conn.name }),
     confirmLabel: translate("rdmenu.flushConfirm"),
@@ -211,7 +215,7 @@ async function deleteByPattern(
   const found = await preview(conn, db, prefix, host);
   if (!found) return;
   const more = found.count - found.sample.length;
-  const ok = await host.confirm({
+  const ok = await confirmAction(host, conn, {
     title: translate("rdmenu.deleteTitle"),
     message: lines(
       translate("rdmenu.deleteTextA", {
@@ -282,7 +286,7 @@ async function expireByPattern(
   }
   const found = await preview(conn, db, prefix, host);
   if (!found) return;
-  const ok = await host.confirm({
+  const ok = await confirmAction(host, conn, {
     title: translate(remove ? "rdmenu.removeTtlAll" : "rdmenu.setTtlAll"),
     message: remove
       ? translate("rdmenu.removeTtlText", {
@@ -445,7 +449,7 @@ async function setTtl({ conn, db, key }: Target, host: Host) {
 }
 
 async function deleteKey({ conn, db, key }: Target, host: Host) {
-  const ok = await host.confirm({
+  const ok = await confirmAction(host, conn, {
     title: translate("rdmenu.deleteKeyTitle"),
     message: translate("rdmenu.deleteKeyText", { key, db }),
     confirmLabel: translate("menus.deleteBtn"),
@@ -539,7 +543,8 @@ async function copyToConnection({ conn, db, key }: Target, host: Host) {
   if (!target) throw new Error(translate("rdmenu.connGone"));
   const toDb = dbNumber(v.db);
   const replace = v.replace === "true";
-  const ok = await host.confirm({
+  // The copy writes on the target, so its production flag is the one that matters.
+  const ok = await confirmAction(host, target, {
     title: translate("rdmenu.toConnTitle"),
     message: translate(
       replace ? "rdmenu.toConnConfirmReplace" : "rdmenu.toConnConfirm",

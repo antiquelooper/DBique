@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { api } from "../../../lib/api";
 import type { PanelProps } from "../../../lib/host";
 import { useT } from "../../../lib/i18n";
+import { confirmAction } from "../../../lib/protect";
 import type { AppError, ClientInfo, ClientsPage } from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
@@ -27,7 +28,7 @@ export function ClientsPanel({ conn, active, host, font }: PanelProps) {
 
   const kill = async (c: ClientInfo) => {
     const own = c.id === page?.currentId;
-    const ok = await host.confirm({
+    const ok = await confirmAction(host, conn, {
       title: t("panels.clients.killTitle"),
       message: t(
         c.name ? "panels.clients.killTextNamed" : "panels.clients.killText",

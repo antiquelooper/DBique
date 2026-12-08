@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { api } from "../../../lib/api";
 import type { PanelProps } from "../../../lib/host";
 import { locale, useT } from "../../../lib/i18n";
+import { confirmAction } from "../../../lib/protect";
 import type { AppError, SlowlogPage } from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
@@ -25,7 +26,7 @@ export function SlowlogPanel({ conn, active, host, font }: PanelProps) {
   usePoll(active, null, load);
 
   const reset = async () => {
-    const ok = await host.confirm({
+    const ok = await confirmAction(host, conn, {
       title: t("panels.slowlog.resetTitle"),
       message: t("panels.slowlog.resetText", {
         n: page?.total.toLocaleString(locale()) ?? "",

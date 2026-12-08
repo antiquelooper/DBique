@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { api } from "../../../lib/api";
 import type { Host } from "../../../lib/host";
 import { type TextKey, useT } from "../../../lib/i18n";
+import { confirmAction } from "../../../lib/protect";
 import type {
   AppError,
   Connection,
@@ -174,7 +175,7 @@ export function NewUserDialog({
     setError(null);
     try {
       const statements = await api.mysqlCreateUserPreview(spec);
-      const ok = await host.confirm({
+      const ok = await confirmAction(host, conn, {
         title: t("panels.myUser.confirmTitle"),
         message: (
           <>

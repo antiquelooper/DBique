@@ -1,7 +1,7 @@
 import { api } from "../../lib/api";
 import type { Host } from "../../lib/host";
 import { locale, type TextKey, t } from "../../lib/i18n";
-import { confirmProduction } from "../../lib/protect";
+import { confirmAction, confirmProduction } from "../../lib/protect";
 import type {
   Connection,
   ExportFormat,
@@ -145,7 +145,7 @@ async function createDatabase(conn: Connection, host: Host) {
 }
 
 async function dropDatabase(conn: Connection, db: string, host: Host) {
-  const ok = await host.confirm({
+  const ok = await confirmAction(host, conn, {
     title: t("menus.dropDbTitle"),
     message: t("menus.dropDbText", { db }),
     confirmLabel: t("menus.dropDbConfirm"),
@@ -267,7 +267,7 @@ function objectMenu(
               danger: true,
               onSelect: () =>
                 attempt(host, t("menus.truncateFailed"), async () => {
-                  const ok = await host.confirm({
+                  const ok = await confirmAction(host, conn, {
                     title: t("menus.truncateTitle"),
                     message: t("menus.truncateText", {
                       name: `${db}.${table}`,
@@ -286,7 +286,7 @@ function objectMenu(
         danger: true,
         onSelect: () =>
           attempt(host, t("menus.dropFailed"), async () => {
-            const ok = await host.confirm({
+            const ok = await confirmAction(host, conn, {
               title: t("menus.dropNounTitle", { noun: nounText }),
               message: t(view ? "menus.dropViewText" : "menus.dropTableText", {
                 name: `${db}.${table}`,
@@ -326,7 +326,7 @@ async function renameTable(
   });
   const name = values?.name.trim();
   if (!name || name === table) return;
-  const ok = await host.confirm({
+  const ok = await confirmAction(host, conn, {
     title: t("menus.renameTitle", { noun }),
     message: t("menus.renameText", { from: table, to: name }),
     confirmLabel: t("menus.rename"),

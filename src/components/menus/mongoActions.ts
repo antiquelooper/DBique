@@ -2,7 +2,7 @@ import { api } from "../../lib/api";
 import type { Editing } from "../../lib/editing";
 import type { Host } from "../../lib/host";
 import { locale, type TextKey, t } from "../../lib/i18n";
-import { confirmProduction } from "../../lib/protect";
+import { confirmAction, confirmProduction } from "../../lib/protect";
 import type {
   Connection,
   MongoExportFormat,
@@ -140,7 +140,7 @@ export function openStats(conn: Connection, db: string, host: Host) {
 }
 
 export async function dropDatabase(conn: Connection, db: string, host: Host) {
-  const ok = await host.confirm({
+  const ok = await confirmAction(host, conn, {
     title: t("menus.dropDbTitle"),
     message: t("mgmenu.dropDbText", { db }),
     confirmLabel: t("menus.dropDbConfirm"),
@@ -283,7 +283,7 @@ export async function importIntoCollection(
   format: MongoImportFormat,
   host: Host,
 ) {
-  const ok = await host.confirm({
+  const ok = await confirmAction(host, conn, {
     title: t("mgmenu.importDocsTitle"),
     message: t(
       format === "csv" ? "mgmenu.importCsvText" : "mgmenu.importJsonFileText",
@@ -316,7 +316,7 @@ export async function renameCollection(
   });
   const to = v?.to.trim();
   if (!to || to === collection) return;
-  const ok = await host.confirm({
+  const ok = await confirmAction(host, conn, {
     title: t("mgmenu.renameTitle"),
     message: t("mgmenu.renameText", { from: `${db}.${collection}`, to }),
     confirmLabel: t("menus.rename"),
@@ -413,7 +413,7 @@ export async function editValidation(
     submitLabel: t("mgmenu.valApply"),
   });
   if (!v) return;
-  const ok = await host.confirm({
+  const ok = await confirmAction(host, conn, {
     title: t("mgmenu.valConfirmTitle"),
     message: t("mgmenu.valConfirmText", {
       name: `${db}.${collection}`,
@@ -437,7 +437,7 @@ export async function dropCollection(
   collection: string,
   host: Host,
 ) {
-  const ok = await host.confirm({
+  const ok = await confirmAction(host, conn, {
     title: t("mgmenu.dropCollTitle"),
     message: t("mgmenu.dropCollText", { name: `${db}.${collection}` }),
     confirmLabel: t("mgmenu.dropCollTitle"),
@@ -456,7 +456,7 @@ export async function emptyCollection(
   collection: string,
   host: Host,
 ) {
-  const ok = await host.confirm({
+  const ok = await confirmAction(host, conn, {
     title: t("mongo.empty.title"),
     message: t("mongo.empty.text", { db, collection }),
     confirmLabel: t("mongo.empty.confirm"),

@@ -1,6 +1,7 @@
 import { api } from "../../lib/api";
 import type { Host, PromptField } from "../../lib/host";
 import { locale, type TextKey, t } from "../../lib/i18n";
+import { confirmAction } from "../../lib/protect";
 import type { Connection } from "../../lib/types";
 
 /** What a delimiter looks like in a sentence. */
@@ -95,7 +96,7 @@ export async function importCsv(
     return;
   }
 
-  const ok = await host.confirm({
+  const ok = await confirmAction(host, conn, {
     title: t("menus.importConfirmTitle"),
     message: t("menus.importConfirmText", {
       file: pick.fileName,

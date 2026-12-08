@@ -1,9 +1,11 @@
 // Run with `pnpm test`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createElement, Fragment, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import { api } from "./api.ts";
-import { confirmWrite } from "./protect.ts";
+import { confirmAction, confirmWrite } from "./protect.ts";
 
 const conn = (production: boolean) =>
   ({ name: "shop", kind: "mysql", production }) as never;
@@ -61,4 +63,24 @@ test("a statement that cannot be classified counts as a write", async () => {
   const { asked, host } = setup(() => Promise.reject(new Error("down")));
   await confirmWrite(host, conn(true), ["SELECT 1"]);
   assert.equal(asked.length, 1);
+});
+
+test("an action's own dialog carries the production warning and turns red, in one dialog", async () => {
+  const opts = { title: "Rename", message: "a → b", danger: false };
+  const asked: { message: ReactNode; danger?: boolean }[] = [];
+  const host = {
+    confirm: (o: { message: ReactNode; danger?: boolean }) => {
+      asked.push(o);
+      return Promise.resolve(true);
+    },
+  } as never;
+  await confirmAction(host, conn(false), opts);
+  await confirmAction(host, conn(true), opts);
+  assert.equal(asked.length, 2);
+  assert.equal(asked[0], opts);
+  const html = renderToStaticMarkup(
+    createElement(Fragment, null, asked[1].message),
+  );
+  assert.match(html, /^<strong class="danger"[^>]*>shop .*<\/strong>a → b$/);
+  assert.equal(asked[1].danger, true);
 });

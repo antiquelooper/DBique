@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { api } from "../../../lib/api";
 import type { PanelProps } from "../../../lib/host";
 import { useT } from "../../../lib/i18n";
+import { confirmAction } from "../../../lib/protect";
 import type { MongoOp } from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
@@ -34,7 +35,7 @@ export function CurrentOpPanel({ conn, active, host }: PanelProps) {
           ns: op.ns,
         })
       : op.op || t("mongo.op.fallback");
-    const ok = await host.confirm({
+    const ok = await confirmAction(host, conn, {
       title: t("mongo.op.killTitle"),
       message: t("mongo.op.killText", { opid: String(op.opid), what }),
       confirmLabel: t("mongo.op.kill"),

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../lib/api";
 import type { Host } from "../../../lib/host";
 import { locale, type TextKey, useT } from "../../../lib/i18n";
-import { confirmProduction } from "../../../lib/protect";
+import { confirmProduction, productionNote } from "../../../lib/protect";
 import type {
   AppError,
   Connection,
@@ -594,7 +594,12 @@ export function RedisKeyView({
       {dialog?.type === "confirm" && (
         <ConfirmDialog
           title={dialog.title}
-          message={dialog.message}
+          message={
+            <>
+              {productionNote(conn)}
+              {dialog.message}
+            </>
+          }
           confirmLabel={tr("menus.deleteBtn")}
           onConfirm={dialog.run}
           onClose={() => setDialog(null)}

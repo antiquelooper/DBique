@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../../lib/api";
 import { locale, t, useT } from "../../../lib/i18n";
+import { productionNote } from "../../../lib/protect";
 import type {
   Connection,
   NameList,
@@ -132,7 +133,11 @@ export function MysqlRestoreDialog({
           </button>
           <button
             type="submit"
-            className={preview.dangerous ? "btn danger" : "btn primary"}
+            className={
+              preview.dangerous || conn.production
+                ? "btn danger"
+                : "btn primary"
+            }
             disabled={blocked}
           >
             {tr("restore.restore")}
@@ -141,6 +146,8 @@ export function MysqlRestoreDialog({
       }
     >
       <p className="modal-text">
+        {/* The restore runs from this dialog, so it carries the production warning itself. */}
+        {productionNote(conn)}
         {tr("restore.runA", runParams)}
         <code>{pick.fileName}</code>
         {tr("restore.runB", runParams)}

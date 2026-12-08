@@ -1,7 +1,7 @@
 import { api } from "../../../lib/api";
 import type { Host } from "../../../lib/host";
 import { t, useT } from "../../../lib/i18n";
-import { confirmProduction } from "../../../lib/protect";
+import { confirmAction, confirmProduction } from "../../../lib/protect";
 import type { Connection, MongoIndex } from "../../../lib/types";
 import { formatBytes, toAppError } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
@@ -109,7 +109,7 @@ export function IndexesSection({
   };
 
   const drop = async (ix: MongoIndex) => {
-    const ok = await host.confirm({
+    const ok = await confirmAction(host, conn, {
       title: t("mongo.coll.ixDropTitle"),
       message: t("mongo.coll.ixDropText", { name: ix.name, collection }),
       confirmLabel: t("mongo.coll.ixDropTitle"),

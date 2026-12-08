@@ -1,5 +1,6 @@
+import { createElement, Fragment } from "react";
 import { api } from "./api";
-import type { Host } from "./host";
+import type { ConfirmOptions, Host } from "./host";
 import { t } from "./i18n";
 import type { Connection } from "./types";
 
@@ -60,6 +61,34 @@ export function confirmProduction(
     title: t("conn.write.title", { name: conn.name }),
     message: t("conn.write.actionMessage", { name: conn.name, what }),
     confirmLabel: t("conn.write.apply"),
+  });
+}
+
+/** The red line a write's own dialog leads with on a production connection; null elsewhere. */
+export function productionNote(conn: Connection) {
+  if (!conn.production) return null;
+  return createElement(
+    "strong",
+    { className: "danger", style: { display: "block", marginBottom: 8 } },
+    t("conn.write.warning", { name: conn.name }),
+  );
+}
+
+/**
+ * A write's own confirmation (drop, rename, kill…). On a production connection the same dialog
+ * carries the warning and a red button, so the user answers one dialog, not two.
+ */
+export function confirmAction(
+  host: Host,
+  conn: Connection,
+  opts: ConfirmOptions,
+): Promise<boolean> {
+  const note = productionNote(conn);
+  if (!note) return host.confirm(opts);
+  return host.confirm({
+    ...opts,
+    message: createElement(Fragment, null, note, opts.message),
+    danger: true,
   });
 }
 
