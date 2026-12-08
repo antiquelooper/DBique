@@ -76,6 +76,8 @@ export function SchemaSyncDialog({
   // What the last apply did; kept apart from `error` so reading B again does not wipe it.
   const [result, setResult] = useState<MysqlSyncReport | null>(null);
   const [applyError, setApplyError] = useState<AppError | null>(null);
+  // The request id of the apply running now: Cancel stops it instead of closing the dialog.
+  const [applying, setApplying] = useState<string | null>(null);
   // Bumped after an apply: A and B are read again.
   const [reads, setReads] = useState(0);
 
@@ -242,9 +244,12 @@ export function SchemaSyncDialog({
       )
         return;
       ran = true;
+      const requestId = crypto.randomUUID();
+      setApplying(requestId);
       setResult(
         await api.mysqlSyncApply(
           right.conn.id,
+          requestId,
           right.db,
           defs.a,
           defs.b,
@@ -257,6 +262,7 @@ export function SchemaSyncDialog({
       setApplyError(toAppError(e));
     } finally {
       setBusy(false);
+      setApplying(null);
       if (ran) {
         setPlan(null);
         setReads((n) => n + 1);
@@ -273,7 +279,18 @@ export function SchemaSyncDialog({
       onSubmit={review}
       actions={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button
+            type="button"
+            className="btn"
+            onClick={
+              applying
+                ? () =>
+                    api
+                      .cancelQuery(right.conn.id, applying)
+                      .catch((e) => setApplyError(toAppError(e)))
+                : onClose
+            }
+          >
             {t("common.cancel")}
           </button>
           <button

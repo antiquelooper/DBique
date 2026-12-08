@@ -16,9 +16,10 @@ use super::csv::{self, Record, RecordParser};
 use super::sql::{literal, quote_str, table_ref};
 use crate::db::elapsed_ms;
 use crate::db::mysql::dump::{
-    Picks, UTC_FOOTER, UTC_HEADER, UTC_SESSION, column_lists, dump_rows, file_safe, put,
-    write_error,
+    NOT_WRITTEN, Picks, UTC_FOOTER, UTC_HEADER, UTC_SESSION, column_lists, dump_rows, file_safe,
+    put, write_error,
 };
+use crate::db::mysql::exec::Job;
 use crate::db::mysql::{ColumnKind, cell, column_kind, exec_rows, get_conn, quote_ident, use_db};
 use crate::db::result_export::{WRITE_BUFFER, part_path, settle_part};
 use crate::error::{AppError, Result};
@@ -76,16 +77,20 @@ pub fn export_file_name(table: &str, format: ExportFormat) -> String {
 }
 
 /// Writes every row of `db.table` to `path`. The rows go to a part file beside it, renamed over
-/// `path` only when complete, so a failure leaves any earlier file untouched.
+/// `path` only when complete, so a failure (or cancelling `job`) leaves any earlier file untouched.
 pub async fn export_table(
     pool: &Pool,
     db: &str,
     table: &str,
     format: ExportFormat,
     path: &Path,
+    job: &Job,
 ) -> Result<ExportReport> {
+    // Cancelled while the save dialog was open.
+    job.check()?;
     let started = Instant::now();
     let mut c = get_conn(pool).await?;
+    job.on(&c);
     use_db(&mut c, Some(db)).await?;
     // Before the file exists: a wrong table must not truncate a file the user chose to replace.
     c.query_drop(format!("SELECT 1 FROM {} LIMIT 0", table_ref(None, table)))
@@ -97,7 +102,7 @@ pub async fn export_table(
         .map_err(|e| AppError::Internal(format!("Cannot create {}: {e}", path.display())))?;
     let w = BufWriter::with_capacity(WRITE_BUFFER, file);
     let outcome = write_export(&mut c, db, table, format, w).await;
-    let rows = settle_part(&tmp, path, outcome).await?;
+    let rows = job.finish(settle_part(&tmp, path, outcome).await, NOT_WRITTEN)?;
     Ok(ExportReport {
         path: path.display().to_string(),
         rows,
@@ -488,11 +493,13 @@ fn tuple(
 
 /// Inserts one batch. When the batch fails, its rows are retried one by one to find the line
 /// the server refuses (a failed INSERT statement leaves nothing behind).
-async fn insert_batch(c: &mut Conn, head: &str, batch: &[(u64, String)]) -> Result<()> {
+async fn insert_batch(c: &mut Conn, head: &str, batch: &[(u64, String)], job: &Job) -> Result<()> {
     let tuples: Vec<&str> = batch.iter().map(|(_, t)| t.as_str()).collect();
     let Err(first) = c.query_drop(format!("{head}{}", tuples.join(", "))).await else {
         return Ok(());
     };
+    // `KILL QUERY` stopped it: no line is at fault.
+    job.check()?;
     // Deadlock and lock wait timeout roll back the whole transaction: a row-by-row retry would
     // commit rows on their own and hide the batches already lost.
     let rolled_back = matches!(
@@ -514,17 +521,19 @@ async fn insert_batch(c: &mut Conn, head: &str, batch: &[(u64, String)]) -> Resu
 }
 
 /// Inserts the rows of a picked file into `db.table` in one transaction, rolled back on the
-/// first error. The token comes from `import_pick`.
+/// first error or when `job` is cancelled. The token comes from `import_pick`.
 pub async fn import_csv(
     pool: &Pool,
     db: &str,
     table: &str,
     token: &str,
     options: &ImportOptions,
+    job: &Job,
 ) -> Result<ImportReport> {
     let started = Instant::now();
     let delimiter = parse_delimiter(&options.delimiter)?;
     let mut c = get_conn(pool).await?;
+    job.on(&c);
     let columns = writable_columns(&mut c, db, table).await?;
     let (head, kinds) = insert_head(db, table, &columns, &options.mapping)?;
     let path = PICKS.take(token)?;
@@ -532,7 +541,7 @@ pub async fn import_csv(
     c.query_drop("START TRANSACTION")
         .await
         .map_err(AppError::query)?;
-    match copy_rows(&mut c, &mut file, &head, &kinds, options).await {
+    match copy_rows(&mut c, &mut file, &head, &kinds, options, job).await {
         Ok(rows) => {
             c.query_drop("COMMIT").await.map_err(AppError::query)?;
             Ok(ImportReport {
@@ -542,7 +551,7 @@ pub async fn import_csv(
         }
         Err(e) => {
             let _ = c.query_drop("ROLLBACK").await;
-            Err(e)
+            job.finish(Err(e), "Nothing was imported.")
         }
     }
 }
@@ -553,6 +562,7 @@ async fn copy_rows(
     head: &str,
     kinds: &[ColumnKind],
     options: &ImportOptions,
+    job: &Job,
 ) -> Result<u64> {
     let mut batch: Vec<(u64, String)> = Vec::new();
     let mut bytes = 0;
@@ -575,13 +585,15 @@ async fn copy_rows(
         batch.push((line, tuple));
         rows += 1;
         if batch.len() >= BATCH_ROWS || bytes >= BATCH_BYTES {
-            insert_batch(c, head, &batch).await?;
+            job.check()?;
+            insert_batch(c, head, &batch, job).await?;
             batch.clear();
             bytes = 0;
         }
     }
     if !batch.is_empty() {
-        insert_batch(c, head, &batch).await?;
+        job.check()?;
+        insert_batch(c, head, &batch, job).await?;
     }
     Ok(rows)
 }

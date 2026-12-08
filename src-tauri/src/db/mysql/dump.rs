@@ -19,6 +19,7 @@ use tokio::fs::File;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
 use self::routines::Kind;
+use super::exec::Job;
 use super::{BINARY_CHARSET, exec_rows, get_conn, query_row, quote_ident, use_db};
 use crate::db::elapsed_ms;
 use crate::db::result_export::{WRITE_BUFFER, part_path, settle_part};
@@ -339,13 +340,13 @@ fn select_lists(columns: &[(String, String)]) -> (String, String) {
 /// Writes `database` to `path` as SQL with the default options. A failure leaves any earlier
 /// file at `path` untouched.
 pub async fn dump(pool: &Pool, db: &str, path: &Path) -> Result<DumpReport> {
-    dump_with(pool, db, path, &DumpOptions::default()).await
+    dump_with(pool, db, path, &DumpOptions::default(), &Job::default()).await
 }
 
 /// Runs the SQL file at `path` in `db` with the default restore options (the first failing
 /// statement stops it; `USE` and `CREATE DATABASE` statements in the file are skipped).
 pub async fn restore(pool: &Pool, db: &str, path: &Path) -> Result<RestoreReport> {
-    restore::restore_with(pool, db, path, &RestoreOptions::default()).await
+    restore::restore_with(pool, db, path, &RestoreOptions::default(), &Job::default()).await
 }
 
 /// (name, type, estimated rows, data bytes, index bytes) of a table or view; the estimates are
@@ -388,31 +389,43 @@ pub async fn dump_plan(pool: &Pool, db: &str) -> Result<DumpPlan> {
 }
 
 /// Writes `database` to `path` as SQL. A failure leaves any earlier file at `path` untouched.
+/// Cancelling `job` stops it the same way.
 pub async fn dump_with(
     pool: &Pool,
     db: &str,
     path: &Path,
     options: &DumpOptions,
+    job: &Job,
 ) -> Result<DumpReport> {
     options.validate()?;
     let started = Instant::now();
     let mut c = get_conn(pool).await?;
+    job.on(&c);
     // Before the file exists: a wrong database name must not truncate the user's file. Selecting
     // the database also makes SHOW CREATE VIEW leave out its name, so the dump loads into any
     // database.
     use_db(&mut c, Some(db)).await?;
-    let outcome = dump_to(&mut c, db, path, options).await;
+    let outcome = dump_to(&mut c, db, path, options, job).await;
     // Ends the snapshot even if the pool does not reset the connection; an open transaction
     // would keep metadata locks that block other sessions' DDL.
     let _ = c.query_drop("ROLLBACK").await;
-    let mut report = outcome?;
+    let mut report = job.finish(outcome, NOT_WRITTEN)?;
     report.path = path.display().to_string();
     report.bytes = tokio::fs::metadata(path).await.map_or(0, |m| m.len());
     report.elapsed_ms = elapsed_ms(started);
     Ok(report)
 }
 
-async fn dump_to(c: &mut Conn, db: &str, path: &Path, options: &DumpOptions) -> Result<DumpReport> {
+/// What a cancelled dump or export left: the part file is removed and an earlier file is kept.
+pub(super) const NOT_WRITTEN: &str = "The file was not written.";
+
+async fn dump_to(
+    c: &mut Conn,
+    db: &str,
+    path: &Path,
+    options: &DumpOptions,
+    job: &Job,
+) -> Result<DumpReport> {
     // One consistent view of every table without locking them (InnoDB), with TIMESTAMPs in the
     // UTC the header loads them in.
     for setup in [
@@ -425,13 +438,14 @@ async fn dump_to(c: &mut Conn, db: &str, path: &Path, options: &DumpOptions) -> 
     // Before the file exists, so a table that is gone does not truncate the user's file either.
     let (tables, views) = list_names(c, db).await?;
     let plan = select_objects(tables, views, options)?;
+    job.check()?;
     let tmp = part_path(path);
     let file = File::create(&tmp)
         .await
         .map_err(|e| AppError::Internal(format!("Cannot create {}: {e}", path.display())))?;
     let w = BufWriter::with_capacity(WRITE_BUFFER, file);
     // Written beside the target and renamed when complete, so a failure keeps the previous backup.
-    let outcome = write_dump(c, db, options, &plan, w).await;
+    let outcome = write_dump(c, db, options, &plan, w, job).await;
     settle_part(&tmp, path, outcome).await
 }
 
@@ -500,6 +514,7 @@ async fn write_dump(
     options: &DumpOptions,
     plan: &Plan,
     mut w: BufWriter<File>,
+    job: &Job,
 ) -> Result<DumpReport> {
     let mut report = DumpReport {
         tables: plan.tables.len() as u64,
@@ -518,6 +533,8 @@ async fn write_dump(
         put(&mut w, database_header(c, db).await?).await?;
     }
     for table in &plan.tables {
+        // `KILL QUERY` stops the table being read; this stops a cancel that came between two.
+        job.check()?;
         report.rows += dump_table(c, db, table, options, &mut w).await?;
     }
     if options.structure() {

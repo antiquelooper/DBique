@@ -3,6 +3,7 @@
 //! cuts the editor text into statements; nothing here splits a script.
 
 use std::collections::HashMap;
+use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -24,9 +25,14 @@ const ER_DUP_FIELDNAME: u16 = 1060;
 /// Server-side limit for `Count`, so a count over a huge table gives up instead of hanging.
 const COUNT_TIMEOUT_MS: u32 = 30_000;
 
-/// The executions in flight by request id, so `cancel` can find the connection to `KILL QUERY`.
+/// The executions in flight by request id, so `cancel` can find the connection to `KILL QUERY`:
+/// editor scripts, and the long jobs (dump, restore, CSV import, exports, schema sync).
 #[derive(Default)]
-pub struct Runs(Mutex<HashMap<String, Arc<Running>>>);
+pub struct Runs(Mutex<HashMap<String, Job>>);
+
+/// What a run shares with `cancel`. `Job::default()` has no request id, so nothing cancels it.
+#[derive(Default, Clone)]
+pub struct Job(Arc<Running>);
 
 #[derive(Default)]
 struct Running {
@@ -37,28 +43,66 @@ struct Running {
     cancelled: AtomicBool,
 }
 
-impl Runs {
-    fn map(&self) -> MutexGuard<'_, HashMap<String, Arc<Running>>> {
-        // The map stays consistent whatever a panicking holder did, so poisoning is ignored.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+impl Job {
+    /// Notes the connection the run's statements go to, for `cancel`'s `KILL QUERY`.
+    pub fn on(&self, c: &Conn) {
+        self.0.conn_id.store(c.id(), Ordering::SeqCst);
     }
 
-    /// Registers a run before it connects, so a `Stop` pressed early is not lost.
-    fn start<'a>(&'a self, id: &'a str) -> Registered<'a> {
-        let running = Arc::new(Running::default());
-        self.map().insert(id.to_string(), running.clone());
-        Registered {
-            runs: self,
-            id,
-            running,
+    pub fn cancelled(&self) -> bool {
+        self.0.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Ends a long job between statements, batches or rows once `cancel` was asked.
+    pub fn check(&self) -> Result<()> {
+        if self.cancelled() {
+            return Err(AppError::Query("Cancelled".into()));
+        }
+        Ok(())
+    }
+
+    /// `outcome`, except that after `cancel` a failure reads "Cancelled. {note}": the statement
+    /// `KILL QUERY` stopped fails as "interrupted", which says less than what the job left behind.
+    pub fn finish<T>(&self, outcome: Result<T>, note: &str) -> Result<T> {
+        match outcome {
+            Err(_) if self.cancelled() => Err(AppError::Query(format!("Cancelled. {note}"))),
+            other => other,
         }
     }
 }
 
-struct Registered<'a> {
+impl Runs {
+    fn map(&self) -> MutexGuard<'_, HashMap<String, Job>> {
+        // The map stays consistent whatever a panicking holder did, so poisoning is ignored.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Registers a run before it connects (or asks for a file), so a `Stop` pressed early is not
+    /// lost.
+    pub fn start<'a>(&'a self, id: &'a str) -> Registered<'a> {
+        let job = Job::default();
+        self.map().insert(id.to_string(), job.clone());
+        Registered {
+            runs: self,
+            id,
+            job,
+        }
+    }
+}
+
+/// A run registered under its request id until dropped.
+pub struct Registered<'a> {
     runs: &'a Runs,
     id: &'a str,
-    running: Arc<Running>,
+    job: Job,
+}
+
+impl Deref for Registered<'_> {
+    type Target = Job;
+
+    fn deref(&self) -> &Job {
+        &self.job
+    }
 }
 
 impl Drop for Registered<'_> {
@@ -67,7 +111,7 @@ impl Drop for Registered<'_> {
         // A newer run may have reused the id.
         if map
             .get(self.id)
-            .is_some_and(|r| Arc::ptr_eq(r, &self.running))
+            .is_some_and(|r| Arc::ptr_eq(&r.0, &self.job.0))
         {
             map.remove(self.id);
         }
@@ -137,23 +181,22 @@ pub async fn run_script(
     {
         return Err(protect::refused(conn));
     }
-    let registered = runs.start(request_id);
-    let running = &registered.running;
+    let job = runs.start(request_id);
     let mut c = get_conn(pool).await?;
-    running.conn_id.store(c.id(), Ordering::SeqCst);
+    job.on(&c);
     use_db(&mut c, db).await?;
     // One extra row tells whether another page exists, and the whole stays within the row cap.
     let size = options.page_size.clamp(1, ROW_LIMIT - 1);
     let mut outcomes = Vec::with_capacity(statements.len());
     let mut kept = 0;
     for sql in statements {
-        if running.cancelled.load(Ordering::SeqCst) {
+        if job.cancelled() {
             break;
         }
         let started = Instant::now();
         let ran = run_page(pool, &mut c, sql, options.page, size).await;
         let elapsed_ms = elapsed_ms(started);
-        let stopping = running.cancelled.load(Ordering::SeqCst);
+        let stopping = job.cancelled();
         let (outcome, go_on) = match ran {
             Ok(result) if stopping && slept_through_kill(&result) => (
                 StatementOutcome {
@@ -214,7 +257,7 @@ pub async fn run_script(
     }
     Ok(ScriptResult {
         outcomes,
-        cancelled: running.cancelled.load(Ordering::SeqCst),
+        cancelled: job.cancelled(),
     })
 }
 
@@ -262,7 +305,7 @@ async fn run_page(
 /// flag the script checks; one that lands in the instant before a statement starts can miss
 /// it, and pressing `Stop` again works.
 pub async fn cancel(pool: &Pool, runs: &Runs, request_id: &str) -> Result<bool> {
-    let Some(running) = runs.map().get(request_id).cloned() else {
+    let Some(Job(running)) = runs.map().get(request_id).cloned() else {
         return Ok(false);
     };
     running.cancelled.store(true, Ordering::SeqCst);

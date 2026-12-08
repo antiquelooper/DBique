@@ -25,6 +25,7 @@ export const en = {
   "shell.notices": "{n} notifications",
   "shell.noticesOne": "1 notification",
   "shell.noticesClear": "Clear all",
+  "shell.cancelling": "Cancelling…",
 
   "shell.updateCheck": "Check for updates",
   "shell.updateChecking": "Checking for updates…",
@@ -111,6 +112,7 @@ export const ko: Record<keyof typeof en, string> = {
   "shell.notices": "알림 {n}개",
   "shell.noticesOne": "알림 1개",
   "shell.noticesClear": "모두 지우기",
+  "shell.cancelling": "취소하는 중…",
 
   "shell.updateCheck": "업데이트 확인",
   "shell.updateChecking": "업데이트 확인 중…",

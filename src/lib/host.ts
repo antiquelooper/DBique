@@ -84,11 +84,12 @@ export interface Host {
   /** Field values by name (checkboxes "true"/"false"); null when the user cancels. */
   prompt: (opts: PromptOptions) => Promise<Record<string, string> | null>;
   notify: (text: string, tone?: "ok" | "error") => void;
-  /** Runs a long job under a busy notice. `work` returns the success text, or null when the user backed out. */
+  /** Runs a long job under a busy notice. `work` returns the success text, or null when the user backed out. `cancel` adds a Cancel button to the busy notice. */
   background: (
     busy: string,
     failed: string,
     work: () => Promise<string | null>,
+    cancel?: () => Promise<unknown>,
   ) => Promise<void>;
   /** Copies to the clipboard and says so; `what` names it in the notice ("3 rows as CSV"). */
   copy: (text: string, what?: string) => void;

@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use dbique_lib::db::mysql::exec::Job;
 use dbique_lib::db::mysql::sql_mode_setup;
 use dbique_lib::db::mysql::tools::sql::quote_str;
 use dbique_lib::db::mysql::tools::transfer::{ImportOptions, import_csv, import_pick};
@@ -177,7 +178,8 @@ async fn a_deadlocked_import_fails_and_leaves_no_rows() {
         mapping: vec![Some("id".into())],
         empty_as_null: false,
     };
-    let import = import_csv(pool, db, "t", &pick.token, &options);
+    let job = Job::default();
+    let import = import_csv(pool, db, "t", &pick.token, &options, &job);
     let close_the_cycle = async {
         wait_for_lock_wait(&ctx, db).await;
         // Needs the import's 1 while the import waits for this session's 5.

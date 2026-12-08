@@ -182,12 +182,19 @@ function objectMenu(
   };
   const exportAs = (format: ExportFormat, label: string): MenuEntry => ({
     label,
-    onSelect: () =>
+    onSelect: () => {
+      const requestId = crypto.randomUUID();
       void host.background(
         t("menus.exportingTable", { table }),
         t("menus.exportFailed"),
         async () => {
-          const r = await api.mysqlExportTable(conn.id, db, table, format);
+          const r = await api.mysqlExportTable(
+            conn.id,
+            requestId,
+            db,
+            table,
+            format,
+          );
           return (
             r &&
             t("menus.exportedTable", {
@@ -197,7 +204,9 @@ function objectMenu(
             })
           );
         },
-      ),
+        () => api.cancelQuery(conn.id, requestId),
+      );
+    },
   });
 
   return joinGroups(

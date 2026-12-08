@@ -37,13 +37,20 @@ async function exportResult(
   format: ResultFormat,
 ) {
   const mongo = conn.kind === "mongodb";
+  const requestId = crypto.randomUUID();
   await host.background(
     t("results.exportBusy"),
     t("results.exportFailed"),
     async () => {
       const r = mongo
         ? await api.mongoExportQuery(conn.id, db ?? "", query, format)
-        : await api.mysqlExportQuery(conn.id, db ?? null, query, format);
+        : await api.mysqlExportQuery(
+            conn.id,
+            requestId,
+            db ?? null,
+            query,
+            format,
+          );
       if (!r) return null;
       const text = t(r.capped ? "results.exportedCapped" : "results.exported", {
         count: r.rows.toLocaleString(locale()),
@@ -56,6 +63,8 @@ async function exportResult(
         ? `${text} ${t("results.exportClipped", { cells: r.clippedCells.toLocaleString(locale()) })}`
         : text;
     },
+    // The MongoDB export has no request id to cancel by.
+    mongo ? undefined : () => api.cancelQuery(conn.id, requestId),
   );
 }
 

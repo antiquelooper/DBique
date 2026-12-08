@@ -3259,6 +3259,7 @@ mod mysql_tools_it {
 
     use dbique_lib::db::mysql::ColumnKind;
     use dbique_lib::db::mysql::dump as mysql_dump;
+    use dbique_lib::db::mysql::exec::Job;
     use dbique_lib::db::mysql::tools::sql::{Condition, RowColumn, Statement, select_where};
     use dbique_lib::db::mysql::tools::transfer::{
         ExportFormat, ImportOptions, export_table, import_csv, import_pick,
@@ -4025,9 +4026,16 @@ mod mysql_tools_it {
 
         // CSV: NULL is an empty field, '' is `""`, and the file loads back as it was.
         let csv = dir.path().join("awkward.csv");
-        let report = export_table(pool, &db, "awkward", ExportFormat::Csv, &csv)
-            .await
-            .unwrap();
+        let report = export_table(
+            pool,
+            &db,
+            "awkward",
+            ExportFormat::Csv,
+            &csv,
+            &Job::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(report.rows, 5);
         assert_eq!(report.bytes, std::fs::metadata(&csv).unwrap().len());
         let text = std::fs::read_to_string(&csv).unwrap();
@@ -4061,6 +4069,7 @@ mod mysql_tools_it {
             "awkward_copy",
             &pick.token,
             &options(&all, true, true, ","),
+            &Job::default(),
         )
         .await
         .unwrap();
@@ -4076,7 +4085,8 @@ mod mysql_tools_it {
                     &db,
                     "awkward_copy",
                     &pick.token,
-                    &options(&all, true, true, ",")
+                    &options(&all, true, true, ","),
+                    &Job::default()
                 )
                 .await,
                 Err(AppError::NotFound(_))
@@ -4086,9 +4096,16 @@ mod mysql_tools_it {
 
         // JSON: an array of objects, NULL as null, big numbers as strings.
         let json_path = dir.path().join("awkward.json");
-        let report = export_table(pool, &db, "awkward", ExportFormat::Json, &json_path)
-            .await
-            .unwrap();
+        let report = export_table(
+            pool,
+            &db,
+            "awkward",
+            ExportFormat::Json,
+            &json_path,
+            &Job::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(report.rows, 5);
         let parsed: Value =
             serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
@@ -4111,9 +4128,16 @@ mod mysql_tools_it {
         )
         .await;
         let empty_path = dir.path().join("empty.json");
-        let empty = export_table(pool, &db, "empty", ExportFormat::Json, &empty_path)
-            .await
-            .unwrap();
+        let empty = export_table(
+            pool,
+            &db,
+            "empty",
+            ExportFormat::Json,
+            &empty_path,
+            &Job::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(empty.rows, 0);
         assert_eq!(
             serde_json::from_str::<Value>(&std::fs::read_to_string(&empty_path).unwrap()).unwrap(),
@@ -4122,9 +4146,16 @@ mod mysql_tools_it {
 
         // SQL: binary, floats and NULLs survive; the file loads with the restore tool.
         let sql_path = dir.path().join("edge.sql");
-        let report = export_table(pool, &db, "edge", ExportFormat::Sql, &sql_path)
-            .await
-            .unwrap();
+        let report = export_table(
+            pool,
+            &db,
+            "edge",
+            ExportFormat::Sql,
+            &sql_path,
+            &Job::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(report.rows, 3);
         let sql = std::fs::read_to_string(&sql_path).unwrap();
         assert!(
@@ -4159,10 +4190,17 @@ mod mysql_tools_it {
         // More rows than fit one INSERT: batches of 500.
         let bulk_path = dir.path().join("bulk.csv");
         assert_eq!(
-            export_table(pool, &db, "bulk", ExportFormat::Csv, &bulk_path)
-                .await
-                .unwrap()
-                .rows,
+            export_table(
+                pool,
+                &db,
+                "bulk",
+                ExportFormat::Csv,
+                &bulk_path,
+                &Job::default()
+            )
+            .await
+            .unwrap()
+            .rows,
             1234
         );
         let pick = import_pick(pool, &db, "bulk_copy", bulk_path)
@@ -4174,6 +4212,7 @@ mod mysql_tools_it {
             "bulk_copy",
             &pick.token,
             &options(&["id", "txt"], true, true, ","),
+            &Job::default(),
         )
         .await
         .unwrap();
@@ -4201,9 +4240,16 @@ mod mysql_tools_it {
         let kept = dir.path().join("kept.csv");
         std::fs::write(&kept, "keep me").unwrap();
         assert!(
-            export_table(pool, &db, "missing", ExportFormat::Csv, &kept)
-                .await
-                .is_err()
+            export_table(
+                pool,
+                &db,
+                "missing",
+                ExportFormat::Csv,
+                &kept,
+                &Job::default()
+            )
+            .await
+            .is_err()
         );
         assert_eq!(std::fs::read_to_string(&kept).unwrap(), "keep me");
         let never = dir.path().join("never.csv");
@@ -4213,7 +4259,8 @@ mod mysql_tools_it {
                 "it_mysql_tools_missing",
                 "t",
                 ExportFormat::Csv,
-                &never
+                &never,
+                &Job::default()
             )
             .await
             .is_err()
@@ -4250,7 +4297,9 @@ mod mysql_tools_it {
             async move {
                 std::fs::write(&path, bytes).unwrap();
                 match import_pick(pool, &db, "imp", path).await {
-                    Ok(pick) => import_csv(pool, &db, "imp", &pick.token, &opts).await,
+                    Ok(pick) => {
+                        import_csv(pool, &db, "imp", &pick.token, &opts, &Job::default()).await
+                    }
                     // Reading the head of the file already finds bad lines.
                     Err(e) => Err(e),
                 }

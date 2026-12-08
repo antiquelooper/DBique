@@ -7,20 +7,28 @@ use serde::Serialize;
 
 use super::load::schema_defs;
 use super::{SchemaDefs, SyncOptions, SyncPlan, plan};
+use crate::db::mysql::exec::Job;
 use crate::db::mysql::{get_conn, use_db};
 use crate::error::{AppError, Result};
 
 impl SyncPlan {
-    /// Runs the statements of the items with these ids on one connection, stopping at the first error.
-    async fn run(&self, pool: &Pool, selected: &[String]) -> Result<SyncReport> {
+    /// Runs the statements of the items with these ids on one connection, stopping at the first
+    /// error or when `job` is cancelled.
+    async fn run(&self, pool: &Pool, selected: &[String], job: &Job) -> Result<SyncReport> {
         let (_, statements) = self.statements(selected);
         let mut c = get_conn(pool).await?;
+        job.on(&c);
         use_db(&mut c, Some(&self.database)).await?;
         let mut done = 0;
         let mut error = None;
         for sql in &statements {
-            if let Err(e) = c.query_drop(sql).await {
-                error = Some(AppError::query(e).to_string());
+            let ran = match job.check() {
+                Ok(()) => c.query_drop(sql).await.map_err(AppError::query),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = ran {
+                // The statement `KILL QUERY` stopped fails as "interrupted"; the cancel is the news.
+                error = Some(job.check().err().unwrap_or(e).to_string());
                 break;
             }
             done += 1;
@@ -67,6 +75,7 @@ pub async fn apply(
     b: &SchemaDefs,
     options: &SyncOptions,
     selected: &[String],
+    job: &Job,
 ) -> Result<SyncReport> {
     if b.database != db_b {
         return Err(AppError::invalid(format!(
@@ -81,7 +90,7 @@ pub async fn apply(
             "{db_b} changed since it was compared. Reload the comparison and review again."
         )));
     }
-    plan.run(pool, selected).await
+    plan.run(pool, selected, job).await
 }
 
 #[cfg(test)]

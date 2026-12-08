@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use dbique_lib::db::mysql::dump::restore::{RestoreOptions, RestoreScan, restore_with, scan};
-use dbique_lib::db::mysql::exec::{Runs, ScriptOptions, count_rows, run_script};
+use dbique_lib::db::mysql::exec::{Job, Runs, ScriptOptions, count_rows, run_script};
 use dbique_lib::db::mysql::tools::query_export;
 use dbique_lib::db::mysql::tools::sync::{self, SchemaDefs, SyncOptions};
 use dbique_lib::db::mysql::tools::transfer::{
@@ -280,6 +280,7 @@ async fn a_result_export_with_no_database_reads_the_connections_default() {
                 ResultFormat::Csv,
                 &path,
                 ROW_CAP,
+                &Job::default(),
             )
             .await
             .unwrap();
@@ -312,9 +313,16 @@ async fn csv_export_then_import_gives_binary_columns_their_bytes_back() {
         .await;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("src.csv");
-        export_table(ctx.pool(), &ctx.db, "src", ExportFormat::Csv, &path)
-            .await
-            .unwrap();
+        export_table(
+            ctx.pool(),
+            &ctx.db,
+            "src",
+            ExportFormat::Csv,
+            &path,
+            &Job::default(),
+        )
+        .await
+        .unwrap();
         let pick = import_pick(ctx.pool(), &ctx.db, "dst", path).await.unwrap();
         let options = ImportOptions {
             delimiter: ",".into(),
@@ -325,9 +333,16 @@ async fn csv_export_then_import_gives_binary_columns_their_bytes_back() {
             // An unquoted empty field is the NULL the export wrote; the empty value is quoted.
             empty_as_null: true,
         };
-        let imported = import_csv(ctx.pool(), &ctx.db, "dst", &pick.token, &options)
-            .await
-            .unwrap();
+        let imported = import_csv(
+            ctx.pool(),
+            &ctx.db,
+            "dst",
+            &pick.token,
+            &options,
+            &Job::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(imported.rows, 5);
         let hex =
             |table: &str| format!("SELECT id, HEX(bin), HEX(vb), HEX(bl) FROM {table} ORDER BY id");
@@ -356,7 +371,7 @@ async fn a_table_export_keeps_the_digits_of_a_float() {
         let csv = dir.path().join("f.csv");
         let json_path = dir.path().join("f.json");
         for (format, path) in [(ExportFormat::Csv, &csv), (ExportFormat::Json, &json_path)] {
-            export_table(ctx.pool(), &ctx.db, "f", format, path)
+            export_table(ctx.pool(), &ctx.db, "f", format, path, &Job::default())
                 .await
                 .unwrap();
         }
@@ -424,7 +439,16 @@ async fn apply_all(
         .iter()
         .map(|i| i.id.clone())
         .collect();
-    sync::apply::apply(ctx.pool(), &ctx.other, a, b, &options, &ids).await
+    sync::apply::apply(
+        ctx.pool(),
+        &ctx.other,
+        a,
+        b,
+        &options,
+        &ids,
+        &Job::default(),
+    )
+    .await
 }
 
 async fn table_names(ctx: &Ctx, db: &str) -> Vec<Value> {
@@ -521,7 +545,14 @@ async fn a_restore_ignoring_database_statements_stays_in_its_target() {
                 original + 7
             ),
         );
-        let report = restore_with(ctx.pool(), &target, &file, &RestoreOptions::default()).await;
+        let report = restore_with(
+            ctx.pool(),
+            &target,
+            &file,
+            &RestoreOptions::default(),
+            &Job::default(),
+        )
+        .await;
         // Put the server back before asserting, whatever the file did to it.
         let global = ctx
             .scalar("mysql", &format!("SELECT @@global.{setting}"))
@@ -693,7 +724,7 @@ async fn the_restore_scan_lists_exactly_what_a_restore_skips() {
                 ignore_database_statements: case.ignore,
                 continue_on_errors: false,
             };
-            let report = restore_with(ctx.pool(), &db, &file, &options)
+            let report = restore_with(ctx.pool(), &db, &file, &options, &Job::default())
                 .await
                 .unwrap();
             assert_eq!(report.statements, 12, "{label}");
@@ -790,6 +821,7 @@ async fn a_result_export_that_hits_its_cap_leaves_no_statement_running() {
             ResultFormat::Csv,
             &path,
             50,
+            &Job::default(),
         )
         .await
         .unwrap();

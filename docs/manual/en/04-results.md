@@ -154,6 +154,7 @@ Choose **CSV**, **JSON**, or **Excel (.xlsx)** from `Export ▾` in the tool row
 - In **Excel**, the first row is a bold, frozen header. Numbers go in as numeric cells (integers and DECIMAL up to 15 digits), while dates, binary, and integers over 15 digits are text cells. `NULL` and missing fields are empty cells. A single cell holds at most 32,767 characters, so longer values are truncated, and you are told how many were truncated.
 - Up to **1,000,000 rows** (documents) are written. If the result is longer, a file containing only the first 1,000,000 rows is created and you are told with a message like `The result has more …`. If you need more, add conditions to the query and export in parts.
 - The file is written under a temporary name (`….dbique-part`) and renamed when finished. If it fails midway, the temporary file is deleted and any existing file at the chosen location is left as it was.
+- For MySQL, **Cancel** on the progress notice stops the export. As with a failure, no file is written.
 
 ## Editing and deleting directly in results
 

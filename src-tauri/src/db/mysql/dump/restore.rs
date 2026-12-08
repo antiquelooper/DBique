@@ -15,6 +15,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use super::Picks;
 use super::splitter::Splitter;
 use crate::db::elapsed_ms;
+use crate::db::mysql::exec::Job;
 use crate::db::mysql::{get_conn, quote_ident, use_db};
 use crate::error::{AppError, Result};
 
@@ -271,24 +272,28 @@ pub async fn run(
     db: &str,
     token: &str,
     options: &RestoreOptions,
+    job: &Job,
 ) -> Result<RestoreReport> {
-    restore_with(pool, db, &PICKS.recall(token)?, options).await
+    restore_with(pool, db, &PICKS.recall(token)?, options, job).await
 }
 
 /// Runs the statements of the SQL file at `path` in order on one connection: in `db`, or in a
 /// database created first. Stops at the first failure, or with `continue_on_errors` records it
 /// and goes on. Statements are numbered from 1 as they appear in the file, skipped ones included.
+/// Cancelling `job` stops it at the statement running then, and says which one that was.
 pub async fn restore_with(
     pool: &Pool,
     db: &str,
     path: &Path,
     options: &RestoreOptions,
+    job: &Job,
 ) -> Result<RestoreReport> {
     let started = Instant::now();
     // Before anything is created: an unreadable file must not leave an empty database behind.
     let mut statements = Statements::open(path).await?;
     // One connection for the whole file keeps the USE and the SETs the file makes in effect.
     let mut c = get_conn(pool).await?;
+    job.on(&c);
     let target = match options.new_database.as_deref() {
         Some(name) => {
             if name.trim().is_empty() {
@@ -314,14 +319,21 @@ pub async fn restore_with(
     };
     while let Some(statement) = statements.next().await? {
         report.statements += 1;
+        let number = report.statements;
+        if job.cancelled() {
+            return Err(cancelled_at(number));
+        }
         if options.ignore_database_statements && classify(&statement).leaves_out(target) {
             report.skipped += 1;
             continue;
         }
-        let number = report.statements;
         let Err(refused) = run_statement(&mut c, statement).await else {
             continue;
         };
+        // The statement `KILL QUERY` stopped fails as "interrupted"; the cancel is the news.
+        if job.cancelled() {
+            return Err(cancelled_at(number));
+        }
         if refused.fatal || !options.continue_on_errors {
             return Err(AppError::Query(format!(
                 "Statement {number} failed: {}",
@@ -338,6 +350,14 @@ pub async fn restore_with(
     }
     report.elapsed_ms = elapsed_ms(started);
     Ok(report)
+}
+
+/// A cancelled restore: a file is not one transaction, so what ran before `number` stays.
+fn cancelled_at(number: u64) -> AppError {
+    AppError::Query(format!(
+        "Cancelled at statement {number} of the file. What ran before it stays in the \
+         database; it and the statements after it did not run."
+    ))
 }
 
 struct Refused {

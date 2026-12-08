@@ -100,7 +100,7 @@ Exports one database to a `.sql` file. The resulting file can be loaded again wi
 1. Right-click the database and choose **Dump…**.
 2. The `Dump name` options dialog appears. Decide using the table below, then click **Choose file…**. Clicking **Cancel** does nothing.
 3. A dialog asking where to save (`Save dump`) appears. The default file name is `database-name-date-time.sql` (UTC). Choose the location and name and save. Cancelling here also does nothing.
-4. The notice `Dumping "name"…` appears in a corner of the screen and the work proceeds. A large database can take a while, but you can do other things meanwhile.
+4. The notice `Dumping "name"…` appears in a corner of the screen and the work proceeds. A large database can take a while, but you can do other things meanwhile. **Cancel** on the notice stops the dump and deletes the file it was writing; an earlier file of the same name is kept (`Cancelled. The file was not written.`).
 5. When it finishes, the notice changes to something like `Dumped "shop": 6 tables, 1 view, 6,231 rows, 474.7 KB in 1.2 s` and the line below shows the saved path. If triggers, procedures/functions, or events were included, their counts are shown too. The notice stays until you click the close button on its right (**Dismiss**).
 
 ### Options
@@ -144,7 +144,7 @@ Choose a `.sql` file and run it on the selected database (or on a database to be
 
    The name lists show up to 200 entries and shorten the rest to `… and N more`.
 5. Choose the options and click **Restore**.
-6. The notice `Restoring "name"…` appears and the statements run one by one. When finished, the statement count and elapsed time are shown, like `Restored into "name": 25 statements (2 skipped) in 3.4 s`, and the sidebar list refreshes.
+6. The notice `Restoring "name"…` appears and the statements run one by one. **Cancel** on the notice stops the statement running and runs none after it. The notice says at which statement it stopped (`Cancelled at statement 120 of the file. …`); what the statements before it changed stays. When finished, the statement count and elapsed time are shown, like `Restored into "name": 25 statements (2 skipped) in 3.4 s`, and the sidebar list refreshes.
 
 ### Options
 
@@ -207,9 +207,10 @@ The **» Sync** button sitting on the line between A and B in a compare tab's he
 3. **Red items are changes that delete or may truncate values, so they start out off**: `DROP TABLE`, `DROP VIEW`, `DROP COLUMN`, indexes, primary keys, and foreign keys that disappear instead of being replaced by something else, and changes that shrink a type so that values may be truncated. Turn on yourself only what you really want to remove from B.
 4. Click **Review & apply…** and the script that will run on B is shown **as is** in a confirmation dialog. **If the chosen items include even one red item**, the confirm button is red and can be clicked only after you type B's name (for a database comparison B's database name, for a table comparison B's table name). If B is a **production connection**, you type its name even without red items, and the production confirmation follows. The dialog also tells you that structural changes cannot be undone. If nothing is chosen, **Review & apply…**, **Open in query tab** and **Copy SQL** are disabled.
 5. Click **Apply** and the statements run on B's connection **one statement at a time**. Right before running, B is read again, and if it differs from when you compared (someone changed B in the meantime), it **runs nothing** and refuses. In that case the comparison is re-read, so check the items and try again.
-6. If a statement fails, **it stops there.** The dialog tells you at which statement the server gave which error, and which earlier statements already ran. The earlier statements remain, not rolled back (DDL cannot be rolled back).
-7. When applying finishes (success or failure), the compare tab and the items in this dialog are refreshed by reading B again. On success you normally get `Already identical`.
-8. **Open in query tab** puts the script in a new query tab of B's connection and closes this dialog (it does not run it). There you can edit the statements or run them a few at a time; on a production connection, running them goes through the query tab's production confirmation. **Copy SQL** only copies the script to the clipboard.
+6. While it runs, the dialog's **Cancel** stops the apply instead of closing the dialog. The statement running stops and the rest do not run; the dialog shows how far it got, as for a failure (with `Cancelled` as the error).
+7. If a statement fails, **it stops there.** The dialog tells you at which statement the server gave which error, and which earlier statements already ran. The earlier statements remain, not rolled back (DDL cannot be rolled back).
+8. When applying finishes (success or failure), the compare tab and the items in this dialog are refreshed by reading B again. On success you normally get `Already identical`.
+9. **Open in query tab** puts the script in a new query tab of B's connection and closes this dialog (it does not run it). There you can edit the statements or run them a few at a time; on a production connection, running them goes through the query tab's production confirmation. **Copy SQL** only copies the script to the clipboard.
 
 ### Same column, renamed
 
@@ -327,7 +328,7 @@ Right-click a table or view and choose a format in **Export** ›.
 | **SQL INSERTs…** | `INSERT INTO` statements (several rows each). The same rules as dumps.                                                                                                                                                      |
 
 1. After you choose an item, a dialog asks where to save. Cancelling does nothing.
-2. The notice `Exporting name…` appears, and when finished you see the row count, size, and path, like `Exported 20 rows (1.39 KB) to path`.
+2. The notice `Exporting name…` appears (**Cancel** on it stops the export and writes no file), and when finished you see the row count, size, and path, like `Exported 20 rows (1.39 KB) to path`.
 
 - Rows are read in small chunks and written straight to the file, so even a large table does not use much memory.
 - On failure, `Export failed: reason` appears and the partially written file is deleted. For a table that does not exist, it fails before creating the file.
@@ -343,7 +344,7 @@ Loads a CSV file into a table. Right-click the table and choose **Import CSV…*
    - For each CSV column, choose the table column to put it in. Choose `(skip)` to leave it out. The default is the column of the same name, and if no name matches at all, by order.
    - If you map no column, or map the same table column twice, you get the errors `Import: map at least one column` or `Import: a table column is mapped twice`.
 3. Click **Next** and a confirmation dialog (`Import CSV`) appears. It starts only after you click **Import**.
-4. The notice `Importing filename…` appears, and when finished `Imported 1,234 rows into table (… ms)` appears.
+4. The notice `Importing filename…` appears (**Cancel** on it stops the import; it is one transaction, so every row inserted so far is rolled back: `Cancelled. Nothing was imported.`), and when finished `Imported 1,234 rows into table (… ms)` appears.
 
 > **Caution**: all rows go in as a single transaction and are **rolled back at the first error**. However, tables of engines other than InnoDB are not rolled back. The error message states **which line** of the CSV is the problem (field count mismatch, an unclosed quote, a row the server rejected, etc.). It does not delete existing data and only **adds** rows, so duplicate keys stop it with an error.
 

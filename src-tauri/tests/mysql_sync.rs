@@ -5,6 +5,7 @@
 
 use dbique_lib::db::mysql::dump::restore::{RestoreOptions, restore_with};
 use dbique_lib::db::mysql::dump::schema_ddl;
+use dbique_lib::db::mysql::exec::Job;
 use dbique_lib::db::mysql::tools::sync::{self, ColumnPair, SchemaDefs, SyncOptions, SyncPlan};
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::error::AppError;
@@ -129,7 +130,7 @@ impl Ctx {
             ignore_database_statements: false,
             ..RestoreOptions::default()
         };
-        restore_with(self.pool(), db, &path, &options)
+        restore_with(self.pool(), db, &path, &options, &Job::default())
             .await
             .unwrap_or_else(|e| panic!("{e}\n{script}"));
     }

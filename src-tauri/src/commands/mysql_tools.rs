@@ -302,11 +302,14 @@ pub async fn mysql_sync_sql(
 
 /// Runs the chosen items on B (this connection and database) statement by statement, after
 /// reading B again and refusing when it is no longer what `b` says. The frontend confirms the
-/// script first and reloads the comparison afterwards.
+/// script first and reloads the comparison afterwards. `request_id` names the run for
+/// `cancel_query`.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mysql_sync_apply(
     state: State<'_, AppState>,
     id: String,
+    request_id: String,
     database: String,
     a: SchemaDefs,
     b: SchemaDefs,
@@ -314,16 +317,11 @@ pub async fn mysql_sync_apply(
     selected: Vec<String>,
 ) -> Result<SyncReport> {
     state.writable(&id)?;
+    required(&request_id, "Request id")?;
     required(&database, "Database")?;
-    sync::apply::apply(
-        &pool(&state, &id).await?,
-        &database,
-        &a,
-        &b,
-        &options,
-        &selected,
-    )
-    .await
+    let pool = pool(&state, &id).await?;
+    let job = state.runs.start(&request_id);
+    sync::apply::apply(&pool, &database, &a, &b, &options, &selected, &job).await
 }
 
 #[tauri::command]
@@ -392,50 +390,59 @@ pub async fn mysql_rename_table(
     mysql_tools::rename_table(&pool(&state, &id).await?, &database, &table, &new_name).await
 }
 
-/// Writes the table to a file the user picks. `None` if they cancel.
+/// Writes the table to a file the user picks. `None` if they cancel. `request_id` names the
+/// export for `cancel_query`.
 #[tauri::command]
 pub async fn mysql_export_table(
     window: WebviewWindow,
     state: State<'_, AppState>,
     id: String,
+    request_id: String,
     database: String,
     table: String,
     format: ExportFormat,
 ) -> Result<Option<ExportReport>> {
+    required(&request_id, "Request id")?;
     required(&database, "Database")?;
     required(&table, "Table")?;
     let pool = pool(&state, &id).await?;
+    // Before the dialog: the busy notice offers Cancel from the start.
+    let job = state.runs.start(&request_id);
     let name = export_file_name(&table, format);
     let Some(path) = pick_path(&window, "Export table", format.filter(), Some(name)).await? else {
         return Ok(None);
     };
-    mysql_tools::transfer::export_table(&pool, &database, &table, format, &path)
+    mysql_tools::transfer::export_table(&pool, &database, &table, format, &path, &job)
         .await
         .map(Some)
 }
 
 /// Runs the statement of a result again and writes its whole result (not just the rows the grid
-/// holds) to a file the user picks. `None` if they cancel.
+/// holds) to a file the user picks. `None` if they cancel. `request_id` names the export for
+/// `cancel_query`.
 #[tauri::command]
 pub async fn mysql_export_query(
     window: WebviewWindow,
     state: State<'_, AppState>,
     id: String,
+    request_id: String,
     database: Option<String>,
     query: String,
     format: ResultFormat,
 ) -> Result<Option<ResultExportReport>> {
+    required(&request_id, "Request id")?;
     required(&query, "Query")?;
     // Before the dialog: a statement that cannot be exported should not ask for a file.
     query_export::ensure_read_only(&query)?;
     let conn = state.connection(&id)?;
     let pool = state.session(&conn).await?.mysql()?.clone();
+    let job = state.runs.start(&request_id);
     let name = format.file_name("result");
     let Some(path) = pick_path(&window, format.title(), format.filter(), Some(name)).await? else {
         return Ok(None);
     };
     let db = target_db(&conn, database.as_deref());
-    query_export::export_query(&pool, db, &query, format, &path, ROW_CAP)
+    query_export::export_query(&pool, db, &query, format, &path, ROW_CAP, &job)
         .await
         .map(Some)
 }
@@ -462,27 +469,24 @@ pub async fn mysql_import_pick(
 }
 
 /// Second step: inserts the picked file (by `token`) in one transaction. The frontend confirms
-/// first.
+/// first. `request_id` names the import for `cancel_query`.
 #[tauri::command]
 pub async fn mysql_import_run(
     state: State<'_, AppState>,
     id: String,
+    request_id: String,
     database: String,
     table: String,
     token: String,
     options: ImportOptions,
 ) -> Result<ImportReport> {
     state.writable(&id)?;
+    required(&request_id, "Request id")?;
     required(&database, "Database")?;
     required(&table, "Table")?;
-    mysql_tools::transfer::import_csv(
-        &pool(&state, &id).await?,
-        &database,
-        &table,
-        &token,
-        &options,
-    )
-    .await
+    let pool = pool(&state, &id).await?;
+    let job = state.runs.start(&request_id);
+    mysql_tools::transfer::import_csv(&pool, &database, &table, &token, &options, &job).await
 }
 
 #[tauri::command]

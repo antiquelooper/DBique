@@ -508,25 +508,29 @@ pub async fn mysql_dump_plan(
 }
 
 /// Dumps one MySQL database to a file the user picks, as `options` say. `None` if
-/// they cancel the save dialog.
+/// they cancel the save dialog. `request_id` names the dump for `cancel_query`.
 #[tauri::command]
 pub async fn mysql_dump(
     window: WebviewWindow,
     state: State<'_, AppState>,
     id: String,
+    request_id: String,
     database: String,
     options: DumpOptions,
 ) -> Result<Option<DumpReport>> {
+    required(&request_id, "Request id")?;
     required(&database, "Database")?;
     options.validate()?;
     let conn = state.connection(&id)?;
     let session = state.session(&conn).await?;
     let pool = session.mysql()?;
+    // Before the dialog: the busy notice offers Cancel from the start.
+    let job = state.runs.start(&request_id);
     let name = mysql_dump::dump_file_name(&database);
     let Some(path) = pick_path(&window, "Save dump", SQL_FILES, Some(name)).await? else {
         return Ok(None);
     };
-    mysql_dump::dump_with(pool, &database, &path, &options)
+    mysql_dump::dump_with(pool, &database, &path, &options, &job)
         .await
         .map(Some)
 }
@@ -547,23 +551,27 @@ pub async fn mysql_restore_pick(
 }
 
 /// Second step: runs the picked file (by `token`) in `database`, or in a new database first.
-/// The frontend confirms with the scan in front of the user.
+/// The frontend confirms with the scan in front of the user. `request_id` names the restore for
+/// `cancel_query`.
 #[tauri::command]
 pub async fn mysql_restore_run(
     state: State<'_, AppState>,
     id: String,
+    request_id: String,
     database: String,
     token: String,
     options: RestoreOptions,
 ) -> Result<RestoreReport> {
     state.writable(&id)?;
+    required(&request_id, "Request id")?;
     required(&database, "Database")?;
     if let Some(name) = &options.new_database {
         required(name, "New database name")?;
     }
     let conn = state.connection(&id)?;
     let session = state.session(&conn).await?;
-    restore::run(session.mysql()?, &database, &token, &options).await
+    let job = state.runs.start(&request_id);
+    restore::run(session.mysql()?, &database, &token, &options, &job).await
 }
 
 /// `CREATE` statements of one database's tables and views, or of the one table or view `table`

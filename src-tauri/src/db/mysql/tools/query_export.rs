@@ -15,6 +15,8 @@ use serde_json::{Map, Value as Json};
 
 use super::csv;
 use super::transfer::csv_field;
+use crate::db::mysql::dump::NOT_WRITTEN;
+use crate::db::mysql::exec::Job;
 use crate::db::mysql::{ColumnKind, cell, column_kind, get_conn, stop_stream, use_db};
 use crate::db::protect;
 use crate::db::result_export::{Cell, ResultExportReport, ResultFormat, ResultWriter, number};
@@ -35,7 +37,7 @@ pub fn ensure_read_only(query: &str) -> Result<()> {
 }
 
 /// Writes the whole first result set of `query` to `path`, at most `cap` rows. Nothing is
-/// written to `path` unless every row got through.
+/// written to `path` unless every row got through; cancelling `job` stops it.
 pub async fn export_query(
     pool: &mysql_async::Pool,
     db: Option<&str>,
@@ -43,13 +45,19 @@ pub async fn export_query(
     format: ResultFormat,
     path: &Path,
     cap: u64,
+    job: &Job,
 ) -> Result<ResultExportReport> {
     ensure_read_only(query)?;
+    // Cancelled while the save dialog was open.
+    job.check()?;
     let started = Instant::now();
     let mut c = get_conn(pool).await?;
+    job.on(&c);
     use_db(&mut c, db).await?;
     let id = c.id();
-    let mut result = c.query_iter(query).await.map_err(AppError::query)?;
+    // A slow statement can be cancelled before its first row.
+    let started_query = c.query_iter(query).await.map_err(AppError::query);
+    let mut result = job.finish(started_query, NOT_WRITTEN)?;
     let cols = result.columns().unwrap_or_default();
     if cols.is_empty() {
         return Err(AppError::Invalid(
@@ -67,7 +75,7 @@ pub async fn export_query(
         Ok(capped) => w.finish(capped, started).await,
         Err(e) => {
             w.discard().await;
-            Err(e)
+            job.finish(Err(e), NOT_WRITTEN)
         }
     }
 }

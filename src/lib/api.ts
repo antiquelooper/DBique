@@ -232,21 +232,33 @@ export const api = {
   /** Tables (with size estimates) and object counts of a database, for the dump options dialog. */
   mysqlDumpPlan: (id: string, database: string) =>
     invoke<DumpPlan>("mysql_dump_plan", { id, database }),
-  /** Opens a native save dialog and dumps `database` there as `options` say; null when the user cancels. */
-  mysqlDump: (id: string, database: string, options: DumpOptions) =>
-    invoke<DumpReport | null>("mysql_dump", { id, database, options }),
+  /** Opens a native save dialog and dumps `database` there as `options` say; null when the user cancels. `cancelQuery(id, requestId)` stops it. */
+  mysqlDump: (
+    id: string,
+    requestId: string,
+    database: string,
+    options: DumpOptions,
+  ) =>
+    invoke<DumpReport | null>("mysql_dump", {
+      id,
+      requestId,
+      database,
+      options,
+    }),
   /** Opens a native file dialog and scans the chosen .sql file as a restore into `database` would see it (nothing runs); null when the user cancels. */
   mysqlRestorePick: (database: string) =>
     invoke<RestorePick | null>("mysql_restore_pick", { database }),
-  /** Runs the picked file (by `token`) in `database`, or in a new database created first. Confirm with the user first. */
+  /** Runs the picked file (by `token`) in `database`, or in a new database created first. Confirm with the user first. `cancelQuery(id, requestId)` stops it; the error then says at which statement. */
   mysqlRestoreRun: (
     id: string,
+    requestId: string,
     database: string,
     token: string,
     options: RestoreOptions,
   ) =>
     invoke<RestoreReport>("mysql_restore_run", {
       id,
+      requestId,
       database,
       token,
       options,
@@ -280,9 +292,10 @@ export const api = {
     options: MysqlSyncOptions,
     selected: string[],
   ) => invoke<string>("mysql_sync_sql", { a, b, options, selected }),
-  /** Runs those items on B (id, database) one statement at a time, after reading B again: refuses when B is no longer what `b` says. Confirm the script with the user first; the report says how far it got. */
+  /** Runs those items on B (id, database) one statement at a time, after reading B again: refuses when B is no longer what `b` says. Confirm the script with the user first; the report says how far it got. `cancelQuery(id, requestId)` stops it. */
   mysqlSyncApply: (
     id: string,
+    requestId: string,
     database: string,
     a: MysqlSchemaDefs,
     b: MysqlSchemaDefs,
@@ -291,6 +304,7 @@ export const api = {
   ) =>
     invoke<MysqlSyncReport>("mysql_sync_apply", {
       id,
+      requestId,
       database,
       a,
       b,
@@ -406,28 +420,32 @@ export const api = {
     table: string,
     newName: string,
   ) => invoke<void>("mysql_rename_table", { id, database, table, newName }),
-  /** Opens a native save dialog and streams the table there; null when the user cancels. */
+  /** Opens a native save dialog and streams the table there; null when the user cancels. `cancelQuery(id, requestId)` stops it. */
   mysqlExportTable: (
     id: string,
+    requestId: string,
     database: string,
     table: string,
     format: ExportFormat,
   ) =>
     invoke<MysqlExportReport | null>("mysql_export_table", {
       id,
+      requestId,
       database,
       table,
       format,
     }),
-  /** Runs the statement of a result again and streams all its rows to a native save dialog's file; null when the user cancels. */
+  /** Runs the statement of a result again and streams all its rows to a native save dialog's file; null when the user cancels. `cancelQuery(id, requestId)` stops it. */
   mysqlExportQuery: (
     id: string,
+    requestId: string,
     database: string | null,
     query: string,
     format: ResultFormat,
   ) =>
     invoke<ResultExportReport | null>("mysql_export_query", {
       id,
+      requestId,
       database,
       query,
       format,
@@ -435,9 +453,10 @@ export const api = {
   /** Opens a native file dialog; null when the user cancels. Step one of a CSV import. */
   mysqlImportPick: (id: string, database: string, table: string) =>
     invoke<ImportPick | null>("mysql_import_pick", { id, database, table }),
-  /** Step two: inserts the picked file (by token) in one transaction. Confirm with the user first. */
+  /** Step two: inserts the picked file (by token) in one transaction. Confirm with the user first. `cancelQuery(id, requestId)` stops it and rolls it back. */
   mysqlImportRun: (
     id: string,
+    requestId: string,
     database: string,
     table: string,
     token: string,
@@ -445,6 +464,7 @@ export const api = {
   ) =>
     invoke<MysqlImportReport>("mysql_import_run", {
       id,
+      requestId,
       database,
       table,
       token,

@@ -9,6 +9,7 @@
 //! `SHOW GRANTS`.
 
 use dbique_lib::db::mysql::dump::{dump_plan, schema_ddl};
+use dbique_lib::db::mysql::exec::Job;
 use dbique_lib::db::mysql::schema_names;
 use dbique_lib::db::mysql::tools::alter::{self, ColumnDefault};
 use dbique_lib::db::mysql::tools::sync::{self, SchemaDefs, SyncOptions};
@@ -115,9 +116,17 @@ impl Ctx {
         let options = SyncOptions::default();
         let plan = sync::plan(&a, &b, &options).unwrap();
         let ids: Vec<String> = plan.items.iter().map(|i| i.id.clone()).collect();
-        let report = sync::apply::apply(self.pool(), &self.b, &a, &b, &options, &ids)
-            .await
-            .unwrap();
+        let report = sync::apply::apply(
+            self.pool(),
+            &self.b,
+            &a,
+            &b,
+            &options,
+            &ids,
+            &Job::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(report.error, None, "{:?}", report.statements);
         report.statements
     }

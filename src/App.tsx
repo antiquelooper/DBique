@@ -333,16 +333,37 @@ export default function App() {
     });
   };
 
-  /** Runs a long job under a notice that shows it is working, then how it ended. `work` returns the success text, or null when the user backed out; `progress` replaces the working text. */
+  /** Runs a long job under a notice that shows it is working, then how it ended. `work` returns the success text, or null when the user backed out; `progress` replaces the working text. `cancel` puts a Cancel button on the working notice; it stays until the job ends, since a cancel that lands between two statements can miss and pressing again works. */
   const background = async (
     busy: string,
     failed: string,
     work: (progress: (text: string) => void) => Promise<string | null>,
+    cancel?: () => Promise<unknown>,
   ) => {
     const id = nextNotice++;
+    // The outcome drops the Cancel button; progress keeps it.
     const settle = (tone: Notice["tone"], text: string) =>
-      setNotices((n) => n.map((x) => (x.id === id ? { ...x, tone, text } : x)));
-    setNotices((n) => [...n, { id, tone: "busy", text: busy }]);
+      setNotices((n) =>
+        n.map((x) =>
+          x.id === id
+            ? {
+                ...x,
+                tone,
+                text,
+                action: tone === "busy" ? x.action : undefined,
+              }
+            : x,
+        ),
+      );
+    const action = cancel && {
+      label: t("common.cancel"),
+      onClick: () => {
+        settle("busy", t("shell.cancelling"));
+        // Back to the working text, so the user can see the cancel did not take and try again.
+        cancel().catch(() => settle("busy", busy));
+      },
+    };
+    setNotices((n) => [...n, { id, tone: "busy", text: busy, action }]);
     try {
       const done = await work((text) => settle("busy", text));
       const drop = () => setNotices((n) => n.filter((x) => x.id !== id));
@@ -972,14 +993,21 @@ export default function App() {
           onClose={close}
           onDump={(options) => {
             const { conn, db: name } = dialog;
+            const requestId = crypto.randomUUID();
             close();
             background(
               t("shell.dumpBusy", { name }),
               t("shell.dumpFailed", { name }),
               async () => {
-                const r = await api.mysqlDump(conn.id, name, options);
+                const r = await api.mysqlDump(
+                  conn.id,
+                  requestId,
+                  name,
+                  options,
+                );
                 return r && dumpSummary(name, r);
               },
+              () => api.cancelQuery(conn.id, requestId),
             );
           }}
         />
@@ -992,6 +1020,7 @@ export default function App() {
           onClose={close}
           onRestore={(options) => {
             const { conn, db: name, pick } = dialog;
+            const requestId = crypto.randomUUID();
             close();
             // Not awaited: the dialog is gone and a notice follows the restore, which can take long.
             background(
@@ -1001,6 +1030,7 @@ export default function App() {
                 try {
                   const r = await api.mysqlRestoreRun(
                     conn.id,
+                    requestId,
                     name,
                     pick.token,
                     options,
@@ -1010,10 +1040,11 @@ export default function App() {
                   host.notify(restoreSummary(r), "error");
                   return null;
                 } finally {
-                  // Statements before a failure have already changed the database, and a new one exists.
+                  // Statements before a failure or a cancel have already changed the database, and a new one exists.
                   actions.refresh(conn, options.newDatabase ? undefined : name);
                 }
               },
+              () => api.cancelQuery(conn.id, requestId),
             );
           }}
         />

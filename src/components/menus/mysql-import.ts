@@ -106,21 +106,30 @@ export async function importCsv(
     danger: false,
   });
   if (!ok) return;
+  const requestId = crypto.randomUUID();
   await host.background(
     t("menus.importing", { file: pick.fileName }),
     t("menus.importFailed"),
     async () => {
-      const report = await api.mysqlImportRun(conn.id, db, table, pick.token, {
-        delimiter: pick.delimiter,
-        hasHeader: values.hasHeader === "true",
-        mapping,
-        emptyAsNull: values.emptyAsNull === "true",
-      });
+      const report = await api.mysqlImportRun(
+        conn.id,
+        requestId,
+        db,
+        table,
+        pick.token,
+        {
+          delimiter: pick.delimiter,
+          hasHeader: values.hasHeader === "true",
+          mapping,
+          emptyAsNull: values.emptyAsNull === "true",
+        },
+      );
       return t("menus.imported", {
         n: report.rows.toLocaleString(locale()),
         table,
         ms: report.elapsedMs,
       });
     },
+    () => api.cancelQuery(conn.id, requestId),
   );
 }

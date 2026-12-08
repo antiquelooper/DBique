@@ -3,11 +3,13 @@
 //! databases and drops them first and last.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use dbique_lib::db::mysql::dump::restore::{RestoreOptions, restore_with, scan};
 use dbique_lib::db::mysql::dump::{
     self as mysql_dump, DumpContent, DumpOptions, DumpReport, InsertMode,
 };
+use dbique_lib::db::mysql::exec::{self, Job, Runs};
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::error::AppError;
 use dbique_lib::store::{Connection, Kind};
@@ -125,7 +127,7 @@ impl Ctx {
     /// Dumps `db` and returns the report and the text.
     async fn dump(&self, db: &str, options: &DumpOptions) -> (DumpReport, String, PathBuf) {
         let path = self.file(&format!("{db}.sql"));
-        let report = mysql_dump::dump_with(self.pool(), db, &path, options)
+        let report = mysql_dump::dump_with(self.pool(), db, &path, options, &Job::default())
             .await
             .unwrap_or_else(|e| panic!("dump {db}: {e}"));
         (report, std::fs::read_to_string(&path).unwrap(), path)
@@ -338,7 +340,7 @@ async fn selected_tables_only_and_a_missing_one_leaves_the_file_alone() {
             tables: Some(tables),
             ..DumpOptions::default()
         };
-        let err = mysql_dump::dump_with(ctx.pool(), src, &keep, &options)
+        let err = mysql_dump::dump_with(ctx.pool(), src, &keep, &options, &Job::default())
             .await
             .unwrap_err();
         assert!(
@@ -521,7 +523,7 @@ async fn restores_into_a_new_database_and_refuses_one_that_exists() {
         new_database: Some(new.into()),
         ..RestoreOptions::default()
     };
-    let report = restore_with(ctx.pool(), src, &path, &into_new)
+    let report = restore_with(ctx.pool(), src, &path, &into_new, &Job::default())
         .await
         .unwrap();
     assert_eq!(report.database, new);
@@ -532,7 +534,7 @@ async fn restores_into_a_new_database_and_refuses_one_that_exists() {
 
     // The name is taken now: nothing runs, so the new database keeps what it has.
     ctx.sql(new, "DELETE FROM users").await;
-    let err = restore_with(ctx.pool(), src, &path, &into_new)
+    let err = restore_with(ctx.pool(), src, &path, &into_new, &Job::default())
         .await
         .unwrap_err();
     assert!(matches!(err, AppError::Query(_)), "{err}");
@@ -544,9 +546,15 @@ async fn restores_into_a_new_database_and_refuses_one_that_exists() {
         ..RestoreOptions::default()
     };
     ctx.drop_db("it_dopt_n_never").await;
-    let err = restore_with(ctx.pool(), src, &ctx.file("missing.sql"), &never)
-        .await
-        .unwrap_err();
+    let err = restore_with(
+        ctx.pool(),
+        src,
+        &ctx.file("missing.sql"),
+        &never,
+        &Job::default(),
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(err, AppError::Invalid(_)), "{err}");
     assert!(!ctx.database_exists("it_dopt_n_never").await);
     // A blank name is refused too.
@@ -554,7 +562,11 @@ async fn restores_into_a_new_database_and_refuses_one_that_exists() {
         new_database: Some("  ".into()),
         ..RestoreOptions::default()
     };
-    assert!(restore_with(ctx.pool(), src, &path, &blank).await.is_err());
+    assert!(
+        restore_with(ctx.pool(), src, &path, &blank, &Job::default())
+            .await
+            .is_err()
+    );
 
     ctx.drop_db(src).await;
     ctx.drop_db(new).await;
@@ -636,7 +648,9 @@ async fn use_and_database_statements_are_skipped_unless_asked_for() {
         ..RestoreOptions::default()
     };
     ctx.sql(dst, "DROP TABLE made_here").await;
-    let report = restore_with(ctx.pool(), dst, &file, &obey).await.unwrap();
+    let report = restore_with(ctx.pool(), dst, &file, &obey, &Job::default())
+        .await
+        .unwrap();
     assert_eq!((report.skipped, report.failed), (0, 0));
     assert_eq!(report.database, dst);
     assert!(!ctx.database_exists(victim).await, "dropped on request");
@@ -683,7 +697,9 @@ async fn the_database_header_makes_a_dump_load_by_itself() {
         ignore_database_statements: false,
         ..RestoreOptions::default()
     };
-    restore_with(ctx.pool(), dst, &path, &obey).await.unwrap();
+    restore_with(ctx.pool(), dst, &path, &obey, &Job::default())
+        .await
+        .unwrap();
     assert_eq!(ctx.count(src, "users").await, json!(2));
 
     ctx.drop_db(src).await;
@@ -721,7 +737,7 @@ async fn continue_on_errors_runs_to_the_end_and_lists_the_failures() {
         continue_on_errors: true,
         ..RestoreOptions::default()
     };
-    let report = restore_with(ctx.pool(), dst, &file, &carry_on)
+    let report = restore_with(ctx.pool(), dst, &file, &carry_on, &Job::default())
         .await
         .unwrap();
     assert_eq!(
@@ -742,7 +758,7 @@ async fn continue_on_errors_runs_to_the_end_and_lists_the_failures() {
     // The list is capped; the count is not.
     let many = ctx.file("many.sql");
     std::fs::write(&many, "SELECT * FROM nope;\n".repeat(150)).unwrap();
-    let report = restore_with(ctx.pool(), dst, &many, &carry_on)
+    let report = restore_with(ctx.pool(), dst, &many, &carry_on, &Job::default())
         .await
         .unwrap();
     assert_eq!((report.statements, report.failed), (150, 150));
@@ -772,7 +788,7 @@ async fn continue_on_errors_runs_to_the_end_and_lists_the_failures() {
          SELECT 3;\n",
     )
     .unwrap();
-    let err = restore_with(ctx.pool(), dst, &killed, &carry_on)
+    let err = restore_with(ctx.pool(), dst, &killed, &carry_on, &Job::default())
         .await
         .unwrap_err();
     assert!(
@@ -839,5 +855,47 @@ async fn timestamps_are_dumped_in_utc_and_restore_to_the_same_instant() {
 
     plus_two.disconnect().await.unwrap();
     ctx.drop_db(src).await;
+    ctx.drop_db(dst).await;
+}
+
+#[tokio::test]
+async fn restore_stops_when_cancelled_and_says_where() {
+    let Some(ctx) = Ctx::new().await else {
+        return;
+    };
+    let dst = "it_dopt_cancel";
+    ctx.fresh(dst).await;
+    let file = ctx.file("slow.sql");
+    std::fs::write(
+        &file,
+        "CREATE TABLE t (id INT);\n\
+         INSERT INTO t VALUES (1);\n\
+         SELECT SLEEP(30) AS it_dopt_cancel;\n\
+         INSERT INTO t VALUES (2);\n",
+    )
+    .unwrap();
+    let runs = Runs::default();
+    let job = runs.start("restore");
+    let started = Instant::now();
+    let stop = async {
+        // Once the restore sleeps in statement 3, so the cancel finds it running.
+        let running = "SELECT COUNT(*) FROM information_schema.PROCESSLIST \
+                       WHERE INFO = 'SELECT SLEEP(30) AS it_dopt_cancel'";
+        while ctx.scalar("mysql", running).await == json!(0) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(exec::cancel(ctx.pool(), &runs, "restore").await.unwrap());
+    };
+    let options = RestoreOptions::default();
+    let (restored, ()) = tokio::join!(restore_with(ctx.pool(), dst, &file, &options, &job), stop);
+    let err = restored.unwrap_err();
+    // `KILL QUERY` ends the sleep (it returns 1 rather than failing); the next statement sees the cancel.
+    assert!(
+        matches!(&err, AppError::Query(m) if m.starts_with("Cancelled at statement 4 ")),
+        "{err}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert_eq!(ctx.count(dst, "t").await, json!(1));
+
     ctx.drop_db(dst).await;
 }

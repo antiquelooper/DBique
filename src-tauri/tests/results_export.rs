@@ -8,6 +8,7 @@ use std::path::Path;
 
 use dbique_lib::db::Session;
 use dbique_lib::db::mongo::tools::query_export as mongo_export;
+use dbique_lib::db::mysql::exec::Job;
 use dbique_lib::db::mysql::tools::query_export as mysql_export;
 use dbique_lib::db::result_export::{ROW_CAP, ResultFormat};
 use dbique_lib::store::{Connection, Kind};
@@ -175,9 +176,17 @@ async fn mysql_query_export_writes_every_row_in_each_format() {
 
     for (format, ext) in FORMATS {
         let path = dir.path().join(format!("big.{ext}"));
-        let report = mysql_export::export_query(pool, Some(db), BIG_QUERY, format, &path, ROW_CAP)
-            .await
-            .unwrap();
+        let report = mysql_export::export_query(
+            pool,
+            Some(db),
+            BIG_QUERY,
+            format,
+            &path,
+            ROW_CAP,
+            &Job::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(report.rows, ROWS, "{ext}");
         assert!(!report.capped && report.clipped_cells == 0, "{ext}");
         assert_eq!(
@@ -268,9 +277,17 @@ async fn mysql_query_export_stops_at_the_cap_and_says_so() {
 
     for (format, ext) in FORMATS {
         let path = dir.path().join(format!("capped.{ext}"));
-        let report = mysql_export::export_query(pool, Some(db), BIG_QUERY, format, &path, 100)
-            .await
-            .unwrap();
+        let report = mysql_export::export_query(
+            pool,
+            Some(db),
+            BIG_QUERY,
+            format,
+            &path,
+            100,
+            &Job::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!((report.rows, report.capped), (100, true), "{ext}");
         let text_rows = match format {
             ResultFormat::Csv => parse_csv(&std::fs::read_to_string(&path).unwrap()).len() - 1,
@@ -285,9 +302,17 @@ async fn mysql_query_export_stops_at_the_cap_and_says_so() {
 
         // A result that is exactly as long as the cap is not cut.
         let exact = dir.path().join(format!("exact.{ext}"));
-        let report = mysql_export::export_query(pool, Some(db), BIG_QUERY, format, &exact, ROWS)
-            .await
-            .unwrap();
+        let report = mysql_export::export_query(
+            pool,
+            Some(db),
+            BIG_QUERY,
+            format,
+            &exact,
+            ROWS,
+            &Job::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!((report.rows, report.capped), (ROWS, false), "{ext}");
     }
 
@@ -329,6 +354,7 @@ async fn mysql_query_export_cuts_cells_to_what_excel_holds() {
         ResultFormat::Xlsx,
         &path,
         ROW_CAP,
+        &Job::default(),
     )
     .await
     .unwrap();
@@ -346,6 +372,7 @@ async fn mysql_query_export_cuts_cells_to_what_excel_holds() {
         ResultFormat::Csv,
         &csv,
         ROW_CAP,
+        &Job::default(),
     )
     .await
     .unwrap();
@@ -392,6 +419,7 @@ async fn mysql_query_export_names_duplicate_columns_and_refuses_writes() {
         ResultFormat::Json,
         &path,
         ROW_CAP,
+        &Job::default(),
     )
     .await
     .unwrap();
@@ -409,10 +437,17 @@ async fn mysql_query_export_names_duplicate_columns_and_refuses_writes() {
         "SELECT 1; DELETE FROM a",
     ] {
         let path = dir.path().join("refused.csv");
-        let err =
-            mysql_export::export_query(pool, Some(db), sql, ResultFormat::Csv, &path, ROW_CAP)
-                .await
-                .unwrap_err();
+        let err = mysql_export::export_query(
+            pool,
+            Some(db),
+            sql,
+            ResultFormat::Csv,
+            &path,
+            ROW_CAP,
+            &Job::default(),
+        )
+        .await
+        .unwrap_err();
         assert!(
             err.to_string().contains("Only statements that read"),
             "{sql}: {err}"
@@ -448,17 +483,33 @@ async fn mysql_query_export_failure_leaves_no_file_and_keeps_the_old_one() {
     for (format, ext) in FORMATS {
         let path = dir.path().join(format!("fail.{ext}"));
         std::fs::write(&path, "keep me").unwrap();
-        let err = mysql_export::export_query(pool, Some(db), failing, format, &path, ROW_CAP)
-            .await
-            .unwrap_err();
+        let err = mysql_export::export_query(
+            pool,
+            Some(db),
+            failing,
+            format,
+            &path,
+            ROW_CAP,
+            &Job::default(),
+        )
+        .await
+        .unwrap_err();
         assert!(err.to_string().contains("more than 1 row"), "{ext}: {err}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "keep me", "{ext}");
         assert_clean(&path);
         // And with nothing to replace, nothing appears.
         let fresh = dir.path().join(format!("fresh.{ext}"));
-        mysql_export::export_query(pool, Some(db), failing, format, &fresh, ROW_CAP)
-            .await
-            .unwrap_err();
+        mysql_export::export_query(
+            pool,
+            Some(db),
+            failing,
+            format,
+            &fresh,
+            ROW_CAP,
+            &Job::default(),
+        )
+        .await
+        .unwrap_err();
         assert!(!fresh.exists(), "{ext}");
         assert_clean(&fresh);
     }
