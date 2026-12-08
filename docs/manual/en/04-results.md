@@ -173,6 +173,7 @@ In the MySQL grid and the MongoDB document view you can edit values and delete r
   - MongoDB first checks that every `_id` exists (if not, nothing is changed), then changes documents one at a time. If one fails midway, it stops there and tells you how many were applied.
   - On success, the same query is run again to refresh the result.
 - If you re-run the query or close the tab without applying, it first asks whether it is OK to discard.
+- While a query runs or a page loads, the result cannot be edited. Editing comes back when the new result arrives.
 
 ## Error display
 
