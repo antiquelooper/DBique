@@ -111,6 +111,8 @@ type Dialog =
 
 /** Short confirmations ("Copied") leave by themselves; job results stay until dismissed. */
 const NOTICE_MS = 4000;
+/** The version that ran last, so the first start after an update can say so. */
+const LAST_VERSION = "app.lastVersion";
 
 export default function App() {
   const [tree, setTree] = useState<Tree>({ folders: [], connections: [] });
@@ -370,32 +372,54 @@ export default function App() {
     }
   };
 
-  // A newer release, downloaded and verified: the sidebar footer offers to restart into it.
+  // A newer release, downloaded and verified: one notice when it arrives, then the footer item.
   const [updateReady, setUpdateReady] = useState<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the handlers only call state setters and installUpdate, which reads refs and the host at click time.
   useEffect(() => {
-    api.updateStatus().then((s) => setUpdateReady(s.ready));
-    const unlisten = api.onUpdate(setUpdateReady);
+    api.updateStatus().then((s) => {
+      setUpdateReady(s.ready);
+      // After an update the new version says so, once.
+      const last = localStorage.getItem(LAST_VERSION);
+      localStorage.setItem(LAST_VERSION, s.current);
+      if (last && last !== s.current) {
+        const id = nextNotice++;
+        setNotices((n) => [
+          ...n,
+          {
+            id,
+            tone: "ok",
+            text: t("shell.updated", { version: s.current }),
+            action: {
+              label: t("shell.updateNotes"),
+              onClick: () => api.openLink("releaseNotes"),
+            },
+          },
+        ]);
+      }
+    });
+    const unlisten = api.onUpdate((version) => {
+      setUpdateReady(version);
+      const id = nextNotice++;
+      setNotices((n) => [
+        ...n,
+        {
+          id,
+          tone: "ok",
+          text: t("shell.updateDownloaded", { version }),
+          action: {
+            label: t("shell.updateRestart"),
+            onClick: () => {
+              setNotices((n) => n.filter((x) => x.id !== id));
+              installUpdate(version);
+            },
+          },
+        },
+      ]);
+    });
     return () => {
       unlisten.then((off) => off());
     };
   }, []);
-
-  /** Installs the downloaded release under a notice; on success the app restarts into it. */
-  const installUpdate = (version: string) =>
-    background(
-      t("shell.updateInstalling", { version }),
-      t("shell.updateFailed"),
-      async () => {
-        // The restart skips the close handler; keep the tabs unless the user never wants them back.
-        saveTabs(
-          restoreMode() === "never"
-            ? null
-            : (workspace.current?.snapshot() ?? null),
-        );
-        await api.updateInstall();
-        return null;
-      },
-    );
 
   // Stable per connection list, so memoized panes do not re-render on every App render.
   // biome-ignore lint/correctness/useExhaustiveDependencies: background and keysChanged only call state setters, which are stable.
@@ -487,6 +511,47 @@ export default function App() {
       },
     };
   }, [tree.connections]);
+
+  /** Restarts into the downloaded release, after asking when that would end work in progress. */
+  const installUpdate = async (version: string) => {
+    const { running, unapplied } = workspace.current?.pending() ?? {
+      running: 0,
+      unapplied: 0,
+    };
+    if (running > 0 || unapplied > 0) {
+      const lost = [
+        running > 0 &&
+          (running === 1
+            ? t("shell.updateLosesRunsOne")
+            : t("shell.updateLosesRuns", { n: running })),
+        unapplied > 0 &&
+          (unapplied === 1
+            ? t("shell.updateLosesEditsOne")
+            : t("shell.updateLosesEdits", { n: unapplied })),
+      ].filter(Boolean);
+      const ok = await host.confirm({
+        title: t("shell.updateAskTitle"),
+        message: lost.join(" "),
+        confirmLabel: t("shell.updateRestart"),
+        danger: false,
+      });
+      if (!ok) return;
+    }
+    background(
+      t("shell.updateInstalling", { version }),
+      t("shell.updateFailed"),
+      async () => {
+        // The restart skips the close handler; keep the tabs unless the user never wants them back.
+        saveTabs(
+          restoreMode() === "never"
+            ? null
+            : (workspace.current?.snapshot() ?? null),
+        );
+        await api.updateInstall();
+        return null;
+      },
+    );
+  };
 
   const selectObject = (conn: Connection, node: ObjectNode) => {
     setActiveId(conn.id);

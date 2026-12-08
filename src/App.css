@@ -1395,16 +1395,38 @@ input[type="radio"] {
   white-space: nowrap;
 }
 
-/* A downloaded release: the one footer item that asks for attention. It keeps its width; Settings
-   and Help share the rest. */
+/* A downloaded release: the one footer item that asks for attention, in the "done" green (it is
+   downloaded and verified) rather than the blue of actions. It keeps its width; Settings and Help
+   share the rest. */
 .sidebar-footer .update-ready {
   flex: none;
   width: auto;
+  gap: 6px;
+  padding: 0 10px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent);
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-weight: 600;
+  animation: update-in 280ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.sidebar-footer .update-ready,
 .sidebar-footer .update-ready:hover {
-  color: var(--accent);
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 20%, transparent);
+  color: var(--ok);
+}
+
+@keyframes update-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-footer .update-ready {
+    animation: none;
+  }
 }
 
 .nav-item:hover {

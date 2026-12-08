@@ -130,6 +130,8 @@ export interface WorkspaceHandle {
   /** Shows the AI panel on the connection and sends `message`. */
   /** The open tabs as they are kept for the next start. */
   snapshot: () => SavedTabs;
+  /** Queries still running, and tabs with changes not yet applied: what a restart would end. */
+  pending: () => { running: number; unapplied: number };
   /** Opens kept tabs whose connections still exist. */
   restore: (saved: SavedTabs) => void;
 }
@@ -796,6 +798,10 @@ export function Workspace({
             }),
       );
     },
+    pending: () => ({
+      running: running.current.size,
+      unapplied: dirty.current.size,
+    }),
     snapshot: () => {
       const s = live.current;
       const tabs = s.tabs.map((t): SavedTab => {
