@@ -1626,28 +1626,60 @@ fn key_position(name: &str) -> Option<(usize, Option<&'static str>)> {
 }
 
 /// Scalars become one `value` cell; arrays and sets one row per element; maps key/value rows.
+/// Only the rows kept are converted.
 fn to_result(reply: Value) -> QueryResult {
-    let (columns, rows): (Vec<&str>, Vec<Vec<Json>>) = match reply {
+    let (columns, truncated, rows): (Vec<&str>, bool, Vec<Vec<Json>>) = match reply {
         Value::Attribute { data, .. } => return to_result(*data),
         Value::Map(pairs) => (
             vec!["key", "value"],
+            pairs.len() > ROW_LIMIT,
             pairs
                 .into_iter()
+                .take(ROW_LIMIT)
                 .map(|(k, v)| vec![to_json(k), to_json(v)])
                 .collect(),
         ),
         Value::Array(items) | Value::Set(items) | Value::Push { data: items, .. } => (
             vec!["value"],
-            items.into_iter().map(|v| vec![to_json(v)]).collect(),
+            items.len() > ROW_LIMIT,
+            items
+                .into_iter()
+                .take(ROW_LIMIT)
+                .map(|v| vec![to_json(v)])
+                .collect(),
         ),
-        scalar => (vec!["value"], vec![vec![to_json(scalar)]]),
+        scalar => (vec!["value"], false, vec![vec![to_json(scalar)]]),
     };
-    let truncated = rows.len() > ROW_LIMIT;
     QueryResult {
         columns: columns.into_iter().map(String::from).collect(),
-        rows: rows.into_iter().take(ROW_LIMIT).collect(),
+        rows,
         truncated,
         ..QueryResult::default()
+    }
+}
+
+/// Where a value shown in a reply is cut: at `VALUE_CAP` bytes, moved back to a character
+/// boundary, as a cut inside a character would make valid text look binary.
+pub(super) fn shown_len(bytes: &[u8]) -> usize {
+    let mut end = bytes.len().min(VALUE_CAP);
+    if end < bytes.len() {
+        while end > 0 && bytes[end] & 0xC0 == 0x80 {
+            end -= 1;
+        }
+    }
+    end
+}
+
+/// A string cell, cut at `VALUE_CAP` bytes and marked with "…" so a huge value never reaches the
+/// webview whole.
+fn cell(bytes: &[u8]) -> Json {
+    let end = shown_len(bytes);
+    match bytes_value(&bytes[..end]) {
+        Json::String(mut text) if end < bytes.len() => {
+            text.push('…');
+            Json::String(text)
+        }
+        other => other,
     }
 }
 
@@ -1655,12 +1687,12 @@ fn to_json(value: Value) -> Json {
     match value {
         Value::Nil => Json::Null,
         Value::Int(i) => int_value(i.into()),
-        Value::BulkString(bytes) => bytes_value(&bytes),
+        Value::BulkString(bytes) => cell(&bytes),
         Value::SimpleString(s) => Json::String(s),
         Value::Okay => Json::String("OK".into()),
         Value::Double(f) => float_value(f),
         Value::Boolean(b) => Json::Bool(b),
-        Value::VerbatimString { text, .. } => Json::String(text),
+        Value::VerbatimString { text, .. } => cell(text.as_bytes()),
         // Without the num-bigint feature the driver hands over the decimal digits as bytes.
         Value::BigNumber(digits) => bytes_value(&digits),
         Value::Array(items) | Value::Set(items) | Value::Push { data: items, .. } => {
@@ -1791,6 +1823,20 @@ mod tests {
         let big = to_result(Value::Array(vec![Value::Int(0); ROW_LIMIT + 1]));
         assert!(big.truncated);
         assert_eq!(big.rows.len(), ROW_LIMIT);
+        let exact = to_result(Value::Set(vec![Value::Int(0); ROW_LIMIT]));
+        assert!(!exact.truncated);
+
+        // A huge string is cut at a character boundary and says so; one at the cap is whole.
+        let long = "가".repeat(VALUE_CAP);
+        let cut = to_result(Value::BulkString(long.clone().into_bytes()));
+        let shown = cut.rows[0][0].as_str().unwrap();
+        assert!(shown.ends_with('…') && shown.len() <= VALUE_CAP + '…'.len_utf8());
+        assert!(long.starts_with(shown.trim_end_matches('…')));
+        let whole = "a".repeat(VALUE_CAP);
+        assert_eq!(
+            to_result(Value::BulkString(whole.clone().into_bytes())).rows,
+            [[json!(whole)]]
+        );
     }
 
     #[test]

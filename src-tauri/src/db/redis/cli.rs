@@ -11,7 +11,7 @@ use redis::aio::ConnectionManager;
 use redis::{Cmd, FromRedisValue, Value};
 use serde::Serialize;
 
-use super::{VALUE_CAP, db_index, on_db, pairs, redis_error, server_error, tokenize};
+use super::{db_index, on_db, pairs, redis_error, server_error, shown_len, tokenize};
 use crate::db::ROW_LIMIT;
 use crate::error::{AppError, Result};
 
@@ -318,8 +318,10 @@ fn capped(tokens: &[Vec<u8>], word: &str, at: usize) -> Bound {
     Bound::Sent(sent)
 }
 
-/// Bounds the commands that `plan` runs as typed and that can return a whole collection. `KEYS`
-/// is refused: the CLI pages it as `SCAN`, anywhere else it would block the server.
+/// Bounds the commands that can return a whole collection when they run as typed: those `plan`
+/// leaves as typed in the CLI, and every command of `execute`, which has no pages (`HGETALL`, a
+/// wide `LRANGE`). `KEYS` is refused: the CLI pages it as `SCAN`, anywhere else it would block
+/// the server.
 fn restrict(tokens: &[Vec<u8>]) -> Result<Bound> {
     let Some(name) = tokens.first() else {
         return Ok(Bound::None);
@@ -329,13 +331,19 @@ fn restrict(tokens: &[Vec<u8>]) -> Result<Bound> {
     let by_score_or_lex =
         |t: &Vec<u8>| t.eq_ignore_ascii_case(b"BYSCORE") || t.eq_ignore_ascii_case(b"BYLEX");
     let sized = |len, fold| Ok(Bound::Sized { len, fold });
+    // A rank range that may hold more than a page; the CLI windows these (`plan`).
+    let wide = || {
+        matches!((int(&args[1]), int(&args[2])),
+            (Some(start), Some(stop)) if needs_windows(start, stop))
+    };
     match (name.as_str(), args.len()) {
         ("KEYS", _) => Err(AppError::Invalid(
             "KEYS blocks the server while it walks the whole keyspace: use SCAN 0 MATCH <pattern> \
              COUNT 100 instead"
                 .into(),
         )),
-        ("HKEYS" | "HVALS", 1) => sized("HLEN", Fold::First),
+        ("HKEYS" | "HVALS" | "HGETALL", 1) => sized("HLEN", Fold::First),
+        ("SMEMBERS", 1) => sized("SCARD", Fold::First),
         ("SUNION", n) if n >= 1 => sized("SCARD", Fold::Sum),
         ("SINTER", n) if n >= 1 => sized("SCARD", Fold::Min),
         ("SDIFF", n) if n >= 1 => sized("SCARD", Fold::First),
@@ -344,6 +352,8 @@ fn restrict(tokens: &[Vec<u8>]) -> Result<Bound> {
         }
         // Rank ranges are windowed by `plan`; only these have no rank to window by.
         ("ZRANGE", 4..) if args[3..].iter().any(by_score_or_lex) => Ok(capped(tokens, "LIMIT", 2)),
+        ("LRANGE", 3) if wide() => sized("LLEN", Fold::First),
+        ("ZRANGE" | "ZREVRANGE", 3..) if wide() => sized("ZCARD", Fold::First),
         ("XRANGE" | "XREVRANGE", 3..) => Ok(capped(tokens, "COUNT", 1)),
         _ => Ok(Bound::None),
     }
@@ -354,7 +364,7 @@ fn check_size(elements: i64) -> Result<()> {
     if elements > WHOLE_READ_CAP {
         return Err(AppError::Invalid(format!(
             "The reply would hold up to {elements} elements, all read into memory at once: page \
-             through them with HSCAN or SSCAN instead"
+             through them with HSCAN, SSCAN or ZSCAN, or ask for a smaller range"
         )));
     }
     Ok(())
@@ -371,8 +381,15 @@ pub(super) async fn bounded(
         Bound::None => Ok(None),
         Bound::Sent(sent) => Ok(Some(sent)),
         Bound::Sized { len, fold } => {
-            let mut sizes = Vec::with_capacity(tokens.len() - 1);
-            for key in &tokens[1..] {
+            // `First` needs only the first key, and the other arguments may not be keys at all
+            // (`LRANGE key 0 -1`).
+            let keys = if fold == Fold::First {
+                &tokens[1..2]
+            } else {
+                &tokens[1..]
+            };
+            let mut sizes = Vec::with_capacity(keys.len());
+            for key in keys {
                 sizes.push(ask::<i64>(m, db, cmd(len, &[key.as_slice()])).await?);
             }
             check_size(fold.apply(&sizes))?;
@@ -429,13 +446,7 @@ fn line_text(args: &[Vec<u8>]) -> String {
 }
 
 fn bulk(bytes: &[u8]) -> Reply {
-    let mut end = bytes.len().min(VALUE_CAP);
-    if end < bytes.len() {
-        // Never cut inside a character: that would make valid text look binary.
-        while end > 0 && bytes[end] & 0xC0 == 0x80 {
-            end -= 1;
-        }
-    }
+    let end = shown_len(bytes);
     let (shown, cut) = (&bytes[..end], (end < bytes.len()).then_some(bytes.len()));
     match std::str::from_utf8(shown) {
         Ok(text) => Reply::Bulk {
@@ -799,6 +810,7 @@ async fn range(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::redis::VALUE_CAP;
 
     fn tokens(line: &str) -> Vec<Vec<u8>> {
         tokenize(line).unwrap()
@@ -1144,7 +1156,7 @@ mod tests {
             sent("ZRANGEBYSCORE z 0 9 LIMIT 0 -1"),
             format!("ZRANGEBYSCORE z 0 9 LIMIT 0 {more}")
         );
-        // Rank ranges are `plan`'s; a command that is not a range read is left alone.
+        // A rank range within a page is left alone, and so is a command that is not a range read.
         assert_eq!(restricted("ZRANGE z 0 10").unwrap(), Bound::None);
         assert_eq!(restricted("GET XRANGE").unwrap(), Bound::None);
     }
@@ -1163,6 +1175,27 @@ mod tests {
         // Wrong arity is the server's to reject.
         assert_eq!(restricted("HKEYS").unwrap(), Bound::None);
         assert_eq!(restricted("SUNION").unwrap(), Bound::None);
+        // `execute` has no pages: whole reads and wide rank ranges are sized by their one key.
+        assert_eq!(restricted("HGETALL h").unwrap(), sized("HLEN", Fold::First));
+        assert_eq!(
+            restricted("smembers s").unwrap(),
+            sized("SCARD", Fold::First)
+        );
+        assert_eq!(
+            restricted("LRANGE l 0 -1").unwrap(),
+            sized("LLEN", Fold::First)
+        );
+        assert_eq!(
+            restricted("ZRANGE z 0 -1 WITHSCORES").unwrap(),
+            sized("ZCARD", Fold::First)
+        );
+        assert_eq!(
+            restricted("ZREVRANGE z 0 500").unwrap(),
+            sized("ZCARD", Fold::First)
+        );
+        assert_eq!(restricted("LRANGE l 0 99").unwrap(), Bound::None);
+        assert_eq!(restricted("LRANGE l a b").unwrap(), Bound::None);
+        assert_eq!(restricted("HGETALL a b").unwrap(), Bound::None);
 
         assert_eq!(Fold::Sum.apply(&[40_000, 70_000]), 110_000);
         assert_eq!(Fold::Min.apply(&[9, 3, 5]), 3);

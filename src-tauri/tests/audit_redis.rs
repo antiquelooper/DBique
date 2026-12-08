@@ -176,14 +176,49 @@ async fn ai_run_reads_are_bounded() {
     }
     run(&session, &format!("HSET {hash} f_last v")).await;
     assert_eq!(number(&session, &format!("HLEN {hash}")).await, 100_011);
-    let message = refused(&session, &format!("HKEYS {hash}")).await;
-    assert!(message.contains("HSCAN"), "{message}");
+    for query in [format!("HKEYS {hash}"), format!("HGETALL {hash}")] {
+        let message = refused(&session, &query).await;
+        assert!(message.contains("HSCAN"), "{message}");
+    }
     // The same command on a small hash runs as typed.
     let small = format!("{PREFIX}small");
     run(&session, &format!("HSET {small} a 1 b 2")).await;
     let mut fields = column(&session, &format!("HKEYS {small}")).await;
     fields.sort();
     assert_eq!(fields, ["a", "b"]);
+    let mut pairs = run(&session, &format!("HGETALL {small}")).await.rows;
+    pairs.sort_by_key(|row| row[0].to_string());
+    assert_eq!(pairs, [[json!("a"), json!("1")], [json!("b"), json!("2")]]);
+
+    // A whole rank range of a collection under the size cap runs, cut at the row limit.
+    for query in [
+        format!("ZRANGE {zset} 0 -1 WITHSCORES"),
+        format!("ZREVRANGE {zset} 0 -1"),
+    ] {
+        let reply = run(&session, &query).await;
+        assert_eq!(reply.rows.len(), ROW_LIMIT, "{query}");
+        assert!(reply.truncated, "{query}");
+    }
+    let list = format!("{PREFIX}l");
+    let items: Vec<String> = (0..1500).map(|i| i.to_string()).collect();
+    run(&session, &format!("RPUSH {list} {}", items.join(" "))).await;
+    let reply = run(&session, &format!("LRANGE {list} 0 -1")).await;
+    assert_eq!((reply.rows.len(), reply.truncated), (ROW_LIMIT, true));
+    assert_eq!(reply.rows[999][0], json!("999"));
+
+    // A huge value is cut for display and says so.
+    let blob = format!("{PREFIX}blob");
+    send(&manager, |p| {
+        p.cmd("SET").arg(&blob).arg("가".repeat(1 << 20)).ignore();
+    })
+    .await;
+    let reply = run(&session, &format!("GET {blob}")).await;
+    let shown = reply.rows[0][0].as_str().unwrap();
+    assert!(
+        shown.ends_with('…') && shown.len() < 1 << 21,
+        "{}",
+        shown.len()
+    );
 
     clean(&manager).await;
 }
