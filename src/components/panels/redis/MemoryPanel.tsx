@@ -4,7 +4,6 @@ import type { PanelProps } from "../../../lib/host";
 import { locale, useT } from "../../../lib/i18n";
 import type {
   AppError,
-  Connection,
   RedisMemGroup,
   RedisMemPoll,
   RedisMemReport,
@@ -18,10 +17,6 @@ const SAMPLES = [1000, 10_000, 50_000, 100_000];
 const DEFAULT_SAMPLE = 10_000;
 const POLL_MS = 400;
 const DEPTHS = [1, 2, 3];
-
-// `Connection.production` comes with the production-connection setting; tolerate its absence.
-const isProduction = (conn: Connection) =>
-  "production" in conn && conn.production === true;
 
 /** One CSV field: quoted when it holds a comma, quote or line break. */
 const cell = (v: string | number | null) => {
@@ -78,7 +73,7 @@ export function MemoryPanel({ conn, db, host, font }: PanelProps) {
 
   const start = async () => {
     if (
-      isProduction(conn) &&
+      conn.production &&
       !(await host.confirm({
         title: t("redismem.prodTitle"),
         message: t("redismem.prodMessage", {
@@ -98,6 +93,11 @@ export function MemoryPanel({ conn, db, host, font }: PanelProps) {
     setRunning(true);
     try {
       const started = await api.redisMemStart(conn.id, dbName, sample);
+      // Closed while starting: the cleanup saw no job, so stop this one here.
+      if (!alive.current) {
+        api.redisMemStop(started.job).catch(() => {});
+        return;
+      }
       job.current = started.job;
       for (;;) {
         const p = await api.redisMemPoll(started.job);
