@@ -1,7 +1,7 @@
 //! Redis behavior fixed by the audit, against the Redis in dev/docker-compose.yml: replies the
 //! AI Run path may not hold whole, key names kept out of the MCP key sample, copying from a
 //! read-only connection, an overwrite import that fails half way, and the key tree's listing
-//! (each key once, why it stops short). Skipped unless DBIQUE_IT=1. Uses db 11 (db 12 for the
+//! (each key once, why it stops short). Skipped unless DBIQUE_IT=1. Uses db 15 (db 12 for the
 //! copy target); every test removes its keys before and after it runs.
 
 use std::collections::HashSet;
@@ -17,10 +17,10 @@ use dbique_lib::store::Connection;
 use redis::aio::ConnectionManager;
 use serde_json::{Value, json};
 
-/// The tests share db 11, so they take turns.
+/// The tests share db 15, so they take turns.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-const DB: &str = "11";
+const DB: &str = "15";
 const TARGET_DB: &str = "12";
 const PASSWORD: &str = "dbique";
 const PREFIX: &str = "it_audit_redis:";
@@ -49,7 +49,7 @@ fn conn(db: &str, read_only: bool) -> Connection {
     .unwrap()
 }
 
-/// Everything these tests may leave in db 11 and db 12.
+/// Everything these tests may leave in db 15 and db 12.
 async fn clean(manager: &ConnectionManager) {
     delete_keys(manager, DB, PREFIX).await.unwrap();
     delete_keys(manager, DB, "dbique-import:").await.unwrap();
@@ -67,7 +67,7 @@ async fn fresh() -> (Session, ConnectionManager) {
     (session, manager)
 }
 
-/// Runs `fill` as one pipeline in db 11.
+/// Runs `fill` as one pipeline in db 15.
 async fn send(manager: &ConnectionManager, fill: impl FnOnce(&mut redis::Pipeline)) {
     let mut pipe = redis::pipe();
     pipe.cmd("SELECT").arg(DB).ignore();
@@ -328,7 +328,7 @@ async fn a_key_copies_from_a_read_only_connection() {
     clean(&manager).await;
 }
 
-/// Imports `lines` as an export file over db 11, replacing existing keys.
+/// Imports `lines` as an export file over db 15, replacing existing keys.
 async fn overwrite_import(manager: &ConnectionManager, lines: &[Value]) -> ImportReport {
     let lines: Vec<String> = lines.iter().map(Value::to_string).collect();
     overwrite_import_text(manager, &lines.join("\n")).await

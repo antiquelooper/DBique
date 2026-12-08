@@ -1,6 +1,6 @@
 //! The MySQL features against a MariaDB server. Skipped unless DBIQUE_MARIADB=host:port is set
-//! (`docker run -d -e MARIADB_ROOT_PASSWORD=dbique -p 33307:3306 mariadb:11.4`, then
-//! `DBIQUE_MARIADB=127.0.0.1:33307`). Every test works in its own `it_mariadb_<name>_a` / `_b`
+//! (`docker run -d -e MARIADB_ROOT_PASSWORD=dbique -p 33309:3306 mariadb:11.4`, then
+//! `DBIQUE_MARIADB=127.0.0.1:33309`). Every test works in its own `it_mariadb_<name>_a` / `_b`
 //! databases and `it_mariadb_<name>_*` accounts and drops them first and last.
 //!
 //! MariaDB differs from MySQL where this app reads the catalog: `uca1400` collations without a
