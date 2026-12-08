@@ -5,8 +5,10 @@
 //!
 //! A page is fetched by running the command again with `skip`/`limit` (an `aggregate` gets
 //! `$skip`/`$limit` stages), not from a cursor, so pages are independent and the first one is
-//! cheap. The query is put in a stable order (by `_id`, as the last sort key) so the pages neither
-//! overlap nor skip documents while nothing changes.
+//! cheap. A query without an order of its own is sorted by `_id` so the pages neither overlap nor
+//! skip documents while nothing changes. A pipeline that reshapes documents is not: the server
+//! cannot move that sort before such a stage, so every page would run the whole pipeline, and
+//! after `$unwind` an `_id` no longer names one document.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,6 +55,18 @@ const ORDERED_STAGES: [&str; 6] = [
     "$vectorSearch",
     "$sample",
     "$documents",
+];
+/// Stages the server cannot move a `$sort: {_id: 1}` in front of (so it would sort the whole
+/// output for every page), or after which `_id` may repeat or be gone.
+const RESHAPING_STAGES: [&str; 8] = [
+    "$unwind",
+    "$project",
+    "$addFields",
+    "$set",
+    "$unset",
+    "$replaceRoot",
+    "$replaceWith",
+    "$unionWith",
 ];
 
 /// The runs in flight by request id (their "stop" flags), so `cancel` can find them.
@@ -450,13 +464,7 @@ pub(crate) fn page_command(command: &Document, page: usize, size: usize) -> Opti
             if protect::pipeline_writes(&pipeline) {
                 return None;
             }
-            // As for a `find` (see `needs_default_sort`): a pipeline that orders its output keeps
-            // its order as written.
-            if !natural_hint(&command)
-                && !pipeline
-                    .iter()
-                    .any(|s| stage_name(s).is_some_and(|n| ORDERED_STAGES.contains(&n)))
-            {
+            if needs_default_pipeline_sort(&command, &pipeline) {
                 pipeline.push(Bson::Document(doc! { "$sort": { "_id": 1 } }));
             }
             if offset > 0 {
@@ -497,6 +505,17 @@ fn needs_default_sort(find: &Document) -> bool {
         other => other.is_some(),
     };
     !sorted && !natural_hint(find) && !find.get("filter").is_some_and(uses_near)
+}
+
+/// Whether a paged `aggregate` gets `$sort: {_id: 1}` as its last stage, as a `find` does (see
+/// `needs_default_sort`). A pipeline that orders its output keeps its order as written, and one
+/// that reshapes documents keeps its own (see `RESHAPING_STAGES`).
+fn needs_default_pipeline_sort(command: &Document, pipeline: &[Bson]) -> bool {
+    !natural_hint(command)
+        && !pipeline.iter().any(|s| {
+            stage_name(s)
+                .is_some_and(|n| ORDERED_STAGES.contains(&n) || RESHAPING_STAGES.contains(&n))
+        })
 }
 
 /// Whether the command is hinted to storage order.
@@ -849,6 +868,34 @@ mod tests {
             10,
         );
         assert_eq!(q.command.get_array("pipeline").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn only_pipelines_the_server_can_sort_cheaply_by_id_get_the_default_sort() {
+        let sorted = |pipeline: Vec<Document>| {
+            let pipeline: Vec<Bson> = pipeline.into_iter().map(Bson::Document).collect();
+            needs_default_pipeline_sort(&doc! { "aggregate": "c" }, &pipeline)
+        };
+        // The server moves the sort before these, or they read everything anyway.
+        for stage in [
+            doc! { "$match": { "a": 1 } },
+            doc! { "$lookup": { "from": "u", "localField": "u", "foreignField": "_id", "as": "u" } },
+            doc! { "$graphLookup": {} },
+            doc! { "$group": { "_id": "$a" } },
+        ] {
+            assert!(sorted(vec![stage.clone()]), "{stage}");
+        }
+        // These reshape documents: the sort would rerun the whole pipeline for every page.
+        for name in RESHAPING_STAGES {
+            assert!(
+                !sorted(vec![doc! { "$match": {} }, doc! { name: {} }]),
+                "{name}"
+            );
+        }
+        assert!(!sorted(vec![
+            doc! { "$lookup": { "from": "u", "localField": "u", "foreignField": "_id", "as": "u" } },
+            doc! { "$unwind": "$u" },
+        ]));
     }
 
     #[test]
