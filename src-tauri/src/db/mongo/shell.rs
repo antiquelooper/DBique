@@ -977,13 +977,23 @@ impl<'a> Parser<'a> {
             'x' => self.hex_char(2)?,
             'u' => {
                 if self.peek() == Some('{') {
+                    // 1 to 6 hex digits, `}`, and a code point; anything else is a typo, and
+                    // reading on to some later `}` would swallow the text after it.
                     let rest = &self.src[self.i + 1..];
-                    let Some(end) = rest.find('}') else {
-                        return self.fail(self.i, "invalid \\u{…} escape");
-                    };
-                    let code = u32::from_str_radix(&rest[..end], 16);
-                    self.i += end + 2;
-                    code.ok().and_then(char::from_u32).unwrap_or('\u{fffd}')
+                    let digits = rest.bytes().take_while(u8::is_ascii_hexdigit).count();
+                    let code = u32::from_str_radix(&rest[..digits], 16).ok();
+                    match code.and_then(char::from_u32) {
+                        Some(c) if (1..=6).contains(&digits) && rest[digits..].starts_with('}') => {
+                            self.i += digits + 2;
+                            c
+                        }
+                        _ => {
+                            return self.fail(
+                                self.i,
+                                "invalid \\u{…} escape: expected 1 to 6 hexadecimal digits and }",
+                            );
+                        }
+                    }
                 } else {
                     let high = self.hex_code(4)?;
                     if (0xd800..0xdc00).contains(&high) && self.src[self.i..].starts_with("\\u") {
@@ -1676,6 +1686,20 @@ mod tests {
         assert_eq!(only("'日本語'"), Bson::String("日本語".into()));
         assert!(error("db.c.find({v: 'open})").contains("unterminated string"));
         assert!(error("db.c.find({v: 'a\nb'})").contains("cannot span lines"));
+        assert_eq!(only(r#""\u{41}\u{0}""#), Bson::String("A\0".into()));
+        // A `\u{…}` that is not 1 to 6 hex digits and `}` naming a code point is an error, never
+        // a read up to some later `}`.
+        for bad in [
+            r#""\u{zz}""#,
+            r#""\u{1F600", b: "}""#,
+            r#""\u{}""#,
+            r#""\u{0000041}""#,
+            r#""\u{D800}""#,
+            r#""\u{110000}""#,
+        ] {
+            let message = error(&format!("db.c.find({{a: {bad}}})"));
+            assert!(message.contains(r"\u{…}"), "{bad}: {message}");
+        }
     }
 
     #[test]
