@@ -11,4 +11,6 @@ test("read commands quote names the way the CLI reads them back", () => {
     readCommand("hash", "\\xac\\xed\\x00\\x05t\\x00\\x04user"),
     'HGETALL "\\xac\\xed\\x00\\x05t\\x00\\x04user"',
   );
+  // A UTF-8 name holding `\x` + low hex is an ordinary name: its backslash is escaped.
+  assert.equal(readCommand("string", "C:\\x41"), 'GET "C:\\\\x41"');
 });

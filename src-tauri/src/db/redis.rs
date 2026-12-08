@@ -1441,8 +1441,13 @@ fn removed((count,): (u64,), name: &str) -> Result<()> {
 }
 
 pub(super) fn missing(key: &str) -> AppError {
-    // A name `key_name` escaped is not the key's bytes, so the server never has it.
-    if key.contains("\\x") {
+    // A name `key_name` escaped is not the key's bytes, so the server never has it. It always
+    // holds a byte of 0x80 or more. shortcut: guessed from the text, so a UTF-8 key literally
+    // named like `\xac` looks escaped too; carry a flag from the listing if that ever matters.
+    let escaped = key.as_bytes().windows(4).any(|w| {
+        w[..2] == *b"\\x" && matches!(w[2], b'8' | b'9' | b'a'..=b'f') && w[3].is_ascii_hexdigit()
+    });
+    if escaped {
         return AppError::NotFound(format!(
             "Key \"{key}\" does not exist. A name shown with \\xHH escapes is not valid UTF-8 \
              and can only be used in the Redis CLI, inside double quotes: TYPE \"{key}\""

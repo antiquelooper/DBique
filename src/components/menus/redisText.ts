@@ -30,8 +30,9 @@ export const command = (...words: string[]) => words.map(quoteArg).join(" ");
 
 /** The command that reads a key of this type (TYPE for anything else). */
 export function readCommand(type: string | null, key: string): string {
-  // The tree shows a name that is not UTF-8 already escaped like redis-cli; it only needs quotes.
-  const k = /\\x[0-9a-f]{2}/.test(key) ? `"${key}"` : quoteArg(key);
+  // The tree shows a name that is not UTF-8 already escaped like redis-cli (it holds a byte of
+  // 0x80 or more); it only needs quotes. shortcut: a UTF-8 name literally holding `\xac` looks the same.
+  const k = /\\x[89a-f][0-9a-f]/.test(key) ? `"${key}"` : quoteArg(key);
   switch (type) {
     case "string":
       return `GET ${k}`;
