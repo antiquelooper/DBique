@@ -211,11 +211,18 @@ impl AppState {
     async fn endpoint(&self, conn: &Connection) -> Result<Connection> {
         self.session(conn).await?;
         let sessions = self.sessions.lock().await;
-        Ok(sessions
+        let tunnel = sessions
             .open
             .get(&conn.id)
-            .and_then(|open| open.tunnel.as_ref())
-            .map_or_else(|| conn.clone(), |tunnel| tunnel.routed(conn)))
+            .and_then(|open| open.tunnel.as_ref());
+        match (tunnel, &conn.ssh) {
+            (Some(tunnel), _) => Ok(tunnel.routed(conn)),
+            (None, None) => Ok(conn.clone()),
+            // Closed or dropped since `session()`: going direct would bypass the tunnel.
+            (None, Some(_)) => Err(AppError::Connection(
+                "The SSH tunnel closed; try again".into(),
+            )),
+        }
     }
 
     /// Drops the cached handle and the tunnel, and any failed mark: the connection was closed,
