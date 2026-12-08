@@ -122,7 +122,7 @@ pub async fn list_objects(client: &Client, path: &[String]) -> Result<Vec<Object
 }
 
 /// Runs one statement, in the shell's syntax or as a JSON command document, whole up to the row
-/// cap. One-shot callers (the AI Run card) use this; the editor goes through `exec::run_script`.
+/// cap. Only the integration tests call this; the app goes through `exec::run_script`.
 pub async fn execute(client: &Client, query: &str, db: Option<&str>) -> Result<QueryResult> {
     let statement = shell::parse(query)?;
     exec::run_statement(client, db, &statement, None, None)

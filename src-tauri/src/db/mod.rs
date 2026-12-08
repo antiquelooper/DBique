@@ -245,7 +245,9 @@ impl Session {
     }
 
     /// Runs one query. `database` overrides the connection's default database. A read-only
-    /// connection refuses a write before it reaches the server.
+    /// connection refuses a write before it reaches the server. The app uses this for an approved
+    /// Redis run; the MySQL and MongoDB arms serve the integration tests (the app runs those through
+    /// `exec::run_script`).
     pub async fn execute(
         &self,
         conn: &Connection,
