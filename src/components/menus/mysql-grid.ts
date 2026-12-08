@@ -16,31 +16,36 @@ import { attempt, showInfo } from "./mysql-util";
 /** Rows a filter or key lookup opens with. */
 const LOOKUP_LIMIT = 100;
 
-/** A column that comes straight from a base table column. */
+/** A column that comes straight from a base table column; `alias` tells a self join's sides apart. */
 interface Origin {
   db: string;
   table: string;
+  alias: string | null;
   column: string;
   kind: ColumnSource["kind"];
 }
 
 const originOf = (s: ColumnSource | undefined): Origin | null =>
   s?.db && s.table && s.column
-    ? { db: s.db, table: s.table, column: s.column, kind: s.kind }
+    ? {
+        db: s.db,
+        table: s.table,
+        alias: s.alias,
+        column: s.column,
+        kind: s.kind,
+      }
     : null;
 
+/** Whether `s` is a column of the same use of the same table as `here`. */
+const sameUse = (s: ColumnSource, here: Origin) =>
+  s.db === here.db && s.table === here.table && s.alias === here.alias;
+
 /** The one table every result column comes from, or null (computed columns, several tables). */
-function singleTable(
+export function singleTable(
   sources: ColumnSource[] | null,
 ): { db: string; table: string } | null {
   const first = originOf(sources?.[0]);
-  if (
-    !sources ||
-    !first ||
-    sources.some(
-      (s) => !originOf(s) || s.db !== first.db || s.table !== first.table,
-    )
-  ) {
+  if (!sources || !first || sources.some((s) => !sameUse(s, first))) {
     return null;
   }
   return { db: first.db, table: first.table };
@@ -82,11 +87,7 @@ const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const includes = (ctx: GridMenuContext, here: Origin, columns: string[]) =>
   columns.every((c) =>
     ctx.result.sources?.some(
-      (s) =>
-        s.db === here.db &&
-        s.table === here.table &&
-        s.column !== null &&
-        sameName(s.column, c),
+      (s) => sameUse(s, here) && s.column !== null && sameName(s.column, c),
     ),
   );
 
@@ -94,7 +95,7 @@ const includes = (ctx: GridMenuContext, here: Origin, columns: string[]) =>
  * `target[i] = value of this row's column source[i]` of the clicked column's table; a string
  * says why that cannot be built (the result lacks a column, or a value is NULL).
  */
-function lookup(
+export function lookup(
   ctx: GridMenuContext,
   here: Origin,
   source: string[],
@@ -105,10 +106,7 @@ function lookup(
   for (const [i, column] of source.entries()) {
     const at = sources.findIndex(
       (s) =>
-        s.db === here.db &&
-        s.table === here.table &&
-        s.column !== null &&
-        sameName(s.column, column),
+        sameUse(s, here) && s.column !== null && sameName(s.column, column),
     );
     if (at < 0) return t("menus.gridMissingColumn", { column });
     const value = ctx.result.rows[ctx.row][at];
