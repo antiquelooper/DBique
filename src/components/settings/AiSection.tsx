@@ -215,7 +215,13 @@ export function AiSection() {
               )}
             </>
           ) : (
-            <p className="modal-text muted small">{t("ai.agentNote")}</p>
+            <>
+              <p className="modal-text muted small">{t("ai.agentNote")}</p>
+              {/* Only Claude's built-in tools can be switched off (`disableBuiltInTools`). */}
+              {choice !== "claude" && (
+                <p className="modal-text muted small">{t("ai.toolsNote")}</p>
+              )}
+            </>
           )}
           {notice && (
             <div className="notice-box" role="status">

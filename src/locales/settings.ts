@@ -36,6 +36,8 @@ export const en = {
   "ai.keyRemove": "Remove stored key",
   "ai.agentNote":
     "Agents run on your machine and sign in through their own CLI. DBique never sees, stores or passes on your login tokens.",
+  "ai.toolsNote":
+    "Agents other than Claude may run their own built-in tools in their empty workspace; DBique switches them to read-only or plan mode when they offer one.",
   "ai.testTip": "Start the agent or reach the API without sending a prompt",
   "ai.saved": "Settings saved.",
 
@@ -119,6 +121,8 @@ export const ko: Record<keyof typeof en, string> = {
   "ai.keyRemove": "저장된 키 삭제",
   "ai.agentNote":
     "에이전트는 내 컴퓨터에서 실행되고 자체 CLI로 로그인합니다. DBique는 로그인 토큰을 보거나 저장하거나 전달하지 않습니다.",
+  "ai.toolsNote":
+    "Claude 외의 에이전트는 빈 작업 폴더에서 자체 내장 도구를 실행할 수 있습니다. 읽기 전용이나 계획 모드가 있으면 DBique가 그 모드로 바꿉니다.",
   "ai.testTip":
     "프롬프트를 보내지 않고 에이전트를 시작하거나 API에 연결해 봅니다",
   "ai.saved": "설정을 저장했습니다.",
