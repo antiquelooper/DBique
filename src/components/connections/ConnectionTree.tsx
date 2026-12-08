@@ -1000,7 +1000,6 @@ function ConnectionItem({
   useEffect(() => {
     if (revealSeq !== null) li.current?.scrollIntoView({ block: "nearest" });
   }, [revealSeq]);
-  const marked = conn.production || conn.readOnly || conn.ssh;
   const mark = ctx.drag?.over?.mark;
   return (
     // Dropped off its row (on its tables or keys), a moved item goes into the connection's folder.
@@ -1046,7 +1045,8 @@ function ConnectionItem({
             ? `${conn.host}:${conn.port} · ${t(LINK_LABEL[link])}`
             : `${conn.host}:${conn.port}`
         }
-        meta={marked ? <ConnBadges conn={conn} /> : undefined}
+        // Read-only and SSH show in the status bar; the tree keeps only the Production warning.
+        meta={conn.production ? <ConnBadges conn={conn} prodOnly /> : undefined}
         onClick={() => {
           on.selectConnection(conn);
           // The first connection through an SSH tunnel asks whether to trust the server's host key.
@@ -1111,20 +1111,6 @@ function ConnectionItem({
               ],
             ),
           )
-        }
-        actions={
-          <>
-            <IconButton
-              icon="edit"
-              label={t("tree.editConn", { name: conn.name })}
-              onClick={() => on.editConnection(conn)}
-            />
-            <IconButton
-              icon="trash"
-              label={t("tree.deleteConn", { name: conn.name })}
-              onClick={() => on.deleteConnection(conn)}
-            />
-          </>
         }
       />
       {open &&

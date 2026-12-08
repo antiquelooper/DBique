@@ -1,10 +1,18 @@
 import { useT } from "../../lib/i18n";
 import type { Connection } from "../../lib/types";
 
-/** Small tags after a connection's name: Production, read-only, and the SSH tunnel. */
-export function ConnBadges({ conn }: { conn: Connection }) {
+/** Small tags after a connection's name: Production, read-only, and the SSH tunnel. `prodOnly`: just the Production warning. */
+export function ConnBadges({
+  conn,
+  prodOnly = false,
+}: {
+  conn: Connection;
+  prodOnly?: boolean;
+}) {
   const t = useT();
-  if (!conn.production && !conn.readOnly && !conn.ssh) return null;
+  const ro = conn.readOnly && !prodOnly;
+  const ssh = prodOnly ? null : conn.ssh;
+  if (!conn.production && !ro && !ssh) return null;
   return (
     <span className="conn-badges">
       {conn.production && (
@@ -12,15 +20,15 @@ export function ConnBadges({ conn }: { conn: Connection }) {
           {t("conn.badge.prod")}
         </span>
       )}
-      {conn.readOnly && (
+      {ro && (
         <span className="conn-badge" title={t("conn.badge.roTitle")}>
           {t("conn.badge.ro")}
         </span>
       )}
-      {conn.ssh && (
+      {ssh && (
         <span
           className="conn-badge"
-          title={t("conn.badge.sshTitle", { host: conn.ssh.host })}
+          title={t("conn.badge.sshTitle", { host: ssh.host })}
         >
           {t("conn.badge.ssh")}
         </span>

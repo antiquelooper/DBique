@@ -69,7 +69,7 @@ DBique does not connect when you save or click Test, but the first time you expa
 
 ### Editing, duplicating and deleting a connection
 
-- Edit: right-click the connection and choose **Edit**, or click the pencil button that appears when you hover over the row.
+- Edit: right-click the connection and choose **Edit**.
 - When editing, leaving Password empty keeps the stored password. To remove the password, check **Clear stored password**.
 - Duplicate: right-click the connection and choose **Duplicate**. A `name (copy)` connection with the same settings and stored passwords (including the SSH password or key passphrase) appears right below the original, and its edit dialog opens. Cancelling the dialog keeps the copy.
 - Delete: choose **Delete** from the right-click menu; a confirmation appears. The connection and its stored password are deleted together.
@@ -100,7 +100,7 @@ To keep you from touching a production server by accident, you can turn on two o
 
 - The two are switched independently. For a production server, turning both on is the safest.
 - Whether a statement is a write is decided by reading the statement. Unknown commands are treated as writes, so you may see the confirmation more often than strictly necessary.
-- In the sidebar, the `RO` marker means read-only and the `SSH` marker means the connection goes through an SSH tunnel.
+- In the status bar, the `RO` marker means read-only and the `SSH` marker means the connection goes through an SSH tunnel. The sidebar shows only the `PROD` marker.
 
 ## SSH tunnel
 
