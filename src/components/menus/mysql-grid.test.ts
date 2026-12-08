@@ -1,30 +1,7 @@
 // Run with `pnpm test`.
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
 import { test } from "node:test";
-
-// The app's modules import each other without extensions and read browser globals; Node does neither.
-registerHooks({
-  resolve(specifier, context, next) {
-    try {
-      return next(specifier, context);
-    } catch (e) {
-      if (!specifier.startsWith(".")) throw e;
-      for (const suffix of [".ts", "/index.ts"]) {
-        try {
-          return next(specifier + suffix, context);
-        } catch {}
-      }
-      throw e;
-    }
-  },
-});
-Object.assign(globalThis, {
-  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-  document: { documentElement: {} },
-});
-
-const { lookup, singleTable } = await import("./mysql-grid.ts");
+import { lookup, singleTable } from "./mysql-grid.ts";
 
 // SELECT e.id, e.manager_id, m.id, m.manager_id FROM employees e JOIN employees m ON …
 const col = (alias: string, column: string) =>
