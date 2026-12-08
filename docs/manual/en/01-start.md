@@ -23,10 +23,10 @@ Download the file for your operating system from the GitHub Releases page.
 
 ## Updates
 
-- An installed DBique checks GitHub Releases for a newer version once, a few seconds after it starts. If the check fails (for example, when offline), nothing is shown.
-- When there is a newer version, a notification in the bottom-right corner shows it with an **Install and restart** button. Clicking it shows the download progress, verifies the download's signature, installs it, and restarts DBique. If the signature does not match or the download fails, nothing is installed and an error notification appears. Open tabs come back after the restart unless **Restore tabs on startup** in [Settings](10-settings.md) is **Never**.
-- To check yourself, use the `…` button on the `Connections` row at the top of the sidebar and choose **Check for updates**. If you already have the newest version, it says `DBique X.Y.Z is up to date`.
-- On Windows the installer shows a short progress window. `.deb`/`.rpm` installs on Linux may ask for an administrator password.
+- An installed DBique checks GitHub Releases for a newer version 5 seconds after it starts, and then every hour until it finds one. If the check fails (for example, when offline), nothing is shown.
+- When there is a newer version, it is downloaded in the background and its signature is verified. There is no notification while it downloads. When it is ready, an accent-colored **Update** item appears at the right end of the bottom of the sidebar, after **Settings** and **Help**; hover over it to see the version it will install. Clicking it installs the new version and restarts DBique. If the install fails, an `Update failed` error notification appears and the current version stays. Open tabs come back after the restart unless **Restore tabs on startup** in [Settings](10-settings.md) is **Never**.
+- To check yourself, click **Check for updates** in the **About** section of [Settings](10-settings.md). If you already have the newest version, it says `Up to date`.
+- On Windows the installer runs quietly, with no window. `.deb`/`.rpm` installs on Linux may ask for an administrator password.
 
 ## Creating your first connection
 

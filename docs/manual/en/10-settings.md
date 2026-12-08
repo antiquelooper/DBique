@@ -1,11 +1,11 @@
 # Settings
 
-In the Settings screen you change the AI, the look of the screen (Appearance), and shortcuts (Keyboard).
+In the Settings screen you change the AI, the look of the screen (Appearance), and shortcuts (Keyboard), and in About you check the version and updates.
 
 ## Opening and closing the Settings screen
 
 - **Open**: click the gear-shaped **Settings** button at the bottom left of the sidebar. The gear button at the top of the AI panel (**AI settings**) opens the AI section of the Settings screen directly.
-- When the Settings screen is open it takes up the whole app. A **Back** button and the section list (**AI**, **Appearance**, **Keyboard**) appear where the sidebar was, and the chosen section appears in the remaining space.
+- When the Settings screen is open it takes up the whole app. A **Back** button and the section list (**AI**, **Appearance**, **Keyboard**, **About**) appear where the sidebar was, and the chosen section appears in the remaining space.
 - **Close**: click the **Back** button or press `Esc` to return to the original screen. The queries you wrote in the editor, results, open key tabs, AI conversations, and the tree's expanded state stay as they are.
 
 ## AI section
@@ -110,6 +110,16 @@ The following are refused with an explanation of why. You can continue by pressi
 - Only one key can be set per action.
 - Not in the settings: `Esc`/arrow keys/`Enter` inside dialogs, menus, and lists, `Enter`/`Shift+Enter` in the AI input box, `Enter`/`Shift+Enter` in the results search bar, and the editor's (Monaco) built-in keys (`Ctrl+Z`, `Ctrl+/`, etc.) cannot be changed.
 - If you give an action the same key as an editor built-in, the action takes precedence. For example, the default `Ctrl+Enter` (run) hides the editor's "insert line below", and `Ctrl+H` (history) hides "replace". If you change or clear the action's key, the built-in behavior comes back.
+
+## About section
+
+Check the version, update, and collect the information you need when something goes wrong.
+
+- **Header**: the app logo, `DBique`, the version, and a one-line description. For 0.x versions a **Beta** chip sits next to the version.
+- **Updates**: **Status** shows `Up to date`, `Not checked yet`, `Checking…`, or `DBique X.Y.Z is downloaded and ready to install`. The **Check for updates** button checks right now and downloads a newer version if there is one. When a version is downloaded, the button becomes **Restart to update**; clicking it installs the update and restarts DBique. Below the button are the time of the last check and a note that DBique checks on start and every hour and downloads a new version in the background. See Updates in [Getting started](01-start.md) for how it works.
+- **Links**: **GitHub**, **Release notes** (this version's GitHub release), **Report a bug** (a new GitHub issue), and **User manual** (`docs/manual` on GitHub, the Korean or English version by the UI language). All open in your default browser.
+- **Troubleshooting**: **Data folder** is the path of the folder that holds your connections, settings, and query history; **Open** shows that folder in the file manager. Passwords and API keys are not in it; they are in the operating system keyring. **System info › Copy** puts the DBique version, the operating system and CPU type, the WebView version, the AI provider or agent name in use, and the version the running agent reported on the clipboard. Paste it into a bug report. No connections, commands, addresses, or keys are included.
+- **License**: MIT OR Apache-2.0 (you may choose either).
 
 ## Other settings
 

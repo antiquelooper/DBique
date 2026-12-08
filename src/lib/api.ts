@@ -1,10 +1,12 @@
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
+  AboutLink,
   AcpModelChoice,
   AiChunk,
   AiReply,
   AiSettings,
+  AppInfo,
   BulkReport,
   Charset,
   ClientsPage,
@@ -96,7 +98,7 @@ import type {
   TableDetails,
   TableKeys,
   Tree,
-  UpdateCheck,
+  UpdateStatus,
   Users,
 } from "./types";
 
@@ -821,8 +823,10 @@ export const api = {
   },
   /** Stops an `aiChat` answer; false when it already ended. */
   aiCancel: (requestId: string) => invoke<boolean>("ai_cancel", { requestId }),
-  /** Forgets the connection's chat on the backend and in the agent. */
+  /** New chat: forgets the connection's chat and restarts the agent, so an updated agent takes effect. */
   aiReset: (id: string) => invoke<void>("ai_reset", { id }),
+  /** The running ACP agent's name and version; null when none runs. */
+  aiAgentInfo: () => invoke<string | null>("ai_agent_info"),
   /** Runs a query the user approved on a Run card; the outcome also goes to the AI next turn. `cancelQuery(id, requestId)` stops it (not on Redis); it then resolves to null. */
   aiRun: (
     id: string,
@@ -838,15 +842,19 @@ export const api = {
   /** Picks the ACP agent's model ("" = its default); open chats switch to it. */
   aiSetModel: (model: string) => invoke<void>("ai_set_model", { model }),
 
-  /** The running version, and a newer release's if there is one. */
-  updateCheck: () => invoke<UpdateCheck>("update_check"),
-  /** Downloads, verifies and installs the newest release, then restarts the app: it settles only on failure. */
-  updateInstall: (onProgress: (percent: number) => void) => {
-    const channel = new Channel<number>();
-    channel.onmessage = onProgress;
-    return invoke<void>("update_install", { onProgress: channel });
-  },
-  /** Release builds check once after start; this hears the newer version it found. */
+  /** The running version and a downloaded newer release, if any. */
+  updateStatus: () => invoke<UpdateStatus>("update_status"),
+  /** Checks now and downloads a newer release if there is one; resolves once it is ready. */
+  updateCheck: () => invoke<UpdateStatus>("update_check"),
+  /** Installs the downloaded release and restarts the app: it settles only on failure. */
+  updateInstall: () => invoke<void>("update_install"),
+  /** Release builds check after start and hourly; this hears a newer release once it is downloaded. */
   onUpdate: (handler: (version: string) => void) =>
     listen<string>("update", (e) => handler(e.payload)),
+
+  appInfo: () => invoke<AppInfo>("app_info"),
+  /** Opens one of About's pages in the default browser. */
+  openLink: (link: AboutLink) => invoke<void>("open_link", { link }),
+  /** Opens the folder of connections, settings and history in the file manager. */
+  openDataDir: () => invoke<void>("open_data_dir"),
 };

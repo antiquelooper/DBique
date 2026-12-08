@@ -11,6 +11,13 @@ const PATHS = {
   folderPlus:
     "M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.5 1.5h4.7A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5zM8 6.5v4M6 8.5h4",
   plus: "M8 3v10M3 8h10",
+  // A page and a pen: start over with an empty chat.
+  newChat:
+    "M13.5 9v3.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1H7M12 2l2 2-5.5 5.5H6.5v-2z",
+  // An arrow into a circle: a newer release is downloaded.
+  update:
+    "M8 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM8 4.5v6M5.5 8.5 8 11l2.5-2.5",
+  info: "M8 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM8 7.2v4.3M8 4.8v.1",
   edit: "M10.5 2.5l3 3L6 13H3v-3zM9 4l3 3",
   trash: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5",
   refresh: "M13 8a5 5 0 1 1-1.6-3.7M13.2 2.5v3h-3",

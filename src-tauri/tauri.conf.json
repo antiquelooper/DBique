@@ -51,7 +51,10 @@
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM1REU0NjQyQUI5NjlENEYKUldSUG5aYXJRa2JlTmVuWjZlV0JUdXY1Qm81TXlCV1FvdEhYN1lqakxVRGJhcThHQlhzNFFzcnoK",
       "endpoints": [
         "https://github.com/antiquelooper/DBique/releases/latest/download/latest.json"
-      ]
+      ],
+      "windows": {
+        "installMode": "quiet"
+      }
     }
   }
 }

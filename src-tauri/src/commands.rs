@@ -1,6 +1,7 @@
 //! Thin IPC layer: validate input, then call `store`, `secrets`, `db`, `ai` and `fonts`.
 //! Engine tools (context-menu features) live in the submodules, one per engine.
 
+pub mod about;
 pub mod editor;
 pub mod mongo_tools;
 pub mod mysql_tools;
@@ -808,11 +809,19 @@ pub fn ai_cancel(state: State<'_, AppState>, request_id: String) -> bool {
     state.ai_turns.stop(&request_id)
 }
 
-/// Forgets a connection's chat, including the agent session behind it.
+/// New chat: forgets a connection's chat and restarts the agent, so a new agent version the
+/// user installed takes effect. Other connections' chats continue from their history.
 #[tauri::command]
 pub async fn ai_reset(state: State<'_, AppState>, id: String) -> Result<()> {
-    forget_chat(&state, &id).await;
+    state.chats.lock().await.remove(&id);
+    state.agent.restart();
     Ok(())
+}
+
+/// The running ACP agent's name and version, for the diagnostics in Settings > About.
+#[tauri::command]
+pub fn ai_agent_info(state: State<'_, AppState>) -> Option<String> {
+    state.agent.info()
 }
 
 /// Drops a connection's chat (its history holds approved result rows) and closes the agent

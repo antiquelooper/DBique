@@ -1,5 +1,6 @@
 // UI texts by area. To add an area: create `<area>.ts` exporting `en` and
 // `ko: Record<keyof typeof en, string>`, then add it to this list. Keys are `<area>.<name>`.
+import * as about from "./about";
 import * as common from "./common";
 import * as complete from "./complete";
 import * as conn from "./conn";
@@ -21,6 +22,7 @@ import * as tabs from "./tabs";
 import * as views from "./views";
 
 export const DICTIONARIES = [
+  about,
   common,
   complete,
   conn,

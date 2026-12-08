@@ -148,7 +148,7 @@ export default function App() {
     },
     [],
   );
-  // The sidebar header's "…" menu (import/export, updates), opened under its button.
+  // The sidebar header's "…" menu (import/export), opened under its button.
   const [connMenu, setConnMenu] = useState<{ x: number; y: number } | null>(
     null,
   );
@@ -370,72 +370,29 @@ export default function App() {
     }
   };
 
-  /** Downloads and installs the newest release under a notice; on success the app restarts. */
+  // A newer release, downloaded and verified: the sidebar footer offers to restart into it.
+  const [updateReady, setUpdateReady] = useState<string | null>(null);
+  useEffect(() => {
+    api.updateStatus().then((s) => setUpdateReady(s.ready));
+    const unlisten = api.onUpdate(setUpdateReady);
+    return () => {
+      unlisten.then((off) => off());
+    };
+  }, []);
+
+  /** Installs the downloaded release under a notice; on success the app restarts into it. */
   const installUpdate = (version: string) =>
     background(
-      t("shell.updateDownloading", { version, percent: 0 }),
+      t("shell.updateInstalling", { version }),
       t("shell.updateFailed"),
-      async (progress) => {
+      async () => {
         // The restart skips the close handler; keep the tabs unless the user never wants them back.
         saveTabs(
           restoreMode() === "never"
             ? null
             : (workspace.current?.snapshot() ?? null),
         );
-        await api.updateInstall((percent) =>
-          progress(
-            percent < 100
-              ? t("shell.updateDownloading", { version, percent })
-              : t("shell.updateInstalling", { version }),
-          ),
-        );
-        return null;
-      },
-    );
-
-  /** A newer release: a notice with an install button that stays until the user acts on it. */
-  const offerUpdate = (version: string) => {
-    const id = nextNotice++;
-    const text = t("shell.updateAvailable", { version });
-    setNotices((n) =>
-      // The start check and a manual check can find the same release.
-      n.some((x) => x.text === text)
-        ? n
-        : [
-            ...n,
-            {
-              id,
-              tone: "ok",
-              text,
-              action: {
-                label: t("shell.updateInstall"),
-                onClick: () => {
-                  setNotices((n) => n.filter((x) => x.id !== id));
-                  installUpdate(version);
-                },
-              },
-            },
-          ],
-    );
-  };
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: offerUpdate only calls state setters; the backend sends at most one event.
-  useEffect(() => {
-    const unlisten = api.onUpdate(offerUpdate);
-    return () => {
-      unlisten.then((off) => off());
-    };
-  }, []);
-
-  const checkForUpdates = () =>
-    background(
-      t("shell.updateChecking"),
-      t("shell.updateCheckFailed"),
-      async () => {
-        const r = await api.updateCheck();
-        if (r.available === null)
-          return t("shell.updateUpToDate", { version: r.current });
-        offerUpdate(r.available);
+        await api.updateInstall();
         return null;
       },
     );
@@ -795,6 +752,17 @@ export default function App() {
               <Icon name="help" />
               {t("shell.help")}
             </button>
+            {updateReady && (
+              <button
+                type="button"
+                className="nav-item update-ready"
+                title={t("shell.updateRestartTitle", { version: updateReady })}
+                onClick={() => installUpdate(updateReady)}
+              >
+                <Icon name="update" />
+                {t("shell.updateReady")}
+              </button>
+            )}
           </footer>
         </aside>
         <Splitter
@@ -830,6 +798,7 @@ export default function App() {
           onSection={setSettings}
           onClose={closeSettings}
           sidebarWidth={sidebarWidth}
+          update={{ ready: updateReady, onInstall: installUpdate }}
         />
       )}
       {help !== null && !settings && (
@@ -1048,8 +1017,6 @@ export default function App() {
           items={[
             { label: t("conn.menu.export"), onSelect: exportConnections },
             { label: t("conn.menu.import"), onSelect: importConnections },
-            "separator",
-            { label: t("shell.updateCheck"), onSelect: checkForUpdates },
           ]}
           onClose={closeConnMenu}
         />

@@ -364,9 +364,10 @@ pub fn run() {
                 ai_turns: Default::default(),
                 config_dir,
             });
+            app.manage(commands::update::Updates::default());
             tauri::async_runtime::spawn(ping_sessions(app.handle().clone()));
             #[cfg(not(debug_assertions))]
-            tauri::async_runtime::spawn(commands::update::check_on_start(app.handle().clone()));
+            tauri::async_runtime::spawn(commands::update::watch(app.handle().clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -518,13 +519,19 @@ pub fn run() {
             commands::ai_chat,
             commands::ai_cancel,
             commands::ai_reset,
+            commands::ai_agent_info,
             commands::ai_models,
             commands::ai_set_model,
             commands::ai_run,
             commands::ai_test,
             // Auto-update
+            commands::update::update_status,
             commands::update::update_check,
             commands::update::update_install,
+            // Settings > About
+            commands::about::app_info,
+            commands::about::open_link,
+            commands::about::open_data_dir,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

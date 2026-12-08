@@ -27,13 +27,8 @@ export const en = {
   "shell.noticesClear": "Clear all",
   "shell.cancelling": "Cancelling…",
 
-  "shell.updateCheck": "Check for updates",
-  "shell.updateChecking": "Checking for updates…",
-  "shell.updateCheckFailed": "Could not check for updates",
-  "shell.updateUpToDate": "DBique {version} is up to date",
-  "shell.updateAvailable": "DBique {version} is available",
-  "shell.updateInstall": "Install and restart",
-  "shell.updateDownloading": "Downloading DBique {version}… {percent}%",
+  "shell.updateReady": "Update",
+  "shell.updateRestartTitle": "Restart DBique to install {version}",
   "shell.updateInstalling": "Installing DBique {version}…",
   "shell.updateFailed": "Update failed",
 
@@ -114,13 +109,8 @@ export const ko: Record<keyof typeof en, string> = {
   "shell.noticesClear": "모두 지우기",
   "shell.cancelling": "취소하는 중…",
 
-  "shell.updateCheck": "업데이트 확인",
-  "shell.updateChecking": "업데이트 확인 중…",
-  "shell.updateCheckFailed": "업데이트를 확인하지 못했습니다",
-  "shell.updateUpToDate": "최신 버전입니다 (DBique {version})",
-  "shell.updateAvailable": "새 버전이 있습니다: DBique {version}",
-  "shell.updateInstall": "설치 후 다시 시작",
-  "shell.updateDownloading": "DBique {version} 받는 중… {percent}%",
+  "shell.updateReady": "업데이트",
+  "shell.updateRestartTitle": "DBique를 다시 시작해 {version}을(를) 설치합니다",
   "shell.updateInstalling": "DBique {version} 설치 중…",
   "shell.updateFailed": "업데이트 실패",
 

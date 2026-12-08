@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_util::future::{Either, select};
@@ -137,6 +138,8 @@ pub struct Agent {
     /// Empty DBique-owned directory used as the agent's cwd, so it sees no user files.
     workspace: PathBuf,
     process: Mutex<Option<Process>>,
+    /// Set by `restart` while a turn holds the agent: the next request starts a new one.
+    restart: AtomicBool,
 }
 
 impl Agent {
@@ -144,6 +147,14 @@ impl Agent {
         Self {
             workspace,
             process: Mutex::new(None),
+            restart: AtomicBool::new(false),
+        }
+    }
+
+    /// Drops a restart-pending agent, so the request about to use `slot` starts a new one.
+    fn take_restart(&self, slot: &mut Option<Process>) {
+        if self.restart.swap(false, Ordering::Relaxed) {
+            *slot = None;
         }
     }
 
@@ -186,6 +197,7 @@ impl Agent {
         let Some(mut slot) = unless_stopped(self.process.lock(), stop).await else {
             return Ok(stopped_reply());
         };
+        self.take_restart(&mut slot);
         let deadline = Instant::now() + GENERATE_TIMEOUT;
         let process = running(&mut slot, command, agent, &self.workspace, deadline).await?;
         let result = match process.sessions.get(key) {
@@ -229,6 +241,7 @@ impl Agent {
     /// if needed and, the first time, opens and closes a session to learn them; no prompt.
     pub async fn models(&self, command: &str, agent: AcpAgent) -> Result<Option<ModelChoice>> {
         let mut slot = self.process.lock().await;
+        self.take_restart(&mut slot);
         let deadline = Instant::now() + GENERATE_TIMEOUT;
         let process = running(&mut slot, command, agent, &self.workspace, deadline).await?;
         let result = if let Some(known) = process.model.clone() {
@@ -306,6 +319,24 @@ impl Agent {
         if let Ok(mut slot) = self.process.try_lock() {
             *slot = None;
         }
+    }
+
+    /// Ends the agent process so the next request starts a new one, which picks up an agent
+    /// the user updated meanwhile (and frees its executable for the update on Windows). Other
+    /// chats carry on from their history, as after `stop`. A busy agent finishes its turn
+    /// first; the request after it starts the new one.
+    pub fn restart(&self) {
+        match self.process.try_lock() {
+            Ok(mut slot) => *slot = None,
+            Err(_) => self.restart.store(true, Ordering::Relaxed),
+        }
+    }
+
+    /// The running agent's name and version as it reported them; None when none runs (or one
+    /// is busy answering).
+    pub fn info(&self) -> Option<String> {
+        let slot = self.process.try_lock().ok()?;
+        slot.as_ref().map(|p| p.rpc.agent_info.clone())
     }
 }
 

@@ -1390,7 +1390,21 @@ input[type="radio"] {
 
 /* A large sidebar font would otherwise push the buttons past the fixed-height footer. */
 .sidebar-footer .nav-item {
+  min-width: 0;
   max-height: calc(var(--bar-h) - 6px);
+  white-space: nowrap;
+}
+
+/* A downloaded release: the one footer item that asks for attention. It keeps its width; Settings
+   and Help share the rest. */
+.sidebar-footer .update-ready {
+  flex: none;
+  width: auto;
+}
+
+.sidebar-footer .update-ready,
+.sidebar-footer .update-ready:hover {
+  color: var(--accent);
 }
 
 .nav-item:hover {
@@ -1953,8 +1967,35 @@ input[type="radio"] {
   user-select: none;
 }
 
-.ai-title {
-  font-weight: 600;
+/* Settings > About */
+
+.about-head {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 14px;
+}
+
+.about-head img {
+  width: calc(var(--fs) * 48 / 13);
+  height: calc(var(--fs) * 48 / 13);
+}
+
+.about-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: calc(var(--fs) * 18 / 13);
+}
+
+.about-version {
+  color: var(--muted);
+}
+
+.about-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ai-provider {

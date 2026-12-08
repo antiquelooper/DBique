@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { type ComponentType, useEffect } from "react";
 import { useT } from "../../lib/i18n";
 import { Icon } from "../Icon";
+import { AboutSection, type SectionProps } from "./AboutSection";
 import { AiSection } from "./AiSection";
 import { AppearanceSection } from "./AppearanceSection";
 import { KeymapSection } from "./KeymapSection";
@@ -20,6 +21,7 @@ const SECTIONS = [
     icon: "keyboard",
     Component: KeymapSection,
   },
+  { id: "about", label: "about.title", icon: "info", Component: AboutSection },
 ] as const;
 
 export type SectionId = (typeof SECTIONS)[number]["id"];
@@ -33,12 +35,13 @@ export function SettingsScreen({
   onSection,
   onClose,
   sidebarWidth,
+  update,
 }: {
   section: SectionId;
   onSection: (id: SectionId) => void;
   onClose: () => void;
   sidebarWidth: number;
-}) {
+} & SectionProps) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Esc also cancels IME composition, e.g. while typing a font name.
@@ -50,6 +53,8 @@ export function SettingsScreen({
 
   const t = useT();
   const current = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
+  // Sections take the props they need of these; the others ignore them.
+  const Section: ComponentType<SectionProps> = current.Component;
   return (
     <>
       <aside className="sidebar settings-nav" style={{ width: sidebarWidth }}>
@@ -79,7 +84,7 @@ export function SettingsScreen({
           <h1 className="toolbar-title">{t(current.label)}</h1>
         </header>
         <div className="settings-body">
-          <current.Component />
+          <Section update={update} />
         </div>
       </main>
     </>

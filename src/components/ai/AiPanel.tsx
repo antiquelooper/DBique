@@ -361,7 +361,6 @@ export function AiPanel({
       aria-label={t("ai.panel")}
     >
       <header className="ai-header">
-        <span className="ai-title">AI</span>
         {settings && (
           <span className="chip ai-provider" title={t("ai.activeProvider")}>
             <AgentLogo
@@ -404,12 +403,14 @@ export function AiPanel({
           />
         )}
         <span className="spacer" />
-        <IconButton
-          icon="plus"
-          label={t("ai.newChat")}
-          onClick={newChat}
-          disabled={!conn || busy || messages.length === 0}
-        />
+        {messages.length > 0 && (
+          <IconButton
+            icon="newChat"
+            label={t("ai.newChat")}
+            onClick={newChat}
+            disabled={!conn || busy}
+          />
+        )}
         <IconButton
           icon="gear"
           label={t("ai.settings")}

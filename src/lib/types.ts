@@ -124,11 +124,30 @@ export interface SessionStatus {
   failed: string[];
 }
 
-/** `update_check`: `available` is a newer release's version, null when this one is the newest. */
-export interface UpdateCheck {
+/** `update_status`/`update_check`: `ready` is a newer release, downloaded and ready to install. */
+export interface UpdateStatus {
   current: string;
-  available: string | null;
+  ready: string | null;
+  /** When a check last reached the server (Unix ms); null before the first one. */
+  checkedAt: number | null;
 }
+
+/** Settings > About: what is running and where its files are. */
+export interface AppInfo {
+  version: string;
+  /** OS and CPU architecture, e.g. `windows x86_64`. */
+  os: string;
+  webview: string | null;
+  dataDir: string;
+}
+
+/** The pages Settings > About can open; the backend owns the URLs. */
+export type AboutLink =
+  | "repo"
+  | "releaseNotes"
+  | "newIssue"
+  | "manual"
+  | "manualEn";
 
 export interface ObjectNode {
   name: string;

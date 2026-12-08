@@ -153,6 +153,14 @@ impl AcpAgent {
             .find(|(_, preset)| runs_preset(command, preset))
             .map_or(Self::Custom, |(agent, _)| agent)
     }
+
+    /// The command line of a preset agent; None for `Custom`.
+    pub fn preset(self) -> Option<&'static str> {
+        Self::PRESETS
+            .into_iter()
+            .find(|(agent, _)| *agent == self)
+            .map(|(_, command)| command)
+    }
 }
 
 /// `command` and `preset` are the same words, except that a pinned `@scope/pkg@1.2` word of the
@@ -241,6 +249,11 @@ impl Store {
         // Files written before `acpAgent` existed only have the command.
         if ai.acp_agent == AcpAgent::Custom {
             ai.acp_agent = AcpAgent::from_command(&ai.acp_command);
+        }
+        // A preset runs the version this build pins, not the one an older build saved: updating
+        // DBique updates its agents.
+        if let Some(preset) = ai.acp_agent.preset() {
+            ai.acp_command = preset.into();
         }
         // Production connections keep no history: this removes what an older version recorded.
         // Best effort, as a file that cannot be removed must not stop the app from starting.
@@ -1669,15 +1682,20 @@ mod tests {
     }
 
     #[test]
-    fn old_acp_files_get_their_agent_from_the_command() {
+    fn old_acp_files_get_their_agent_and_the_pinned_command() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
             dir.path().join(SETTINGS_FILE),
-            r#"{"provider":"acp","acpCommand":"npx  -y @agentclientprotocol/claude-agent-acp@0.115.0"}"#,
+            r#"{"provider":"acp","acpCommand":"npx  -y @agentclientprotocol/claude-agent-acp@0.99.1"}"#,
         )
         .unwrap();
         let store = Store::load(dir.path().to_path_buf()).unwrap();
         assert_eq!(store.ai_settings().acp_agent, AcpAgent::Claude);
+        // An app update brings its agents' updates: a preset runs the version pinned now.
+        assert_eq!(
+            Some(store.ai_settings().acp_command.as_str()),
+            AcpAgent::Claude.preset()
+        );
         assert_eq!(AcpAgent::from_command("omp acp"), AcpAgent::Omp);
         assert_eq!(
             AcpAgent::from_command("npx -y @google/gemini-cli --acp"),

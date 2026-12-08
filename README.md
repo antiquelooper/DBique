@@ -23,7 +23,7 @@
 
 ## Install
 
-Download the file for your OS from [Releases](https://github.com/antiquelooper/DBique/releases). The installers are not code-signed yet, so the OS warns once on first launch. After that, DBique checks Releases on launch and updates itself in one click.
+Download the file for your OS from [Releases](https://github.com/antiquelooper/DBique/releases). The installers are not code-signed yet, so the OS warns once on first launch. After that, DBique checks Releases on launch and every hour, downloads a newer version in the background, and updates in one click.
 
 | OS                               | File                        | First launch                                                                                                                                                                                                                                |
 | -------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

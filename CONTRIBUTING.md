@@ -118,6 +118,18 @@ The backend is Rust (`src-tauri/`), the frontend React + TypeScript (`src/`).
 
 To release, bump the version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json`, `README.md` and `README.ko.md`, build once so `src-tauri/Cargo.lock` picks it up, commit all six, then `git tag v0.3.0 && git push origin v0.3.0`. The same workflow attaches the installers, their updater `.sig` files and `latest.json` to a **draft release**, which is published by hand from GitHub's Releases page after a look. A tag with a `-` (`v0.3.0-rc.1`) is marked as a pre-release. Installed apps update from the latest published full release (`releases/latest/download/latest.json`), so drafts and pre-releases never reach them. The updater signing key lives only in the repository secrets `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; its public half is `plugins.updater.pubkey` in `tauri.conf.json`. Losing the private key means installed apps can no longer update. Signing and notarizing with an Apple Developer ID would remove the macOS first-launch warning (not done yet).
 
+## AI agent versions
+
+The Codex, Claude and Grok cards run a version-pinned `npx -y <package>@<x.y.z>` command, and the running build always uses the pinned command, whatever older version a settings file holds; updating DBique updates these agents. The pin is written in three places that move together: `PRESETS` in `src-tauri/src/store.rs`, `AGENTS` in `src/components/ai/AgentLogo.tsx`, and the command table in the user manual (`docs/manual/09-ai.md` and `docs/manual/en/09-ai.md`). [Renovate](https://docs.renovatebot.com) (`renovate.json`, needs the Renovate GitHub app installed on the repository) bumps all of them at once. It checks every day before 6am (Asia/Seoul), waits until a release is 3 days old, and opens one `chore(ai): …` pull request per agent.
+
+CI cannot run real agents (they need a sign-in), so before merging such a pull request, from `src-tauri/` with that agent signed in:
+
+```bash
+DBIQUE_ACP_IT=1 DBIQUE_ACP_COMMAND="<the new command>" cargo test --test acp
+```
+
+and try a chat in the app. A merged bump ships with the next release (or a patch release).
+
 ## Stack
 
 | Layer    | Choice                                                                 |

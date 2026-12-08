@@ -1,0 +1,30 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Only the AI agents DBique pins: one PR per agent, at most once a day, for releases at least 3 days old. Check each PR with a real agent (DBIQUE_ACP_IT=1) before merging; see CONTRIBUTING.md.",
+  "enabledManagers": ["custom.regex"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The pinned `npx -y <package>@<version>` of the agent presets (store.rs, AgentLogo.tsx) and the manual; test fixtures are left alone",
+      "managerFilePatterns": [
+        "/^src-tauri/src/store\\.rs$/",
+        "/^src/components/ai/AgentLogo\\.tsx$/",
+        "/^docs/manual/(en/)?09-ai\\.md$/"
+      ],
+      "matchStrings": [
+        "(?:Self::\\w+,\\s+\"|command: \"|`)npx -y (?<depName>@[a-z0-9-]+/[a-z0-9-]+)@(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "npm"
+    }
+  ],
+  "schedule": ["before 6am"],
+  "timezone": "Asia/Seoul",
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "semanticCommits": "enabled",
+  "semanticCommitType": "chore",
+  "semanticCommitScope": "ai",
+  "prBodyNotes": [
+    "Before merging: from `src-tauri/`, run `DBIQUE_ACP_IT=1 DBIQUE_ACP_COMMAND=\"<the new command>\" cargo test --test acp` with this agent signed in, then try a chat in the app."
+  ]
+}
