@@ -92,6 +92,23 @@ impl Sessions {
             && !self.open.get(id).is_some_and(Open::usable)
             && self.failed.insert(id.to_string())
     }
+
+    /// Where a dedicated connection to `conn` goes, given what is open now: the server itself,
+    /// or the local end of its SSH tunnel.
+    fn endpoint(&self, conn: &Connection) -> Result<Connection> {
+        let tunnel = self
+            .open
+            .get(&conn.id)
+            .and_then(|open| open.tunnel.as_ref());
+        match (tunnel, &conn.ssh) {
+            (Some(tunnel), _) => Ok(tunnel.routed(conn)),
+            (None, None) => Ok(conn.clone()),
+            // Closed or dropped since the caller opened it: going direct would bypass the tunnel.
+            (None, Some(_)) => Err(AppError::Connection(
+                "The SSH tunnel closed; try again".into(),
+            )),
+        }
+    }
 }
 
 /// How often open sessions are pinged, so a server that went away turns its row red without
@@ -210,19 +227,7 @@ impl AppState {
     /// local end of the connection's SSH tunnel.
     async fn endpoint(&self, conn: &Connection) -> Result<Connection> {
         self.session(conn).await?;
-        let sessions = self.sessions.lock().await;
-        let tunnel = sessions
-            .open
-            .get(&conn.id)
-            .and_then(|open| open.tunnel.as_ref());
-        match (tunnel, &conn.ssh) {
-            (Some(tunnel), _) => Ok(tunnel.routed(conn)),
-            (None, None) => Ok(conn.clone()),
-            // Closed or dropped since `session()`: going direct would bypass the tunnel.
-            (None, Some(_)) => Err(AppError::Connection(
-                "The SSH tunnel closed; try again".into(),
-            )),
-        }
+        self.sessions.lock().await.endpoint(conn)
     }
 
     /// Drops the cached handle and the tunnel, and any failed mark: the connection was closed,
@@ -572,5 +577,46 @@ mod tests {
         assert!(sessions.close("a"));
         assert!(sessions.failed.is_empty());
         assert_eq!(sessions.epoch("b"), other);
+    }
+
+    #[test]
+    fn a_tunneled_connection_closed_before_its_endpoint_is_read_is_refused() {
+        let mut conn = Connection {
+            id: "a".into(),
+            name: "a".into(),
+            folder_id: None,
+            kind: store::Kind::Redis,
+            host: "redis".into(),
+            port: 6379,
+            username: None,
+            database: None,
+            tls: false,
+            tls_ca_file: None,
+            tls_skip_verify: false,
+            srv: false,
+            production: false,
+            read_only: false,
+            auth_database: None,
+            ssh: None,
+        };
+        // `endpoint` opened the session, then the user disconnected before it read the tunnel.
+        let mut sessions = Sessions::default();
+        sessions.close("a");
+        assert_eq!(sessions.endpoint(&conn).unwrap(), conn);
+
+        conn.ssh = Some(store::Ssh {
+            host: "bastion".into(),
+            port: 22,
+            username: "u".into(),
+            auth: store::SshAuth::Password,
+            key_path: None,
+            verify_host_key: false,
+            host_key: None,
+        });
+        // Never the server's own address: that would skip the bastion.
+        assert!(matches!(
+            sessions.endpoint(&conn),
+            Err(AppError::Connection(m)) if m.contains("SSH tunnel closed")
+        ));
     }
 }
