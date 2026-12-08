@@ -67,14 +67,11 @@ impl Entry {
 /// keyring only, so such statements are not recorded.
 // ponytail: substring markers, not a parser; a statement that hides a password some other way is recorded.
 fn carries_secret(statement: &str) -> bool {
-    const MARKERS: [&str; 12] = [
+    const MARKERS: [&str; 9] = [
         // MySQL
         "identified by",
         "identified with",
         "set password",
-        "password(",
-        "master_password",
-        "source_password",
         // MongoDB
         "createuser",
         "updateuser",
@@ -86,9 +83,19 @@ fn carries_secret(statement: &str) -> bool {
     ];
     let lower = statement.to_lowercase();
     let first = lower.split_whitespace().next();
-    MARKERS.iter().any(|m| lower.contains(m))
+    // `PASSWORD='x'`, `SOURCE_PASSWORD = 'x'`, `OPTIONS (PASSWORD 'x')`, `PASSWORD('x')`; a quoted
+    // `'password'` is a value, not a clause.
+    let password_clause = lower.match_indices("password").any(|(i, m)| {
+        !lower[..i].ends_with(['\'', '"'])
+            && lower[i + m.len()..]
+                .trim_start()
+                .starts_with(['=', '\'', '"', '('])
+    });
+    password_clause
+        || MARKERS.iter().any(|m| lower.contains(m))
         || first == Some("auth")
-        || (matches!(first, Some("hello" | "migrate")) && lower.contains(" auth "))
+        || (matches!(first, Some("hello" | "migrate"))
+            && (lower.contains(" auth ") || lower.contains(" auth2 ")))
 }
 
 /// Truncates to at most `max` bytes, on a character boundary.
@@ -296,6 +303,10 @@ mod tests {
             "SET PASSWORD FOR a = 'x'",
             "SELECT PASSWORD('x')",
             "CHANGE MASTER TO MASTER_PASSWORD='x'",
+            "CHANGE REPLICATION SOURCE TO SOURCE_USER='r', SOURCE_PASSWORD = 'x'",
+            "START REPLICA USER='r' PASSWORD='x'",
+            "CREATE SERVER s FOREIGN DATA WRAPPER mysql OPTIONS (USER 'u', PASSWORD 'x')",
+            r#"ALTER SERVER s OPTIONS (PASSWORD "x")"#,
             r#"{"createUser": "a", "pwd": "x", "roles": []}"#,
             r#"db.updateUser("a", { pwd: "x" })"#,
             "db.changeUserPassword('a', 'x')",
@@ -303,6 +314,7 @@ mod tests {
             "auth user pass",
             "HELLO 3 AUTH user pass",
             "MIGRATE h 6379 k 0 5000 AUTH pass",
+            "migrate h 6379 \"\" 0 5000 AUTH2 user pass KEYS a b",
             "CONFIG SET requirepass x",
             "ACL SETUSER u on >x",
         ] {
@@ -310,6 +322,8 @@ mod tests {
         }
         for fine in [
             "SELECT * FROM users WHERE name = 'password'",
+            r#"SELECT "password" FROM t"#,
+            "SELECT password_hash FROM users",
             "SELECT author FROM books",
             "GET auth",
             "HGETALL user:1",

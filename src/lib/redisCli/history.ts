@@ -16,7 +16,8 @@ export function carriesSecret(line: string): boolean {
     ["requirepass", "masterauth", "acl setuser"].some((m) =>
       lower.includes(m),
     ) ||
-    ((first === "hello" || first === "migrate") && lower.includes(" auth "))
+    ((first === "hello" || first === "migrate") &&
+      (lower.includes(" auth ") || lower.includes(" auth2 ")))
   );
 }
 

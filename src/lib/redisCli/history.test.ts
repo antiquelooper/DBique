@@ -28,6 +28,7 @@ test("never keeps a command that carries a password", () => {
     "ACL SETUSER app on >s3cret ~* +@all",
     "HELLO 3 AUTH user s3cret",
     "MIGRATE host 6379 key 0 5000 AUTH s3cret",
+    'MIGRATE host 6379 "" 0 5000 AUTH2 user s3cret KEYS a',
     "GET auth",
   ]) {
     list = remember(list, line);
