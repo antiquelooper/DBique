@@ -69,6 +69,7 @@ The backend is Rust (`src-tauri/`), the frontend React + TypeScript (`src/`).
 - Saved files are written atomically (write a temporary file, then rename).
 - Queries the AI writes **never run on their own**: they go into the editor, or run only when the user approves each one (the Run card).
 - The AI is sent schema metadata (names, types) only. Row data reaches it only as the capped result of a query the user approved, or as something the user attached.
+- Queries run on a Production connection are never kept as a record (query history and the like): their literals carry real data, and such files are plain text. A new feature that keeps queries leaves Production connections out.
 - Tauri capabilities stay minimal: the `fs`, `shell` and `http` plugins are not opened to the frontend.
 
 ## Code style
