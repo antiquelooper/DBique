@@ -38,7 +38,10 @@ export function CollectionPanel({ conn, db, props, active, host }: PanelProps) {
   );
   const summary = useLoad(loadSummary, active, null);
   const indexes = useLoad(loadIndexes, active, null);
-  const schema = useLoad(loadSchema, active, null);
+  // A `$sample` is costly: analyze once the tab is first shown, then only on Refresh/Analyze.
+  const [shown, setShown] = useState(active);
+  if (active && !shown) setShown(true);
+  const schema = useLoad(loadSchema, shown, null);
   const validation = useLoad(loadValidation, active, null);
 
   const refresh = () => {
