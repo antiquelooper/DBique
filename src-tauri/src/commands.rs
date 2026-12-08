@@ -380,22 +380,6 @@ pub async fn list_objects(
         .await
 }
 
-#[tauri::command]
-pub async fn execute(
-    state: State<'_, AppState>,
-    id: String,
-    query: String,
-    database: Option<String>,
-) -> Result<QueryResult> {
-    required(&query, "Query")?;
-    let conn = state.connection(&id)?;
-    state
-        .session(&conn)
-        .await?
-        .execute(&conn, &query, database.as_deref())
-        .await
-}
-
 /// Runs the statements the editor cut out of its text, in order (MySQL on one
 /// connection). `request_id` names the run for `cancel_query`. A statement
 /// that fails is an outcome, not an error of the call.

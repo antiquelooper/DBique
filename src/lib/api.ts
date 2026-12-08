@@ -205,8 +205,6 @@ export const api = {
   /** filter: Redis glob or substring for keys; elsewhere a case-insensitive name substring. */
   listObjects: (id: string, path: string[], filter: string | null) =>
     invoke<ObjectNode[]>("list_objects", { id, path, filter }),
-  execute: (id: string, query: string, database: string | null) =>
-    invoke<QueryResult>("execute", { id, query, database }),
   /** MySQL: runs the statements in order on one connection. A failed statement is an outcome, not a rejection. `requestId` names the run for `cancelQuery`. */
   executeScript: (
     id: string,
