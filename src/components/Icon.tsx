@@ -92,6 +92,7 @@ export function IconButton({
   onClick,
   disabled,
   pressed,
+  danger,
 }: {
   icon: IconName;
   label: string;
@@ -99,11 +100,13 @@ export function IconButton({
   disabled?: boolean;
   /** Set for an on/off toggle. */
   pressed?: boolean;
+  /** Turns red on hover: the action deletes. */
+  danger?: boolean;
 }) {
   return (
     <button
       type="button"
-      className="icon-btn"
+      className={danger ? "icon-btn danger" : "icon-btn"}
       aria-label={label}
       aria-pressed={pressed}
       title={label}

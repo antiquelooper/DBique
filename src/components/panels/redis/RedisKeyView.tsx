@@ -347,11 +347,10 @@ export function RedisKeyView({
             onClick={applyTtl}
           />
         </div>
-        <button
-          type="button"
-          className="btn square danger"
-          title={tr("rdmenu.deleteKeyTitle")}
-          aria-label={tr("rdmenu.deleteKeyTitle")}
+        <IconButton
+          icon="trash"
+          danger
+          label={tr("rdmenu.deleteKeyTitle")}
           onClick={() =>
             setDialog({
               type: "confirm",
@@ -363,23 +362,15 @@ export function RedisKeyView({
               },
             })
           }
-        >
-          <Icon name="trash" />
-        </button>
-        <button
-          type="button"
-          className="btn square"
-          title={tr("common.refresh")}
-          aria-label={tr("common.refresh")}
+        />
+        <IconButton
+          icon="refresh"
+          label={tr("common.refresh")}
           onClick={reload}
-        >
-          <Icon name="refresh" />
-        </button>
-        <button
-          type="button"
-          className="btn square primary"
-          title={tr("rediscli.showCommandTip")}
-          aria-label={tr("rediscli.showCommand")}
+        />
+        <IconButton
+          icon="code"
+          label={tr("rediscli.showCommand")}
           disabled={!info}
           onClick={() =>
             host.copy(
@@ -393,28 +384,14 @@ export function RedisKeyView({
               tr("rediscli.commandCopied"),
             )
           }
-        >
-          <Icon name="code" />
-        </button>
-        <button
-          type="button"
-          className="btn square"
-          title={tr("rdmenu.reveal")}
-          aria-label={tr("rdmenu.reveal")}
+        />
+        <IconButton
+          icon="locate"
+          label={tr("rdmenu.reveal")}
           onClick={() => host.revealKey(conn.id, db, keyName)}
-        >
-          <Icon name="locate" />
-        </button>
+        />
         {preview && (
-          <button
-            type="button"
-            className="btn square"
-            title={tr("rkey.keepTip")}
-            aria-label={tr("rkey.keepAria")}
-            onClick={onKeep}
-          >
-            <Icon name="pin" />
-          </button>
+          <IconButton icon="pin" label={tr("rkey.keepTip")} onClick={onKeep} />
         )}
       </header>
 
@@ -440,7 +417,7 @@ export function RedisKeyView({
           <div className="key-bar">
             <button
               type="button"
-              className="btn primary"
+              className="btn compact"
               onClick={() => setDialog({ type: "row", row: null })}
             >
               <Icon name="plus" />
@@ -546,6 +523,7 @@ export function RedisKeyView({
                       />
                       <IconButton
                         icon="trash"
+                        danger
                         label={locked ?? tr("menus.deleteBtn")}
                         disabled={!!locked}
                         onClick={() => removeRow(row)}

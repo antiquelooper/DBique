@@ -27,7 +27,6 @@ export const en = {
   "rediscli.noMatch": "No match",
   "rediscli.notKey": '"{name}" is not a key in db{db}',
   "rediscli.showCommand": "Show command",
-  "rediscli.showCommandTip": "Copy the read command for this key",
   "rediscli.commandCopied": "the read command",
 } as const;
 
@@ -60,6 +59,5 @@ export const ko: Record<keyof typeof en, string> = {
   "rediscli.noMatch": "일치하는 명령이 없습니다",
   "rediscli.notKey": '"{name}"은(는) db{db}의 키가 아닙니다',
   "rediscli.showCommand": "명령 보기",
-  "rediscli.showCommandTip": "이 키를 읽는 명령을 복사합니다",
   "rediscli.commandCopied": "읽기 명령",
 };

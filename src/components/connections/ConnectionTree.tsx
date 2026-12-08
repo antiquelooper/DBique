@@ -947,6 +947,7 @@ function FolderItem({
             />
             <IconButton
               icon="trash"
+              danger
               label={t("tree.deleteFolder", { name: folder.name })}
               onClick={() => on.deleteFolder(folder)}
             />

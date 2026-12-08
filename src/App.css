@@ -480,9 +480,16 @@ samp {
   color: var(--muted);
 }
 
+/* Mixed from the text color, not --hover: rows use --hover too, so an icon on a hovered row
+   showed no highlight of its own. */
 .icon-btn:hover {
-  background: var(--hover);
+  background: color-mix(in srgb, var(--text) 12%, transparent);
   color: var(--text);
+}
+
+.icon-btn.danger:hover {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
 }
 
 .icon-btn:disabled {
@@ -3094,14 +3101,16 @@ input[type="radio"] {
 }
 
 /* The bar's buttons are the editor's main controls, so they are larger and brighter than the
-   24px muted icon buttons elsewhere. */
-.editor-bar .icon-btn {
+   24px muted icon buttons elsewhere; a key tab's header buttons are its main controls too. */
+.editor-bar .icon-btn,
+.key-header > .icon-btn {
   width: calc(var(--fs) * 28 / 13);
   height: calc(var(--fs) * 28 / 13);
   color: var(--text);
 }
 
-.editor-bar .icon-btn svg {
+.editor-bar .icon-btn svg,
+.key-header > .icon-btn svg {
   width: calc(var(--fs) * 19 / 13);
   height: calc(var(--fs) * 19 / 13);
 }
