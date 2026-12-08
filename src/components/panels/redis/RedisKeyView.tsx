@@ -137,7 +137,8 @@ export function RedisKeyView({
   const [name, setName] = useState(keyName);
   const [ttl, setTtl] = useState("");
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  // Bumped by each reload: a Load more begun before it belongs to the old rows.
+  // Bumped when a reload starts and when its rows land: a Load more begun before either
+  // belongs to the old rows (or to the old filter's cursor) and is dropped.
   const loads = useRef(0);
   const [menu, setMenu] = useState<{
     x: number;
@@ -159,6 +160,7 @@ export function RedisKeyView({
     ]).then(
       ([info, page]) => {
         if (!live) return;
+        loads.current++;
         setInfo(info);
         setTtl(ttlText(info.ttlMs));
         setRows(page.items);
@@ -167,6 +169,7 @@ export function RedisKeyView({
       },
       (e) => {
         if (!live) return;
+        loads.current++;
         setError(toAppError(e));
         setInfo(null);
         setRows([]);
