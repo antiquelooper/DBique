@@ -90,8 +90,10 @@ export function ConnectionDialog({
   const [error, setError] = useState<AppError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [trust, setTrust] = useState<Trust | null>(null);
-  // The user's choice for query history; null: never chose, so Production is off and the rest on.
+  // The user's choice for query history; null: never chose, so on. Production never records.
   const [history, setHistory] = useState<boolean | null>(null);
+  // Statements recorded so far: saving as Production deletes them.
+  const [recorded, setRecorded] = useState(0);
   const hostId = useId();
   const engineId = useId();
   const sshAuthId = useId();
@@ -105,6 +107,10 @@ export function ConnectionDialog({
     if (conn) {
       api.connectionSecrets(conn.id).then(setSecrets, () => {});
       api.historyEnabled(conn.id).then(setHistory, () => {});
+      api.historyList(conn.id).then(
+        (l) => setRecorded(l.length),
+        () => {},
+      );
     }
   }, [conn]);
 
@@ -740,11 +746,23 @@ export function ConnectionDialog({
               <input
                 type="checkbox"
                 checked={recordsHistory(history, form.production)}
+                disabled={form.production}
                 onChange={(e) => setHistory(e.target.checked)}
               />
               {t("history.record")}
             </label>
-            <p className="hint">{t("history.recordHint")}</p>
+            <p className="hint">
+              {t(
+                form.production
+                  ? "history.recordProduction"
+                  : "history.recordHint",
+              )}
+            </p>
+            {form.production && recorded > 0 && (
+              <p className="hint danger">
+                {t("history.productionDeletes", { n: recorded })}
+              </p>
+            )}
           </div>
         </div>
         {trust && (

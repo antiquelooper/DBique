@@ -194,9 +194,9 @@ test("statements show on one line, and durations read naturally", () => {
   assert.equal(formatDuration(184_000), "3 min 4 s");
 });
 
-test("history is on by default except for Production, and the choice wins", () => {
+test("history is on by default, never for Production, and the choice wins elsewhere", () => {
   assert.equal(recordsHistory(null, false), true);
   assert.equal(recordsHistory(null, true), false);
-  assert.equal(recordsHistory(true, true), true);
+  assert.equal(recordsHistory(true, true), false);
   assert.equal(recordsHistory(false, false), false);
 });

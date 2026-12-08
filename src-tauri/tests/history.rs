@@ -126,19 +126,13 @@ fn keeps_only_the_newest_thousand() {
 }
 
 #[test]
-fn production_is_off_by_default_and_the_choice_wins() {
+fn production_never_records_and_the_choice_wins_elsewhere() {
     let (dir, _store, prod) = store(true);
     assert!(!history::record(dir.path(), &prod, vec![entry(1)]).unwrap());
-    assert!(history::list(dir.path(), &prod.id).unwrap().is_empty());
-
+    // Not even when recording was chosen (before the connection became Production).
     history::set_preference(dir.path(), &prod.id, Some(true)).unwrap();
-    assert!(history::record(dir.path(), &prod, vec![entry(2)]).unwrap());
-    assert_eq!(history::list(dir.path(), &prod.id).unwrap().len(), 1);
-
-    // Back to the default: Production records nothing again; the old statements stay.
-    history::set_preference(dir.path(), &prod.id, None).unwrap();
-    assert!(!history::record(dir.path(), &prod, vec![entry(3)]).unwrap());
-    assert_eq!(history::list(dir.path(), &prod.id).unwrap().len(), 1);
+    assert!(!history::record(dir.path(), &prod, vec![entry(2)]).unwrap());
+    assert!(history::list(dir.path(), &prod.id).unwrap().is_empty());
 
     // A normal connection records by default and can be turned off.
     let (dir, _store, normal) = store(false);

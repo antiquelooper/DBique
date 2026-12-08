@@ -201,7 +201,9 @@ export function HistoryPanel({
         </select>
       </div>
       {!recordsHistory(choice, conn.production) && (
-        <p className="history-note warn">{t("history.off")}</p>
+        <p className="history-note warn">
+          {t(conn.production ? "history.offProduction" : "history.off")}
+        </p>
       )}
       <div className="history-list">
         {error ? (

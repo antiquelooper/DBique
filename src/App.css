@@ -1274,6 +1274,10 @@ input[type="radio"] {
   color: var(--muted);
 }
 
+.hint.danger {
+  color: var(--danger);
+}
+
 .field {
   display: contents;
 }

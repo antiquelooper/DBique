@@ -1,8 +1,9 @@
 //! Query history: what ran in a query tab, per connection. One JSON line per
 //! statement in `<config>/history/<connection id>.jsonl`, appended and synced, cut back to the
 //! newest `MAX_ENTRIES` once `TRIM_SLACK` more have piled up. Whether a connection records at
-//! all is a preference kept beside the files (`enabled.json`); unset, it is on unless the
-//! connection is Production, whose statements often carry real data in their literals.
+//! all is a preference kept beside the files (`enabled.json`), on when unset. Production
+//! connections never record: their statements carry real data in their literals, and the
+//! file is plain text.
 
 use std::collections::HashMap;
 use std::fs;
@@ -145,9 +146,9 @@ pub fn set_preference(dir: &Path, conn_id: &str, enabled: Option<bool>) -> Resul
     )
 }
 
-/// Does this connection's history record: the user's choice, else on unless Production.
+/// Does this connection's history record: never for Production, else the user's choice (on by default).
 pub fn records(dir: &Path, conn: &Connection) -> Result<bool> {
-    Ok(preference(dir, &conn.id)?.unwrap_or(!conn.production))
+    Ok(!conn.production && preference(dir, &conn.id)?.unwrap_or(true))
 }
 
 /// Records `entries` if the connection's history is on. Returns whether anything was written.

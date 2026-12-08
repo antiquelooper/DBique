@@ -242,6 +242,11 @@ impl Store {
         if ai.acp_agent == AcpAgent::Custom {
             ai.acp_agent = AcpAgent::from_command(&ai.acp_command);
         }
+        // Production connections keep no history: this removes what an older version recorded.
+        // Best effort, as a file that cannot be removed must not stop the app from starting.
+        for conn in tree.connections.iter().filter(|c| c.production) {
+            let _ = crate::history::clear(&dir, &conn.id);
+        }
         Ok(Self {
             dir,
             tree,
@@ -322,6 +327,10 @@ impl Store {
             *slot = conn.clone();
         }
         self.commit(tree)?;
+        // The settings are saved even if this fails; the error says the history is still there.
+        if conn.production {
+            crate::history::clear(&self.dir, &conn.id)?;
+        }
         Ok(conn)
     }
 
@@ -1348,6 +1357,68 @@ mod tests {
             store.tree().folders[1].parent_id,
             None,
             "a failed move changes nothing"
+        );
+    }
+
+    #[test]
+    fn duplicates_a_connection_right_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::load(dir.path().to_path_buf()).unwrap();
+        let x = store.save_connection(conn("x", None)).unwrap();
+        let y = store.save_connection(conn("y", None)).unwrap();
+        crate::history::set_preference(dir.path(), &x.id, Some(false)).unwrap();
+
+        let copy = store.duplicate_connection(&x.id, "x (copy)").unwrap();
+        assert_ne!(copy.id, x.id);
+        assert_eq!(
+            copy,
+            Connection {
+                id: copy.id.clone(),
+                name: "x (copy)".into(),
+                ..x.clone()
+            }
+        );
+        let order: Vec<_> = store.tree().connections.iter().map(|c| &c.id).collect();
+        assert_eq!(order, [&x.id, &copy.id, &y.id]);
+        assert_eq!(
+            crate::history::preference(dir.path(), &copy.id).unwrap(),
+            Some(false)
+        );
+        assert!(matches!(
+            store.duplicate_connection("missing", "z"),
+            Err(AppError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn production_connections_keep_no_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::load(dir.path().to_path_buf()).unwrap();
+        let mut x = store.save_connection(conn("x", None)).unwrap();
+        let ran = || {
+            vec![crate::history::Entry {
+                at: 1,
+                db: None,
+                statement: "SELECT email FROM users".into(),
+                duration_ms: 1,
+                ok: true,
+                error: None,
+                rows: Some(1),
+                affected: None,
+            }]
+        };
+        crate::history::set_preference(dir.path(), &x.id, Some(true)).unwrap();
+        assert!(crate::history::record(dir.path(), &x, ran()).unwrap());
+
+        x.production = true;
+        let x = store.save_connection(x).unwrap();
+        assert!(
+            crate::history::list(dir.path(), &x.id).unwrap().is_empty(),
+            "turning Production on deletes what was recorded"
+        );
+        assert!(
+            !crate::history::record(dir.path(), &x, ran()).unwrap(),
+            "nothing is recorded, whatever the user chose"
         );
     }
 

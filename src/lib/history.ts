@@ -92,9 +92,9 @@ export async function clearHistory(connId: string) {
   for (const listener of clearedListeners) listener(connId);
 }
 
-/** Whether a connection's history records, given what the user chose (null: never chose). */
+/** Whether a connection's history records: never for Production, else what the user chose (null: never chose, so on). */
 export const recordsHistory = (choice: boolean | null, production: boolean) =>
-  choice ?? !production;
+  !production && (choice ?? true);
 
 // What the history panel shows.
 
