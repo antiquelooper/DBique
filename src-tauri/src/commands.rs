@@ -132,6 +132,22 @@ pub async fn delete_connection(state: State<'_, AppState>, id: String) -> Result
     deleted
 }
 
+/// Saves a copy of connection `id` named `name`, with its stored password and SSH secret.
+#[tauri::command]
+pub async fn duplicate_connection(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<Connection> {
+    let copy = state.store()?.duplicate_connection(&id, &name)?;
+    let copy_secret = |account: fn(&str) -> String| {
+        let secret = state.secrets.get(&account(&id))?;
+        state.secrets.apply(&account(&copy.id), secret.as_deref())
+    };
+    copy_secret(Secrets::conn_account).and(copy_secret(Secrets::ssh_account))?;
+    Ok(copy)
+}
+
 #[tauri::command]
 pub async fn test_connection(
     state: State<'_, AppState>,

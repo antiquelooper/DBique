@@ -67,11 +67,12 @@ For services whose cluster address starts with `mongodb+srv://` (for example Mon
 
 DBique does not connect when you save or click Test, but the first time you expand a connection or run a query. If the server does not respond within 10 seconds, the attempt counts as failed. When a connection fails, the error appears at that spot in the sidebar or in the results area. For fixes, see Troubleshooting in [Shortcuts and tips](11-tips.md).
 
-### Editing and deleting a connection
+### Editing, duplicating and deleting a connection
 
 - Edit: right-click the connection and choose **Edit**, or click the pencil button that appears when you hover over the row.
 - When editing, leaving Password empty keeps the stored password. To remove the password, check **Clear stored password**.
-- Delete: choose **Delete** from the right-click menu or click the trash button; a confirmation appears. The connection and its stored password are deleted together.
+- Duplicate: right-click the connection and choose **Duplicate**. A `name (copy)` connection with the same settings and stored passwords (including the SSH password or key passphrase) appears right below the original, and its edit dialog opens. Cancelling the dialog keeps the copy.
+- Delete: choose **Delete** from the right-click menu; a confirmation appears. The connection and its stored password are deleted together.
 
 ## Organizing with folders
 

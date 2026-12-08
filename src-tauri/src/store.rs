@@ -325,6 +325,31 @@ impl Store {
         Ok(conn)
     }
 
+    /// A copy of connection `id` named `name`, placed right after it. Its query history
+    /// choice comes along; its secrets are the keyring's, so the caller copies those.
+    pub fn duplicate_connection(&mut self, id: &str, name: &str) -> Result<Connection> {
+        let at = self
+            .tree
+            .connections
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or_else(|| AppError::NotFound(format!("Connection {id} not found")))?;
+        let mut copy = Connection {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.to_string(),
+            ..self.tree.connections[at].clone()
+        };
+        validate_connection(&mut copy)?;
+        let mut tree = self.tree.clone();
+        tree.connections.insert(at + 1, copy.clone());
+        self.commit(tree)?;
+        // The copy is saved either way; a lost choice only falls back to the default.
+        if let Ok(Some(on)) = crate::history::preference(&self.dir, id) {
+            let _ = crate::history::set_preference(&self.dir, &copy.id, Some(on));
+        }
+        Ok(copy)
+    }
+
     /// Moves a connection into `folder_id` (None: the root), in front of the connection `before`
     /// (None: last). Only its place changes, so the secrets and an open session stay.
     pub fn move_connection(

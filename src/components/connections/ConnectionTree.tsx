@@ -107,6 +107,8 @@ export interface TreeActions {
   connect: (conn: Connection) => void;
   /** Closes the session (and its Redis streams); the next use connects again. */
   disconnect: (conn: Connection) => void;
+  /** Saves a copy with the same settings and secrets, then opens it for editing. */
+  duplicateConnection: (conn: Connection) => void;
   newFolder: (parentId: string | null) => void;
   editFolder: (folder: Folder) => void;
   deleteFolder: (folder: Folder) => void;
@@ -1090,6 +1092,10 @@ function ConnectionItem({
                 {
                   label: t("common.edit"),
                   onSelect: () => on.editConnection(conn),
+                },
+                {
+                  label: t("tree.duplicate"),
+                  onSelect: () => on.duplicateConnection(conn),
                 },
                 {
                   label: t("common.delete"),

@@ -148,6 +148,9 @@ export const api = {
   moveFolder: (id: string, parentId: string | null, before: string | null) =>
     invoke<void>("move_folder", { id, parentId, before }),
   deleteConnection: (id: string) => invoke<void>("delete_connection", { id }),
+  /** Saves a copy named `name` right after it, with its stored password and SSH secret. */
+  duplicateConnection: (id: string, name: string) =>
+    invoke<Connection>("duplicate_connection", { id, name }),
   /** password / sshSecret: null uses the stored one of conn.id. Goes through the SSH tunnel when conn has one. */
   testConnection: (
     conn: Connection,

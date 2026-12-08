@@ -609,6 +609,19 @@ export default function App() {
           reload();
         },
       }),
+    duplicateConnection: async (conn) => {
+      try {
+        const copy = await api.duplicateConnection(
+          conn.id,
+          t("tree.duplicateName", { name: conn.name }),
+        );
+        // Opened for editing: a copy is mostly made to change the host or database.
+        setDialog({ type: "connection", conn: copy, folderId: copy.folderId });
+      } catch (e) {
+        host.notify(toAppError(e).message, "error");
+      }
+      reload();
+    },
     connect: async (conn) => {
       if (needsHostKey(conn) && !(await actions.trustHostKey(conn))) return;
       try {
