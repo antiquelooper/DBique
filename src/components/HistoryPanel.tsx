@@ -105,6 +105,8 @@ export function HistoryPanel({
   const [db, setDb] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
 
+  // `conn` is a new object after each save: saving as Production deletes the history and the
+  // Record choice may have changed, so the panel loads again rather than show what is gone.
   const load = useCallback(async () => {
     try {
       const [list, pref] = await Promise.all([
@@ -117,7 +119,7 @@ export function HistoryPanel({
     } catch (e) {
       setError(toAppError(e).message);
     }
-  }, [conn.id]);
+  }, [conn]);
   useEffect(() => {
     load();
     // New runs show up while the panel is open.
