@@ -220,6 +220,23 @@ async fn ai_run_reads_are_bounded() {
         shown.len()
     );
 
+    // On a list over the size cap, a range whose bounds cap the reply runs; a whole one does not.
+    let big = format!("{PREFIX}big");
+    for chunk in 0..10 {
+        send(&manager, |p| {
+            let cmd = p.cmd("RPUSH").arg(&big);
+            for i in chunk * 10_001..(chunk + 1) * 10_001 {
+                cmd.arg(i);
+            }
+            cmd.ignore();
+        })
+        .await;
+    }
+    let reply = run(&session, &format!("LRANGE {big} 0 500")).await;
+    assert_eq!((reply.rows.len(), reply.truncated), (501, false));
+    let message = refused(&session, &format!("LRANGE {big} 0 -1")).await;
+    assert!(message.contains("smaller range"), "{message}");
+
     clean(&manager).await;
 }
 
