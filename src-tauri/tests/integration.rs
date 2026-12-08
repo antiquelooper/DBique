@@ -1237,26 +1237,6 @@ async fn mcp_mysql_describes_schema() {
     // Row data stays out: only the schema is read.
     assert!(!described.contains("선물 포장 요청"), "{described}");
 
-    let plan = tool(
-        &mut server,
-        "explain",
-        json!({ "database": "shop", "query": "SELECT * FROM orders WHERE id = 1;" }),
-    )
-    .await
-    .unwrap();
-    let (header, rows) = plan.split_once('\n').unwrap();
-    assert!(header.starts_with("id\tselect_type\ttable"), "{plan}");
-    assert!(rows.contains("orders"), "{plan}");
-
-    let refused = tool(
-        &mut server,
-        "explain",
-        json!({ "database": "shop", "query": "DELETE FROM orders" }),
-    )
-    .await
-    .unwrap_err();
-    assert!(refused.contains("SELECT or WITH"), "{refused}");
-
     let missing = tool(
         &mut server,
         "describe_table",

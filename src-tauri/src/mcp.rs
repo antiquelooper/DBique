@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::db::mongo::{self, CollectionDescription};
 use crate::db::mysql::{self, TableDescription, TableInfo};
 use crate::db::redis::{self, KeySample};
-use crate::db::{Capped, FIELD_LIMIT, LIST_LIMIT, QueryResult, Session, target_db};
+use crate::db::{Capped, FIELD_LIMIT, LIST_LIMIT, Session, target_db};
 use crate::error::{AppError, Result};
 use crate::secrets::{self, Secrets};
 use crate::ssh::Tunnel;
@@ -32,7 +32,8 @@ struct Tool {
     arg: Option<(&'static str, &'static str)>,
 }
 
-const MYSQL_TOOLS: [Tool; 4] = [
+// No EXPLAIN tool: MySQL reads const tables while planning, so a plan's `Extra` leaks row values.
+const MYSQL_TOOLS: [Tool; 3] = [
     Tool {
         name: "list_databases",
         description: "List the databases (schemas) on the server, without the system schemas.",
@@ -47,12 +48,6 @@ const MYSQL_TOOLS: [Tool; 4] = [
         name: "describe_table",
         description: "Show a table's columns (type, nullability, key, default, extra), indexes and foreign keys.",
         arg: Some(("table", "Table name.")),
-    },
-    Tool {
-        name: "explain",
-        description: "Show the execution plan (EXPLAIN) of one SELECT or WITH query without running it. \
-                      ANALYZE, writes and multiple statements are refused.",
-        arg: Some(("query", "A single SELECT or WITH query.")),
     },
 ];
 
@@ -259,7 +254,7 @@ impl Server {
             .ok_or_else(|| AppError::Invalid(format!("Unknown tool {name:?}")))?;
         let args = params.get("arguments").unwrap_or(&Value::Null);
         let database = string_arg(args, "database")?;
-        let mut subject = match tool.arg {
+        let subject = match tool.arg {
             Some((key, _)) => Some(
                 string_arg(args, key)?
                     .map(str::trim)
@@ -269,13 +264,6 @@ impl Server {
             ),
             None => None,
         };
-        // Refused before connecting, so a rejected statement never reaches the server.
-        if name == "explain" {
-            subject = subject
-                .as_deref()
-                .map(mysql::explain_statement)
-                .transpose()?;
-        }
 
         let session = self.session().await?;
         let db = target_db(&self.conn, database);
@@ -300,8 +288,6 @@ impl Server {
                     &mysql::describe_table(pool, db, subject).await?,
                 )
             }
-            // `subject` is the validated `EXPLAIN ...` statement here.
-            (Session::MySql(pool), "explain") => plan(&mysql::execute(pool, subject, db).await?),
             (Session::Mongo(client), "list_databases") => {
                 list(mongo::list_databases(client).await?, false)
             }
@@ -457,24 +443,6 @@ fn table_description(db: &str, table: &str, d: &TableDescription) -> String {
     out
 }
 
-/// The plan as tab-separated columns, header first.
-fn plan(result: &QueryResult) -> String {
-    let cell = |v: &Value| match v {
-        Value::Null => "NULL".to_owned(),
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    };
-    let mut out = result.columns.join("\t");
-    for row in &result.rows {
-        out.push('\n');
-        out.push_str(&row.iter().map(cell).collect::<Vec<_>>().join("\t"));
-    }
-    if result.truncated {
-        out.push_str("\n(truncated)");
-    }
-    out
-}
-
 fn collection_description(db: &str, collection: &str, d: &CollectionDescription) -> String {
     let mut out = format!("{db}.{collection}: {} documents sampled\n", d.sampled);
     section(
@@ -597,7 +565,7 @@ mod tests {
         for (kind, names) in [
             (
                 Kind::Mysql,
-                vec!["list_databases", "list_tables", "describe_table", "explain"],
+                vec!["list_databases", "list_tables", "describe_table"],
             ),
             (
                 Kind::Mongodb,
@@ -661,20 +629,6 @@ mod tests {
         assert!(is_error && text.contains("must be a string"), "{text}");
         let (is_error, text) = call(Kind::Redis, "key_patterns", json!({ "database": 2 })).await;
         assert!(is_error && text.contains("`database`"), "{text}");
-
-        for query in [
-            "delete from t",
-            "analyze select 1",
-            "select 1; drop table t",
-            "",
-        ] {
-            let (is_error, text) = call(Kind::Mysql, "explain", json!({ "query": query })).await;
-            assert!(is_error, "{query:?}");
-            assert!(
-                text.contains("explained") || text.contains("`query`"),
-                "{text}"
-            );
-        }
     }
 
     #[test]

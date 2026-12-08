@@ -677,29 +677,6 @@ pub async fn describe_table(pool: &Pool, db: &str, table: &str) -> Result<TableD
     })
 }
 
-/// `EXPLAIN` over exactly one SELECT/WITH statement, ready for `execute`. Anything else is
-/// refused: `EXPLAIN ANALYZE` runs the statement, and a second statement could be a write.
-/// A `;` inside a string literal is refused too; the check does not parse SQL.
-pub fn explain_statement(query: &str) -> Result<String> {
-    let query = query.trim();
-    let query = query.strip_suffix(';').unwrap_or(query).trim_end();
-    if query.contains(';') {
-        return Err(AppError::Invalid(
-            "Only a single statement can be explained".into(),
-        ));
-    }
-    let keyword = query
-        .split(|c: char| !c.is_ascii_alphabetic())
-        .next()
-        .unwrap_or_default();
-    if !keyword.eq_ignore_ascii_case("select") && !keyword.eq_ignore_ascii_case("with") {
-        return Err(AppError::Invalid(
-            "Only SELECT or WITH queries can be explained".into(),
-        ));
-    }
-    Ok(format!("EXPLAIN {query}"))
-}
-
 pub(super) fn quote_ident(name: &str) -> String {
     format!("`{}`", name.replace('`', "``"))
 }
@@ -826,38 +803,6 @@ mod tests {
     #[test]
     fn quotes_identifiers() {
         assert_eq!(quote_ident("a`b"), "`a``b`");
-    }
-
-    #[test]
-    fn explain_accepts_one_select() {
-        assert_eq!(
-            explain_statement(" select 1; ").unwrap(),
-            "EXPLAIN select 1"
-        );
-        assert_eq!(
-            explain_statement("WITH x AS (SELECT 1) SELECT * FROM x").unwrap(),
-            "EXPLAIN WITH x AS (SELECT 1) SELECT * FROM x"
-        );
-        assert!(explain_statement("SELECT*FROM t").is_ok());
-    }
-
-    #[test]
-    fn explain_refuses_everything_else() {
-        for query in [
-            "analyze select 1",
-            "ANALYZE TABLE t",
-            "delete from t",
-            "select 1; drop table t",
-            "select 1;;",
-            "selectx 1",
-            "",
-            " ; ",
-        ] {
-            assert!(
-                matches!(explain_statement(query), Err(AppError::Invalid(_))),
-                "{query:?}"
-            );
-        }
     }
 
     #[test]
