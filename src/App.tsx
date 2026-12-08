@@ -203,7 +203,8 @@ export default function App() {
       const choice = await new Promise<KeepChoice | null>((settle) =>
         setDialog({ type: "keepTabs", count: saved.tabs.length, settle }),
       );
-      setDialog(null);
+      // Only its own question: a dialog that replaced it stays.
+      setDialog((cur) => (cur?.type === "keepTabs" ? null : cur));
       if (choice === null) {
         event.preventDefault();
         return;
@@ -355,12 +356,21 @@ export default function App() {
             : x,
         ),
       );
+    let cancelling = false;
     const action = cancel && {
       label: t("common.cancel"),
       onClick: () => {
+        cancelling = true;
         settle("busy", t("shell.cancelling"));
-        // Back to the working text, so the user can see the cancel did not take and try again.
-        cancel().catch(() => settle("busy", busy));
+        // Back to the working text, so the user can see the cancel did not take and try again;
+        // a job that already ended keeps its outcome.
+        cancel().catch(() =>
+          setNotices((n) =>
+            n.map((x) =>
+              x.id === id && x.tone === "busy" ? { ...x, text: busy } : x,
+            ),
+          ),
+        );
       },
     };
     setNotices((n) => [...n, { id, tone: "busy", text: busy, action }]);
@@ -374,7 +384,10 @@ export default function App() {
         setTimeout(drop, NOTICE_MS);
       }
     } catch (e) {
-      settle("error", `${failed}: ${toAppError(e).message}`);
+      const { message } = toAppError(e);
+      // The user asked for this end: not an error, but it stays, since it says how far the job got.
+      if (cancelling && message.startsWith("Cancelled")) settle("ok", message);
+      else settle("error", `${failed}: ${message}`);
     }
   };
 
