@@ -129,7 +129,24 @@ export default function App() {
   const [revealOn, setRevealOn] = useStored<boolean>("redis.reveal", false);
   // Bumped per connection when keys are created, renamed or deleted, so the tree refetches them.
   const [keyEpochs, setKeyEpochs] = useState<Record<string, number>>({});
-  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [dialog, setDialogState] = useState<Dialog | null>(null);
+  const dialogNow = useRef<Dialog | null>(null);
+  // One slot for every dialog: a question it replaces is answered as cancelled, so its caller
+  // (an awaiting Apply, the window closing) does not wait forever.
+  const setDialog = useCallback(
+    (next: Dialog | null | ((cur: Dialog | null) => Dialog | null)) => {
+      const cur = dialogNow.current;
+      const d = typeof next === "function" ? next(cur) : next;
+      if (d === cur) return;
+      dialogNow.current = d;
+      if (cur?.type === "ask") cur.settle(false);
+      else if (cur?.type === "prompt" || cur?.type === "keepTabs") {
+        cur.settle(null);
+      }
+      setDialogState(d);
+    },
+    [],
+  );
   // The sidebar header's "…" menu (import/export, updates), opened under its button.
   const [connMenu, setConnMenu] = useState<{ x: number; y: number } | null>(
     null,
@@ -198,7 +215,7 @@ export default function App() {
     return () => {
       unlisten.then((off) => off());
     };
-  }, []);
+  }, [setDialog]);
 
   // Once the connections are known, open the tabs the last session kept.
   const restored = useRef(false);
