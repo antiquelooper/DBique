@@ -406,7 +406,7 @@ function ColumnRow({
                   )
                 }
               />
-              on update now
+              {t("panels.edit.onUpdateNow")}
             </label>
           )}
           {c.def.generated && (
