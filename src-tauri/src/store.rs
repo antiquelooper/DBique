@@ -1423,6 +1423,48 @@ mod tests {
     }
 
     #[test]
+    fn start_up_clears_what_an_older_version_recorded_for_production() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::load(dir.path().to_path_buf()).unwrap();
+        let prod = store.save_connection(conn("prod", None)).unwrap();
+        let other = store.save_connection(conn("other", None)).unwrap();
+        let ran = vec![crate::history::Entry {
+            at: 1,
+            db: None,
+            statement: "SELECT 1".into(),
+            duration_ms: 1,
+            ok: true,
+            error: None,
+            rows: Some(1),
+            affected: None,
+        }];
+        for c in [&prod, &other] {
+            assert!(crate::history::record(dir.path(), c, ran.clone()).unwrap());
+        }
+        // An older version saved Production without clearing the history it had recorded.
+        let path = dir.path().join(CONNECTIONS_FILE);
+        let mut file: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        for c in file["connections"].as_array_mut().unwrap() {
+            if c["id"] == prod.id.as_str() {
+                c["production"] = true.into();
+            }
+        }
+        fs::write(&path, file.to_string()).unwrap();
+
+        Store::load(dir.path().to_path_buf()).unwrap();
+        assert!(
+            crate::history::list(dir.path(), &prod.id)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            crate::history::list(dir.path(), &other.id).unwrap().len(),
+            1
+        );
+    }
+
+    #[test]
     fn version_1_files_keep_their_name_order() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(

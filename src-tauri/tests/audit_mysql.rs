@@ -7,16 +7,18 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use dbique_lib::db::mysql::dump::restore::{RestoreOptions, RestoreScan, restore_with, scan};
-use dbique_lib::db::mysql::exec::{Job, Runs, ScriptOptions, count_rows, run_script};
+use dbique_lib::db::mysql::dump::{DumpOptions, dump_with};
+use dbique_lib::db::mysql::exec::{Job, Runs, ScriptOptions, cancel, count_rows, run_script};
 use dbique_lib::db::mysql::tools::query_export;
 use dbique_lib::db::mysql::tools::sync::{self, SchemaDefs, SyncOptions};
 use dbique_lib::db::mysql::tools::transfer::{
     ExportFormat, ImportOptions, export_table, import_csv, import_pick,
 };
-use dbique_lib::db::result_export::{ROW_CAP, ResultFormat};
+use dbique_lib::db::result_export::{ROW_CAP, ResultFormat, part_path};
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::error::AppError;
 use dbique_lib::store::{Connection, Kind};
+use mysql_async::prelude::Queryable;
 use serde_json::{Value, json};
 
 const PASSWORD: &str = "dbique";
@@ -835,6 +837,186 @@ async fn a_result_export_that_hits_its_cap_leaves_no_statement_running() {
         );
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(ctx.running(&marker).await, json!(0), "still running");
+        ctx.done().await;
+    }
+}
+
+// --- Cancel ---
+
+/// Waits until a statement of this test (one whose text holds `marker`) is in `state`.
+async fn until(ctx: &Ctx, state: &str, marker: &str) {
+    let check = format!(
+        "SELECT COUNT(*) FROM information_schema.PROCESSLIST \
+         WHERE STATE = '{state}' AND INFO LIKE '%{marker}%' AND ID <> CONNECTION_ID()"
+    );
+    let started = Instant::now();
+    while ctx.scalar("mysql", &check).await == json!(0) {
+        assert!(started.elapsed() < Duration::from_secs(20), "never {state}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// `path` still holds what it held before the cancelled job, and no part file is left.
+fn untouched(path: &Path) {
+    assert_eq!(read(path), "earlier");
+    assert!(!part_path(path).exists());
+}
+
+const WAITING_FOR_LOCK: &str = "Waiting for table metadata lock";
+
+#[tokio::test]
+async fn a_dump_cancelled_while_it_reads_keeps_the_earlier_file() {
+    for ctx in Ctx::servers("cancel_dump").await {
+        ctx.run("CREATE TABLE a_first (id INT)").await;
+        ctx.run("INSERT INTO a_first VALUES (1)").await;
+        ctx.run("CREATE TABLE z_held (id INT)").await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dump.sql");
+        std::fs::write(&path, "earlier").unwrap();
+        // Another session's write lock makes the dump wait on the second table, file already open.
+        let mut holder = ctx.pool().get_conn().await.unwrap();
+        holder
+            .query_drop(format!("LOCK TABLES {}.z_held WRITE", ctx.db))
+            .await
+            .unwrap();
+        let runs = Runs::default();
+        let job = runs.start("dump");
+        let stop = async {
+            until(&ctx, WAITING_FOR_LOCK, "z_held").await;
+            assert!(cancel(ctx.pool(), &runs, "dump").await.unwrap());
+        };
+        let options = DumpOptions::default();
+        let (dumped, ()) =
+            tokio::join!(dump_with(ctx.pool(), &ctx.db, &path, &options, &job), stop);
+        holder.query_drop("UNLOCK TABLES").await.unwrap();
+        drop(holder);
+        let err = dumped.unwrap_err();
+        assert!(
+            matches!(&err, AppError::Query(m) if m == "Cancelled. The file was not written."),
+            "{err}"
+        );
+        untouched(&path);
+        ctx.done().await;
+    }
+}
+
+#[tokio::test]
+async fn an_import_cancelled_while_a_batch_runs_inserts_nothing() {
+    for ctx in Ctx::servers("cancel_import").await {
+        ctx.run("CREATE TABLE slow_in (id INT)").await;
+        // The first row sleeps, so the import is still on its first batch when the cancel comes.
+        ctx.run(
+            "CREATE TRIGGER slow_in_wait BEFORE INSERT ON slow_in FOR EACH ROW \
+             BEGIN IF NEW.id = 1 THEN SET @it_wait = SLEEP(30); END IF; END",
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("in.csv");
+        // More rows than one batch: the next batch sees the cancel if the killed one still lands.
+        let rows: String = (1..=1200).map(|i| format!("{i}\n")).collect();
+        std::fs::write(&path, format!("id\n{rows}")).unwrap();
+        let pick = import_pick(ctx.pool(), &ctx.db, "slow_in", path)
+            .await
+            .unwrap();
+        let options = ImportOptions {
+            delimiter: ",".into(),
+            has_header: true,
+            mapping: vec![Some("id".into())],
+            empty_as_null: false,
+        };
+        let runs = Runs::default();
+        let job = runs.start("import");
+        let started = Instant::now();
+        let stop = async {
+            // Inside a trigger the process list shows the trigger's statement.
+            until(&ctx, "User sleep", "@it_wait").await;
+            assert!(cancel(ctx.pool(), &runs, "import").await.unwrap());
+        };
+        let (imported, ()) = tokio::join!(
+            import_csv(ctx.pool(), &ctx.db, "slow_in", &pick.token, &options, &job),
+            stop
+        );
+        let err = imported.unwrap_err();
+        assert!(
+            matches!(&err, AppError::Query(m) if m == "Cancelled. Nothing was imported."),
+            "{err}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(20));
+        assert_eq!(
+            ctx.scalar(&ctx.db, "SELECT COUNT(*) FROM slow_in").await,
+            json!(0)
+        );
+        ctx.done().await;
+    }
+}
+
+/// Cancel pressed while the save dialog was open: the export never starts.
+#[tokio::test]
+async fn an_export_cancelled_before_it_starts_writes_nothing() {
+    for ctx in Ctx::servers("cancel_export").await {
+        ctx.run("CREATE TABLE t (id INT)").await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.csv");
+        std::fs::write(&path, "earlier").unwrap();
+        let runs = Runs::default();
+        let job = runs.start("export");
+        assert!(cancel(ctx.pool(), &runs, "export").await.unwrap());
+        let err = export_table(ctx.pool(), &ctx.db, "t", ExportFormat::Csv, &path, &job)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, AppError::Query(m) if m == "Cancelled"),
+            "{err}"
+        );
+        untouched(&path);
+        ctx.done().await;
+    }
+}
+
+#[tokio::test]
+async fn a_sync_cancelled_while_a_statement_waits_stops_there() {
+    for ctx in Ctx::servers("cancel_sync").await {
+        let (a, b) = (ctx.db.clone(), ctx.other.clone());
+        let held = "CREATE TABLE sync_held (id INT NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB";
+        ctx.sql(&b, held).await;
+        ctx.sql(&a, &held.replace("PRIMARY", "v INT NULL, PRIMARY"))
+            .await;
+        ctx.sql(
+            &a,
+            "CREATE TABLE sync_new (id INT NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB",
+        )
+        .await;
+        let (da, dbb) = (defs(&ctx, &a, true).await, defs(&ctx, &b, false).await);
+        // An open transaction that read the table holds its metadata lock, so the ALTER waits.
+        let mut holder = ctx.pool().get_conn().await.unwrap();
+        holder.query_drop("START TRANSACTION").await.unwrap();
+        holder
+            .query_drop(format!("SELECT * FROM {b}.sync_held"))
+            .await
+            .unwrap();
+        let options = SyncOptions::default();
+        let ids: Vec<String> = sync::plan(&da, &dbb, &options)
+            .unwrap()
+            .items
+            .iter()
+            .map(|i| i.id.clone())
+            .collect();
+        let runs = Runs::default();
+        let job = runs.start("sync");
+        let stop = async {
+            until(&ctx, WAITING_FOR_LOCK, "sync_held").await;
+            assert!(cancel(ctx.pool(), &runs, "sync").await.unwrap());
+        };
+        let (report, ()) = tokio::join!(
+            sync::apply::apply(ctx.pool(), &b, &da, &dbb, &options, &ids, &job),
+            stop
+        );
+        holder.query_drop("COMMIT").await.unwrap();
+        drop(holder);
+        let report = report.unwrap();
+        assert_eq!(report.error.as_deref(), Some("Cancelled"), "{report:?}");
+        assert_eq!(report.done, 0, "the ALTER runs first and was stopped");
+        assert_eq!(table_names(&ctx, &b).await, [json!("sync_held")]);
         ctx.done().await;
     }
 }
