@@ -42,6 +42,7 @@ import { invalidateSchema } from "./lib/complete/cache";
 import { fontVars, panelFont, useFonts } from "./lib/fonts";
 import type { ConfirmOptions, Host, PromptOptions } from "./lib/host";
 import { useT } from "./lib/i18n";
+import { cancelFailed, failedOutcome, settleNotice } from "./lib/jobNotice";
 import { pressed, tip, useKeymap } from "./lib/keymap";
 import { needsHostKey, trustHostKey } from "./lib/ssh";
 import {
@@ -342,35 +343,16 @@ export default function App() {
     cancel?: () => Promise<unknown>,
   ) => {
     const id = nextNotice++;
-    // The outcome drops the Cancel button; progress keeps it.
     const settle = (tone: Notice["tone"], text: string) =>
-      setNotices((n) =>
-        n.map((x) =>
-          x.id === id
-            ? {
-                ...x,
-                tone,
-                text,
-                action: tone === "busy" ? x.action : undefined,
-              }
-            : x,
-        ),
-      );
+      setNotices((n) => settleNotice(n, id, tone, text));
     let cancelling = false;
     const action = cancel && {
       label: t("common.cancel"),
       onClick: () => {
         cancelling = true;
         settle("busy", t("shell.cancelling"));
-        // Back to the working text, so the user can see the cancel did not take and try again;
-        // a job that already ended keeps its outcome.
-        cancel().catch(() =>
-          setNotices((n) =>
-            n.map((x) =>
-              x.id === id && x.tone === "busy" ? { ...x, text: busy } : x,
-            ),
-          ),
-        );
+        // Back to the working text, so the user can see the cancel did not take and try again.
+        cancel().catch(() => setNotices((n) => cancelFailed(n, id, busy)));
       },
     };
     setNotices((n) => [...n, { id, tone: "busy", text: busy, action }]);
@@ -384,10 +366,7 @@ export default function App() {
         setTimeout(drop, NOTICE_MS);
       }
     } catch (e) {
-      const { message } = toAppError(e);
-      // The user asked for this end: not an error, but it stays, since it says how far the job got.
-      if (cancelling && message.startsWith("Cancelled")) settle("ok", message);
-      else settle("error", `${failed}: ${message}`);
+      settle(...failedOutcome(cancelling, toAppError(e).message, failed));
     }
   };
 
