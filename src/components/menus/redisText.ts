@@ -30,23 +30,25 @@ export const command = (...words: string[]) => words.map(quoteArg).join(" ");
 
 /** The command that reads a key of this type (TYPE for anything else). */
 export function readCommand(type: string | null, key: string): string {
+  // The tree shows a name that is not UTF-8 already escaped like redis-cli; it only needs quotes.
+  const k = /\\x[0-9a-f]{2}/.test(key) ? `"${key}"` : quoteArg(key);
   switch (type) {
     case "string":
-      return command("GET", key);
+      return `GET ${k}`;
     case "hash":
-      return command("HGETALL", key);
+      return `HGETALL ${k}`;
     case "list":
-      return command("LRANGE", key, "0", "-1");
+      return `LRANGE ${k} 0 -1`;
     case "set":
-      return command("SMEMBERS", key);
+      return `SMEMBERS ${k}`;
     case "zset":
-      return command("ZRANGE", key, "0", "-1", "WITHSCORES");
+      return `ZRANGE ${k} 0 -1 WITHSCORES`;
     case "stream":
-      return command("XRANGE", key, "-", "+");
+      return `XRANGE ${k} - +`;
     case "ReJSON-RL":
-      return command("JSON.GET", key);
+      return `JSON.GET ${k}`;
     default:
-      return command("TYPE", key);
+      return `TYPE ${k}`;
   }
 }
 
