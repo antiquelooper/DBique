@@ -244,17 +244,19 @@ async fn mysql_sync_apply_stops_at_the_first_failure_and_says_how_far_it_got() {
     ctx.many(
         &ctx.a,
         &[
-            // Created first (CREATE TABLE statements come before ALTERs).
-            "CREATE TABLE a_new (id INT NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB",
+            // ALTERs run in table name order, before the CREATE TABLE statements.
+            "CREATE TABLE a_alt (id INT NOT NULL, note TEXT NULL, PRIMARY KEY (id)) ENGINE=InnoDB",
             "CREATE TABLE dup (id INT NOT NULL, code VARCHAR(10) NOT NULL, PRIMARY KEY (id), \
              UNIQUE KEY uq_code (code)) ENGINE=InnoDB",
             "CREATE TABLE z_after (id INT NOT NULL, note TEXT NULL, PRIMARY KEY (id)) ENGINE=InnoDB",
+            "CREATE TABLE z_new (id INT NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB",
         ],
     )
     .await;
     ctx.many(
         &ctx.b,
         &[
+            "CREATE TABLE a_alt (id INT NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB",
             // The same code twice: the unique index cannot be added.
             "CREATE TABLE dup (id INT NOT NULL, code VARCHAR(10) NOT NULL, PRIMARY KEY (id)) \
              ENGINE=InnoDB",
@@ -268,9 +270,11 @@ async fn mysql_sync_apply_stops_at_the_first_failure_and_says_how_far_it_got() {
     let b = ctx.defs(&ctx.b, false).await;
     let report = ctx.apply_all(&a, &b).await.unwrap();
 
-    assert_eq!(report.statements.len(), 3, "{:?}", report.statements);
+    assert_eq!(report.statements.len(), 4, "{:?}", report.statements);
     assert_eq!(report.done, 1);
-    assert!(report.statements[0].starts_with("CREATE TABLE"));
+    assert!(
+        report.statements[0].starts_with("ALTER TABLE") && report.statements[0].contains("`a_alt`")
+    );
     let failed = &report.statements[report.done];
     assert!(
         failed.starts_with("ALTER TABLE") && failed.contains("`dup`"),
@@ -279,17 +283,21 @@ async fn mysql_sync_apply_stops_at_the_first_failure_and_says_how_far_it_got() {
     let error = report.error.as_deref().unwrap();
     assert!(error.contains("Duplicate"), "{error}");
     // What ran stays; what came after did not run.
-    assert_eq!(ctx.table_names(&ctx.b).await, ["a_new", "dup", "z_after"]);
-    let note_columns = ctx
-        .rows(
-            "mysql",
-            &format!(
-                "SELECT COLUMN_NAME FROM information_schema.COLUMNS \
-                 WHERE TABLE_SCHEMA = '{}' AND TABLE_NAME = 'z_after'",
-                ctx.b
-            ),
+    assert_eq!(ctx.table_names(&ctx.b).await, ["a_alt", "dup", "z_after"]);
+    let columns = |table: &str| {
+        format!(
+            "SELECT COLUMN_NAME FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = '{}' AND TABLE_NAME = '{table}' ORDER BY ORDINAL_POSITION",
+            ctx.b
         )
-        .await;
-    assert_eq!(note_columns, [[Value::from("id")]]);
+    };
+    assert_eq!(
+        ctx.rows("mysql", &columns("a_alt")).await,
+        [[Value::from("id")], [Value::from("note")]]
+    );
+    assert_eq!(
+        ctx.rows("mysql", &columns("z_after")).await,
+        [[Value::from("id")]]
+    );
     ctx.done().await;
 }

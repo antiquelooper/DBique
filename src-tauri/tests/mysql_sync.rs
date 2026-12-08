@@ -532,6 +532,34 @@ async fn mysql_sync_creates_tables_that_point_at_each_other() {
 }
 
 #[tokio::test]
+async fn mysql_sync_creates_a_table_whose_key_points_at_a_column_it_adds() {
+    let Some(ctx) = Ctx::new("addref").await else {
+        return;
+    };
+    ctx.many(
+        &ctx.b,
+        &["CREATE TABLE customers (id INT NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB"],
+    )
+    .await;
+    ctx.many(
+        &ctx.a,
+        &[
+            "CREATE TABLE customers (id INT NOT NULL, code VARCHAR(10) NOT NULL, \
+             PRIMARY KEY (id), UNIQUE KEY uq_code (code)) ENGINE=InnoDB",
+            "CREATE TABLE orders (id INT NOT NULL, code VARCHAR(10) NULL, PRIMARY KEY (id), \
+             KEY idx_code (code), CONSTRAINT fk_code FOREIGN KEY (code) REFERENCES customers (code)) \
+             ENGINE=InnoDB",
+        ],
+    )
+    .await;
+    let (_, _, plan) = ctx.plan(&SyncOptions::default()).await;
+    // The new table's inline key needs customers.code, which the same run adds.
+    ctx.run(&ctx.b, &script_of(&plan, |_| true)).await;
+    ctx.assert_same().await;
+    ctx.done().await;
+}
+
+#[tokio::test]
 async fn mysql_sync_leaves_tables_it_cannot_model_alone_and_reads_only_what_is_asked() {
     let Some(ctx) = Ctx::new("defs").await else {
         return;

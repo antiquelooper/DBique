@@ -121,14 +121,16 @@ pub enum ItemKind {
 }
 
 /// Where a statement goes in the script. Foreign keys are let go first and put back last, so
-/// tables can be created, dropped and changed in any order in between.
+/// tables can be created, dropped and changed in any order in between. `Alter` runs after the
+/// drops (a dropped table's keys may stand on a column it removes) and before the creates (a new
+/// table's inline keys may point at a column or index it adds).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Phase {
     DropView,
     DropForeignKey,
     DropTable,
-    CreateTable,
     Alter,
+    CreateTable,
     AddForeignKey,
     CreateView,
 }
@@ -1187,18 +1189,21 @@ impl SyncPlan {
             );
         }
         if self.cyclic {
-            let whole = |p: &(Phase, String)| matches!(p.0, Phase::DropTable | Phase::CreateTable);
-            if let Some(last) = statements.iter().rposition(whole) {
-                statements.insert(
-                    last + 1,
-                    (Phase::CreateTable, "SET FOREIGN_KEY_CHECKS = 1;".into()),
-                );
-                if let Some(first) = statements.iter().position(whole) {
-                    statements.insert(
-                        first,
-                        (Phase::DropTable, "SET FOREIGN_KEY_CHECKS = 0;".into()),
-                    );
-                }
+            // The drops and the creates each get their own pair, so the ALTERs between them
+            // keep the checks.
+            let mut wrapped = false;
+            for phase in [Phase::CreateTable, Phase::DropTable] {
+                let (Some(first), Some(last)) = (
+                    statements.iter().position(|p| p.0 == phase),
+                    statements.iter().rposition(|p| p.0 == phase),
+                ) else {
+                    continue;
+                };
+                statements.insert(last + 1, (phase, "SET FOREIGN_KEY_CHECKS = 1;".into()));
+                statements.insert(first, (phase, "SET FOREIGN_KEY_CHECKS = 0;".into()));
+                wrapped = true;
+            }
+            if wrapped {
                 warnings.push(
                     "Foreign keys between the tables to create or drop form a cycle, so foreign \
                      key checks are off while they run."
@@ -1447,9 +1452,10 @@ mod tests {
             "DROP FOREIGN KEY `fk_m_old`",
             "DROP TABLE `b`.`b_old_child`;",
             "DROP TABLE `b`.`a_old`;",
+            // Before the creates: a new table's inline key may point at a column it adds.
+            "ALTER TABLE `b`.`m`\n  ADD COLUMN `note` text",
             "CREATE TABLE `b`.`b_parent`",
             "CREATE TABLE `b`.`a_child`",
-            "ALTER TABLE `b`.`m`\n  ADD COLUMN `note` text",
             "ADD CONSTRAINT `fk_m_new` FOREIGN KEY (`owner`) REFERENCES `b`.`b_parent` (`id`) ON DELETE CASCADE;",
             "CREATE OR REPLACE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `b`.`v_new` AS select 1 AS `x`;",
         ];
@@ -1478,16 +1484,20 @@ mod tests {
                     table("z", vec![col("id", "int")]),
                     fk("fk_z", &["id"], "z", &["id"]),
                 ),
+                // Changed in place: its ALTER keeps the checks on.
+                table("w", vec![col("id", "int"), col("note", "text")]),
             ],
             Vec::new(),
         );
-        let plan = make(&a, &defs("b", Vec::new(), Vec::new()));
+        let b = defs("b", vec![table("w", vec![col("id", "int")])], Vec::new());
+        let plan = make(&a, &b);
         let script = all(&plan);
         let off = at(&script, "SET FOREIGN_KEY_CHECKS = 0;");
         let on = at(&script, "SET FOREIGN_KEY_CHECKS = 1;");
         assert!(
             off < at(&script, "CREATE TABLE `b`.`x`") && at(&script, "CREATE TABLE `b`.`z`") < on
         );
+        assert!(at(&script, "ALTER TABLE `b`.`w`") < off, "{script}");
         assert!(script.contains("form a cycle"));
 
         let a = defs(
