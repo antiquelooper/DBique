@@ -986,6 +986,11 @@ pub async fn duplicate_collection(
     if source.get_str("type") == Ok("view") {
         return Err(AppError::Invalid("A view cannot be duplicated".into()));
     }
+    if source.get_str("type") == Ok("timeseries") {
+        return Err(AppError::Invalid(
+            "A time-series collection cannot be duplicated".into(),
+        ));
+    }
     if collection_spec(&database, to).await?.is_some() {
         return Err(AppError::Invalid(format!("{to} already exists")));
     }
@@ -1005,17 +1010,34 @@ pub async fn duplicate_collection(
 }
 
 async fn copy_into(database: &Database, from: &str, to: &str) -> Result<DuplicateReport> {
-    run(
-        database,
+    let merge = |when_matched: &str, bypass: bool| {
         doc! {
             "aggregate": from,
             "pipeline": [{ "$merge": {
-                "into": to, "on": "_id", "whenMatched": "fail", "whenNotMatched": "insert",
+                "into": to, "on": "_id", "whenMatched": when_matched, "whenNotMatched": "insert",
             } }],
             "cursor": {},
-        },
-    )
-    .await?;
+            "bypassDocumentValidation": bypass,
+        }
+    };
+    // Bypassing validation needs more than readWrite, so it is asked for only when the copied
+    // validator refuses documents the source already holds.
+    if let Err(e) = database.run_command(merge("fail", false)).await {
+        if super::exec::error_code(&e) != Some(121) {
+            return Err(AppError::mongo(e));
+        }
+        // "replace" takes over the documents the first attempt already inserted.
+        database
+            .run_command(merge("replace", true))
+            .await
+            .map_err(|e| match super::exec::error_code(&e) {
+                Some(13) => AppError::Invalid(format!(
+                    "Some documents in {from} do not pass its validator; copying them needs the \
+                     bypassDocumentValidation privilege (the dbAdmin role)"
+                )),
+                _ => AppError::mongo(e),
+            })?;
+    }
     let indexes: Vec<Document> = index_specs(database, from)
         .await?
         .into_iter()

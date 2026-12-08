@@ -143,7 +143,9 @@ Copies a collection inside the server.
 2. Enter a new name in **New collection** (default `original-name_copy`) and click **Duplicate**.
 3. The notice `Copying … to …` appears, and when done the number of copied documents and indexes is shown, like `Copied 120 documents and 2 indexes into …`.
 
-It copies documents and indexes (except the `_id` index), and the capped size, validation rules, and collation if present. If the name already exists or the source is a view, nothing is copied. If copying fails midway, the half-created target collection is deleted.
+It copies documents and indexes (except the `_id` index), and the capped size, validation rules, and collation if present. If the name already exists or the source is a view or a time-series collection, nothing is copied. If copying fails midway, the half-created target collection is deleted.
+
+If the validation rules were added later and some existing documents break them, the copy is retried with validation bypassed so those documents come along as they are. Bypassing validation needs the `bypassDocumentValidation` privilege (for example the `dbAdmin` role); without it nothing is copied and the notice says why.
 
 ### Empty collection
 

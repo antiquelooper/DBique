@@ -122,7 +122,7 @@ impl From<mongodb::error::Error> for Failed {
 
 pub(super) type Ran<T> = std::result::Result<T, Failed>;
 
-fn error_code(e: &mongodb::error::Error) -> Option<i32> {
+pub(super) fn error_code(e: &mongodb::error::Error) -> Option<i32> {
     match e.kind.as_ref() {
         ErrorKind::Command(c) => Some(c.code),
         _ => None,

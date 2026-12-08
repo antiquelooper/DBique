@@ -1,12 +1,15 @@
 //! MongoDB behavior fixed by the audit, against the MongoDB in dev/docker-compose.yml: a write
 //! the server refuses is a failed statement, a script the protection cannot read counts as a
-//! write, `system.*` collections are not dropped, and a CSV with an unclosed quote is stopped at
-//! the record cap. Each test works in a database of its own. Skipped unless DBIQUE_IT=1.
+//! write, `system.*` collections are not dropped, a CSV with an unclosed quote is stopped at the
+//! record cap, and a duplicate copies documents its validator refuses only with the right to.
+//! Each test works in a database of its own. Skipped unless DBIQUE_IT=1.
 
 use std::io::Write;
 
 use dbique_lib::db::mongo::exec::{Runs, run_script};
-use dbique_lib::db::mongo::tools::{ImportFormat, drop_collection, import_file};
+use dbique_lib::db::mongo::tools::{
+    ImportFormat, drop_collection, duplicate_collection, import_file,
+};
 use dbique_lib::db::mysql::exec::{ScriptOptions, ScriptResult, Status};
 use dbique_lib::db::{Session, protect};
 use dbique_lib::error::AppError;
@@ -331,5 +334,76 @@ async fn a_csv_with_an_unclosed_quote_stops_at_the_record_cap() {
         .unwrap();
     assert_eq!(ann.get_str("note").unwrap(), "two\nlines, \"quoted\"");
 
+    fx.finish().await;
+}
+
+#[tokio::test]
+async fn a_duplicate_copies_documents_its_validator_refuses() {
+    if !enabled() {
+        return;
+    }
+    let fx = fixture("dup").await;
+    let database = fx.client.database(&fx.db);
+    let docs = database.collection::<Document>("strict");
+    docs.insert_many((0..500).map(|i| doc! { "_id": i, "a": i }))
+        .await
+        .unwrap();
+    // Older documents the validator added later refuses, after some that pass.
+    docs.insert_one(doc! { "_id": 500 }).await.unwrap();
+    let validator =
+        doc! { "collMod": "strict", "validator": { "$jsonSchema": { "required": ["a"] } } };
+    database.run_command(validator).await.unwrap();
+    database
+        .collection::<Document>("plain")
+        .insert_one(doc! { "_id": 1 })
+        .await
+        .unwrap();
+    database
+        .run_command(doc! { "create": "metrics", "timeseries": { "timeField": "t" } })
+        .await
+        .unwrap();
+
+    // Root may bypass validation: every document arrives once.
+    let copy = duplicate_collection(&fx.client, &fx.db, "strict", "strict_copy")
+        .await
+        .unwrap();
+    assert_eq!(copy.documents, 501);
+    assert_eq!(fx.count("strict_copy").await, 501);
+
+    let refused = duplicate_collection(&fx.client, &fx.db, "metrics", "metrics_copy").await;
+    assert!(
+        matches!(&refused, Err(AppError::Invalid(m)) if m.contains("time-series")),
+        "{refused:?}"
+    );
+
+    // A readWrite user copies normal collections, and hears why the refused documents cannot be.
+    let user = format!("{}_rw", fx.db);
+    database
+        .run_command(doc! { "createUser": &user, "pwd": PASSWORD, "roles": ["readWrite"] })
+        .await
+        .unwrap();
+    let conn = Connection {
+        username: Some(user.clone()),
+        auth_database: Some(fx.db.clone()),
+        ..root(false)
+    };
+    let rw = Session::connect(&conn, Some(PASSWORD)).await.unwrap();
+    let rw = rw.mongo().unwrap();
+    duplicate_collection(rw, &fx.db, "plain", "plain_copy")
+        .await
+        .unwrap();
+    let refused = duplicate_collection(rw, &fx.db, "strict", "strict_rw").await;
+    assert!(
+        matches!(&refused, Err(AppError::Invalid(m)) if m.contains("dbAdmin")),
+        "{refused:?}"
+    );
+    let names = database.list_collection_names().await.unwrap();
+    assert!(!names.contains(&"strict_rw".to_string()), "{names:?}");
+    assert!(!names.contains(&"metrics_copy".to_string()), "{names:?}");
+
+    database
+        .run_command(doc! { "dropUser": &user })
+        .await
+        .unwrap();
     fx.finish().await;
 }
