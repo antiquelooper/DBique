@@ -138,7 +138,7 @@ impl AcpAgent {
         (Self::Codex, "npx -y @agentclientprotocol/codex-acp@2.13.0"),
         (
             Self::Claude,
-            "npx -y @agentclientprotocol/claude-agent-acp@0.115.0",
+            "npx -y @agentclientprotocol/claude-agent-acp@0.115.1",
         ),
         (Self::Grok, "npx -y @xai-official/grok@1.0.105 agent stdio"),
         (Self::Omp, "omp acp"),
@@ -190,7 +190,7 @@ pub struct AiSettings {
     pub provider: Provider,
     pub base_url: String,
     pub model: String,
-    /// Agent command line for `Provider::Acp`, e.g. `npx -y @agentclientprotocol/claude-agent-acp@0.115.0`.
+    /// Agent command line for `Provider::Acp`, e.g. `npx -y @agentclientprotocol/claude-agent-acp@0.115.1`.
     pub acp_command: String,
     pub acp_agent: AcpAgent,
     /// The agent's model option value; empty is the agent's own default. Set from the
