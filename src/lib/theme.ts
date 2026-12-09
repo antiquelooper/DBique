@@ -13,9 +13,10 @@ const STORAGE_KEY = "dbique.theme";
 const osDark = matchMedia("(prefers-color-scheme: dark)");
 const listeners = new Set<() => void>();
 
+export const DEFAULT_THEME: ThemeChoice = "system";
 const stored = localStorage.getItem(STORAGE_KEY);
 let choice: ThemeChoice =
-  stored === "light" || stored === "dark" ? stored : "system";
+  stored === "light" || stored === "dark" ? stored : DEFAULT_THEME;
 
 const isDark = () =>
   choice === "dark" || (choice === "system" && osDark.matches);

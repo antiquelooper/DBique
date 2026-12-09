@@ -1,21 +1,29 @@
 # Settings
 
-In the Settings screen you change the AI, the look of the screen (Appearance), and shortcuts (Keyboard), and in About you check the version and updates.
+In the Settings screen you change the look of the screen (Appearance), shortcuts (Keyboard), and the AI, and in About you check the version and updates.
 
 ## Opening and closing the Settings screen
 
-- **Open**: click the gear-shaped **Settings** button at the bottom left of the sidebar. The gear button at the top of the AI panel (**AI settings**) opens the AI section of the Settings screen directly.
-- When the Settings screen is open it takes up the whole app. A **Back** button and the section list (**AI**, **Appearance**, **Keyboard**, **About**) appear where the sidebar was, and the chosen section appears in the remaining space.
+- **Open**: click the gear-shaped **Settings** button at the bottom left of the sidebar; it opens the **Appearance** section. The gear button at the top of the AI panel (**AI settings**) opens the AI section of the Settings screen directly.
+- When the Settings screen is open it takes up the whole app. Where the sidebar was you see, from the top, the **Back** button, the settings search box, the **Modified only** check box, and the section list in groups: **Appearance** and **Keyboard** under **General**, **AI** under **AI**, and **About** under **App**. The chosen section appears in the remaining space.
+- A section shows a large title in a centered column, then boxes with a small group name above each. Each line in a box is one setting: its name and a short description on the left, the button or box that changes it on the right.
 - **Close**: click the **Back** button or press `Esc` to return to the original screen. The queries you wrote in the editor, results, open key tabs, AI conversations, and the tree's expanded state stay as they are.
 
-## AI section
+## Finding a setting
 
-Choose the AI to use and check the connection. Login, cards, API keys, **Test**, and **Save** are described in detail in [AI assistant](09-ai.md).
+You can find a setting by a word, without knowing where it is.
 
-- Choose one of the agent cards (ChatGPT (Codex), Claude, Grok, OMP (Oh My Pi)), **Custom ACP command**, or **OpenAI-compatible API**.
-- **Test** only checks the connection without sending a question.
-- It is saved only when you click **Save**. If you move to another section or close the screen without saving, what you entered is discarded.
-- When you close the Settings screen, the AI name shown at the top of the AI panel is updated to the new settings.
+- While the Settings screen is open, `Ctrl+F` takes you to the search box (find in results does not run). You can also click the box.
+- As you type, only the matching settings of all sections remain, gathered under headings such as `Appearance › Font`. The matching text gets a light blue background. You can change a value right there.
+- The search looks at setting names, descriptions, and group names, ignoring case. With several words separated by spaces, only settings that contain all of them remain (for example `font editor`). Shortcuts are also found by action name and current key (for example `ctrl+w`), and the AI by provider name (for example `claude`). Clicking an AI provider opens the AI section with that provider picked.
+- In the section list, a section with matching settings shows their number next to it, and a section with none is dimmed. Clicking a section clears the search and goes to that section.
+- Turn on **Modified only** to keep only the settings that differ from the defaults. It works without a search word too, so you can see at a glance what you have changed.
+- When nothing matches, `No matching settings.` appears.
+- `Esc` in the search box first clears the search. `Esc` in an empty box closes the Settings screen.
+
+## Settings that differ from the default
+
+A setting that differs from its default has a blue bar at the left end of its line. In the Appearance section (language, theme, restore tabs on startup, font family, and each font size), hovering over that line shows **Reset to default**, which returns just that setting to its default. For shortcuts, use the **Reset** on each line.
 
 ## Appearance section
 
@@ -60,7 +68,7 @@ One font name is set for the whole app, and sizes are set separately per area.
 | AI panel                           | The AI panel on the right                                  |
 
 1. Clicking the **Font family** box shows the list of fonts installed on this computer, and typing filters the list. Monospace (`monospace` marked) fonts come first, then the other fonts. Choose from the list. You can also type a name that is not installed, but that font is not applied and the default font is used instead.
-2. In the size list below, choose a size (9px ~ 32px) for each area.
+2. In the lines below it, choose a size (9px ~ 32px) for each area.
 
 - The query editor and result grid align columns, so a **monospace font** is best. If you choose an installed proportional font, a one-line note appears: `This is a proportional font…` (columns in the editor and result grid may be misaligned). It does not stop you.
 - Leaving the font name empty (`Default`) uses the default font. Text uses the default UI font, and code (the editor, value displays) uses a monospace font.
@@ -85,7 +93,7 @@ Change shortcuts per action. Changes apply immediately, so there is no save butt
 2. Press the new key combination. It is saved and applied immediately. The editor behaves with the new key without being reopened, and the old key no longer does that action.
    - `Esc` cancels (the Settings screen does not close).
    - `Backspace` clears the shortcut (`Unassigned`). A cleared action can then be used only through buttons or menus, without a key.
-3. **Reset** on the right of a row returns only that action to its default key. **Reset <tab name>** below the tabs returns that whole tab, and **Reset all shortcuts** returns all actions to the defaults.
+3. **Reset** on the right of a row returns only that action to its default key. **Reset <tab name>** below the list returns that whole tab, and **Reset all shortcuts** returns all actions to the defaults.
 
 Shortcuts shown in button tooltips, menu items, and notes (the tooltip of the `Run` button, `Close` in the tab right-click menu, etc.) change to follow the key you set now. For an action whose key was cleared, only the name appears, without parentheses.
 
@@ -111,13 +119,24 @@ The following are refused with an explanation of why. You can continue by pressi
 - Not in the settings: `Esc`/arrow keys/`Enter` inside dialogs, menus, and lists, `Enter`/`Shift+Enter` in the AI input box, `Enter`/`Shift+Enter` in the results search bar, and the editor's (Monaco) built-in keys (`Ctrl+Z`, `Ctrl+/`, etc.) cannot be changed.
 - If you give an action the same key as an editor built-in, the action takes precedence. For example, the default `Ctrl+Enter` (run) hides the editor's "insert line below", and `Ctrl+H` (history) hides "replace". If you change or clear the action's key, the built-in behavior comes back.
 
+## AI section
+
+Choose the AI to use and check the connection. Login, API keys, **Test**, and **Save** are described in detail in [AI assistant](09-ai.md).
+
+- The list on the left has ChatGPT (Codex), Claude, Grok, OMP (Oh My Pi), and below a divider **Custom ACP command** and **OpenAI-compatible API**. The one saved now is marked **In use**, and the OpenAI-compatible API shows `Key stored` when a key is stored.
+- Pick one in the list to see it on the right. An agent shows the command it runs (copy it with the button beside it) and how to log in; Custom ACP command shows a **Command** box; the OpenAI-compatible API shows the Base URL, Model, and API key boxes.
+- **Test**, at the bottom right, only checks the connection without sending a question. Results and errors appear on the right.
+- It is saved only when you click **Save**. When the form differs from what is saved, `Unsaved changes` appears at the left of the **Test** and **Save** buttons. If you move to another section or close the screen without saving, what you entered is discarded.
+- With the saved coding agent picked, **Models** appears at the bottom right. With an agent that is not saved, only a note that saving it lets you choose its models appears.
+- When you close the Settings screen, the AI name shown at the top of the AI panel is updated to the new settings.
+
 ## About section
 
 Check the version, update, and collect the information you need when something goes wrong.
 
 - **Header**: the app logo, `DBique`, the version, and a one-line description. For 0.x versions a **Beta** chip sits next to the version.
-- **Updates**: **Status** shows `Up to date`, `Not checked yet`, `Checking…`, or `DBique X.Y.Z is downloaded and ready to install`. The **Check for updates** button checks right now and downloads a newer version if there is one. When a version is downloaded, the button becomes **Restart to update**; clicking it installs the update and restarts DBique. Below the button are the time of the last check and a note that DBique checks on start and every hour and downloads a new version in the background. See Updates in [Getting started](01-start.md) for how it works.
-- **Links**: **GitHub**, **Release notes** (this version's GitHub release), **Report a bug** (a new GitHub issue), and **User manual** (`docs/manual` on GitHub, the Korean or English version by the UI language). All open in your default browser.
+- **Updates**: the status reads `Up to date`, `Not checked yet`, `Checking…`, or `DBique X.Y.Z is downloaded and ready to install`. The **Check for updates** button on the right checks right now and downloads a newer version if there is one. When a version is downloaded, the button becomes **Restart to update**; clicking it installs the update and restarts DBique. Below the status are the time of the last check and a note that DBique checks on start and every hour and downloads a new version in the background. See Updates in [Getting started](01-start.md) for how it works.
+- **Links**: **GitHub**, **Release notes** (this version's GitHub release), **Report a bug** (a new GitHub issue), and **User manual** (`docs/manual` on GitHub, the Korean or English version by the UI language), one per line. Clicking a line opens it in your default browser.
 - **Troubleshooting**: **Data folder** is the path of the folder that holds your connections, settings, and query history; **Open** shows that folder in the file manager. Passwords and API keys are not in it; they are in the operating system keyring. **System info › Copy** puts the DBique version, the operating system and CPU type, the WebView version, the AI provider or agent name in use, and the version the running agent reported on the clipboard. Paste it into a bug report. No connections, commands, addresses, or keys are included.
 - **License**: MIT OR Apache-2.0 (you may choose either).
 

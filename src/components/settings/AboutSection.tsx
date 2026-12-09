@@ -10,17 +10,20 @@ import type {
 } from "../../lib/types";
 import { toAppError } from "../../lib/util";
 import { providerLabel } from "../ai/AgentLogo";
+import { Icon } from "../Icon";
 import { ErrorBox } from "../Modal";
-
-/** What Settings sections get from App: the release the app can restart into, if any. */
-export interface SectionProps {
-  update: { ready: string | null; onInstall: (version: string) => void };
-}
+import {
+  type SectionProps,
+  SettingGroup,
+  SettingRow,
+  useFilter,
+} from "./SettingRow";
 
 /** Settings > About: the version and its updates, project links, and help for bug reports. */
 export function AboutSection({ update }: SectionProps) {
   const t = useT();
   const lang = useLang();
+  const { active } = useFilter();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [checking, setChecking] = useState(false);
@@ -75,35 +78,43 @@ export function AboutSection({ update }: SectionProps) {
   }, [copied]);
 
   return (
-    <div className="settings-form">
-      <div className="about-head">
-        <img src={logo} alt="" />
-        <div>
-          <div className="about-name">
-            <strong>DBique</strong>
-            {info && <span className="about-version">{info.version}</span>}
-            {info?.version.startsWith("0.") && (
-              <span className="chip">{t("about.beta")}</span>
-            )}
+    <>
+      {!active && (
+        <div className="about-head">
+          <img src={logo} alt="" />
+          <div>
+            <div className="about-name">
+              <strong>DBique</strong>
+              {info && <span className="about-version">{info.version}</span>}
+              {info?.version.startsWith("0.") && (
+                <span className="chip">{t("about.beta")}</span>
+              )}
+            </div>
+            <span className="muted">{t("about.tagline")}</span>
           </div>
-          <span className="muted">{t("about.tagline")}</span>
         </div>
-      </div>
+      )}
 
-      <h2 className="settings-heading">{t("about.updates")}</h2>
-      <div className="field">
-        <span>{t("about.status")}</span>
-        <div className="field-row">
-          <span>
-            {ready
+      <SettingGroup label={t("about.updates")}>
+        <SettingRow
+          label={
+            ready
               ? t("about.ready", { version: ready })
               : checking
                 ? t("about.checking")
                 : status?.checkedAt
                   ? t("about.upToDate")
-                  : t("about.notChecked")}
-          </span>
-          <span className="spacer" />
+                  : t("about.notChecked")
+          }
+          description={
+            status?.checkedAt
+              ? t("about.checkedAt", {
+                  time: new Date(status.checkedAt).toLocaleString(locale()),
+                })
+              : t("about.autoCheck")
+          }
+          keywords={`${t("about.status")} ${t("about.check")}`}
+        >
           {ready ? (
             <button
               type="button"
@@ -122,46 +133,39 @@ export function AboutSection({ update }: SectionProps) {
               {t("about.check")}
             </button>
           )}
-        </div>
-      </div>
-      <p className="hint">
-        {status?.checkedAt
-          ? t("about.checkedAt", {
-              time: new Date(status.checkedAt).toLocaleString(locale()),
-            })
-          : t("about.autoCheck")}
-      </p>
+        </SettingRow>
+      </SettingGroup>
 
-      <h2 className="settings-heading">{t("about.links")}</h2>
-      <div className="settings-actions">
-        <button type="button" className="btn" onClick={() => open("repo")}>
-          GitHub
-        </button>
-        <button
-          type="button"
-          className="btn"
+      <SettingGroup label={t("about.links")}>
+        <SettingRow label="GitHub" onClick={() => open("repo")}>
+          <Icon name="chevron" />
+        </SettingRow>
+        <SettingRow
+          label={t("about.releaseNotes")}
           onClick={() => open("releaseNotes")}
         >
-          {t("about.releaseNotes")}
-        </button>
-        <button type="button" className="btn" onClick={() => open("newIssue")}>
-          {t("about.reportBug")}
-        </button>
-        <button
-          type="button"
-          className="btn"
+          <Icon name="chevron" />
+        </SettingRow>
+        <SettingRow
+          label={t("about.reportBug")}
+          onClick={() => open("newIssue")}
+        >
+          <Icon name="chevron" />
+        </SettingRow>
+        <SettingRow
+          label={t("about.manual")}
           onClick={() => open(lang === "ko" ? "manual" : "manualEn")}
         >
-          {t("about.manual")}
-        </button>
-      </div>
+          <Icon name="chevron" />
+        </SettingRow>
+      </SettingGroup>
 
-      <h2 className="settings-heading">{t("about.support")}</h2>
-      <div className="field">
-        <span>{t("about.dataDir")}</span>
-        <div className="field-row">
-          <code className="about-path">{info?.dataDir}</code>
-          <span className="spacer" />
+      <SettingGroup label={t("about.support")}>
+        <SettingRow
+          label={t("about.dataDir")}
+          description={t("about.dataDirHint")}
+          detail={<code className="about-path">{info?.dataDir}</code>}
+        >
           <button
             type="button"
             className="btn"
@@ -171,13 +175,11 @@ export function AboutSection({ update }: SectionProps) {
           >
             {t("about.openDataDir")}
           </button>
-        </div>
-      </div>
-      <p className="hint">{t("about.dataDirHint")}</p>
-      <div className="field">
-        <span>{t("about.systemInfo")}</span>
-        <div className="field-row">
-          <span className="spacer" />
+        </SettingRow>
+        <SettingRow
+          label={t("about.systemInfo")}
+          description={t("about.systemInfoHint")}
+        >
           <button
             type="button"
             className="btn"
@@ -186,15 +188,14 @@ export function AboutSection({ update }: SectionProps) {
           >
             {copied ? t("common.copied") : t("about.copySystemInfo")}
           </button>
-        </div>
-      </div>
-      <p className="hint">{t("about.systemInfoHint")}</p>
-      <div className="field">
-        <span>{t("about.license")}</span>
-        <span>MIT OR Apache-2.0</span>
-      </div>
+        </SettingRow>
+      </SettingGroup>
+
+      <SettingGroup label={t("about.license")}>
+        <SettingRow label="MIT OR Apache-2.0" />
+      </SettingGroup>
 
       {error && <ErrorBox error={error} />}
-    </div>
+    </>
   );
 }

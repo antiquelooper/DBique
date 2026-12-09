@@ -36,7 +36,9 @@ const TABLES: Record<Lang, Record<string, string>> = {
 
 const STORAGE_KEY = "dbique.language";
 const listeners = new Set<() => void>();
-let lang: Lang = localStorage.getItem(STORAGE_KEY) === "ko" ? "ko" : "en";
+export const DEFAULT_LANG: Lang = "en";
+let lang: Lang =
+  localStorage.getItem(STORAGE_KEY) === "ko" ? "ko" : DEFAULT_LANG;
 document.documentElement.lang = lang;
 
 export function setLang(next: Lang) {

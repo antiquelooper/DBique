@@ -22,6 +22,7 @@ import {
   useKeymap,
 } from "../../lib/keymap";
 import { KIND_LABEL } from "../../lib/util";
+import { SettingGroup, SettingRow, useFilter } from "./SettingRow";
 
 /** A chord that collides with other actions, waiting for the user to say what to do. */
 interface Clash {
@@ -38,6 +39,7 @@ interface Clash {
 export function KeymapSection() {
   const t = useT();
   useKeymap();
+  const { active } = useFilter();
   const [scope, setScope] = useState<Scope>("common");
   const [recording, setRecording] = useState<ActionId | null>(null);
   // Why the last key was refused, for the row being recorded.
@@ -104,7 +106,6 @@ export function KeymapSection() {
     const chord = bindingOf(id);
     return chord ? formatChord(chord) : "";
   };
-  const ids = idsOf(scope);
   const hint =
     scope === "common"
       ? t("keymap.hintCommon")
@@ -130,13 +131,125 @@ export function KeymapSection() {
     });
   };
 
-  return (
-    <div className="settings-form">
-      <p className="modal-text muted small">{t("keymap.hint")}</p>
-      <fieldset
-        className="segmented keymap-scopes"
-        aria-label={t("keymap.scope")}
+  const row = (id: ActionId) => {
+    const keys = keyOf(id);
+    const mine = clash?.id === id ? clash : null;
+    return (
+      <SettingRow
+        key={id}
+        label={t(ACTIONS[id].label)}
+        keywords={keys}
+        modified={!isDefault(id)}
+        note={
+          refused?.id === id ? (
+            <p className="keymap-note danger" role="alert">
+              {refused.text}
+            </p>
+          ) : (
+            mine && (
+              <div className="keymap-note warn" role="alert">
+                <span>{clashText(mine)}</span>
+                {mine.others.length === 1 && (
+                  <button
+                    type="button"
+                    className="btn compact"
+                    title={t("keymap.swapTip", {
+                      other: actionName(mine.others[0]),
+                      keys: keys || t("keymap.unassigned"),
+                    })}
+                    onClick={() =>
+                      apply([
+                        [id, mine.chord],
+                        [mine.others[0], bindingOf(id)],
+                      ])
+                    }
+                  >
+                    {t("keymap.swap")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn compact"
+                  onClick={() =>
+                    apply([
+                      [id, mine.chord],
+                      ...mine.others.map((o): [ActionId, null] => [o, null]),
+                    ])
+                  }
+                >
+                  {t("keymap.clearOther")}
+                </button>
+                {mine.others.every((o) => scopeOf(o) !== scopeOf(id)) && (
+                  <button
+                    type="button"
+                    className="btn compact"
+                    onClick={() => apply([[id, mine.chord]])}
+                  >
+                    {t("keymap.keepBoth")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn compact"
+                  onClick={() => setClash(null)}
+                >
+                  {t("keymap.cancel")}
+                </button>
+              </div>
+            )
+          )
+        }
       >
+        <button
+          type="button"
+          className="btn compact keymap-keys"
+          aria-pressed={recording === id}
+          title={t("keymap.change")}
+          onClick={() => {
+            setClash(null);
+            setRefused(null);
+            setRecording(id);
+          }}
+          onBlur={() => setRecording((r) => (r === id ? null : r))}
+        >
+          {recording === id ? (
+            t("keymap.press")
+          ) : keys ? (
+            <kbd>{keys}</kbd>
+          ) : (
+            <span className="muted">{t("keymap.unassigned")}</span>
+          )}
+        </button>
+        <button
+          type="button"
+          className="btn compact"
+          disabled={isDefault(id)}
+          title={t("keymap.resetTip", { keys: formatChord(DEFAULTS[id]) })}
+          onClick={() => apply([[id, DEFAULTS[id]]])}
+        >
+          {t("keymap.reset")}
+        </button>
+      </SettingRow>
+    );
+  };
+
+  // A search looks through every scope; otherwise one scope at a time, picked by the tabs.
+  if (active) {
+    return (
+      <>
+        {SCOPES.map((s) => (
+          <SettingGroup key={s} label={scopeName(s)}>
+            {idsOf(s).map(row)}
+          </SettingGroup>
+        ))}
+      </>
+    );
+  }
+  const ids = idsOf(scope);
+  return (
+    <>
+      <p className="settings-lead">{t("keymap.hint")}</p>
+      <fieldset className="segmented" aria-label={t("keymap.scope")}>
         {SCOPES.map((s) => (
           <button
             key={s}
@@ -153,131 +266,38 @@ export function KeymapSection() {
           </button>
         ))}
       </fieldset>
-      <p className="modal-text muted small">{hint}</p>
-
-      <ul className="keymap-list">
-        {ids.map((id) => {
-          const keys = keyOf(id);
-          const mine = clash?.id === id ? clash : null;
-          return (
-            <li key={id} className="keymap-row">
-              <span className="keymap-name">{t(ACTIONS[id].label)}</span>
-              <button
-                type="button"
-                className="btn compact keymap-keys"
-                aria-pressed={recording === id}
-                title={t("keymap.change")}
-                onClick={() => {
-                  setClash(null);
-                  setRefused(null);
-                  setRecording(id);
-                }}
-                onBlur={() => setRecording((r) => (r === id ? null : r))}
-              >
-                {recording === id ? (
-                  t("keymap.press")
-                ) : keys ? (
-                  <kbd>{keys}</kbd>
-                ) : (
-                  <span className="muted">{t("keymap.unassigned")}</span>
-                )}
-              </button>
-              <button
-                type="button"
-                className="btn compact"
-                disabled={isDefault(id)}
-                title={t("keymap.resetTip", {
-                  keys: formatChord(DEFAULTS[id]),
-                })}
-                onClick={() => apply([[id, DEFAULTS[id]]])}
-              >
-                {t("keymap.reset")}
-              </button>
-              {refused?.id === id && (
-                <p className="keymap-note danger" role="alert">
-                  {refused.text}
-                </p>
-              )}
-              {mine && (
-                <div className="keymap-note warn" role="alert">
-                  <span>{clashText(mine)}</span>
-                  {mine.others.length === 1 && (
-                    <button
-                      type="button"
-                      className="btn compact"
-                      title={t("keymap.swapTip", {
-                        other: actionName(mine.others[0]),
-                        keys: keys || t("keymap.unassigned"),
-                      })}
-                      onClick={() =>
-                        apply([
-                          [id, mine.chord],
-                          [mine.others[0], bindingOf(id)],
-                        ])
-                      }
-                    >
-                      {t("keymap.swap")}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn compact"
-                    onClick={() =>
-                      apply([
-                        [id, mine.chord],
-                        ...mine.others.map((o): [ActionId, null] => [o, null]),
-                      ])
-                    }
-                  >
-                    {t("keymap.clearOther")}
-                  </button>
-                  {mine.others.every((o) => scopeOf(o) !== scopeOf(id)) && (
-                    <button
-                      type="button"
-                      className="btn compact"
-                      onClick={() => apply([[id, mine.chord]])}
-                    >
-                      {t("keymap.keepBoth")}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn compact"
-                    onClick={() => setClash(null)}
-                  >
-                    {t("keymap.cancel")}
-                  </button>
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-
-      <div className="settings-actions">
-        <button
-          type="button"
-          className="btn"
-          disabled={ids.every(isDefault)}
-          onClick={() => {
-            resetBindings(ids);
-            setClash(null);
-          }}
-        >
-          {t("keymap.resetScope", { scope: scopeName(scope) })}
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={ACTION_IDS.every(isDefault)}
-          onClick={() => {
-            resetBindings(ACTION_IDS);
-            setClash(null);
-          }}
-        >
-          {t("keymap.resetAll")}
-        </button>
-      </div>
-    </div>
+      <SettingGroup
+        label={scopeName(scope)}
+        title={<span className="settings-group-note">{hint}</span>}
+        after={
+          <div className="settings-after">
+            <button
+              type="button"
+              className="btn"
+              disabled={ids.every(isDefault)}
+              onClick={() => {
+                resetBindings(ids);
+                setClash(null);
+              }}
+            >
+              {t("keymap.resetScope", { scope: scopeName(scope) })}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={ACTION_IDS.every(isDefault)}
+              onClick={() => {
+                resetBindings(ACTION_IDS);
+                setClash(null);
+              }}
+            >
+              {t("keymap.resetAll")}
+            </button>
+          </div>
+        }
+      >
+        {ids.map(row)}
+      </SettingGroup>
+    </>
   );
 }

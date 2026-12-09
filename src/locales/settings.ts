@@ -5,6 +5,14 @@ export const en = {
   "settings.ai": "AI",
   "settings.appearance": "Appearance",
   "settings.keyboard": "Keyboard",
+  "settings.groupGeneral": "General",
+  "settings.groupApp": "App",
+  "settings.search": "Search settings",
+  "settings.clearSearch": "Clear search",
+  "settings.modifiedOnly": "Modified only",
+  "settings.results": "Search results",
+  "settings.noMatch": "No matching settings.",
+  "settings.resetDefault": "Reset to default",
 
   "settings.language": "Language",
   "settings.languageHint":
@@ -16,8 +24,16 @@ export const en = {
   "settings.themeHint": "System follows the OS setting and changes with it.",
 
   // Settings > AI
+  "ai.lead":
+    "Pick what the AI panel uses. Unlike other settings, changes here take effect when you click Save.",
   "ai.provider": "Provider",
-  "ai.or": "or",
+  "ai.inUse": "In use",
+  "ai.keyStoredShort": "Key stored",
+  "ai.signIn": "Sign in",
+  "ai.copyCommand": "Copy command",
+  "ai.unsaved": "Unsaved changes",
+  "ai.modelsAfterSave":
+    "Save this agent to choose which of its models the AI panel lists.",
   "ai.openaiApi": "OpenAI-compatible API",
   "ai.customAcp": "Custom ACP command",
   "ai.customAgent": "Custom agent",
@@ -97,6 +113,14 @@ export const ko: Record<keyof typeof en, string> = {
   "settings.ai": "AI",
   "settings.appearance": "화면 모양",
   "settings.keyboard": "단축키",
+  "settings.groupGeneral": "일반",
+  "settings.groupApp": "앱",
+  "settings.search": "설정 검색",
+  "settings.clearSearch": "검색 지우기",
+  "settings.modifiedOnly": "수정한 항목만",
+  "settings.results": "검색 결과",
+  "settings.noMatch": "맞는 설정이 없습니다.",
+  "settings.resetDefault": "기본값으로",
 
   "settings.language": "언어",
   "settings.languageHint":
@@ -108,8 +132,16 @@ export const ko: Record<keyof typeof en, string> = {
   "settings.themeHint":
     "시스템은 OS 설정을 따르고, OS 설정이 바뀌면 함께 바뀝니다.",
 
+  "ai.lead":
+    "AI 패널이 쓸 것을 하나 고릅니다. 다른 설정과 달리 저장을 눌러야 적용됩니다.",
   "ai.provider": "제공자",
-  "ai.or": "또는",
+  "ai.inUse": "사용 중",
+  "ai.keyStoredShort": "키 저장됨",
+  "ai.signIn": "로그인",
+  "ai.copyCommand": "명령 복사",
+  "ai.unsaved": "저장하지 않은 변경",
+  "ai.modelsAfterSave":
+    "이 에이전트를 저장하면 AI 패널에 보일 모델을 고를 수 있습니다.",
   "ai.openaiApi": "OpenAI 호환 API",
   "ai.customAcp": "사용자 지정 ACP 명령",
   "ai.customAgent": "사용자 지정 에이전트",

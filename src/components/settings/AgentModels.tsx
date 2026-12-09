@@ -59,9 +59,9 @@ export function AgentModels({ settings }: { settings: AiSettings }) {
   };
 
   return (
-    <div className="settings-form">
-      <h2 className="settings-heading">{t("ai.models")}</h2>
-      <p className="modal-text muted small">{t("ai.modelsHint")}</p>
+    <section className="model-section">
+      <h3>{t("ai.models")}</h3>
+      <p className="provider-note">{t("ai.modelsHint")}</p>
       {error ? (
         <ErrorBox error={error} />
       ) : models === undefined ? (
@@ -72,7 +72,7 @@ export function AgentModels({ settings }: { settings: AiSettings }) {
         <>
           <div className="model-filter-bar">
             <input
-              type="search"
+              type="text"
               className="model-filter"
               spellCheck={false}
               value={filter}
@@ -115,6 +115,6 @@ export function AgentModels({ settings }: { settings: AiSettings }) {
           </ul>
         </>
       )}
-    </div>
+    </section>
   );
 }

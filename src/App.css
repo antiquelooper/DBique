@@ -1254,7 +1254,7 @@ input[type="radio"] {
 }
 
 .modal-body .error-box,
-.settings-form .error-box {
+.settings-main .error-box {
   margin: 0;
 }
 
@@ -1343,7 +1343,7 @@ input[type="radio"] {
 }
 
 .modal code,
-.settings-form code {
+.settings-main code {
   font-family: var(--font-mono);
   font-size: calc(var(--fs) * 12 / 13);
   color: var(--text);
@@ -1440,21 +1440,70 @@ input[type="radio"] {
   color: var(--text);
 }
 
+/* Settings: Back, the search and the grouped section list where the sidebar was. */
 .settings-nav {
+  gap: 2px;
+  padding: 8px 6px 6px;
   border-right: 1px solid var(--border);
 }
 
-.settings-nav .sidebar-header {
+.settings-kbd {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--faint);
+  font-size: calc(var(--fs) * 11 / 13);
+}
+
+.settings-search {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 2px 2px;
+}
+
+/* .key-search grows along the row it usually sits in; here that would be the column. */
+.settings-search .key-search {
+  flex: none;
+}
+
+.settings-search .check {
   padding: 0 6px;
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
 }
 
 .settings-list {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
-  padding: 6px;
   overflow: auto;
+}
+
+.settings-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: calc(var(--fs) * 12 / 13);
+}
+
+.settings-nav-group h2 {
+  margin: 0;
+  padding: 0 8px 2px;
+  color: var(--faint);
+  font-size: calc(var(--fs) * 12 / 13);
+  font-weight: 600;
+}
+
+/* A section with no matching setting while searching. */
+.nav-item.dim {
+  opacity: 0.5;
+}
+
+.settings-nav-count {
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
+  font-variant-numeric: tabular-nums;
 }
 
 .settings-main {
@@ -1464,15 +1513,169 @@ input[type="radio"] {
   min-width: 0;
 }
 
-.settings-main h1 {
-  margin: 0;
-  font-size: inherit;
-}
-
 .settings-body {
   flex: 1;
   overflow: auto;
-  padding: 20px 24px;
+  padding: calc(var(--fs) * 28 / 13) 24px calc(var(--fs) * 40 / 13);
+}
+
+/* One centered column, the width of a comfortable line of settings. */
+.settings-column {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--fs) * 10 / 13);
+  max-width: calc(var(--fs) * 680 / 13);
+  margin: 0 auto;
+}
+
+.settings-title {
+  margin: 0 0 2px;
+  font-size: calc(var(--fs) * 20 / 13);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.settings-lead {
+  margin: 0;
+  color: var(--muted);
+}
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: calc(var(--fs) * 8 / 13);
+}
+
+/* Every row hid itself from the search. */
+.settings-group:not(:has(.settings-row)) {
+  display: none;
+}
+
+.settings-group-label {
+  margin: 0;
+  padding: 0 2px;
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
+  font-weight: 600;
+}
+
+/* A sentence in place of the group name, e.g. where a keyboard scope applies. */
+.settings-group-note {
+  font-weight: 400;
+}
+
+.settings-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+/* Wraps the control under the text only when the two no longer fit side by side. */
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  width: 100%;
+  min-height: calc(var(--fs) * 48 / 13);
+  padding: calc(var(--fs) * 8 / 13) 14px;
+}
+
+.settings-row.settings-button {
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.settings-row + .settings-row {
+  border-top: 1px solid var(--border);
+}
+
+/* Differs from the default. */
+.settings-row.modified {
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+.settings-row.settings-button:hover {
+  background: var(--hover);
+}
+
+.settings-row-text {
+  display: flex;
+  flex: 1 1 calc(var(--fs) * 14);
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-row-desc,
+.settings-row-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
+}
+
+.settings-row-control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.settings-row.settings-button .settings-row-control {
+  color: var(--faint);
+}
+
+.settings-row-note {
+  flex-basis: 100%;
+}
+
+.settings-main mark {
+  border-radius: 2px;
+  background: var(--accent-soft);
+  color: inherit;
+}
+
+/* Shown while the row is hovered or holds the focus. */
+.settings-reset {
+  height: calc(var(--fs) * 24 / 13);
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
+  opacity: 0;
+}
+
+.settings-reset:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.settings-row:is(:hover, :focus-within) .settings-reset {
+  opacity: 1;
+}
+
+.settings-font {
+  width: calc(var(--fs) * 220 / 13);
+}
+
+.settings-size {
+  width: calc(var(--fs) * 78 / 13);
+}
+
+.settings-after {
+  display: flex;
+  gap: 8px;
+}
+
+.settings-empty {
+  margin: 4px 0 0;
+  color: var(--faint);
 }
 
 /* Help: the user manual, read like a docs site */
@@ -1948,23 +2151,12 @@ input[type="radio"] {
 .help-search-field {
   display: flex;
   flex: none;
-/* Same label/field grid as the dialogs, so .field, .hint, .check and friends work unchanged.
-   Width and gaps scale with the font: at a fixed width a large font left the field column a few
-   words wide, and hints wrapped every line. */
-.settings-form {
-  display: grid;
-  grid-template-columns: minmax(calc(var(--fs) * 7.4), max-content) minmax(
-      0,
-      1fr
-    );
   align-items: center;
   gap: 8px;
   height: calc(var(--fs) * 44 / 13);
   padding: 0 14px;
   border-bottom: 1px solid var(--border);
   color: var(--muted);
-  gap: calc(var(--fs) * 10 / 13) calc(var(--fs) * 16 / 13);
-  max-width: calc(var(--fs) * 640 / 13);
 }
 
 /* The row is the field: the input drops its own box and focus ring. */
@@ -1975,9 +2167,6 @@ input[type="radio"] {
   border: 0;
   background: none;
   color: var(--text);
-.settings-heading {
-  grid-column: 1 / -1;
-  margin: calc(var(--fs) * 20 / 13) 0 0;
   font-size: calc(var(--fs) * 14 / 13);
 }
 
@@ -2010,7 +2199,6 @@ input[type="radio"] {
 }
 
 .help-search-hit {
-.settings-actions {
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -2020,9 +2208,6 @@ input[type="radio"] {
   border-radius: var(--radius);
   background: none;
   text-align: left;
-  grid-column: 1 / -1;
-  gap: 8px;
-  margin-top: 8px;
 }
 
 .help-search-hit[aria-selected="true"] {
@@ -2073,31 +2258,6 @@ input[type="radio"] {
 
 /* Settings > Keyboard */
 
-.settings-form .keymap-scopes {
-  grid-column: 1 / -1;
-}
-
-.keymap-list {
-  grid-column: 1 / -1;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.keymap-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 4px 8px;
-  padding: 6px 10px;
-}
-
-.keymap-row + .keymap-row {
-  border-top: 1px solid var(--border);
-}
-
 .keymap-keys {
   justify-content: center;
   min-width: calc(var(--fs) * 12);
@@ -2116,38 +2276,52 @@ input[type="radio"] {
 .keymap-note {
   display: flex;
   flex-wrap: wrap;
-  grid-column: 1 / -1;
   align-items: center;
   gap: 6px 8px;
   margin: 0;
   font-size: calc(var(--fs) * 12 / 13);
 }
 
-/* AI provider picker */
+/* Settings > AI: the providers listed beside the details of the picked one */
 
 .agent-logo {
   flex: none;
 }
 
 .providers {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  display: flex;
+  min-height: calc(var(--fs) * 400 / 13);
+  margin-top: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.providers-list {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  width: calc(var(--fs) * 236 / 13);
+  padding: 6px;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.providers-list hr {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
 }
 
 .provider {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 0;
-  height: calc(var(--fs) * 46 / 13);
-  padding: 0 10px 0 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-alt);
-  font-size: calc(var(--fs) * 14 / 13);
-  font-weight: 600;
+  gap: 8px;
+  min-height: calc(var(--fs) * 34 / 13);
+  padding: 4px 8px;
+  border-radius: var(--radius);
   cursor: pointer;
   user-select: none;
 }
@@ -2156,102 +2330,126 @@ input[type="radio"] {
   background: var(--hover);
 }
 
-.provider.selected {
-  border-color: var(--accent);
+.provider:has(:checked) {
   background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .provider:has(:focus-visible) {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
-.provider.compact {
-  height: calc(var(--fs) * 34 / 13);
-  background: transparent;
-  color: var(--muted);
-  font-size: calc(var(--fs) * 13 / 13);
-  font-weight: 400;
-}
-
-.provider.compact.selected {
-  color: var(--text);
-}
-
-.provider .agent-logo {
-  width: 18px;
-  height: 18px;
-}
-
-.provider.compact .agent-logo {
-  width: 16px;
-  height: 16px;
+.provider-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .provider-name {
-  flex: 1;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.provider-check {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--accent-fill);
-  color: #ffffff;
-}
-
-.provider-check > svg {
-  width: 14px;
-  height: 14px;
-  stroke-width: 2;
-}
-
-.provider.compact .provider-check {
-  width: 16px;
-  height: 16px;
-}
-
-.providers-divider {
-  display: flex;
-  grid-column: 1 / -1;
-  align-items: center;
-  gap: 10px;
-  margin-top: 4px;
-  color: var(--faint);
+.provider-sub,
+.provider-in-use {
+  color: var(--muted);
   font-size: calc(var(--fs) * 12 / 13);
 }
 
-.providers-divider::before,
-.providers-divider::after {
-  content: "";
+.provider-in-use {
+  flex: none;
+}
+
+.provider-detail {
+  display: flex;
   flex: 1;
-  border-top: 1px solid var(--border);
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
+}
+
+.provider-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+}
+
+.provider-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: calc(var(--fs) * 14 / 13);
+  font-weight: 600;
+}
+
+/* The dialogs' label/field grid, so .field, .hint and .check work unchanged. */
+.provider-form {
+  display: grid;
+  grid-template-columns: minmax(calc(var(--fs) * 5), max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.provider-command {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: calc(var(--fs) * 28 / 13);
+  padding: 0 2px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-alt);
+}
+
+.provider-detail .provider-command code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  user-select: text;
 }
 
 .provider-note {
   grid-column: 1 / -1;
   margin: 0;
-  padding: 8px 12px;
-  border-radius: var(--radius-lg);
-  background: var(--panel);
   color: var(--muted);
   font-size: calc(var(--fs) * 12 / 13);
-  line-height: 1.7;
-  user-select: text;
+}
+
+.provider-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 10px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
 }
 
 /* Settings > AI > Models */
 
+.model-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.model-section h3 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+}
+
 .model-filter-bar {
   display: flex;
-  grid-column: 1 / -1;
   align-items: center;
   gap: 8px;
 }
@@ -2262,7 +2460,6 @@ input[type="radio"] {
 }
 
 .model-list {
-  grid-column: 1 / -1;
   max-height: calc(var(--fs) * 30);
   margin: 0;
   padding: 4px 0;
@@ -2279,7 +2476,7 @@ input[type="radio"] {
   padding: 3px 10px;
 }
 
-.settings-form .model-list code {
+.model-section .model-list code {
   color: var(--muted);
 }
 
@@ -2306,7 +2503,6 @@ input[type="radio"] {
 
 .about-head {
   display: flex;
-  grid-column: 1 / -1;
   align-items: center;
   gap: 14px;
 }
@@ -2327,10 +2523,12 @@ input[type="radio"] {
   color: var(--muted);
 }
 
-.about-path {
+code.about-path {
   overflow: hidden;
+  color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
+  user-select: text;
 }
 
 .ai-provider {
@@ -2574,10 +2772,13 @@ input[type="radio"] {
   color: var(--text);
 }
 
-/* In a settings form it is a field, not a toolbar item. */
-.settings-form .segmented {
-  justify-self: start;
+/* In Settings it is a control, not a toolbar item. */
+.settings-main .segmented {
   margin: 0;
+}
+
+.settings-column > .segmented {
+  align-self: flex-start;
 }
 
 .doc-list,

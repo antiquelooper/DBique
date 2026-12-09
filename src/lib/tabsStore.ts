@@ -408,15 +408,16 @@ export function loadTabs(): SavedTabs | null {
 
 export type RestoreMode = "always" | "ask" | "never";
 export const RESTORE_MODES: RestoreMode[] = ["always", "ask", "never"];
+export const DEFAULT_RESTORE: RestoreMode = "ask";
 
 const MODE_KEY = "dbique.restoreTabs";
 
 function readMode(): RestoreMode {
   try {
     const stored = localStorage.getItem(MODE_KEY);
-    return RESTORE_MODES.find((m) => m === stored) ?? "ask";
+    return RESTORE_MODES.find((m) => m === stored) ?? DEFAULT_RESTORE;
   } catch {
-    return "ask";
+    return DEFAULT_RESTORE;
   }
 }
 

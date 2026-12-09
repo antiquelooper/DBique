@@ -10,14 +10,28 @@ import {
   type Panel,
   useFonts,
 } from "../../lib/fonts";
-import { LANGS, setLang, type TextKey, useLang, useT } from "../../lib/i18n";
 import {
+  DEFAULT_LANG,
+  LANGS,
+  setLang,
+  type TextKey,
+  useLang,
+  useT,
+} from "../../lib/i18n";
+import {
+  DEFAULT_RESTORE,
   RESTORE_MODES,
   type RestoreMode,
   setRestoreMode,
   useRestoreMode,
 } from "../../lib/tabsStore";
-import { setTheme, THEME_CHOICES, useThemeChoice } from "../../lib/theme";
+import {
+  DEFAULT_THEME,
+  setTheme,
+  THEME_CHOICES,
+  useThemeChoice,
+} from "../../lib/theme";
+import { SettingGroup, SettingRow } from "./SettingRow";
 
 const SIZES = Array.from(
   { length: MAX_SIZE - MIN_SIZE + 1 },
@@ -57,100 +71,132 @@ export function AppearanceSection() {
     fonts.family.trim() !== "" &&
     families.includes(fonts.family) &&
     !isMonospace(fonts.family);
+  const setSize = (panel: Panel, size: number) =>
+    setFonts({ ...fonts, sizes: { ...fonts.sizes, [panel]: size } });
+  const setFamily = (family: string) => setFonts({ ...fonts, family });
 
   return (
-    <div className="settings-form">
-      <div className="field">
-        <span>{t("settings.language")}</span>
-        <fieldset className="segmented" aria-label={t("settings.language")}>
-          {LANGS.map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={lang === id}
-              onClick={() => setLang(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </fieldset>
-      </div>
-      <p className="hint">{t("settings.languageHint")}</p>
+    <>
+      <SettingGroup label={t("settings.groupGeneral")}>
+        <SettingRow
+          label={t("settings.language")}
+          description={t("settings.languageHint")}
+          keywords={LANGS.map(([, name]) => name).join(" ")}
+          modified={lang !== DEFAULT_LANG}
+          onReset={() => setLang(DEFAULT_LANG)}
+        >
+          <fieldset className="segmented" aria-label={t("settings.language")}>
+            {LANGS.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={lang === id}
+                onClick={() => setLang(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </fieldset>
+        </SettingRow>
+        <SettingRow
+          label={t("settings.theme")}
+          description={t("settings.themeHint")}
+          keywords={THEME_CHOICES.map(([, label]) => t(label)).join(" ")}
+          modified={theme !== DEFAULT_THEME}
+          onReset={() => setTheme(DEFAULT_THEME)}
+        >
+          <fieldset className="segmented" aria-label={t("settings.theme")}>
+            {THEME_CHOICES.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={theme === id}
+                onClick={() => setTheme(id)}
+              >
+                {t(label)}
+              </button>
+            ))}
+          </fieldset>
+        </SettingRow>
+        <SettingRow
+          label={t("tabs.restore")}
+          description={t("tabs.restoreHint")}
+          modified={restore !== DEFAULT_RESTORE}
+          onReset={() => setRestoreMode(DEFAULT_RESTORE)}
+        >
+          <fieldset className="segmented" aria-label={t("tabs.restore")}>
+            {RESTORE_MODES.map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={restore === mode}
+                onClick={() => setRestoreMode(mode)}
+              >
+                {t(RESTORE_LABEL[mode])}
+              </button>
+            ))}
+          </fieldset>
+        </SettingRow>
+      </SettingGroup>
 
-      <div className="field">
-        <span>{t("settings.theme")}</span>
-        <fieldset className="segmented" aria-label={t("settings.theme")}>
-          {THEME_CHOICES.map(([id, label]) => (
+      <SettingGroup
+        label={t("fonts.heading")}
+        after={
+          <div className="settings-after">
             <button
-              key={id}
               type="button"
-              aria-pressed={theme === id}
-              onClick={() => setTheme(id)}
+              className="btn"
+              onClick={() => setFonts(DEFAULT_FONTS)}
             >
-              {t(label)}
+              {t("fonts.reset")}
             </button>
-          ))}
-        </fieldset>
-      </div>
-      <p className="hint">{t("settings.themeHint")}</p>
-
-      <h2 className="settings-heading">{t("tabs.bar")}</h2>
-      <div className="field">
-        <span>{t("tabs.restore")}</span>
-        <fieldset className="segmented" aria-label={t("tabs.restore")}>
-          {RESTORE_MODES.map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              aria-pressed={restore === mode}
-              onClick={() => setRestoreMode(mode)}
-            >
-              {t(RESTORE_LABEL[mode])}
-            </button>
-          ))}
-        </fieldset>
-      </div>
-      <p className="hint">{t("tabs.restoreHint")}</p>
-
-      <h2 className="settings-heading">{t("fonts.heading")}</h2>
-      <p className="modal-text muted small">{t("fonts.hint")}</p>
-      <div className="field">
-        <label htmlFor={`${listId}-family`}>{t("fonts.family")}</label>
-        <input
-          id={`${listId}-family`}
-          type="text"
-          list={listId}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={t("fonts.default")}
-          value={fonts.family}
-          onChange={(e) => setFonts({ ...fonts, family: e.target.value })}
-        />
-      </div>
-      {proportional && <p className="hint">{t("fonts.proportional")}</p>}
-      <datalist id={listId}>
-        {groups.mono.map((f) => (
-          <option key={f} value={f} label={t("fonts.monospace")} />
-        ))}
-        {groups.other.map((f) => (
-          <option key={f} value={f} />
-        ))}
-      </datalist>
-      {PANELS.map((panel) => (
-        <div className="field" key={panel}>
-          <label htmlFor={`${listId}-${panel}`}>{t(SIZE_LABEL[panel])}</label>
-          <div className="field-row">
+          </div>
+        }
+      >
+        <SettingRow
+          label={t("fonts.family")}
+          description={t("fonts.hint")}
+          modified={fonts.family !== DEFAULT_FONTS.family}
+          onReset={() => setFamily(DEFAULT_FONTS.family)}
+          note={
+            proportional && (
+              <p className="settings-row-hint">{t("fonts.proportional")}</p>
+            )
+          }
+        >
+          <input
+            type="text"
+            className="settings-font"
+            list={listId}
+            autoComplete="off"
+            spellCheck={false}
+            aria-label={t("fonts.family")}
+            placeholder={t("fonts.default")}
+            value={fonts.family}
+            onChange={(e) => setFamily(e.target.value)}
+          />
+          <datalist id={listId}>
+            {groups.mono.map((f) => (
+              <option key={f} value={f} label={t("fonts.monospace")} />
+            ))}
+            {groups.other.map((f) => (
+              <option key={f} value={f} />
+            ))}
+          </datalist>
+        </SettingRow>
+        {PANELS.map((panel) => (
+          <SettingRow
+            key={panel}
+            label={t(SIZE_LABEL[panel])}
+            modified={fonts.sizes[panel] !== DEFAULT_FONTS.sizes[panel]}
+            onReset={() => setSize(panel, DEFAULT_FONTS.sizes[panel])}
+          >
             <select
-              id={`${listId}-${panel}`}
-              className="port"
+              className="settings-size"
+              aria-label={t(SIZE_LABEL[panel])}
               title={t("fonts.sizeTitle")}
               value={fonts.sizes[panel]}
-              onChange={(e) =>
-                setFonts({
-                  ...fonts,
-                  sizes: { ...fonts.sizes, [panel]: Number(e.target.value) },
-                })
-              }
+              onChange={(e) => setSize(panel, Number(e.target.value))}
             >
               {SIZES.map((s) => (
                 <option key={s} value={s}>
@@ -158,18 +204,9 @@ export function AppearanceSection() {
                 </option>
               ))}
             </select>
-          </div>
-        </div>
-      ))}
-      <div className="settings-actions">
-        <button
-          type="button"
-          className="btn"
-          onClick={() => setFonts(DEFAULT_FONTS)}
-        >
-          {t("fonts.reset")}
-        </button>
-      </div>
-    </div>
+          </SettingRow>
+        ))}
+      </SettingGroup>
+    </>
   );
 }

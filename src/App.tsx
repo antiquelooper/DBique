@@ -803,7 +803,7 @@ export default function App() {
             <button
               type="button"
               className="nav-item"
-              onClick={() => setSettings("ai")}
+              onClick={() => setSettings("appearance")}
             >
               <Icon name="gear" />
               {t("shell.settings")}
