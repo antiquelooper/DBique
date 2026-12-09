@@ -6,6 +6,7 @@ import { toAppError } from "../../lib/util";
 import { AGENTS, AgentLogo, withCode } from "../ai/AgentLogo";
 import { Icon } from "../Icon";
 import { ErrorBox } from "../Modal";
+import { AgentModels } from "./AgentModels";
 
 /** A preset agent, a custom ACP command, or the OpenAI-compatible HTTP API. */
 type Choice = AcpAgent | "openai";
@@ -106,153 +107,161 @@ export function AiSection() {
   };
 
   return (
-    <form
-      className="settings-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save();
-      }}
-    >
-      {settings ? (
-        <>
-          <div
-            className="providers"
-            role="radiogroup"
-            aria-label={t("ai.provider")}
-          >
-            {AGENTS.map((a) => (
-              <ProviderOption
-                key={a.id}
-                id={a.id}
-                label={a.name}
-                choice={choice}
-                onPick={pick}
-              />
-            ))}
-            <div className="providers-divider">{t("ai.or")}</div>
-            {alternatives.map(([id, label]) => (
-              <ProviderOption
-                key={id}
-                id={id}
-                label={label}
-                choice={choice}
-                onPick={pick}
-                compact
-              />
-            ))}
-          </div>
-          {preset && (
-            <p className="provider-note">
-              <code>{preset.command}</code>
-              <br />
-              {withCode(t(preset.signIn))}
-            </p>
-          )}
-          {choice === "custom" && (
-            <label className="field">
-              <span>{t("ai.command")}</span>
-              <input
-                type="text"
-                required
-                spellCheck={false}
-                value={custom}
-                placeholder="agent-command --acp"
-                onChange={(e) => setCustom(e.target.value)}
-              />
-            </label>
-          )}
-          {openai ? (
-            <>
-              <label className="field">
-                <span>{t("ai.baseUrl")}</span>
-                <input
-                  type="url"
-                  required
-                  value={settings.baseUrl}
-                  placeholder="https://api.openai.com/v1"
-                  onChange={(e) =>
-                    setSettings({ ...settings, baseUrl: e.target.value })
-                  }
+    <>
+      <form
+        className="settings-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        {settings ? (
+          <>
+            <div
+              className="providers"
+              role="radiogroup"
+              aria-label={t("ai.provider")}
+            >
+              {AGENTS.map((a) => (
+                <ProviderOption
+                  key={a.id}
+                  id={a.id}
+                  label={a.name}
+                  choice={choice}
+                  onPick={pick}
                 />
-              </label>
+              ))}
+              <div className="providers-divider">{t("ai.or")}</div>
+              {alternatives.map(([id, label]) => (
+                <ProviderOption
+                  key={id}
+                  id={id}
+                  label={label}
+                  choice={choice}
+                  onPick={pick}
+                  compact
+                />
+              ))}
+            </div>
+            {preset && (
+              <p className="provider-note">
+                <code>{preset.command}</code>
+                <br />
+                {withCode(t(preset.signIn))}
+              </p>
+            )}
+            {choice === "custom" && (
               <label className="field">
-                <span>{t("ai.model")}</span>
+                <span>{t("ai.command")}</span>
                 <input
                   type="text"
                   required
-                  value={settings.model}
-                  placeholder="gpt-4o-mini"
-                  onChange={(e) =>
-                    setSettings({ ...settings, model: e.target.value })
-                  }
+                  spellCheck={false}
+                  value={custom}
+                  placeholder="agent-command --acp"
+                  onChange={(e) => setCustom(e.target.value)}
                 />
               </label>
-              <label className="field">
-                <span>{t("ai.apiKey")}</span>
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={apiKey}
-                  disabled={clearKey}
-                  placeholder={
-                    settings.hasApiKey ? t("ai.keyKeep") : t("ai.keyOptional")
-                  }
-                  onChange={(e) => setApiKey(e.target.value)}
-                />
-              </label>
-              <p className="hint">
-                {settings.hasApiKey ? t("ai.keyStored") : t("ai.keyNone")}
-              </p>
-              {settings.hasApiKey && (
-                <label className="check">
+            )}
+            {openai ? (
+              <>
+                <label className="field">
+                  <span>{t("ai.baseUrl")}</span>
                   <input
-                    type="checkbox"
-                    checked={clearKey}
-                    onChange={(e) => setClearKey(e.target.checked)}
+                    type="url"
+                    required
+                    value={settings.baseUrl}
+                    placeholder="https://api.openai.com/v1"
+                    onChange={(e) =>
+                      setSettings({ ...settings, baseUrl: e.target.value })
+                    }
                   />
-                  {t("ai.keyRemove")}
                 </label>
-              )}
-            </>
-          ) : (
-            <>
-              <p className="modal-text muted small">{t("ai.agentNote")}</p>
-              {/* Only Claude's built-in tools can be switched off (`disableBuiltInTools`). */}
-              {choice !== "claude" && (
-                <p className="modal-text muted small">{t("ai.toolsNote")}</p>
-              )}
-            </>
-          )}
-          {notice && (
-            <div className="notice-box" role="status">
-              {notice}
-            </div>
-          )}
-        </>
-      ) : (
-        <p className="modal-text muted">{t("common.loading")}</p>
-      )}
-      {error && <ErrorBox error={error} />}
-      <div className="settings-actions">
-        <button
-          type="button"
-          className="btn"
-          title={t("ai.testTip")}
-          disabled={busy !== null || !settings}
-          onClick={(e) => test(e.currentTarget.form)}
-        >
-          {busy === "test" ? t("conn.testing") : t("conn.test")}
-        </button>
-        <span className="spacer" />
-        <button
-          type="submit"
-          className="btn primary"
-          disabled={busy !== null || !settings}
-        >
-          {busy === "save" ? t("common.saving") : t("common.save")}
-        </button>
-      </div>
-    </form>
+                <label className="field">
+                  <span>{t("ai.model")}</span>
+                  <input
+                    type="text"
+                    required
+                    value={settings.model}
+                    placeholder="gpt-4o-mini"
+                    onChange={(e) =>
+                      setSettings({ ...settings, model: e.target.value })
+                    }
+                  />
+                </label>
+                <label className="field">
+                  <span>{t("ai.apiKey")}</span>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={apiKey}
+                    disabled={clearKey}
+                    placeholder={
+                      settings.hasApiKey ? t("ai.keyKeep") : t("ai.keyOptional")
+                    }
+                    onChange={(e) => setApiKey(e.target.value)}
+                  />
+                </label>
+                <p className="hint">
+                  {settings.hasApiKey ? t("ai.keyStored") : t("ai.keyNone")}
+                </p>
+                {settings.hasApiKey && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={clearKey}
+                      onChange={(e) => setClearKey(e.target.checked)}
+                    />
+                    {t("ai.keyRemove")}
+                  </label>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="modal-text muted small">{t("ai.agentNote")}</p>
+                {/* Only Claude's built-in tools can be switched off (`disableBuiltInTools`). */}
+                {choice !== "claude" && (
+                  <p className="modal-text muted small">{t("ai.toolsNote")}</p>
+                )}
+              </>
+            )}
+            {notice && (
+              <div className="notice-box" role="status">
+                {notice}
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="modal-text muted">{t("common.loading")}</p>
+        )}
+        {error && <ErrorBox error={error} />}
+        <div className="settings-actions">
+          <button
+            type="button"
+            className="btn"
+            title={t("ai.testTip")}
+            disabled={busy !== null || !settings}
+            onClick={(e) => test(e.currentTarget.form)}
+          >
+            {busy === "test" ? t("conn.testing") : t("conn.test")}
+          </button>
+          <span className="spacer" />
+          <button
+            type="submit"
+            className="btn primary"
+            disabled={busy !== null || !settings}
+          >
+            {busy === "save" ? t("common.saving") : t("common.save")}
+          </button>
+        </div>
+      </form>
+      {/* The list belongs to the saved agent, the one `ai_models` starts. */}
+      {settings?.provider === "acp" &&
+        !openai &&
+        payload(settings).acpCommand === settings.acpCommand && (
+          <AgentModels key={settings.acpCommand} settings={settings} />
+        )}
+    </>
   );
 }
 

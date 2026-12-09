@@ -1970,6 +1970,42 @@ input[type="radio"] {
   user-select: text;
 }
 
+/* Settings > AI > Models */
+
+.model-filter-bar {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 8px;
+}
+
+.model-filter {
+  flex: 1;
+  min-width: 0;
+}
+
+.model-list {
+  grid-column: 1 / -1;
+  max-height: calc(var(--fs) * 30);
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.model-list label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px;
+}
+
+.settings-form .model-list code {
+  color: var(--muted);
+}
+
 /* AI panel */
 
 .ai-panel {

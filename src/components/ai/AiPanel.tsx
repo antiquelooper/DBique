@@ -3,6 +3,7 @@ import { splitReply } from "../../lib/aiReply";
 import { api } from "../../lib/api";
 import type { Host } from "../../lib/host";
 import { locale, t, useT } from "../../lib/i18n";
+import { agentKey, hiddenModels, menuModels } from "../../lib/modelFilter";
 import { confirmWrite } from "../../lib/protect";
 import { RUNNERS } from "../../lib/run";
 import type {
@@ -277,6 +278,8 @@ export function AiPanel({
     const id = conn.id;
     setChats(({ [id]: _, ...rest }) => rest);
     api.aiReset(id);
+    // The agent restarts, maybe updated with new models: ask for its list again next time.
+    modelsStale.current = true;
   };
 
   // The model picker: the agent's list is loaded the first time it is opened.
@@ -284,6 +287,10 @@ export function AiPanel({
   const [model, setModel] = useState(settings?.acpModel ?? "");
   useEffect(() => setModel(settings?.acpModel ?? ""), [settings?.acpModel]);
   const [models, setModels] = useState<AcpModelChoice | null>(null);
+  const modelsStale = useRef(false);
+  const [hiddenSet, setHiddenSet] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // A list and a picked model belong to one agent; another command offers other models, and
   // the backend clears the stored pick when the command changes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the agent changes.
@@ -301,11 +308,12 @@ export function AiPanel({
 
   const openModels = async (box: DOMRect) => {
     let choice = models;
-    if (!choice) {
+    if (!choice || modelsStale.current) {
       setLoadingModels(true);
       try {
         choice = await api.aiModels();
         setModels(choice);
+        modelsStale.current = false;
       } catch (e) {
         host.notify(toAppError(e).message, "error");
         return;
@@ -317,6 +325,8 @@ export function AiPanel({
       host.notify(t("ai.noModels"));
       return;
     }
+    // Settings > AI may have changed which models to hide since the last time.
+    if (settings) setHiddenSet(hiddenModels(agentKey(settings)));
     setModelMenu({ x: box.left, y: box.bottom + 2 });
   };
 
@@ -336,13 +346,9 @@ export function AiPanel({
     checked: o.value === current,
     onSelect: () => pickModel(o.value === models?.default ? "" : o.value),
   });
-  const picked = models?.options.find((o) => o.value === current);
-  // Agents may list one name for several values (OMP: an alias and its dated version); show
-  // each name once, the first one, which also keeps menu keys (labels) unique.
-  const names = new Set(picked ? [picked.name] : []);
-  const rest =
-    models?.options.filter((o) => !names.has(o.name) && names.add(o.name)) ??
-    [];
+  const { picked, rest } = models
+    ? menuModels(models, current || "", hiddenSet)
+    : { picked: undefined, rest: [] };
   const modelItems: MenuEntry[] = [
     ...(picked ? [modelEntry(picked), "separator" as const] : []),
     ...rest.map(modelEntry),
