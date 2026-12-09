@@ -140,7 +140,7 @@ impl AcpAgent {
             Self::Claude,
             "npx -y @agentclientprotocol/claude-agent-acp@0.115.0",
         ),
-        (Self::Grok, "npx -y @xai-official/grok@1.0.104 agent stdio"),
+        (Self::Grok, "npx -y @xai-official/grok@1.0.105 agent stdio"),
         (Self::Omp, "omp acp"),
     ];
 
