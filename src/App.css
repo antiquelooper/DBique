@@ -1477,56 +1477,195 @@ input[type="radio"] {
 
 /* Help: the user manual, read like a docs site */
 
-.help-group {
+.help-screen {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
-  gap: 2px;
+  min-width: 0;
 }
 
-.help-group + .help-group {
-  margin-top: 14px;
+/* One header row across the screen: Back, the tabs, then search at the far end. */
+.help-topbar {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  gap: 8px;
+  height: calc(var(--fs) * 38 / 13);
+  padding: 0 8px 0 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  user-select: none;
 }
 
-.help-group-title {
-  margin: 0;
-  padding: 4px 8px;
-  font-size: calc(var(--fs) * 12 / 13);
-  font-weight: 500;
+.help-back {
+  display: flex;
+  flex: none;
+  align-items: center;
+  align-self: center;
+  gap: 6px;
+  height: calc(var(--fs) * 26 / 13);
+  padding: 0 6px 0 4px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
   color: var(--muted);
 }
 
-/* Pages in text color so the muted group labels read as labels; the current page gets weight
-   and a neutral fill rather than Settings' blue, since nothing here is a selection to act on. */
-.help-nav .nav-item {
+.help-back:hover {
+  background: var(--hover);
   color: var(--text);
 }
 
-.help-nav .nav-item[aria-current="page"] {
-  background: var(--hover);
-  font-weight: 600;
+.help-divider {
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: calc(var(--fs) * 16 / 13);
+  background: var(--border);
 }
 
-.help-crumbs {
+.help-tabs {
   display: flex;
+  flex: none;
+}
+
+.help-tab {
+  display: flex;
+  align-items: center;
   gap: 6px;
-  min-width: 0;
-  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  background: none;
   color: var(--muted);
+  font-weight: 600;
   white-space: nowrap;
 }
 
-.help-crumbs > :last-child {
-  overflow: hidden;
+.help-tab:hover {
   color: var(--text);
-  font-weight: 600;
+}
+
+/* Selected like the work tabs: text color over the 2px blue underline. */
+.help-tab[aria-current="page"] {
+  color: var(--text);
+  box-shadow: inset 0 -2px var(--accent);
+}
+
+/* Engine logos (1.4em) at about the sparkle's size, smaller than the tree's. */
+.help-tab-logo {
+  display: flex;
+  font-size: 0.9em;
+}
+
+/* Looks like a field; opens the search box. Gives up width before the tabs do. */
+.help-search-open {
+  display: flex;
+  flex: 0 1 calc(var(--fs) * 240 / 13);
+  align-items: center;
+  align-self: center;
+  gap: 6px;
+  min-width: 0;
+  height: calc(var(--fs) * 28 / 13);
+  margin-left: auto;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--faint);
+  text-align: left;
+  cursor: text;
+}
+
+.help-search-open:hover {
+  color: var(--muted);
+}
+
+.help-search-open-label {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 
+.help-keys {
+  display: flex;
+  flex: none;
+  gap: 3px;
+}
+
+/* Key names, small and quiet. */
+.help-screen kbd {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: calc(var(--fs) * 11 / 13);
+  line-height: 1.5;
+}
+
+.help-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.help-sidebar {
+  border-right: 1px solid var(--border);
+}
+
+.help-nav {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px 6px;
+  overflow: auto;
+}
+
+/* The tab's pages in text color, the open one in weight; its sections hang below it, indented and
+   muted, and the one being read gets a neutral fill rather than Settings' blue, since nothing here
+   is a selection to act on. */
+.help-nav-page,
+.help-nav-section {
+  flex: none;
+  width: 100%;
+  padding: calc(var(--fs) * 5 / 13) 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  line-height: 1.4;
+  text-align: left;
+}
+
+.help-nav-section {
+  padding-left: 20px;
+  color: var(--muted);
+}
+
+.help-nav-page:hover,
+.help-nav-section:hover,
+.help-nav-section[aria-current] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.help-nav-page[aria-current="page"] {
+  font-weight: 600;
+}
+
 .help-main {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
   container-type: inline-size;
 }
 
-.settings-body.help-body {
+.help-body {
+  flex: 1;
+  overflow: auto;
   padding: 0 32px;
 }
 
@@ -1534,7 +1673,7 @@ input[type="radio"] {
   display: flex;
   justify-content: center;
   gap: 64px;
-  padding: 48px 0 96px;
+  padding: 40px 0 96px;
 }
 
 .help-content {
@@ -1542,11 +1681,27 @@ input[type="radio"] {
   min-width: 0;
 }
 
+.help-crumbs {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 0 12px;
+  color: var(--faint);
+  font-size: calc(var(--fs) * 12 / 13);
+  white-space: nowrap;
+}
+
+.help-crumbs > :last-child {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+}
+
 /* Grows into the slack beside the reading column before any of it becomes empty margin; long
    headings ("Dump…: save a database to a .sql file") then fit on one line. */
 .help-toc {
   position: sticky;
-  top: 48px;
+  top: 40px;
   flex: 0 1 calc(var(--fs) * 300 / 13);
   align-self: flex-start;
   min-width: calc(var(--fs) * 180 / 13);
@@ -1646,7 +1801,7 @@ input[type="radio"] {
   line-height: 1.7;
 }
 
-.settings-main .manual h1 {
+.manual h1 {
   margin: 0 0 12px;
   font-size: calc(var(--fs) * 28 / 13);
   font-weight: 600;
@@ -1766,6 +1921,33 @@ input[type="radio"] {
   cursor: help;
 }
 
+/* Help search: a box near the top over the dimmed Help screen, shaped like the dialogs. */
+.help-search {
+  width: calc(var(--fs) * 600 / 13);
+  max-width: calc(100vw - 32px);
+  max-height: 76vh;
+  margin: 12vh auto auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+}
+
+.help-search[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.help-search::backdrop {
+  background: rgba(0, 0, 0, 0.32);
+}
+
+.help-search-field {
+  display: flex;
+  flex: none;
 /* Same label/field grid as the dialogs, so .field, .hint, .check and friends work unchanged.
    Width and gaps scale with the font: at a fixed width a large font left the field column a few
    words wide, and hints wrapped every line. */
@@ -1776,22 +1958,117 @@ input[type="radio"] {
       1fr
     );
   align-items: center;
+  gap: 8px;
+  height: calc(var(--fs) * 44 / 13);
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
   gap: calc(var(--fs) * 10 / 13) calc(var(--fs) * 16 / 13);
   max-width: calc(var(--fs) * 640 / 13);
 }
 
+/* The row is the field: the input drops its own box and focus ring. */
+.help-search-field input[type="text"] {
+  flex: 1;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
 .settings-heading {
   grid-column: 1 / -1;
   margin: calc(var(--fs) * 20 / 13) 0 0;
   font-size: calc(var(--fs) * 14 / 13);
+}
+
+.help-search-field input:focus {
+  box-shadow: none;
+}
+
+.help-search-results {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 6px 6px;
+  overflow: auto;
+}
+
+.help-search-empty {
+  margin: 0;
+  padding: 16px 8px;
+  color: var(--faint);
+  text-align: center;
+}
+
+.help-search-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 8px 4px;
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
   font-weight: 600;
 }
 
+.help-search-hit {
 .settings-actions {
   display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  text-align: left;
   grid-column: 1 / -1;
   gap: 8px;
   margin-top: 8px;
+}
+
+.help-search-hit[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.help-search-path,
+.help-search-snippet {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: calc(var(--fs) * 12 / 13);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.help-search-path {
+  color: var(--faint);
+}
+
+.help-search-title {
+  font-weight: 600;
+}
+
+.help-search-snippet {
+  color: var(--muted);
+}
+
+.help-search mark {
+  border-radius: 2px;
+  background: var(--find);
+  color: inherit;
+}
+
+.help-search-keys {
+  display: flex;
+  flex: none;
+  gap: 16px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
+}
+
+.help-search-keys kbd {
+  margin-right: 4px;
 }
 
 /* Settings > Keyboard */

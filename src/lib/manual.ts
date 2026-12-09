@@ -1,5 +1,6 @@
 import { marked, Renderer } from "marked";
 import type { Lang } from "./i18n";
+import { inTabOrder, type Section, sectionsOf } from "./manualSearch";
 
 // The user manual is bundled at build time, so Help works offline and the same files read on
 // GitHub are what the app shows: docs/manual/*.md is Korean, docs/manual/en/*.md English.
@@ -39,7 +40,7 @@ const pages = (sources: Record<string, string>): ManualPage[] =>
     .sort((a, b) => a.id.localeCompare(b.id));
 
 const MANUALS: Record<Lang, ManualPage[]> = (() => {
-  const ko = pages(KO);
+  const ko = inTabOrder(pages(KO));
   const en = pages(EN);
   // A page missing in English shows in Korean rather than not at all.
   return {
@@ -48,7 +49,7 @@ const MANUALS: Record<Lang, ManualPage[]> = (() => {
   };
 })();
 
-/** The manual's pages in the language (file name order). */
+/** The manual's pages in the language, tab by tab (file name order within a tab). */
 export const manual = (lang: Lang): ManualPage[] => MANUALS[lang];
 
 const imageUrls = new Map(
@@ -94,4 +95,16 @@ export function pageHtml(page: ManualPage): string {
     rendered.set(page.source, html);
   }
   return html;
+}
+
+const indexes = new Map<Lang, Section[]>();
+
+/** The manual in sections for search, built on the first search in each language. */
+export function manualIndex(lang: Lang): Section[] {
+  let index = indexes.get(lang);
+  if (!index) {
+    index = manual(lang).flatMap((p) => sectionsOf(p.id, pageHtml(p)));
+    indexes.set(lang, index);
+  }
+  return index;
 }

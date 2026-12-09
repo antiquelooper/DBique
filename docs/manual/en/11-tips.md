@@ -35,6 +35,7 @@ Keys marked `(default)` are defaults you can change in **Settings → Keyboard**
 | Close a dialog or the Settings screen         | Dialog, Settings screen                          | `Esc`                                                                                                    |
 | Open the user manual                          | Anywhere                                         | `F1` (default) or the **Help** button at the bottom of the sidebar                                       |
 | Close the user manual                         | User manual screen                               | The **Back** button or `Esc`                                                                             |
+| Search the user manual                        | User manual screen                               | `Ctrl+K` or the search box at the top right; `↑`/`↓` to pick, `Enter` to open, `Esc` to close            |
 | Run a line / new line in the Redis CLI        | Redis tab input line                             | `Enter` / `Shift+Enter` (default, [Redis](05-redis.md))                                                  |
 | Previous / next command in the Redis CLI      | Redis tab input line                             | `↑` / `↓` (default)                                                                                      |
 | Search command history in the Redis CLI       | Redis tab input line                             | `Ctrl+R` (default)                                                                                       |
@@ -58,13 +59,15 @@ Keys marked `(default)` are defaults you can change in **Settings → Keyboard**
 
 You can also read this user manual inside the app.
 
-![The Help screen: the grouped page list on the left, the selected page in the middle, its outline on the right](../images/help-en.png)
+![The Help screen: tabs and the search box along the top, the tab's pages and the current page's sections on the left, the selected page in the middle, its outline on the right](../images/help-en.png)
 
 - **Open**: the **Help** button at the bottom of the sidebar (hovering shows `User manual (F1)`), or the `F1` key (the default, which you can change in **Settings → Keyboard**)
-- It covers the whole app like the Settings screen. The page list, in groups, is on the left and the chosen page in the middle. The top bar shows `Group / Page title`.
+- It covers the whole app like the Settings screen. The top bar has the tabs **Getting started**, **MySQL**, **MongoDB**, **Redis**, **AI**, and **Reference**; clicking a tab goes to its first page.
+- The left side lists the chosen tab's pages, with the current page's sections indented below it. The section you are reading is marked, and clicking a section jumps to it. Above the page, a small `Tab / Page title` line shows where you are.
 - When the window is wide enough, **the page's outline** appears on the right. The section you are reading is bold, and clicking a section name jumps to it. In a narrow window the outline is hidden.
-- The **Previous** and **Next** buttons at the end of a page let you read in order.
-- Clicking a link inside a page (`go to another page`) takes you to that page.
+- The **Previous** and **Next** buttons at the end of a page go through the whole manual in tab order.
+- Clicking a link inside a page (`go to another page`) takes you to that page. If the page belongs to another tab, the tab switches too.
+- **Search**: click the **Search the manual** box at the top right or press `Ctrl+K`, and a search box opens in the middle. Type words to find the sections (under a `#`, `##`, or `###` heading) of the manual in the current language that contain all of them, grouped by tab. Case does not matter, sections with the words in their title come first, and up to 50 are shown. Pick one with `↑`/`↓` and press `Enter`, or click it, to go to that section. `Esc` or a click outside the box closes only the search box.
 - The manual follows the UI language (**Settings → Appearance → Language**).
 - **Close**: the **Back** button at the top left, or `Esc`. Even after closing, the tabs and results you were working on stay as they are.
 
