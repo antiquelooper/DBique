@@ -26,7 +26,7 @@ export const AGENTS: {
   {
     id: "grok",
     name: "Grok",
-    command: "npx -y @xai-official/grok@1.0.105 agent stdio",
+    command: "npx -y @xai-official/grok@1.0.106 agent stdio",
     signIn: "ai.signInGrok",
   },
   {
