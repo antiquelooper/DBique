@@ -34,7 +34,7 @@ In PowerShell, set the variable first: `$env:DBIQUE_IT=1; cargo test --test '*'`
 
 ## Test databases
 
-[`dev/docker-compose.yml`](dev/docker-compose.yml) starts MySQL, MongoDB and Redis and loads sample data ([`dev/seed/`](dev/seed)) on first start.
+[`dev/docker-compose.yml`](dev/docker-compose.yml) starts MySQL, PostgreSQL, MongoDB and Redis and loads sample data ([`dev/seed/`](dev/seed)) on first start.
 
 ```sh
 docker compose -f dev/docker-compose.yml up -d
@@ -45,14 +45,15 @@ wsl docker compose -f dev/docker-compose.yml up -d
 | Engine    | Address           | Login             | Sample data                                                                                                                                                                                                                     |
 | --------- | ----------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | MySQL 8.4 | `127.0.0.1:33306` | `root` / `dbique` | DB `shop`: `users` (50), `products` (20), `orders` (300), `order_items`, `events` (5,000 rows, for the 1,000-row cap), `page_views` (100,000 rows, for paging and Count), `type_samples` (tricky types), view `v_order_summary` |
+| PostgreSQL 17 | `127.0.0.1:35432` | `postgres` / `dbique` | DB `shop`: the MySQL tables (`users`, `products`, `orders`, `order_items`, `events` 5,000, `type_samples`), view `v_order_summary`, materialized view `mv_product_sales`, partitioned `page_views`, schema `analytics` (`daily_sales`) |
 | MongoDB 8 | `127.0.0.1:37017` | `root` / `dbique` | DB `shop`: `users` (UUID, Long, Decimal128, nested objects), `orders` (arrays), `cross_web_shop_receipts` (68), `events` (2,000, with Binary/Timestamp/Regex), `empty_collection`                                               |
 | Redis 8   | `127.0.0.1:36379` | password `dbique` | DB 0: strings, hashes `user:*`, lists, sets, sorted sets, streams, JSON, 300 `cache:item:*` keys / DB 1: 2 keys                                                                                                                 |
 
 - Data stays in named volumes. To reset to the sample data: `docker compose -f dev/docker-compose.yml down -v`, then `up -d` again.
 - The containers use `restart: unless-stopped`, so they come back with Docker. WSL shuts its VM down when nothing is attached, so keep `wsl -e sleep infinity` running in another terminal while you test.
-- Integration tests leave the sample data alone and work in their own databases: MySQL `dbique` and `it_*`, MongoDB `dbique_it` and `dbique_it_conn`, and Redis DBs 2 to 15 (DB 0 and 1 hold the sample data). A new test that empties or flushes a Redis DB takes one no other test uses.
-- Further services, started by the same `up -d`: `mysql-tls` (`127.0.0.1:33307`), `mongo-tls` (`127.0.0.1:37018`) and `redis-tls` (`127.0.0.1:36380`) for the TLS tests, and MySQL 5.7 (`127.0.0.1:33308`) behind the `mysql57` profile (`docker compose -f dev/docker-compose.yml --profile mysql57 up -d`).
-- An `sshd` (Alpine + OpenSSH) for SSH tunnel tests listens on `127.0.0.1:32222` (`docker compose -f dev/docker-compose.yml up -d sshd`). Log in as `dbique` / `dbique`, or with the keys the container writes to `dev/sshd-keys/` on first start (`id_ed25519`, and `id_ed25519_protected` with passphrase `dbique`). From there the databases are at `mysql:3306`, `mongo:27017` and `redis:6379`. Its integration tests: `DBIQUE_IT=1 cargo test --test conn` (PowerShell: `$env:DBIQUE_IT=1; cargo test --test conn`).
+- Integration tests leave the sample data alone and work in their own databases: MySQL `dbique` and `it_*`, PostgreSQL `dbique`, MongoDB `dbique_it` and `dbique_it_conn`, and Redis DBs 2 to 15 (DB 0 and 1 hold the sample data). A new test that empties or flushes a Redis DB takes one no other test uses.
+- Further services, started by the same `up -d`: `mysql-tls` (`127.0.0.1:33307`), `mongo-tls` (`127.0.0.1:37018`) and `redis-tls` (`127.0.0.1:36380`) and `postgres-tls` (`127.0.0.1:35433`) for the TLS tests, and MySQL 5.7 (`127.0.0.1:33308`) behind the `mysql57` profile (`docker compose -f dev/docker-compose.yml --profile mysql57 up -d`).
+- An `sshd` (Alpine + OpenSSH) for SSH tunnel tests listens on `127.0.0.1:32222` (`docker compose -f dev/docker-compose.yml up -d sshd`). Log in as `dbique` / `dbique`, or with the keys the container writes to `dev/sshd-keys/` on first start (`id_ed25519`, and `id_ed25519_protected` with passphrase `dbique`). From there the databases are at `mysql:3306`, `postgres:5432`, `mongo:27017` and `redis:6379`. Its integration tests: `DBIQUE_IT=1 cargo test --test conn` (PowerShell: `$env:DBIQUE_IT=1; cargo test --test conn`).
 
 Environment variables the integration tests read:
 
