@@ -35,6 +35,7 @@ fn conn(kind: Kind, port: u16, username: Option<&str>, database: &str) -> Connec
         production: false,
         read_only: false,
         auth_database: None,
+        file: None,
         ssh: None,
     }
 }

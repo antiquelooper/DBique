@@ -22,3 +22,6 @@ Thumbs.db
 
 # Test keys the sshd service makes on first start (dev/sshd/entrypoint.sh)
 dev/sshd-keys/
+
+# SQLite sample database built from dev/seed/sqlite/shop.sql
+dev/seed/sqlite/*.db*

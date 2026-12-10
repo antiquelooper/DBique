@@ -51,6 +51,18 @@ pub fn system_prompt(kind: Kind, database: Option<&str>, schema: &str) -> String
              HGETALL \"user:1\". Quote arguments containing spaces with double quotes. Prefer SCAN \
              over KEYS.",
         ),
+        Kind::Sqlite => (
+            "SQLite 3",
+            "sql",
+            "Write SQLite SQL. Quote identifiers with double quotes and strings with single \
+             quotes. Page with LIMIT n OFFSET m. Dates are stored as ISO 8601 text, Julian day \
+             numbers or Unix times; work with them through date(), time(), datetime(), \
+             julianday(), unixepoch() and strftime(). ALTER TABLE can only rename a table, \
+             rename, add or drop a column; any other change means creating a new table, copying \
+             the rows over, dropping the old table and renaming the new one. There is no \
+             information_schema: read sqlite_schema and PRAGMA table_info(<table>). The \
+             connection is one database file, main: never add db= to a run block.",
+        ),
     };
     let mut prompt = format!(
         "You are the database assistant in DBique, a desktop database client, working with a \
@@ -622,6 +634,11 @@ mod tests {
         let p = system_prompt(Kind::Redis, Some("0"), "");
         assert!(p.contains("redis-cli"));
         assert!(!p.contains("Schema:"));
+
+        let p = system_prompt(Kind::Sqlite, None, "users(id INTEGER, name TEXT)\n");
+        assert!(p.contains("SQLite 3") && p.contains("tagged sql"));
+        assert!(p.contains("double quotes") && p.contains("LIMIT"));
+        assert!(p.contains("Schema:\nusers(id INTEGER, name TEXT)\n"));
     }
 
     #[test]

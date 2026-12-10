@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::db::mongo::{self, CollectionDescription};
 use crate::db::mysql::{self, TableDescription, TableInfo};
 use crate::db::redis::{self, KeySample};
+use crate::db::sqlite;
 use crate::db::{Capped, FIELD_LIMIT, LIST_LIMIT, Session, target_db};
 use crate::error::{AppError, Result};
 use crate::secrets::{self, Secrets};
@@ -88,11 +89,36 @@ const REDIS_TOOLS: [Tool; 2] = [
     },
 ];
 
+// EXPLAIN QUERY PLAN only plans: unlike MySQL's EXPLAIN it reads no rows and shows no values.
+const SQLITE_TOOLS: [Tool; 4] = [
+    Tool {
+        name: "list_databases",
+        description: "List the databases of the connection's file (always just main).",
+        arg: None,
+    },
+    Tool {
+        name: "list_tables",
+        description: "List the tables and views.",
+        arg: None,
+    },
+    Tool {
+        name: "describe_table",
+        description: "Show a table's or view's columns (declared type, NOT NULL, primary key, default), indexes and foreign keys.",
+        arg: Some(("table", "Table or view name.")),
+    },
+    Tool {
+        name: "explain",
+        description: "Show how SQLite would run a read statement (SELECT, WITH … SELECT, VALUES), from EXPLAIN QUERY PLAN, without running it.",
+        arg: Some(("query", "One read statement.")),
+    },
+];
+
 fn tools(kind: Kind) -> &'static [Tool] {
     match kind {
         Kind::Mysql => &MYSQL_TOOLS,
         Kind::Mongodb => &MONGO_TOOLS,
         Kind::Redis => &REDIS_TOOLS,
+        Kind::Sqlite => &SQLITE_TOOLS,
     }
 }
 
@@ -227,6 +253,7 @@ impl Server {
             Kind::Mysql => "MySQL",
             Kind::Mongodb => "MongoDB",
             Kind::Redis => "Redis",
+            Kind::Sqlite => "SQLite",
         };
         json!({
             "protocolVersion": version,
@@ -315,6 +342,21 @@ impl Server {
             ),
             (Session::Redis(manager), "key_patterns") => {
                 key_sample(&redis::key_patterns(manager, db).await?)
+            }
+            (Session::Sqlite(_), "list_databases") => list(vec![sqlite::MAIN.into()], false),
+            (Session::Sqlite(file), "list_tables") => table_list(&sqlite::list_tables(file).await?),
+            (Session::Sqlite(file), "describe_table") => table_description(
+                sqlite::MAIN,
+                subject,
+                &sqlite::describe_table(file, subject).await?,
+            ),
+            (Session::Sqlite(file), "explain") => {
+                let plan = sqlite::explain_plan(file, subject).await?;
+                if plan.is_empty() {
+                    "(no plan)".into()
+                } else {
+                    plan
+                }
             }
             _ => return Err(AppError::Internal(format!("Tool {name} has no handler"))),
         })
@@ -513,6 +555,7 @@ mod tests {
                 production: false,
                 read_only: false,
                 auth_database: None,
+                file: None,
                 ssh: None,
             },
             None,
@@ -574,6 +617,10 @@ mod tests {
                 vec!["list_databases", "list_collections", "describe_collection"],
             ),
             (Kind::Redis, vec!["list_databases", "key_patterns"]),
+            (
+                Kind::Sqlite,
+                vec!["list_databases", "list_tables", "describe_table", "explain"],
+            ),
         ] {
             let reply = rpc(&mut server(kind), "tools/list", Value::Null).await;
             let listed = reply["result"]["tools"].as_array().unwrap();
@@ -649,5 +696,52 @@ mod tests {
             key_sample(&sample),
             "db2: 5 keys sampled (all keys)\nPatterns (`*` = hidden segment):\n  user:* (hash, 5 keys)\n"
         );
+    }
+
+    #[tokio::test]
+    async fn sqlite_tools_read_the_schema_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shop.db");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE);
+                 INSERT INTO users (email) VALUES ('secret@example.com');",
+            )
+            .unwrap();
+        let mut s = server(Kind::Sqlite);
+        s.conn.file = Some(path.display().to_string());
+        let mut call = async |tool: &str, args: Value| {
+            let reply = rpc(
+                &mut s,
+                "tools/call",
+                json!({ "name": tool, "arguments": args }),
+            )
+            .await;
+            let text = reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            (reply["result"]["isError"].as_bool().unwrap(), text)
+        };
+        assert_eq!(
+            call("list_databases", json!({})).await,
+            (false, "main".into())
+        );
+        assert_eq!(
+            call("list_tables", json!({})).await,
+            (false, "users (table)".into())
+        );
+        let (is_error, text) = call("describe_table", json!({ "table": "users" })).await;
+        assert!(!is_error && text.contains("email TEXT NOT NULL"), "{text}");
+        let (is_error, text) = call(
+            "explain",
+            json!({ "query": "SELECT id FROM users WHERE email = 'secret@example.com'" }),
+        )
+        .await;
+        assert!(!is_error && text.contains("USING"), "{text}");
+        assert!(!text.contains("secret"), "a plan carries no values: {text}");
+        let (is_error, text) = call("explain", json!({ "query": "DELETE FROM users" })).await;
+        assert!(is_error && text.contains("read statement"), "{text}");
     }
 }

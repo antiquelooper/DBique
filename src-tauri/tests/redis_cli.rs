@@ -50,6 +50,7 @@ fn conn() -> Connection {
         read_only: false,
         ssh: None,
         auth_database: None,
+        file: None,
     }
 }
 

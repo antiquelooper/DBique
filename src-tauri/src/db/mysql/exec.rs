@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use mysql_async::{Conn, Error as MyError, Pool, prelude::Queryable};
@@ -25,8 +25,9 @@ const ER_DUP_FIELDNAME: u16 = 1060;
 /// Server-side limit for `Count`, so a count over a huge table gives up instead of hanging.
 const COUNT_TIMEOUT_MS: u32 = 30_000;
 
-/// The executions in flight by request id, so `cancel` can find the connection to `KILL QUERY`:
-/// editor scripts, and the long jobs (dump, restore, CSV import, exports, schema sync).
+/// The executions in flight by request id, so `cancel` can find the connection to `KILL QUERY`
+/// (MySQL) or interrupt (SQLite): editor scripts, and the long jobs (dump, restore, CSV import,
+/// exports, schema sync).
 #[derive(Default)]
 pub struct Runs(Mutex<HashMap<String, Job>>);
 
@@ -38,6 +39,8 @@ pub struct Job(Arc<Running>);
 struct Running {
     /// Server connection id once the run holds its connection; 0 before.
     conn_id: AtomicU32,
+    /// SQLite: the run's connection once it is open.
+    interrupt: OnceLock<rusqlite::InterruptHandle>,
     /// Set by `cancel`; checked between statements so a `Stop` that lands between two
     /// statements (when `KILL QUERY` finds nothing to kill) still ends the script.
     cancelled: AtomicBool,
@@ -47,6 +50,21 @@ impl Job {
     /// Notes the connection the run's statements go to, for `cancel`'s `KILL QUERY`.
     pub fn on(&self, c: &Conn) {
         self.0.conn_id.store(c.id(), Ordering::SeqCst);
+    }
+
+    /// Notes the SQLite connection the run's statements go to, for `stop`'s interrupt.
+    pub fn on_sqlite(&self, c: &rusqlite::Connection) {
+        // A job opens one connection; a second call keeps the first.
+        let _ = self.0.interrupt.set(c.get_interrupt_handle());
+    }
+
+    /// Ends a SQLite run: flags it and interrupts the statement running on its connection, which
+    /// then fails as interrupted. A closed connection ignores the interrupt.
+    pub fn stop(&self) {
+        self.0.cancelled.store(true, Ordering::SeqCst);
+        if let Some(handle) = self.0.interrupt.get() {
+            handle.interrupt();
+        }
     }
 
     pub fn cancelled(&self) -> bool {
@@ -87,6 +105,11 @@ impl Runs {
             id,
             job,
         }
+    }
+
+    /// The run registered under `id`, if one is.
+    pub fn job(&self, id: &str) -> Option<Job> {
+        self.map().get(id).cloned()
     }
 }
 
@@ -159,6 +182,10 @@ pub struct ScriptResult {
     pub outcomes: Vec<StatementOutcome>,
     /// `Stop` was pressed.
     pub cancelled: bool,
+    /// SQLite: a transaction the script opened was rolled back, at its end (left open) or by a
+    /// statement that failed or was stopped inside it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rolled_back: bool,
 }
 
 /// Runs `statements` in order on one connection (so `SET @x` and temporary tables carry over),
@@ -258,6 +285,7 @@ pub async fn run_script(
     Ok(ScriptResult {
         outcomes,
         cancelled: job.cancelled(),
+        rolled_back: false,
     })
 }
 

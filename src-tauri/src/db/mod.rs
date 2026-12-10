@@ -3,6 +3,7 @@ pub mod mysql;
 pub mod protect;
 pub mod redis;
 pub mod result_export;
+pub mod sqlite;
 
 use std::fmt::Write;
 use std::time::{Duration, Instant};
@@ -157,6 +158,8 @@ pub enum Session {
     MySql(mysql_async::Pool),
     Mongo(mongodb::Client),
     Redis(::redis::aio::ConnectionManager),
+    /// The file to open: SQLite holds no connection between operations.
+    Sqlite(sqlite::Db),
 }
 
 impl Session {
@@ -166,6 +169,7 @@ impl Session {
             Kind::Mysql => mysql::connect(conn, password).await.map(Self::MySql),
             Kind::Mongodb => mongo::connect(conn, password).await.map(Self::Mongo),
             Kind::Redis => redis::connect(conn, password).await.map(Self::Redis),
+            Kind::Sqlite => sqlite::connect(conn).await.map(Self::Sqlite),
         }
     }
 
@@ -208,6 +212,14 @@ impl Session {
         }
     }
 
+    /// The SQLite file, for the SQLite-only commands.
+    pub fn sqlite(&self) -> Result<&sqlite::Db> {
+        match self {
+            Self::Sqlite(db) => Ok(db),
+            _ => Err(AppError::Invalid("This needs a SQLite connection".into())),
+        }
+    }
+
     pub async fn close(self) {
         if let Self::MySql(pool) = self {
             // Best effort: the server drops the connections anyway once the socket closes.
@@ -222,6 +234,7 @@ impl Session {
             Self::MySql(pool) => mysql::ping(pool).await,
             Self::Mongo(client) => mongo::ping(client).await,
             Self::Redis(manager) => redis::ping(manager).await,
+            Self::Sqlite(db) => sqlite::ping(db).await,
         }
     }
 
@@ -240,6 +253,7 @@ impl Session {
             Self::Redis(manager) => {
                 return redis::list_objects(manager, target_db(conn, None), path, filter).await;
             }
+            Self::Sqlite(db) => sqlite::list_objects(db, path).await,
         }
         .map(|nodes| retain_matching(nodes, filter))
     }
@@ -263,6 +277,7 @@ impl Session {
             Self::MySql(pool) => mysql::execute(pool, query, db).await,
             Self::Mongo(client) => mongo::execute(client, query, db).await,
             Self::Redis(manager) => redis::execute(manager, query, db).await,
+            Self::Sqlite(file) => sqlite::execute(file, query).await,
         }?;
         result.elapsed_ms = elapsed_ms(started);
         Ok(result)
@@ -279,6 +294,7 @@ impl Session {
             Self::MySql(pool) => mysql::schema_summary(pool, db).await,
             Self::Mongo(client) => mongo::schema_summary(client, db).await,
             Self::Redis(_) => Ok(String::new()),
+            Self::Sqlite(db) => sqlite::schema_summary(db).await,
         }
     }
 }
@@ -415,6 +431,7 @@ mod tests {
             production: false,
             read_only: false,
             auth_database: None,
+            file: None,
             ssh: None,
         };
         assert_eq!(target_db(&conn, Some("other")), Some("other"));
@@ -444,6 +461,7 @@ mod tests {
             production: false,
             read_only: false,
             auth_database: None,
+            file: None,
             ssh: None,
         };
         assert!(tls_ca_pem(&with(ca, false)).unwrap().is_some());

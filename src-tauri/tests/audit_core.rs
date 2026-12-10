@@ -49,6 +49,7 @@ fn conn(kind: Kind, host: &str, port: u16, username: Option<&str>, database: &st
         production: false,
         read_only: false,
         auth_database: None,
+        file: None,
         ssh: None,
     }
 }

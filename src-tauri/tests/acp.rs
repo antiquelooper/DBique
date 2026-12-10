@@ -65,6 +65,7 @@ async fn real_agent_answers_follow_ups_in_one_chat() {
         production: false,
         read_only: false,
         auth_database: None,
+        file: None,
         ssh: None,
     };
     let session = Session::connect(&conn, Some("dbique")).await.unwrap();

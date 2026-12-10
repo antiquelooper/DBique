@@ -35,6 +35,7 @@ fn conn(kind: Kind, port: u16, username: Option<&str>, database: &str) -> Connec
         production: false,
         read_only: false,
         auth_database: None,
+        file: None,
         ssh: None,
     }
 }
@@ -312,6 +313,7 @@ async fn works(session: &Session, conn: &Connection) {
             assert!(r.documents.is_some_and(|d| !d.is_empty()));
         }
         Kind::Redis => assert_eq!(run(session, conn, "PING").await.rows[0][0], "PONG"),
+        Kind::Sqlite => unreachable!("a database file has no server to tunnel to"),
     }
 }
 

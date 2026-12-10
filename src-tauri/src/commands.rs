@@ -25,6 +25,7 @@ use crate::db::mysql::dump::restore::{self, RestoreOptions, RestorePick, Restore
 use crate::db::mysql::dump::{self as mysql_dump, DumpOptions, DumpPlan, DumpReport};
 use crate::db::mysql::exec::{self as mysql_exec, ScriptOptions, ScriptResult};
 use crate::db::redis::{self, KeyEdit, KeyInfo, KeyList, KeyPage};
+use crate::db::sqlite::exec as sqlite_exec;
 use crate::db::{self, ObjectNode, QueryResult, Session};
 use crate::error::{AppError, Result};
 use crate::fonts;
@@ -71,6 +72,13 @@ pub async fn save_connection(
 ) -> Result<Connection> {
     let is_new = conn.id.is_empty();
     let saved = state.store()?.save_connection(conn)?;
+    // A database file has no login: nothing goes to the keyring for it, and what another kind
+    // left there goes.
+    let password = if saved.kind == Kind::Sqlite {
+        Some(String::new())
+    } else {
+        password
+    };
     // A connection without a tunnel keeps no SSH secret.
     let ssh_secret = if saved.ssh.is_some() {
         ssh_secret
@@ -426,6 +434,10 @@ pub async fn execute_script(
             .await
         }
         Session::Redis(_) => Err(AppError::Invalid("Redis commands run one at a time".into())),
+        Session::Sqlite(file) => {
+            sqlite_exec::run_script(file, &state.runs, &conn, &request_id, statements, options)
+                .await
+        }
     }
 }
 
@@ -442,6 +454,7 @@ pub async fn cancel_query(
         Session::MySql(pool) => mysql_exec::cancel(pool, &state.runs, &request_id).await,
         Session::Mongo(client) => mongo_exec::cancel(client, &state.mongo_runs, &request_id).await,
         Session::Redis(_) => Ok(false),
+        Session::Sqlite(_) => Ok(sqlite_exec::cancel(&state.runs, &request_id)),
     }
 }
 
@@ -462,6 +475,70 @@ pub async fn mysql_count_result(
         &query,
     )
     .await
+}
+
+/// How many rows one SELECT, WITH or VALUES statement of a SQLite file returns in all.
+#[tauri::command]
+pub async fn sqlite_count_result(
+    state: State<'_, AppState>,
+    id: String,
+    query: String,
+    database: Option<String>,
+) -> Result<u64> {
+    // Only `main` exists, which every statement already names by default.
+    let _ = database;
+    required(&query, "Query")?;
+    let conn = state.connection(&id)?;
+    let session = state.session(&conn).await?;
+    sqlite_exec::count_rows(session.sqlite()?, &query).await
+}
+
+const SQLITE_FILES: (&str, &[&str]) = ("SQLite database", &["db", "sqlite", "sqlite3", "db3"]);
+
+/// The database file of a SQLite connection, from a native dialog: an existing one, or with
+/// `create` a new one, which is created empty right away (an empty file is an empty database).
+/// A file already at the picked place is kept as it is, never truncated, even when the dialog
+/// asked to replace it. `None` if the user cancels.
+#[tauri::command]
+pub async fn pick_sqlite_file(window: WebviewWindow, create: bool) -> Result<Option<String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let dialog = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter(SQLITE_FILES.0, SQLITE_FILES.1)
+        .add_filter("All files", &["*"]);
+    if create {
+        dialog
+            .set_title("New SQLite database")
+            .set_file_name("database.db")
+            .save_file(move |path| drop(tx.send(path)));
+    } else {
+        dialog
+            .set_title("Open SQLite database")
+            .pick_file(move |path| drop(tx.send(path)));
+    }
+    let Some(picked) = rx.await.map_err(AppError::internal)? else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(AppError::internal)?;
+    if create {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                return Err(AppError::Invalid(format!(
+                    "Cannot create {}: {e}",
+                    path.display()
+                )));
+            }
+        }
+    }
+    Ok(Some(path.display().to_string()))
 }
 
 /// Shows a native file dialog without blocking the async runtime: save when `save_as` is a
@@ -895,7 +972,7 @@ async fn run_approved(
     query: &str,
     db: Option<&str>,
 ) -> Result<Option<QueryResult>> {
-    let statements = [query.to_string()];
+    let statements = vec![query.to_string()];
     let options = ScriptOptions {
         continue_on_error: false,
         // Clamped to the largest page there is.
@@ -903,6 +980,10 @@ async fn run_approved(
         page: 0,
     };
     let script = match session {
+        Session::Sqlite(file) => {
+            sqlite_exec::run_script(file, &state.runs, conn, request_id, statements, options)
+                .await?
+        }
         Session::MySql(pool) => {
             mysql_exec::run_script(
                 pool,

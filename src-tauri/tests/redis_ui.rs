@@ -52,6 +52,7 @@ fn conn() -> Connection {
         production: false,
         read_only: false,
         auth_database: None,
+        file: None,
         ssh: None,
     }
 }

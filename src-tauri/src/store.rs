@@ -30,6 +30,7 @@ pub enum Kind {
     Mysql,
     Mongodb,
     Redis,
+    Sqlite,
 }
 
 /// How the SSH tunnel logs in. The password or key passphrase itself is in the keyring.
@@ -93,6 +94,9 @@ pub struct Connection {
     /// `authSource`. `None` is `admin`, so files from before it existed work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_database: Option<String>,
+    /// SQLite only: the absolute path of the database file, which takes the place of the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -532,6 +536,7 @@ impl Store {
                 kind: conn.kind,
                 host: conn.host.clone(),
                 port: conn.port,
+                file: conn.file.clone(),
                 duplicate,
             });
             if !duplicate {
@@ -616,6 +621,10 @@ impl Store {
 /// Trims and checks the fields every engine needs; normalizes blank optionals to `None`.
 pub fn validate_connection(conn: &mut Connection) -> Result<()> {
     conn.name = required(&conn.name, "Connection name")?;
+    if conn.kind == Kind::Sqlite {
+        return validate_sqlite(conn);
+    }
+    conn.file = None;
     conn.host = required(&conn.host, "Host")?;
     conn.username = blank_to_none(conn.username.take());
     conn.database = blank_to_none(conn.database.take());
@@ -652,6 +661,30 @@ pub fn validate_connection(conn: &mut Connection) -> Result<()> {
             ));
         }
     }
+    Ok(())
+}
+
+/// A SQLite connection is a file: none of the server, login, TLS or tunnel settings apply, so
+/// they are cleared rather than kept around unused. The file need not exist yet: a connection
+/// imported from another computer saves too, and connecting reports a missing file.
+fn validate_sqlite(conn: &mut Connection) -> Result<()> {
+    let file = required(conn.file.as_deref().unwrap_or_default(), "Database file")?;
+    if !Path::new(&file).is_absolute() {
+        return Err(AppError::Invalid(format!(
+            "The database file must be an absolute path: {file}"
+        )));
+    }
+    conn.file = Some(file);
+    conn.host = String::new();
+    conn.port = 0;
+    conn.username = None;
+    conn.database = None;
+    conn.auth_database = None;
+    conn.tls = false;
+    conn.tls_ca_file = None;
+    conn.tls_skip_verify = false;
+    conn.srv = false;
+    conn.ssh = None;
     Ok(())
 }
 
@@ -892,6 +925,9 @@ struct Endpoint {
     tls_skip_verify: bool,
     srv: bool,
     ssh: Option<SshEndpoint>,
+    /// SQLite's database file; absent for the other engines and in older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -924,6 +960,7 @@ impl Endpoint {
                 verify_host_key: ssh.verify_host_key,
                 host_key: ssh.host_key.clone(),
             }),
+            file: conn.file.clone(),
         }
     }
 }
@@ -944,7 +981,10 @@ pub struct ImportItem {
     pub kind: Kind,
     pub host: String,
     pub port: u16,
-    /// An existing connection has the same name, host and port: skipped on import.
+    /// SQLite: the database file, in place of the host.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// An existing connection has the same name and server (SQLite: file): skipped on import.
     pub duplicate: bool,
 }
 
@@ -1059,9 +1099,23 @@ pub fn read_bundle(path: &Path) -> Result<ConnectionBundle> {
         .map_err(|e| AppError::Invalid(format!("Not a DBique connections file: {e}")))
 }
 
-/// The same server under the same name: what an import counts as already there.
+/// The same server (SQLite: file) under the same name: what an import counts as already there.
 fn same_server(a: &Connection, b: &Connection) -> bool {
-    a.name == b.name && a.port == b.port && a.host.eq_ignore_ascii_case(&b.host)
+    a.name == b.name
+        && match (&a.file, &b.file) {
+            (Some(x), Some(y)) => same_path(x, y),
+            (None, None) => a.port == b.port && a.host.eq_ignore_ascii_case(&b.host),
+            _ => false,
+        }
+}
+
+/// Windows file names ignore case; the others' do not.
+fn same_path(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.to_lowercase() == b.to_lowercase()
+    } else {
+        a == b
+    }
 }
 
 /// The folder `id` of an import file as a folder of `tree`: an existing folder of the same name
@@ -1162,6 +1216,7 @@ mod tests {
             production: false,
             read_only: false,
             auth_database: None,
+            file: None,
             ssh: None,
         }
     }
@@ -2371,5 +2426,99 @@ mod tests {
         let report = target.apply_import(plan, &secrets).unwrap();
         assert_eq!((report.added, report.secrets_restored), (1, 1));
         assert_eq!(target.tree().connections.len(), 2);
+    }
+
+    fn sqlite(name: &str, file: &Path) -> Connection {
+        Connection {
+            kind: Kind::Sqlite,
+            file: Some(file.display().to_string()),
+            ..conn(name, None)
+        }
+    }
+
+    #[test]
+    fn a_sqlite_connection_is_an_absolute_file_path_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::load(dir.path().to_path_buf()).unwrap();
+        // Saving does not look for the file.
+        let path = dir.path().join("shop.db");
+        let mut c = sqlite("shop", &path);
+        c.file = Some(format!("  {}  ", path.display()));
+        c.tls = true;
+        c.tls_ca_file = Some("ca.pem".into());
+        c.tls_skip_verify = true;
+        c.auth_database = Some("admin".into());
+        c.ssh = Some(ssh(SshAuth::Password));
+        c.production = true;
+        c.read_only = true;
+        let saved = store.save_connection(c).unwrap();
+        assert_eq!(saved.file, Some(path.display().to_string()));
+        assert_eq!((saved.host.as_str(), saved.port), ("", 0));
+        assert_eq!(
+            (&saved.username, &saved.database, &saved.auth_database),
+            (&None, &None, &None)
+        );
+        assert!(!saved.tls && !saved.tls_skip_verify && !saved.srv);
+        assert!(saved.tls_ca_file.is_none() && saved.ssh.is_none());
+        assert!(saved.production && saved.read_only);
+
+        let copy = store.duplicate_connection(&saved.id, "shop 2").unwrap();
+        assert_eq!(copy.file, saved.file);
+
+        for file in [
+            None,
+            Some(""),
+            Some("  "),
+            Some("shop.db"),
+            Some("./data/shop.db"),
+        ] {
+            let mut c = sqlite("bad", &path);
+            c.file = file.map(Into::into);
+            assert!(
+                matches!(store.save_connection(c), Err(AppError::Invalid(_))),
+                "{file:?}"
+            );
+        }
+        // A file left over from switching the engine is not kept.
+        let mut mysql = conn("m", None);
+        mysql.file = Some(path.display().to_string());
+        assert_eq!(store.save_connection(mysql).unwrap().file, None);
+
+        let reloaded = Store::load(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reloaded.tree(), store.tree());
+    }
+
+    #[test]
+    fn a_sqlite_import_is_a_duplicate_by_name_and_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::load(dir.path().to_path_buf()).unwrap();
+        let path = dir.path().join("Shop.db");
+        store.save_connection(sqlite("shop", &path)).unwrap();
+        let entry = |name: &str, file: &Path| {
+            serde_json::json!({
+                "id": "x", "name": name, "folderId": null, "kind": "sqlite", "host": "",
+                "port": 0, "username": null, "database": null, "tls": false, "srv": false,
+                "file": file.display().to_string()
+            })
+        };
+        let other = dir.path().join("other.db");
+        let file = bundle(serde_json::json!({
+            "dbique": 1,
+            "folders": [],
+            "connections": [
+                entry("shop", &path),
+                entry("shop", &dir.path().join("SHOP.DB")),
+                entry("shop", &other),
+                entry("other", &path),
+            ],
+        }));
+        let preview = store.preview_import(file).unwrap();
+        let dupes: Vec<_> = preview.items.iter().map(|i| i.duplicate).collect();
+        assert_eq!(dupes, [true, cfg!(windows), false, false]);
+        assert_eq!(preview.items[2].file, Some(other.display().to_string()));
+        assert_eq!(
+            (preview.items[2].host.as_str(), preview.items[2].port),
+            ("", 0)
+        );
     }
 }

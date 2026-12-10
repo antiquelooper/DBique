@@ -60,6 +60,10 @@ tauri-plugin-single-instance = "2"
 # Auto-update: checks the GitHub release's latest.json, verifies the minisign signature against the
 # public key in tauri.conf.json, runs the installer. Called from Rust only; no frontend capability.
 tauri-plugin-updater = "2"
+# SQLite connections. `bundled` builds SQLite in, so every OS runs the same version; the
+# interrupt handle stops a running statement; `column_metadata` names the table and column a
+# result column comes from. No `load_extension`: a database file must not load native code.
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "column_metadata"] }
 
 # The OS theme before the window exists: already in the lockfile through tauri.
 [target.'cfg(windows)'.dependencies]

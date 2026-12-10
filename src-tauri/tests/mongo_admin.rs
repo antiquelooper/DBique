@@ -38,6 +38,7 @@ async fn root() -> Session {
         production: false,
         read_only: false,
         auth_database: None,
+        file: None,
         ssh: None,
     };
     Session::connect(&conn, Some(ROOT_PASSWORD)).await.unwrap()

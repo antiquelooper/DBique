@@ -216,6 +216,7 @@ pub async fn run_script(
     Ok(ScriptResult {
         outcomes,
         cancelled: cancelled.load(Ordering::SeqCst),
+        rolled_back: false,
     })
 }
 

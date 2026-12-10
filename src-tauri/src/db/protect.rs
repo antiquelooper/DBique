@@ -17,6 +17,7 @@ pub fn is_write(kind: Kind, query: &str) -> bool {
         Kind::Mysql => mysql_writes(query),
         Kind::Mongodb => mongo_writes(query),
         Kind::Redis => redis_writes(query),
+        Kind::Sqlite => sqlite_writes(query),
     }
 }
 
@@ -272,6 +273,186 @@ pub(crate) fn pipeline_writes(stages: &[Bson]) -> bool {
             .as_document()
             .is_some_and(|s| s.contains_key("$out") || s.contains_key("$merge"))
     })
+}
+
+// --- SQLite ---
+
+/// PRAGMAs that only report when given no value. Any other PRAGMA, and these with `= v`, writes.
+const SQLITE_READ_PRAGMAS: &[&str] = &[
+    "analysis_limit",
+    "application_id",
+    "auto_vacuum",
+    "automatic_index",
+    "busy_timeout",
+    "cache_size",
+    "cache_spill",
+    "cell_size_check",
+    "checkpoint_fullfsync",
+    "collation_list",
+    "compile_options",
+    "data_version",
+    "database_list",
+    "defer_foreign_keys",
+    "encoding",
+    "foreign_key_check",
+    "foreign_keys",
+    "freelist_count",
+    "fullfsync",
+    "function_list",
+    "hard_heap_limit",
+    "ignore_check_constraints",
+    "integrity_check",
+    "journal_mode",
+    "journal_size_limit",
+    "legacy_alter_table",
+    "locking_mode",
+    "max_page_count",
+    "mmap_size",
+    "module_list",
+    "page_count",
+    "page_size",
+    "pragma_list",
+    "query_only",
+    "quick_check",
+    "read_uncommitted",
+    "recursive_triggers",
+    "reverse_unordered_selects",
+    "schema_version",
+    "secure_delete",
+    "soft_heap_limit",
+    "synchronous",
+    "table_list",
+    "temp_store",
+    "threads",
+    "trusted_schema",
+    "user_version",
+    "wal_autocheckpoint",
+];
+
+/// PRAGMAs whose `(argument)` names what to report on (a table, an index, a row limit) instead
+/// of a value to set. With any other PRAGMA, `x(v)` sets `x` like `x = v`.
+const SQLITE_ARG_PRAGMAS: &[&str] = &[
+    "foreign_key_check",
+    "foreign_key_list",
+    "index_info",
+    "index_list",
+    "index_xinfo",
+    "integrity_check",
+    "quick_check",
+    "table_info",
+    "table_list",
+    "table_xinfo",
+];
+
+fn sqlite_writes(sql: &str) -> bool {
+    sqlite_statements(sql)
+        .iter()
+        .any(|words| !sqlite_reads(words))
+}
+
+/// Statements as lowercase words, split at `;`, read the way SQLite tokenizes: `'…'` strings,
+/// `"…"`, `` `…` `` and `[…]` names (no backslash escapes), `--` and `/* */` comments. Quoted
+/// text becomes nothing, so it can neither hide nor fake a keyword; other punctuation is a word
+/// of its own (`(`, `=`), which tells a PRAGMA that sets from one that reads.
+pub(crate) fn sqlite_statements(sql: &str) -> Vec<Vec<String>> {
+    let mut out = vec![Vec::new()];
+    let mut word = String::new();
+    let mut chars = sql.chars().peekable();
+    let flush = |word: &mut String, out: &mut Vec<Vec<String>>| {
+        if !word.is_empty()
+            && let Some(last) = out.last_mut()
+        {
+            last.push(std::mem::take(word));
+        }
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' | '"' | '`' | '[' => {
+                flush(&mut word, &mut out);
+                let close = if c == '[' { ']' } else { c };
+                // A doubled quote closes and reopens, which reads the same.
+                for d in chars.by_ref() {
+                    if d == close {
+                        break;
+                    }
+                }
+            }
+            '-' if chars.peek() == Some(&'-') => {
+                flush(&mut word, &mut out);
+                skip_line(&mut chars);
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                flush(&mut word, &mut out);
+                let mut prev = ' ';
+                for d in chars.by_ref() {
+                    if prev == '*' && d == '/' {
+                        break;
+                    }
+                    prev = d;
+                }
+            }
+            ';' => {
+                flush(&mut word, &mut out);
+                out.push(Vec::new());
+            }
+            c if c.is_alphanumeric() || matches!(c, '_' | '$' | '.') => {
+                word.extend(c.to_lowercase());
+            }
+            c => {
+                flush(&mut word, &mut out);
+                if !c.is_whitespace()
+                    && let Some(last) = out.last_mut()
+                {
+                    last.push(c.to_string());
+                }
+            }
+        }
+    }
+    flush(&mut word, &mut out);
+    out.retain(|words| !words.is_empty());
+    out
+}
+
+/// One statement's words: does it only read?
+fn sqlite_reads(words: &[String]) -> bool {
+    let has = |w: &str| words.iter().any(|x| x == w);
+    match words.first().map(String::as_str).unwrap_or_default() {
+        "select" | "values" => true,
+        // A CTE also leads INSERT, UPDATE, DELETE and REPLACE INTO; `replace(` is the function.
+        "with" => {
+            !has("insert")
+                && !has("update")
+                && !has("delete")
+                && !words
+                    .windows(2)
+                    .any(|w| w[0] == "replace" && w[1] == "into")
+        }
+        // EXPLAIN only describes the statement; it never runs it.
+        "explain" => true,
+        "pragma" => sqlite_pragma_reads(&words[1..]),
+        // A deferred BEGIN takes no lock until a statement needs one; IMMEDIATE and EXCLUSIVE
+        // take the write lock at once.
+        "begin" => !has("immediate") && !has("exclusive"),
+        "commit" | "end" | "rollback" | "savepoint" | "release" => true,
+        // A sqlite3 shell command (`.tables`) is not SQL; the script refuses it unrun.
+        first => first.starts_with('.'),
+    }
+}
+
+/// The words after `PRAGMA`: `[schema.]name` alone, or `name(argument)` for the pragmas whose
+/// argument names what to report on. `name = v` and every other form set something.
+fn sqlite_pragma_reads(words: &[String]) -> bool {
+    let Some((name, rest)) = words.split_first() else {
+        return false;
+    };
+    // A quoted schema name leaves `.name` behind.
+    let name = name.rsplit('.').next().unwrap_or_default();
+    match rest {
+        [] => SQLITE_READ_PRAGMAS.contains(&name),
+        [open, ..] if open == "(" => SQLITE_ARG_PRAGMAS.contains(&name),
+        _ => false,
+    }
 }
 
 // --- Redis ---
@@ -830,6 +1011,94 @@ mod tests {
             "PUBLISH c m",
         ] {
             assert!(redis(write), "{write}");
+        }
+    }
+
+    #[test]
+    fn sqlite_names_the_reads_and_pragmas_that_only_report() {
+        let sqlite = |q: &str| is_write(Kind::Sqlite, q);
+        for read in [
+            "SELECT * FROM t",
+            "select 1; select 2",
+            "VALUES (1), (2)",
+            "WITH c AS (SELECT 1) SELECT * FROM c",
+            "WITH c AS (SELECT 'a') SELECT replace(x, 'a', 'b') FROM c",
+            "EXPLAIN QUERY PLAN SELECT * FROM t",
+            "EXPLAIN QUERY PLAN DELETE FROM t",
+            "EXPLAIN SELECT 1",
+            "PRAGMA table_info(users)",
+            "PRAGMA main.table_info('users')",
+            "PRAGMA \"main\".table_xinfo(users)",
+            "pragma index_list([users])",
+            "PRAGMA foreign_key_check",
+            "PRAGMA integrity_check(10)",
+            "PRAGMA user_version",
+            "PRAGMA compile_options",
+            "PRAGMA database_list",
+            "PRAGMA journal_mode",
+            "BEGIN",
+            "BEGIN DEFERRED TRANSACTION",
+            "COMMIT",
+            "END",
+            "ROLLBACK TO s",
+            "SAVEPOINT s",
+            "RELEASE s",
+            "SELECT 'DROP TABLE t'",
+            "SELECT \"delete\", [update], `insert` FROM t -- DROP TABLE t",
+            "/* DELETE FROM t */ SELECT 1",
+            "SELECT 'it''s; DELETE FROM t'",
+            "SELECT \"a\\\"; SELECT 1",
+            ".tables",
+            "  .schema users",
+        ] {
+            assert!(!sqlite(read), "{read}");
+        }
+        for write in [
+            "INSERT INTO t VALUES (1)",
+            "INSERT INTO t VALUES (1) RETURNING *",
+            "REPLACE INTO t VALUES (1)",
+            "UPDATE t SET a = 1",
+            "DELETE FROM t",
+            "CREATE TABLE t (id INTEGER)",
+            "CREATE TEMP TABLE t (id INTEGER)",
+            "DROP VIEW v",
+            "ALTER TABLE t RENAME TO u",
+            "CREATE TRIGGER tr AFTER INSERT ON t BEGIN UPDATE u SET n = n + 1; END",
+            "ATTACH DATABASE '/tmp/x.db' AS x",
+            "DETACH x",
+            "VACUUM",
+            "VACUUM INTO '/tmp/copy.db'",
+            "REINDEX",
+            "ANALYZE",
+            "BEGIN IMMEDIATE",
+            "BEGIN EXCLUSIVE TRANSACTION",
+            "WITH c AS (SELECT 1) DELETE FROM t",
+            "WITH c AS (SELECT 1) INSERT INTO t SELECT * FROM c",
+            "WITH c AS (SELECT 1) UPDATE t SET a = 1",
+            "WITH c AS (SELECT 1) REPLACE INTO t SELECT * FROM c",
+            "PRAGMA user_version = 5",
+            "PRAGMA main.user_version = 5",
+            "PRAGMA user_version(5)",
+            "PRAGMA journal_mode = WAL",
+            "PRAGMA journal_mode(WAL)",
+            "PRAGMA foreign_keys = OFF",
+            "PRAGMA query_only = 0",
+            "PRAGMA writable_schema = ON",
+            "PRAGMA optimize",
+            "PRAGMA wal_checkpoint",
+            "PRAGMA incremental_vacuum",
+            "PRAGMA some_future_pragma",
+            "PRAGMA",
+            "SELECT 1; DELETE FROM t",
+            "select '; '; drop table t",
+            "SELECT 1 -- x\n; DELETE FROM t",
+            "SELECT 1 /* ; */; DELETE FROM t",
+            ".tables; DELETE FROM t",
+            // Backslashes escape nothing in SQLite, so the string ends at the second quote.
+            "SELECT '\\'; DELETE FROM t; --'",
+            "(SELECT 1)",
+        ] {
+            assert!(sqlite(write), "{write}");
         }
     }
 }

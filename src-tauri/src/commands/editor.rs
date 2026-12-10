@@ -1,11 +1,12 @@
 //! Editor support commands: query history and the names behind completion
-//!. Thin: find the connection, then call `history` or `db::mysql::schema_names`.
+//!. Thin: find the connection, then call `history` or the engine's schema names.
 
 use tauri::State;
 
 use super::required;
 use crate::AppState;
 use crate::db::mysql::schema_names::{self, SchemaNames};
+use crate::db::{Session, sqlite};
 use crate::error::Result;
 use crate::history::{self, Entry};
 
@@ -50,7 +51,7 @@ pub async fn history_set_enabled(
     history::set_preference(&state.config_dir, &id, enabled)
 }
 
-/// Tables, views and column types of a MySQL database, for completion.
+/// Tables, views and column types of a MySQL database or SQLite file, for completion.
 #[tauri::command]
 pub async fn schema_names(
     state: State<'_, AppState>,
@@ -59,6 +60,8 @@ pub async fn schema_names(
 ) -> Result<SchemaNames> {
     required(&db, "Database")?;
     let conn = state.connection(&id)?;
-    let session = state.session(&conn).await?;
-    schema_names::mysql(session.mysql()?, &db).await
+    match state.session(&conn).await? {
+        Session::Sqlite(file) => sqlite::schema_names(&file).await,
+        session => schema_names::mysql(session.mysql()?, &db).await,
+    }
 }

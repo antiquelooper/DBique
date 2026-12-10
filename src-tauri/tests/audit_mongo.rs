@@ -40,6 +40,7 @@ fn root(read_only: bool) -> Connection {
         production: false,
         read_only,
         auth_database: None,
+        file: None,
         ssh: None,
     }
 }
@@ -385,6 +386,7 @@ async fn a_duplicate_copies_documents_its_validator_refuses() {
     let conn = Connection {
         username: Some(user.clone()),
         auth_database: Some(fx.db.clone()),
+        file: None,
         ..root(false)
     };
     let rw = Session::connect(&conn, Some(PASSWORD)).await.unwrap();

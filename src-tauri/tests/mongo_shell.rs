@@ -37,6 +37,7 @@ fn root() -> Connection {
         production: false,
         read_only: false,
         auth_database: None,
+        file: None,
         ssh: None,
     }
 }
@@ -751,6 +752,7 @@ async fn the_auth_database_is_where_the_user_was_created() {
         username: Some(user.clone()),
         database: Some(fx.db.clone()),
         auth_database: Some(fx.db.clone()),
+        file: None,
         ..fx.conn.clone()
     };
     let session = Session::connect(&local, Some("pw-1234")).await.unwrap();
@@ -764,6 +766,7 @@ async fn the_auth_database_is_where_the_user_was_created() {
     for auth_database in [None, Some("admin".to_string()), Some("  ".to_string())] {
         let admin = Connection {
             auth_database,
+            file: None,
             ..local.clone()
         };
         match Session::connect(&admin, Some("pw-1234")).await {

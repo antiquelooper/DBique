@@ -405,6 +405,8 @@ pub fn run() {
             commands::execute_script,
             commands::cancel_query,
             commands::mysql_count_result,
+            commands::sqlite_count_result,
+            commands::pick_sqlite_file,
             // MySQL tools
             commands::mysql_dump_plan,
             commands::mysql_dump,
@@ -609,6 +611,7 @@ mod tests {
             production: false,
             read_only: false,
             auth_database: None,
+            file: None,
             ssh: None,
         };
         // `endpoint` opened the session, then the user disconnected before it read the tunnel.
