@@ -4,7 +4,7 @@ In the Settings screen you change the look of the screen (Appearance), shortcuts
 
 ## Opening and closing the Settings screen
 
-- **Open**: click the gear-shaped **Settings** button at the bottom left of the sidebar; it opens the **Appearance** section. The gear button at the top of the AI panel (**AI settings**) opens the AI section of the Settings screen directly.
+- **Open**: click the gear-shaped **Settings** button (an icon without a label) at the bottom left of the sidebar; it opens the **Appearance** section. The gear button at the top of the AI panel (**AI settings**) opens the AI section of the Settings screen directly.
 - When the Settings screen is open it takes up the whole app. Where the sidebar was you see, from the top, the **Back** button, the settings search box, the **Modified only** check box, and the section list in groups: **Appearance** and **Keyboard** under **General**, **AI** under **AI**, and **About** under **App**. The chosen section appears in the remaining space.
 - A section shows a large title in a centered column, then boxes with a small group name above each. Each line in a box is one setting: its name and a short description on the left, the button or box that changes it on the right.
 - **Close**: click the **Back** button or press `Esc` to return to the original screen. The queries you wrote in the editor, results, open key tabs, AI conversations, and the tree's expanded state stay as they are.

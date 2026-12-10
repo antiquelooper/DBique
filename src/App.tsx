@@ -800,32 +800,27 @@ export default function App() {
             host={host}
           />
           <footer className="sidebar-footer">
-            <button
-              type="button"
-              className="nav-item"
+            <IconButton
+              icon="gear"
+              label={t("shell.settings")}
               onClick={() => setSettings("appearance")}
-            >
-              <Icon name="gear" />
-              {t("shell.settings")}
-            </button>
-            <button
-              type="button"
-              className="nav-item"
-              title={tip(t("keymap.tipHelp"), "common.help")}
+            />
+            <IconButton
+              icon="help"
+              label={tip(t("keymap.tipHelp"), "common.help")}
               onClick={() => setHelp("")}
-            >
-              <Icon name="help" />
-              {t("shell.help")}
-            </button>
+            />
             {updateReady && (
               <button
                 type="button"
-                className="nav-item update-ready"
+                className="icon-btn update-ready"
+                aria-label={t("shell.updateRestartTitle", {
+                  version: updateReady,
+                })}
                 title={t("shell.updateRestartTitle", { version: updateReady })}
                 onClick={() => installUpdate(updateReady)}
               >
                 <Icon name="update" />
-                {t("shell.updateReady")}
               </button>
             )}
           </footer>

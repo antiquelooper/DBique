@@ -7,7 +7,6 @@ export const en = {
   "shell.folderName": "Name",
   "shell.folderParent": "Parent",
   "shell.settings": "Settings",
-  "shell.help": "Help",
   "shell.resizeSidebar": "Resize sidebar",
   "shell.splitterTip": "Drag to resize, double-click to reset",
 
@@ -27,7 +26,6 @@ export const en = {
   "shell.noticesClear": "Clear all",
   "shell.cancelling": "Cancelling…",
 
-  "shell.updateReady": "Update",
   "shell.updateRestartTitle": "Restart DBique to install {version}",
   "shell.updateInstalling": "Installing DBique {version}…",
   "shell.updateFailed": "Update failed",
@@ -97,7 +95,6 @@ export const ko: Record<keyof typeof en, string> = {
   "shell.folderName": "이름",
   "shell.folderParent": "상위 폴더",
   "shell.settings": "설정",
-  "shell.help": "도움말",
   "shell.resizeSidebar": "사이드바 너비 조절",
   "shell.splitterTip":
     "끌어서 크기를 바꾸고, 더블클릭하면 처음 크기로 돌아갑니다",
@@ -118,7 +115,6 @@ export const ko: Record<keyof typeof en, string> = {
   "shell.noticesClear": "모두 지우기",
   "shell.cancelling": "취소하는 중…",
 
-  "shell.updateReady": "업데이트",
   "shell.updateRestartTitle": "DBique를 다시 시작해 {version}을(를) 설치합니다",
   "shell.updateInstalling": "DBique {version} 설치 중…",
   "shell.updateFailed": "업데이트 실패",

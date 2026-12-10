@@ -20,7 +20,7 @@ On the left is the connection tree.
   - Clearing the text brings back the tree as it was expanded before filtering. `Ctrl+P` (default) jumps to the box, and `Esc` in the box clears the text and goes back to the tree. **Reveal in sidebar** in a tab's right-click menu clears the filter and shows its row.
 - Hovering over a table, collection, or Redis key shows a ▶ button, which does the same as a double-click. Double-clicking a MySQL table or MongoDB collection opens a read-only default query and runs it immediately; double-clicking a Redis key opens a pinned key tab (a single click opens the key in the preview tab). See [Running queries](03-query.md) and [Redis key browser](05-redis.md) for details.
 - A Redis connection shows a dedicated key browser instead of the usual tree. See [Redis key browser](05-redis.md).
-- At the bottom left are the **Settings** and **Help** buttons. **Settings** opens the [Settings](10-settings.md) screen; **Help** (or `F1`) opens this user manual. See [Shortcuts and tips](11-tips.md). When a new version has been downloaded, an **Update** item appears at their right end (hover to see the version); clicking it updates and restarts. See Updates in [Getting started](01-start.md).
+- At the bottom left are the gear-shaped **Settings** button and the question-mark **Help** button (hover to see their names). **Settings** opens the [Settings](10-settings.md) screen; **Help** (or `F1`) opens this user manual. See [Shortcuts and tips](11-tips.md). When a new version has been downloaded, a green download-arrow **Update** button with a dot appears at the bottom right end (hover to see the version); clicking it updates and restarts. See Updates in [Getting started](01-start.md).
 
 ## Tab bar
 

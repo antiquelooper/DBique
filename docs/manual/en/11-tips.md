@@ -33,7 +33,7 @@ Keys marked `(default)` are defaults you can change in **Settings → Keyboard**
 | Resize panels                                 | Borders                                          | Drag, or focus and use the arrow keys                                                                    |
 | Restore the default panel size                | Borders                                          | Double-click                                                                                             |
 | Close a dialog or the Settings screen         | Dialog, Settings screen                          | `Esc`                                                                                                    |
-| Open the user manual                          | Anywhere                                         | `F1` (default) or the **Help** button at the bottom of the sidebar                                       |
+| Open the user manual                          | Anywhere                                         | `F1` (default) or the question-mark **Help** button at the bottom of the sidebar                         |
 | Close the user manual                         | User manual screen                               | The **Back** button or `Esc`                                                                             |
 | Search the user manual                        | User manual screen                               | `Ctrl+K` or the search box at the top right; `↑`/`↓` to pick, `Enter` to open, `Esc` to close            |
 | Run a line / new line in the Redis CLI        | Redis tab input line                             | `Enter` / `Shift+Enter` (default, [Redis](05-redis.md))                                                  |
@@ -61,7 +61,7 @@ You can also read this user manual inside the app.
 
 ![The Help screen: tabs and the search box along the top, the tab's pages and the current page's sections on the left, the selected page in the middle, its outline on the right](../images/help-en.png)
 
-- **Open**: the **Help** button at the bottom of the sidebar (hovering shows `User manual (F1)`), or the `F1` key (the default, which you can change in **Settings → Keyboard**)
+- **Open**: the question-mark **Help** button at the bottom of the sidebar (hovering shows `User manual (F1)`), or the `F1` key (the default, which you can change in **Settings → Keyboard**)
 - It covers the whole app like the Settings screen. The top bar has the tabs **Getting started**, **MySQL**, **MongoDB**, **Redis**, **AI**, and **Reference**; clicking a tab goes to its first page.
 - The left side lists the chosen tab's pages, with the current page's sections indented below it. The section you are reading is marked, and clicking a section jumps to it. Above the page, a small `Tab / Page title` line shows where you are.
 - When the window is wide enough, **the page's outline** appears on the right. The section you are reading is bold, and clicking a section name jumps to it. In a narrow window the outline is hidden.
