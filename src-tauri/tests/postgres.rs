@@ -947,6 +947,52 @@ async fn read_only_refuses_writes_here_and_on_the_server() {
     ctx.done().await;
 }
 
+/// What DBique says when the server asks for a login it does not offer: the server's own refusal
+/// for a missing client certificate, the driver's for GSSAPI and SSPI. SSPI is a Windows-server
+/// method, so a stand-in server asks for it: it answers the startup packet with that request.
+#[tokio::test]
+async fn logins_dbique_does_not_offer_fail_with_a_reason() {
+    if !enabled() {
+        return;
+    }
+    let tls = |user: &str| Connection {
+        tls: true,
+        tls_ca_file: Some(CA.into()),
+        username: Some(user.into()),
+        ..conn(35433, Some("postgres"))
+    };
+    let refusal = |c: Connection| async move {
+        match Session::connect(&c, Some(PASSWORD)).await {
+            Err(AppError::Connection(message)) => message,
+            Err(e) => panic!("{:?}: not a connection error: {e}", c.username),
+            Ok(_) => panic!("{:?} must not log in with a password", c.username),
+        }
+    };
+
+    let message = refusal(tls("certuser")).await;
+    assert!(message.contains("certificate"), "{message}");
+    let message = refusal(tls("gssuser")).await;
+    assert!(message.contains("not support"), "{message}");
+    assert!(message.contains("GSSAPI"), "{message}");
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut len = [0; 4];
+        socket.read_exact(&mut len).unwrap();
+        let mut startup = vec![0; u32::from_be_bytes(len) as usize - 4];
+        socket.read_exact(&mut startup).unwrap();
+        // AuthenticationSSPI: 'R', length 8, request code 9.
+        socket.write_all(b"R\0\0\0\x08\0\0\0\x09").unwrap();
+    });
+    let message = refusal(conn(port, Some("postgres"))).await;
+    server.join().unwrap();
+    assert!(message.contains("not support"), "{message}");
+    assert!(message.contains("SSPI"), "{message}");
+}
+
 #[tokio::test]
 async fn tls_trusts_the_given_ca_and_cancels_over_tls() {
     if !enabled() {
@@ -965,13 +1011,11 @@ async fn tls_trusts_the_given_ca_and_cancels_over_tls() {
         tls: true,
         ..base.clone()
     };
-    assert!(
-        matches!(
-            Session::connect(&tls, Some(PASSWORD)).await,
-            Err(AppError::Connection(_))
-        ),
-        "the system roots do not trust the test CA"
-    );
+    let Err(AppError::Connection(message)) = Session::connect(&tls, Some(PASSWORD)).await else {
+        panic!("the system roots do not trust the test CA");
+    };
+    // The handshake error says why, not only that it failed.
+    assert!(message.contains("certificate"), "{message}");
 
     let with_ca = Connection {
         tls_ca_file: Some(CA.into()),

@@ -135,6 +135,8 @@ services:
   # TLS only: pg_hba.conf has no plain `host` line, so a connection without TLS is refused.
   # PostgreSQL refuses a key file others can read, and the bind mount shows every file as
   # world-readable, so the key is copied with its own owner and mode before the server starts.
+  # Users `certuser` and `gssuser` are asked for a client certificate and for GSSAPI, logins
+  # DBique does not offer; the tests check what it says then.
   postgres-tls:
     image: postgres:17
     restart: unless-stopped
@@ -145,9 +147,10 @@ services:
       - -c
       - >-
         install -o postgres -g postgres -m 600 /tls/test-server-key.pem /var/lib/postgresql/server.key &&
-        printf 'local all all trust\nhostssl all all all scram-sha-256\n' > /var/lib/postgresql/pg_hba_tls.conf &&
+        printf 'local all all trust\nhostssl all certuser all cert\nhostssl all gssuser all gss\nhostssl all all all scram-sha-256\n' > /var/lib/postgresql/pg_hba_tls.conf &&
         exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tls/test-server.pem
-        -c ssl_key_file=/var/lib/postgresql/server.key -c hba_file=/var/lib/postgresql/pg_hba_tls.conf
+        -c ssl_key_file=/var/lib/postgresql/server.key -c ssl_ca_file=/tls/test-ca.pem
+        -c hba_file=/var/lib/postgresql/pg_hba_tls.conf
     ports: ["127.0.0.1:35433:5432"]
     volumes:
       - ./tls:/tls:ro

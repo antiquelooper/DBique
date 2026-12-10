@@ -279,7 +279,18 @@ pub async fn ping(db: &Db) -> Result<()> {
 /// login method) in the driver's words. Neither carries the password.
 pub(crate) fn error_text(e: &tokio_postgres::Error, sql: Option<&str>) -> String {
     let Some(db) = e.as_db_error() else {
-        return e.to_string();
+        // The driver's words leave the reason (a refused connect, an untrusted certificate) to
+        // the cause. It answers GSSAPI, SSPI and Kerberos requests alike with this cause and
+        // exposes no error kind to match on.
+        return match std::error::Error::source(e).map(ToString::to_string) {
+            Some(cause) if cause == "unsupported authentication method" => {
+                "The server asks for a login DBique does not support (GSSAPI/Kerberos or SSPI). \
+                 Give this user a password login (scram-sha-256 or md5) in pg_hba.conf"
+                    .into()
+            }
+            Some(cause) => format!("{e}: {cause}"),
+            None => e.to_string(),
+        };
     };
     let mut out = format!("{} {}: {}", db.severity(), db.code().code(), db.message());
     if let (Some(ErrorPosition::Original(position)), Some(sql)) = (db.position(), sql) {

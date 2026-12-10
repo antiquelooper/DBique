@@ -13,7 +13,7 @@ DBique connects to a PostgreSQL server: you browse its databases, schemas, and t
 4. Click **Test** to connect to that database and check it, then **Save**.
 
 - The password and the SSH password or key passphrase are kept only in the operating system keyring, as for the other engines. Exporting, importing, and duplicating connections work as for MySQL.
-- Supported logins are passwords (SCRAM-SHA-256, MD5) and `trust`, which needs none. If the server asks for a client certificate, GSSAPI/Kerberos, or SSPI, an error says that it is not supported.
+- Supported logins are passwords (SCRAM-SHA-256, MD5) and `trust`, which needs none. Client certificates are not supported, so a server that requires one refuses with its own error (`connection requires a valid client certificate`). If it asks for GSSAPI/Kerberos or SSPI, an error says the login is not supported. Give such users a password login (`scram-sha-256` or `md5`) in the server's `pg_hba.conf`.
 - With **TLS** off, the connection is not encrypted (DBique does not quietly switch to TLS the way psql's `prefer` does). With it on, the connection fails if the server does not offer TLS, and the server certificate is checked against the system's trusted roots or the CA file you chose. **Skip certificate verification** works as for the other engines ([Getting started](01-start.md)).
 - When the server refuses the connection (a wrong password, a database that does not exist, a `pg_hba.conf` rule), you see the server's own error message. The password never appears in errors.
 - The **SSH** and **Options** tabs work as for MySQL. Switching the engine away and back keeps what you typed.
