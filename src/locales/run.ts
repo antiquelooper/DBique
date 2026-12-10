@@ -46,6 +46,9 @@ export const en = {
   "run.statements": "{n} statements",
   "run.statementsOne": "1 statement",
   "run.failedN": "{n} failed",
+  "run.rolledBack": "Transaction rolled back",
+  "run.rolledBackNote":
+    "A transaction was still open, so it was rolled back and its changes were not saved. Each run opens the file anew: run BEGIN through COMMIT together to keep them.",
 
   "run.results": "Results",
   "run.resultN": "Result {n}",
@@ -115,6 +118,9 @@ export const ko: Record<keyof typeof en, string> = {
   "run.statements": "문장 {n}개",
   "run.statementsOne": "문장 {n}개",
   "run.failedN": "{n}개 실패",
+  "run.rolledBack": "트랜잭션 롤백됨",
+  "run.rolledBackNote":
+    "열린 채 남은 트랜잭션을 롤백해서 그 변경은 저장되지 않았습니다. 실행할 때마다 파일을 새로 열므로, 변경을 남기려면 BEGIN부터 COMMIT까지 한 번에 실행하세요.",
 
   "run.results": "결과",
   "run.resultN": "결과 {n}",

@@ -1,7 +1,13 @@
 // Run with `pnpm test` (Node's built-in runner; no test dependency).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { splitSql, statementAt, usedDb } from "./split.ts";
+import {
+  splitSql,
+  splitSqlite,
+  sqliteStatementAt,
+  statementAt,
+  usedDb,
+} from "./split.ts";
 
 const texts = (sql: string) =>
   splitSql(sql).map((r) => sql.slice(r.start, r.end));
@@ -120,4 +126,82 @@ test("USE names the database, plain or in backticks", () => {
   assert.equal(usedDb("select 1"), null);
   assert.equal(usedDb("user_list"), null);
   assert.equal(usedDb("use"), null);
+});
+
+const sqlite = (sql: string) =>
+  splitSqlite(sql).map((r) => sql.slice(r.start, r.end));
+
+test("SQLite: quotes, brackets and comments keep their semicolons", () => {
+  assert.deepEqual(
+    sqlite("SELECT 'a;b'; SELECT \"c;d\"; SELECT `e;f`; SELECT [g;h]"),
+    ["SELECT 'a;b'", 'SELECT "c;d"', "SELECT `e;f`", "SELECT [g;h]"],
+  );
+  // A doubled quote stays inside; a backslash is an ordinary character.
+  assert.deepEqual(sqlite("SELECT 'it'';s'; SELECT 'a\\'; SELECT 2"), [
+    "SELECT 'it'';s'",
+    "SELECT 'a\\'",
+    "SELECT 2",
+  ]);
+  // `--` needs no space after it, and `#` is no comment.
+  assert.deepEqual(sqlite("SELECT 1--5; x\n; SELECT /* ; */ 2 # 3; SELECT 4"), [
+    "SELECT 1",
+    "SELECT /* ; */ 2 # 3",
+    "SELECT 4",
+  ]);
+  // No DELIMITER: the line is a statement of its own up to the first `;`.
+  assert.deepEqual(sqlite("DELIMITER //\nSELECT 1; SELECT 2//"), [
+    "DELIMITER //\nSELECT 1",
+    "SELECT 2//",
+  ]);
+});
+
+test("SQLite: a trigger body is one statement, CASE … END inside it too", () => {
+  const trigger = [
+    "CREATE TRIGGER t AFTER INSERT ON a BEGIN",
+    "  INSERT INTO log VALUES (new.id);",
+    "  UPDATE b SET n = CASE WHEN n > 0 THEN n END;",
+    "END",
+  ].join("\n");
+  assert.deepEqual(sqlite(`SELECT 0;\n${trigger};\nSELECT 1;`), [
+    "SELECT 0",
+    trigger,
+    "SELECT 1",
+  ]);
+  const temp =
+    "create temporary trigger if not exists [x;y] before delete on a begin select 1; end";
+  assert.deepEqual(sqlite(`${temp}; select 2`), [temp, "select 2"]);
+  assert.deepEqual(
+    sqlite(
+      "EXPLAIN QUERY PLAN CREATE TEMP TRIGGER t AFTER UPDATE ON a BEGIN DELETE FROM b; END; SELECT 3",
+    ),
+    [
+      "EXPLAIN QUERY PLAN CREATE TEMP TRIGGER t AFTER UPDATE ON a BEGIN DELETE FROM b; END",
+      "SELECT 3",
+    ],
+  );
+  // Outside CREATE TRIGGER, BEGIN and END are transaction statements.
+  assert.deepEqual(sqlite("BEGIN; INSERT INTO a VALUES (1); END;"), [
+    "BEGIN",
+    "INSERT INTO a VALUES (1)",
+    "END",
+  ]);
+  assert.deepEqual(sqlite("CREATE TABLE trigger_log (x); SELECT 4"), [
+    "CREATE TABLE trigger_log (x)",
+    "SELECT 4",
+  ]);
+  // An unfinished trigger runs to the end of the text.
+  assert.deepEqual(sqlite("CREATE TRIGGER t BEGIN SELECT 1; SELECT 2"), [
+    "CREATE TRIGGER t BEGIN SELECT 1; SELECT 2",
+  ]);
+});
+
+test("SQLite: the caret's statement", () => {
+  const sql = "SELECT 1;\n-- two\nSELECT [a;b];";
+  const at = (offset: number) => {
+    const r = sqliteStatementAt(sql, offset);
+    return r && sql.slice(r.start, r.end);
+  };
+  assert.equal(at(sql.indexOf("-- two") + 2), "SELECT 1");
+  assert.equal(at(sql.indexOf("a;b")), "SELECT [a;b]");
+  assert.equal(sqliteStatementAt("-- only", 3), null);
 });

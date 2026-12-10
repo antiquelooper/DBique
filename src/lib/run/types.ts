@@ -15,7 +15,7 @@ export interface RunTarget {
 /**
  * What one engine does when the user runs the editor's text. The
  * workspace asks the runner of the tab's connection for everything engine specific: which text is
- * one statement, how to run statements, explain, count, stop: `mysql.ts`, `mongo.ts`, and
+ * one statement, how to run statements, explain, count, stop: `mysql.ts`, `sqlite.ts`, `mongo.ts`, and
  * `redis.ts` (one command per line, run by the Redis CLI).
  */
 export interface EngineRunner {

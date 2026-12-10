@@ -90,20 +90,32 @@ export function starterQuery(kind: Kind, node: ObjectNode): string {
           return `TYPE ${key}`;
       }
     }
+    case "sqlite":
+      return `SELECT * FROM "${node.name.replace(/"/g, '""')}" LIMIT 100;`;
   }
 }
 
 export const DEFAULT_PORT: Record<Kind, number> = {
   mysql: 3306,
+  sqlite: 0,
   mongodb: 27017,
   redis: 6379,
 };
 
 export const KIND_LABEL: Record<Kind, string> = {
   mysql: "MySQL",
+  sqlite: "SQLite",
   mongodb: "MongoDB",
   redis: "Redis",
 };
+
+/** Where a connection points, as the tree and the status bar show it: `host:port`, or a SQLite file's name (`file` is the full path, for a tooltip). */
+export const connAddress = (
+  c: Pick<Connection, "kind" | "host" | "port" | "file">,
+) =>
+  c.kind === "sqlite"
+    ? (c.file ?? "").replace(/^.*[\\/]/, "")
+    : `${c.host}:${c.port}`;
 
 /** 1536 -> "1.5 KB". */
 export function formatBytes(n: number): string {

@@ -14,6 +14,8 @@ import {
   QUERY_OPERATORS,
   SQL_FUNCTIONS,
   SQL_KEYWORDS,
+  SQLITE_FUNCTIONS,
+  SQLITE_KEYWORDS,
   UPDATE_OPERATORS,
 } from "./words";
 
@@ -31,15 +33,30 @@ export interface CompletionTarget {
 type Monaco = typeof monacoApi;
 type Item = languages.CompletionItem;
 
-const RESERVED = new Set(
-  SQL_KEYWORDS.filter((k) => !k.includes(" ")).map((k) => k.toUpperCase()),
-);
+const reserved = (keywords: string[]) =>
+  new Set(keywords.filter((k) => !k.includes(" ")).map((k) => k.toUpperCase()));
+const RESERVED = reserved(SQL_KEYWORDS);
+const SQLITE_RESERVED = reserved(SQLITE_KEYWORDS);
 
-/** A table or column name as SQL text: quoted when it is not a plain word or is a keyword. */
-const sqlName = (name: string, tick: boolean) =>
-  tick || !/^[A-Za-z_][\w$]*$/.test(name) || RESERVED.has(name.toUpperCase())
-    ? `\`${name.replace(/`/g, "``")}\``
-    : name;
+const CLOSE: Record<string, string> = { "`": "`", '"': '"', "[": "]" };
+
+/**
+ * A table or column name as SQL text: in the quote the user opened (`open`), else quoted the
+ * engine's way when it is not a plain word or is a keyword.
+ */
+function sqlName(name: string, open: string | null, sqlite: boolean): string {
+  if (
+    open === null &&
+    /^[A-Za-z_][\w$]*$/.test(name) &&
+    !(sqlite ? SQLITE_RESERVED : RESERVED).has(name.toUpperCase())
+  ) {
+    return name;
+  }
+  const q = open ?? (sqlite ? '"' : "`");
+  const close = CLOSE[q];
+  // `[…]` has no escape for `]`.
+  return `${q}${q === "[" ? name : name.split(close).join(close + close)}${close}`;
+}
 
 const KEY_LISTS: Record<Exclude<KeyKind, "field">, [string[], TextKey]> = {
   queryOp: [QUERY_OPERATORS, "complete.queryOp"],
@@ -121,9 +138,14 @@ async function sqlItems(
   if (ctx.kind === "none") return [];
   const range = b.range(ctx.from, ctx.to);
   const { connId } = target;
+  const sqlite = target.kind === "sqlite";
+  // SQLite's only database (files attached by a statement are not in the tree either).
+  const home = target.db ?? (sqlite ? "main" : null);
+  // A quoted name being typed starts with its quote.
+  const open = ctx.tick ? typed[0] : null;
 
   const keywords = (): Item[] =>
-    wordsFor(typed, SQL_KEYWORDS).map((label) => ({
+    wordsFor(typed, sqlite ? SQLITE_KEYWORDS : SQL_KEYWORDS).map((label) => ({
       label,
       kind: b.kind("Keyword"),
       insertText: label,
@@ -131,7 +153,7 @@ async function sqlItems(
       sortText: `1${label}`,
     }));
   const functions = (): Item[] =>
-    wordsFor(typed, SQL_FUNCTIONS).map((label) => ({
+    wordsFor(typed, sqlite ? SQLITE_FUNCTIONS : SQL_FUNCTIONS).map((label) => ({
       label,
       kind: b.kind("Function"),
       detail: t("complete.function"),
@@ -148,8 +170,8 @@ async function sqlItems(
     label,
     kind,
     detail,
-    insertText: sqlName(label, ctx.tick),
-    filterText: ctx.tick ? `\`${label}` : label,
+    insertText: sqlName(label, open, sqlite),
+    filterText: open ? `${open}${label}` : label,
     range,
     sortText: `${sort}${label}`,
   });
@@ -170,7 +192,7 @@ async function sqlItems(
     );
   /** The columns of a table the statement names; none when it is not in the schema. */
   const columnsOf = async (ref: TableRef, label = false): Promise<Item[]> => {
-    const db = ref.db ?? target.db;
+    const db = ref.db ?? home;
     if (db === null) return [];
     const wanted = ref.table.toLowerCase();
     const table = (await tablesOf(connId, db)).tables.find(
@@ -194,7 +216,7 @@ async function sqlItems(
     case "table":
       return ctx.db !== undefined
         ? tablesIn(ctx.db)
-        : [...(await tablesIn(target.db)), ...(await databases())];
+        : [...(await tablesIn(home)), ...(await databases())];
     case "insertColumns":
       return columnsOf(ctx.table);
     case "expr": {
@@ -337,7 +359,7 @@ export function registerCompletion(
     triggerCharacters: [".", '"', "'", "`", "$", " "],
     async provideCompletionItems(model, position, context) {
       const target = lookup(model);
-      if (!target || (target.kind !== "mysql" && target.kind !== "mongodb")) {
+      if (!target || target.kind === "redis") {
         return { suggestions: [] };
       }
       const text = model.getValue();
@@ -353,7 +375,7 @@ export function registerCompletion(
             ),
           };
         }
-        const ctx = sqlContext(text, offset);
+        const ctx = sqlContext(text, offset, target.kind === "sqlite");
         // A space asks only where a name is expected (after FROM, JOIN, USE …), not after every word.
         if (
           context.triggerCharacter === " " &&

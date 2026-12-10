@@ -63,7 +63,13 @@ import type {
   Kind,
   ObjectNode,
 } from "../../lib/types";
-import { databaseOf, KIND_LABEL, redisDb, starterQuery } from "../../lib/util";
+import {
+  connAddress,
+  databaseOf,
+  KIND_LABEL,
+  redisDb,
+  starterQuery,
+} from "../../lib/util";
 import {
   editorFamily,
   editorTheme,
@@ -169,11 +175,13 @@ const diffTabId = (left: DiffSide, right: DiffSide) =>
 const queryLabel = (t: QueryTab, c: Connection) =>
   t.title ?? (t.seq > 1 ? `${c.name} ${t.seq}` : c.name);
 
-/** The database a query tab runs in, as the tab strip and the editor bar name it. */
+/** The database a query tab runs in, as the tab strip and the editor bar name it (SQLite: its file). */
 const queryDbName = (t: QueryTab, c: Connection) =>
   c.kind === "redis"
     ? `db${redisDb(c, t.db)}`
-    : (t.db ?? c.database ?? "default");
+    : c.kind === "sqlite"
+      ? connAddress(c)
+      : (t.db ?? c.database ?? "default");
 
 const RESULTS: SplitSize = { initial: 300, min: 60, max: 2000 };
 const AI_PANEL: SplitSize = { initial: 360, min: 260, max: 900 };
@@ -548,7 +556,9 @@ export function Workspace({
       selection && !selection.isEmpty() ? selection : model.getFullModelRange();
     const source = model.getValueInRange(range);
     const out =
-      kind === "mongodb" ? { text: formatMongo(source) } : formatSql(source);
+      kind === "mongodb"
+        ? { text: formatMongo(source) }
+        : formatSql(source, kind === "sqlite");
     if ("text" in out) {
       ed.pushUndoStop();
       ed.executeEdits("format", [{ range, text: out.text }]);
@@ -663,18 +673,23 @@ export function Workspace({
       bindEditorKeys(ed, monaco, kind, (id) => {
         switch (id) {
           case "mysql.run":
+          case "sqlite.run":
           case "mongodb.run":
             return commands.current.execute(tabId);
           case "mysql.runAll":
+          case "sqlite.runAll":
           case "mongodb.runAll":
             return commands.current.executeAll(tabId);
           case "mysql.explain":
+          case "sqlite.explain":
           case "mongodb.explain":
             return commands.current.explain(tabId);
           case "mysql.format":
+          case "sqlite.format":
           case "mongodb.format":
             return commands.current.format(tabId, kind);
           case "mysql.stop":
+          case "sqlite.stop":
           case "mongodb.stop":
             return commands.current.stop(tabId);
           default:
@@ -1059,6 +1074,7 @@ export function Workspace({
           }
         },
         "mysql.stop": stopRunning,
+        "sqlite.stop": stopRunning,
         "mongodb.stop": stopRunning,
       },
     };
@@ -1223,7 +1239,7 @@ export function Workspace({
     const db = queryDbName(t, c);
     return {
       name: label,
-      title: `${label}\n${c.name} · ${db}`,
+      title: `${label}\n${c.name} · ${c.file ?? db}`,
       icon: <EngineIcon kind={c.kind} />,
       label: <span className="tab-label">{label}</span>,
       // Unnamed tabs of one connection ("dev", "dev 2") are told apart by their database.
@@ -1353,7 +1369,10 @@ export function Workspace({
             <span className="spacer" />
             <span className="editor-bar-conn">
               <EngineIcon kind={tabConn.kind} />
-              <span className="editor-bar-conn-name">
+              <span
+                className="editor-bar-conn-name"
+                title={tabConn.file ?? undefined}
+              >
                 {tabConn.name} · {queryDbName(activeTab, tabConn)}
               </span>
             </span>
@@ -1915,7 +1934,12 @@ function ResultArea({
           grid?.({ ...at, conn, db: origin.db, query, result, host }) ?? [],
         )
       }
-      source={{ conn, db: origin.db, query, host }}
+      // Export reruns the statement through MySQL's or MongoDB's exporter; SQLite has none.
+      source={
+        conn.kind === "sqlite"
+          ? undefined
+          : { conn, db: origin.db, query, host }
+      }
     />
   );
 }
@@ -1983,10 +2007,15 @@ function StatusBar({
       role="status"
     >
       {state}
+      {run.rolledBack && !run.running && (
+        <span className="warn" title={t("run.rolledBackNote")}>
+          {t("run.rolledBack")}
+        </span>
+      )}
       <span className="spacer" />
       <ConnBadges conn={conn} />
-      <span>
-        {KIND_LABEL[conn.kind]} · {conn.host}:{conn.port}
+      <span title={conn.file ?? undefined}>
+        {KIND_LABEL[conn.kind]} · {connAddress(conn)}
       </span>
     </footer>
   );

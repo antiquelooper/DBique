@@ -1,6 +1,6 @@
-import { splitSql } from "../run/split.ts";
+import { splitSql, splitSqlite } from "../run/split.ts";
 
-// What a caret in MySQL text is asking for. Pure: the Monaco provider turns the
+// What a caret in MySQL or SQLite text is asking for. Pure: the Monaco provider turns the
 // answer into suggestions from the cached schema.
 
 /** A table a statement reads or writes, as named in it. */
@@ -51,7 +51,8 @@ interface Comment {
 
 const WORD = /[\p{L}\p{N}_$@]/u;
 
-function tokenize(sql: string) {
+/** SQLite: `"…"` and `[…]` are names too, `--` needs no space after it, `#` is no comment, no backslash escapes. */
+function tokenize(sql: string, sqlite: boolean) {
   const toks: Tok[] = [];
   const comments: Comment[] = [];
   let i = 0;
@@ -64,8 +65,10 @@ function tokenize(sql: string) {
     if (/\s/.test(c)) {
       i++;
     } else if (
-      (c === "-" && sql[i + 1] === "-" && /\s|^$/.test(sql[i + 2] ?? "")) ||
-      c === "#"
+      (c === "-" &&
+        sql[i + 1] === "-" &&
+        (sqlite || /\s|^$/.test(sql[i + 2] ?? ""))) ||
+      (c === "#" && !sqlite)
     ) {
       const end = lineEnd(i);
       comments.push({ start: i, end, open: true });
@@ -75,18 +78,19 @@ function tokenize(sql: string) {
       const end = close < 0 ? sql.length : close + 2;
       comments.push({ start: i, end, open: close < 0 });
       i = end;
-    } else if (c === "'" || c === '"' || c === "`") {
-      // A doubled quote stays inside; strings also take backslash escapes.
+    } else if (c === "'" || c === '"' || c === "`" || (sqlite && c === "[")) {
+      // A doubled quote stays inside; MySQL strings also take backslash escapes.
+      const close = c === "[" ? "]" : c;
       let j = i + 1;
       let text = "";
       let closed = false;
       while (j < sql.length) {
-        if (c !== "`" && sql[j] === "\\") {
+        if (!sqlite && c !== "`" && sql[j] === "\\") {
           text += sql.slice(j, j + 2);
           j += 2;
-        } else if (sql[j] === c) {
-          if (sql[j + 1] === c) {
-            text += c;
+        } else if (sql[j] === close) {
+          if (c !== "[" && sql[j + 1] === close) {
+            text += close;
             j += 2;
           } else {
             closed = true;
@@ -98,7 +102,7 @@ function tokenize(sql: string) {
         }
       }
       toks.push({
-        type: c === "`" ? "tick" : "string",
+        type: c === "`" || (sqlite && c !== "'") ? "tick" : "string",
         text,
         start: i,
         end: Math.min(j, sql.length),
@@ -238,9 +242,13 @@ function clauseBefore(toks: Tok[], end: number) {
 
 const NONE: SqlContext = { kind: "none" };
 
-/** What the caret at `offset` of the editor text `text` is completing. */
-export function sqlContext(text: string, offset: number): SqlContext {
-  const { toks: all, comments } = tokenize(text);
+/** What the caret at `offset` of the editor text `text` is completing; `sqlite` reads it as SQLite. */
+export function sqlContext(
+  text: string,
+  offset: number,
+  sqlite = false,
+): SqlContext {
+  const { toks: all, comments } = tokenize(text, sqlite);
   if (
     comments.some(
       (c) =>
@@ -251,7 +259,7 @@ export function sqlContext(text: string, offset: number): SqlContext {
   }
   // The statement the caret is in: the last one that starts before it, unless a delimiter has
   // ended it since (after a `;` a new statement starts).
-  const last = splitSql(text)
+  const last = (sqlite ? splitSqlite : splitSql)(text)
     .filter((r) => r.start <= offset)
     .pop();
   const ended =

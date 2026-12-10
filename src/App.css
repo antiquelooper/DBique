@@ -49,6 +49,7 @@
     0 8px 24px rgba(1, 4, 9, 0.18), 0 1px 3px rgba(1, 4, 9, 0.12);
   --warn: #9a6700;
   --mysql: #4479a1;
+  --sqlite: #003b57;
   --mongodb: #47a248;
   --redis: #ff4438;
   /* BSON value colors in the MongoDB document view: the editor's number, string and keyword
@@ -95,6 +96,8 @@
   --warn: #c69026;
   /* The brand #4479a1 is too dim on the dark panel for the thin-lined dolphin. */
   --mysql: #6fa3d1;
+  /* The brand #003b57 is navy, close to the dark panel itself; this is the feather's light blue. */
+  --sqlite: #5eb1e0;
   --bson-num: #6cb6ff;
   --bson-str: #96d0ff;
   --bson-kw: #b083f0;
@@ -1442,6 +1445,13 @@ input[type="radio"] {
 .nav-item[aria-selected="true"] {
   background: var(--accent-soft);
   color: var(--text);
+}
+
+/* A section that does not apply (SSH for a SQLite file); its title says why. */
+.nav-item:disabled {
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.5;
 }
 
 /* Settings: Back, the search and the grouped section list where the sidebar was. */
@@ -2952,6 +2962,10 @@ code.about-path {
   color: var(--mysql);
 }
 
+.engine-sqlite {
+  color: var(--sqlite);
+}
+
 .engine-mongodb {
   color: var(--mongodb);
 }
@@ -3841,6 +3855,11 @@ code.about-path {
 .run-log-error {
   color: var(--danger);
   white-space: pre-wrap;
+}
+
+.run-log-note {
+  margin: 0;
+  padding: 6px 8px;
 }
 
 .link {

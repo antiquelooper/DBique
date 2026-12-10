@@ -43,7 +43,12 @@ interface Heading {
 /** The engine's logo before an engine tab, AI's sparkle before AI. */
 function TabIcon({ tab }: { tab: HelpTab }) {
   if (tab === "ai") return <Icon name="sparkle" />;
-  if (tab === "mysql" || tab === "mongodb" || tab === "redis") {
+  if (
+    tab === "mysql" ||
+    tab === "sqlite" ||
+    tab === "mongodb" ||
+    tab === "redis"
+  ) {
     return (
       // The tab's own text already names the engine.
       <span className="help-tab-logo" aria-hidden="true">

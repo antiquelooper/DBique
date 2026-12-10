@@ -29,6 +29,8 @@ export interface EngineMenus {
 
 export const ENGINE_MENUS: Record<Kind, EngineMenus> = {
   mysql: mysqlMenus,
+  // The common items (new query, open, copy name, refresh) are all a SQLite connection offers.
+  sqlite: {},
   mongodb: mongoMenus,
   redis: redisMenus,
 };

@@ -6,7 +6,7 @@
 
 <p align="center">
   <em>An antique compass for modern databases.</em><br>
-  A lightweight desktop client for <b>MySQL</b>, <b>MongoDB</b>, and <b>Redis</b>. The AI assistant drafts queries; you decide what runs.
+  A lightweight desktop client for <b>MySQL</b>, <b>SQLite</b>, <b>MongoDB</b>, and <b>Redis</b>. The AI assistant drafts queries; you decide what runs.
 </p>
 
 <p align="center">
@@ -37,6 +37,7 @@ Download the file for your OS from [Releases](https://github.com/antiquelooper/D
 
 - **Connections**: nested folders, SSH tunnels, TLS with your own CA, a production guard that confirms every write, encrypted export and import, live status dots
 - **MySQL**: SQL editor with autocomplete, paged result grid with in-place editing, dump and restore, schema compare and sync, table tools
+- **SQLite**: open a database file (or create a new one) and run SQL in the same editor, with paging, Stop, autocomplete and the production guard
 - **MongoDB**: `db.users.find({})`-style statements (JSON command documents work too), document view, schema view, export and import
 - **Redis**: CLI console, key tree grouped by `:` and built with `SCAN` (never `KEYS`), key tabs for every type, bulk operations by pattern
 - **AI assistant**: turns plain language into queries through a local coding agent (Codex, Claude, Grok, OMP, or any ACP command; no API key) or an OpenAI-compatible API (OpenAI, Ollama, LM Studio, OpenRouter). Nothing runs on its own: you insert a query into the editor or approve each Run

@@ -9,7 +9,7 @@ The DBique window consists of a sidebar on the left, a workspace in the middle (
 On the left is the connection tree.
 
 - The `Connections` row at the top has three buttons: **New connection** (`+`), **New folder**, and **Refresh** (refresh everything).
-- Folders and connections appear as a tree. Each connection carries its engine logo (MySQL, MongoDB, Redis), and hovering over it shows `host:port`. The dot at the bottom right of a connection's logo shows its state: **green** means connected, **red** means the connection failed (the server stopped or the network dropped), and hovering adds `· Connected` / `· Connection failed`. Connected servers are checked every 30 seconds, and right away when an action fails. Using a red connection again reconnects, and it turns green once that works. DBique connects the first time you expand a connection or run a query on it, so there is no dot before that.
+- Folders and connections appear as a tree. Each connection carries its engine logo (MySQL, SQLite, MongoDB, Redis), and hovering over it shows `host:port` (for SQLite, the path of its database file). The dot at the bottom right of a connection's logo shows its state: **green** means connected, **red** means the connection failed (the server stopped or the network dropped), and hovering adds `· Connected` / `· Connection failed`. Connected servers are checked every 30 seconds, and right away when an action fails. Using a red connection again reconnects, and it turns green once that works. DBique connects the first time you expand a connection or run a query on it, so there is no dot before that.
 - A connection's context menu connects and disconnects it yourself. With no dot it shows **Connect**, with a red dot **Reconnect**, and with any dot **Disconnect**. Disconnecting clears the dot and the error, collapses the connection, and stops its Redis monitor and subscriptions; a query that is running still finishes. Expanding the connection or running a query connects again.
 - The path of the tab you are looking at (folders, connection, database, table) is shown in bold, its deepest row with a gray background, and the other rows are dimmed. A dimmed row turns clear again when you hover over it. When you show another tab, the sidebar expands that tab's path and scrolls to its row. Rows you collapse yourself stay collapsed until you show another tab.
 - Clicking a connection makes it the current connection and expands its database list. Clicking a database expands its list of tables (or collections) and moves the connection's query tab to that database. A tab opened from a table or collection keeps that table's database: while you look at one, the click only expands the tree. From another connection's tab, the click shows that connection's plain query tab, or opens a new one. A connection keeps one database expanded: expanding another one collapses the first, and expanding it again shows the rows you had open below it.
@@ -113,7 +113,7 @@ The line at the very bottom of a query tab.
 | Change succeeded         | `N affected`, and the elapsed time                            |
 | Result exceeds 1000 rows | A yellow warning `Truncated: only the first N rows are shown` |
 
-The engine and `host:port` are shown at the right end.
+The engine and `host:port` are shown at the right end (for SQLite, the database file's name; hover over it for the full path).
 
 ## AI panel
 
@@ -141,7 +141,7 @@ Right-clicking an item in the sidebar tree opens DBique's own menu. The menu ope
 
 ![Right-click menu of a MySQL table with a submenu](../images/tree-menu-mysql.png)
 
-Common items come first, followed below a separator by **engine-specific items** (different for MySQL, MongoDB, and Redis).
+Common items come first, followed below a separator by **engine-specific items** (different for MySQL, MongoDB, and Redis; SQLite has only the common items).
 
 | Target                                  | Common items                                                                                                  | Engine-specific items                                                                                                                                                              |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

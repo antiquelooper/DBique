@@ -1,6 +1,6 @@
 // TS mirrors of the Rust IPC types (serde camelCase). Change both sides in the same commit.
 
-export type Kind = "mysql" | "mongodb" | "redis";
+export type Kind = "mysql" | "mongodb" | "redis" | "sqlite";
 
 export interface Folder {
   /** Empty string = new folder; the backend assigns a UUID. */
@@ -51,6 +51,8 @@ export interface Connection {
   ssh: SshTunnel | null;
   /** MongoDB only: the database the user was created in (the login's authSource). Empty or absent: `admin`. */
   authDatabase?: string | null;
+  /** SQLite only: absolute path of the database file. */
+  file?: string | null;
 }
 
 /** Which secrets of a connection are in the keyring. */
@@ -87,7 +89,9 @@ export interface ImportItem {
   kind: Kind;
   host: string;
   port: number;
-  /** Same name, host and port as an existing connection: skipped. */
+  /** SQLite only: the database file (`host` is empty and `port` 0). */
+  file?: string;
+  /** Same name and address (host and port, or SQLite file) as an existing connection: skipped. */
   duplicate: boolean;
 }
 
@@ -156,7 +160,7 @@ export interface ObjectNode {
   kind: ObjectKind;
   /** True when the node has no children (tables, collections, keys). */
   leaf: boolean;
-  /** MySQL: "view" for a view. Redis: a key's type ("hash", "ReJSON-RL", …) or a database's key count. */
+  /** MySQL and SQLite: "view" for a view. Redis: a key's type ("hash", "ReJSON-RL", …) or a database's key count. */
   meta: string | null;
 }
 
@@ -170,7 +174,7 @@ export interface QueryResult {
   elapsedMs: number;
   /** MongoDB only: result documents as canonical Extended JSON ({"$oid": …}, {"$numberLong": …}, …). */
   documents: unknown[] | null;
-  /** MySQL only: where each column comes from (null for statements without a result set). */
+  /** MySQL and SQLite: where each column comes from (null for statements without a result set). */
   sources: ColumnSource[] | null;
   /** Set when the server fetched only one page of the statement's rows. */
   paging: Paging | null;
@@ -230,6 +234,8 @@ export interface ScriptResult {
   outcomes: StatementOutcome[];
   /** Stop was pressed. */
   cancelled: boolean;
+  /** SQLite: a transaction was still open when the script ended (or a failed or stopped statement ended it) and was rolled back. Absent: none was. */
+  rolledBack?: boolean;
 }
 
 // MySQL tools
@@ -1454,7 +1460,7 @@ export interface HistoryEntry {
   affected: number | null;
 }
 
-/** Tables, views and column types of one MySQL database; no data. */
+/** Tables, views and column types of one MySQL or SQLite database; no data. */
 export interface SchemaNames {
   tables: {
     name: string;

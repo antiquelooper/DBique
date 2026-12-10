@@ -7,9 +7,9 @@ Keys marked `(default)` are defaults you can change in **Settings → Keyboard**
 | Action                                        | Where                                            | How                                                                                                      |
 | --------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | Run a query                                   | Query editor                                     | `Ctrl+Enter` (default; only the selected part if there is a selection)                                   |
-| Run all statements                            | Query editor (MySQL, MongoDB)                    | `Ctrl+Shift+Enter` (default)                                                                             |
-| Explain the statement to run                  | Query editor (MySQL)                             | `Ctrl+Shift+E` (default)                                                                                 |
-| Stop a running query                          | Query tab (MySQL, MongoDB)                       | `Ctrl+.` (default)                                                                                       |
+| Run all statements                            | Query editor (MySQL, SQLite, MongoDB)            | `Ctrl+Shift+Enter` (default)                                                                             |
+| Explain the statement to run                  | Query editor (MySQL, SQLite)                     | `Ctrl+Shift+E` (default)                                                                                 |
+| Stop a running query                          | Query tab (MySQL, SQLite, MongoDB)               | `Ctrl+.` (default)                                                                                       |
 | Open/close query history                      | Query tab                                        | `Ctrl+H` (default, [Running queries](03-query.md))                                                       |
 | Undo an AI query put into the editor          | Query editor                                     | `Ctrl+Z`                                                                                                 |
 | Send a message to the AI                      | AI panel input box                               | `Enter`                                                                                                  |
@@ -50,7 +50,7 @@ Keys marked `(default)` are defaults you can change in **Settings → Keyboard**
 - For large tables, add `LIMIT` and conditions. Results are cut off at 1000 rows.
 - Before changing MySQL data, back up the database with **Dump…** by right-clicking it. See [MySQL tools](06-mysql-tools.md).
 - If text is too small or too large, change the per-panel font sizes in **Settings → Appearance**. See [Settings](10-settings.md).
-- If a shortcut does not suit your hands or overlaps with another program, change it in **Settings → Keyboard**. You can set it separately per engine (MySQL, MongoDB, Redis). See [Settings](10-settings.md).
+- If a shortcut does not suit your hands or overlaps with another program, change it in **Settings → Keyboard**. You can set it separately per engine (MySQL, SQLite, MongoDB, Redis). See [Settings](10-settings.md).
 - In Redis, keys whose names are separated by `:` (`cache:item:1`) appear grouped into folders. Using a glob such as `cache:*` in the search box narrows quickly. See [Redis key browser](05-redis.md).
 - When asking the AI a question, writing the table names and the result you want concretely gives a more accurate query. See [AI assistant](09-ai.md).
 - **Right-click** query result grids and documents, tables, and keys. They hold tools such as copy formats, filter by value, follow a foreign key, and generate query templates. See [MySQL tools](06-mysql-tools.md), [MongoDB tools](07-mongodb-tools.md), and [Redis tools](08-redis-tools.md).

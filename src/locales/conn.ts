@@ -17,6 +17,15 @@ export const en = {
   "conn.hint.mongodb": "Database (optional)",
   "conn.hint.redis": "DB index, e.g. 0",
   "conn.hint.userOptional": "(optional)",
+  "conn.field.file": "Database file",
+  "conn.hint.file": "Path of the SQLite file",
+  "conn.file.open": "Open…",
+  "conn.file.openTip": "Pick an existing SQLite database file",
+  "conn.file.new": "New…",
+  "conn.file.newTip":
+    "Create an empty SQLite database file (an existing file is used as it is, never emptied)",
+  "conn.ssh.noSqlite":
+    "A SQLite database is a file on this computer, so there is no server to tunnel to",
   "conn.password.keep": "Unchanged if empty",
   "conn.password.unset": "Not set",
   "conn.password.clear": "Clear stored password",
@@ -172,6 +181,15 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.hint.mongodb": "데이터베이스 (선택)",
   "conn.hint.redis": "DB 번호, 예: 0",
   "conn.hint.userOptional": "(선택)",
+  "conn.field.file": "데이터베이스 파일",
+  "conn.hint.file": "SQLite 파일 경로",
+  "conn.file.open": "열기…",
+  "conn.file.openTip": "있는 SQLite 데이터베이스 파일을 고릅니다",
+  "conn.file.new": "새로 만들기…",
+  "conn.file.newTip":
+    "빈 SQLite 데이터베이스 파일을 만듭니다 (같은 파일이 이미 있으면 비우지 않고 그대로 씁니다)",
+  "conn.ssh.noSqlite":
+    "SQLite 데이터베이스는 이 컴퓨터의 파일이라 터널로 접속할 서버가 없습니다",
   "conn.password.keep": "비워 두면 유지",
   "conn.password.unset": "설정 안 됨",
   "conn.password.clear": "저장된 비밀번호 지우기",

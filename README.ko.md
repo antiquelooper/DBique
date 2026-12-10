@@ -6,7 +6,7 @@
 
 <p align="center">
   <em>An antique compass for modern databases.</em><br>
-  <b>MySQL</b>, <b>MongoDB</b>, <b>Redis</b>를 한 곳에서 다루는 가벼운 데스크톱 클라이언트입니다.<br>
+  <b>MySQL</b>, <b>SQLite</b>, <b>MongoDB</b>, <b>Redis</b>를 한 곳에서 다루는 가벼운 데스크톱 클라이언트입니다.<br>
   AI 어시스턴트가 쿼리를 써 주지만, 실행할지는 늘 사용자가 정합니다.
 </p>
 
@@ -38,6 +38,7 @@
 
 - **커넥션**: 폴더 안에 폴더로 정리, SSH 터널, 직접 지정한 CA로 TLS 접속, 운영 DB 보호(쓰기 작업마다 확인), 암호화한 내보내기와 가져오기, 연결 상태 표시
 - **MySQL**: 자동 완성되는 SQL 에디터, 페이지 단위로 넘기는 결과 표와 그 자리에서 고치기, 덤프와 복원, 스키마 비교와 동기화, 테이블 도구
+- **SQLite**: 데이터베이스 파일을 열거나 새로 만들어 같은 에디터에서 SQL 실행, 페이지 넘기기, 중지, 자동 완성, 운영 보호
 - **MongoDB**: `db.users.find({})` 형태의 문장 실행(JSON 명령 문서도 가능), 문서 보기, 스키마 보기, 내보내기와 가져오기
 - **Redis**: CLI 콘솔, `:` 기준으로 묶어 보여 주는 키 트리(`KEYS` 없이 `SCAN`만 사용), 모든 타입의 키 편집 탭, 패턴으로 한꺼번에 처리하기
 - **AI 어시스턴트**: 말로 설명하면 쿼리로 바꿔 줍니다. PC에 설치한 코딩 에이전트(Codex, Claude, Grok, OMP, 그 밖의 ACP 명령. API 키 필요 없음)나 OpenAI 호환 API(OpenAI, Ollama, LM Studio, OpenRouter)를 씁니다. 저절로 실행되는 것은 없습니다. 쿼리를 에디터에 넣거나, Run을 하나씩 승인해야 실행됩니다

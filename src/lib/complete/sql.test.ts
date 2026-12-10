@@ -252,3 +252,31 @@ test("DDL statements are told apart for the cache", () => {
   assert.equal(changesSchema("mongodb", "db.users.find({})"), false);
   assert.equal(changesSchema("redis", "FLUSHDB"), false);
 });
+
+test("SQLite quotes names with double quotes and brackets", () => {
+  const lite = (sample: string, expected: Record<string, unknown>) => {
+    const [before, after = ""] = sample.split("|");
+    const actual = sqlContext(
+      before + after,
+      before.length,
+      true,
+    ) as unknown as Record<string, unknown>;
+    for (const [key, value] of Object.entries(expected)) {
+      assert.deepEqual(actual[key], value, `${sample}: ${key}`);
+    }
+  };
+  lite('SELECT "my t".| FROM "my t"', { kind: "qualified", parts: ["my t"] });
+  lite("SELECT * FROM [my t] WHERE |", {
+    kind: "expr",
+    tables: [{ table: "my t" }],
+  });
+  lite("SELECT 'it''s |", { kind: "none" });
+  // `--` needs no space and `#` is no comment.
+  lite("SELECT 1 --x|", { kind: "none" });
+  lite("SELECT * FROM a # FROM |", { kind: "table" });
+  // A trigger body is part of its CREATE TRIGGER statement.
+  lite("CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM b; UPDATE | ", {
+    kind: "table",
+  });
+  assert.equal(changesSchema("sqlite", "CREATE VIEW v AS SELECT 1"), true);
+});

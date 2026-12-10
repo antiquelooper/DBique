@@ -36,7 +36,7 @@ import type {
   SessionStatus,
   Tree,
 } from "../../lib/types";
-import { redisDb, toAppError } from "../../lib/util";
+import { connAddress, redisDb, toAppError } from "../../lib/util";
 import { ContextMenu, type MenuEntry } from "../ContextMenu";
 import { EngineIcon, Icon, IconButton, KeyType } from "../Icon";
 import { ErrorBox } from "../Modal";
@@ -254,12 +254,12 @@ interface Filtering extends TreeFilter {
   toggle: (key: string) => void;
 }
 
-/** Folders start open, everything else closed; while filtering, the rows above a match are open. */
-function isOpen(ctx: Ctx, key: string, folder = false) {
+/** Folders and SQLite's only database start open, everything else closed; while filtering, the rows above a match are open. */
+function isOpen(ctx: Ctx, key: string, openByDefault = false) {
   const f = ctx.filter;
   return f
     ? (f.open.get(key) ?? f.through.has(key))
-    : folder !== ctx.toggled.has(key);
+    : openByDefault !== ctx.toggled.has(key);
 }
 
 /**
@@ -273,8 +273,9 @@ function openTo(
   path: string[],
 ): Set<string> {
   const next = new Set(open);
+  const conn = connections.find((c) => c.id === connId);
   for (
-    let id = connections.find((c) => c.id === connId)?.folderId;
+    let id = conn?.folderId;
     id;
     id = folders.find((f) => f.id === id)?.parentId
   ) {
@@ -284,8 +285,13 @@ function openTo(
   next.add(`c:${connId}`);
   for (let n = 1; n < path.length; n++) {
     const key = `o:${connId}\0${path.slice(0, n).join("\0")}`;
-    next.add(key);
-    closeOtherDbs(next, key);
+    // SQLite's database is open unless toggled, like a folder.
+    if (conn?.kind === "sqlite") {
+      next.delete(key);
+    } else {
+      next.add(key);
+      closeOtherDbs(next, key);
+    }
   }
   return next;
 }
@@ -1040,11 +1046,9 @@ function ConnectionItem({
         onPointerDown={(e) =>
           ctx.press(e, { kind: "conn", id: conn.id, parentId: conn.folderId })
         }
-        title={
-          link
-            ? `${conn.host}:${conn.port} · ${t(LINK_LABEL[link])}`
-            : `${conn.host}:${conn.port}`
-        }
+        title={[conn.file ?? connAddress(conn), link && t(LINK_LABEL[link])]
+          .filter(Boolean)
+          .join(" · ")}
         // Read-only and SSH show in the status bar; the tree keeps only the Production warning.
         meta={conn.production ? <ConnBadges conn={conn} prodOnly /> : undefined}
         onClick={() => {
@@ -1190,7 +1194,11 @@ function ObjectItem({
 }) {
   const t = useT();
   const key = `o:${conn.id}\0${node.path.join("\0")}`;
-  const open = isOpen(ctx, key);
+  const open = isOpen(
+    ctx,
+    key,
+    conn.kind === "sqlite" && node.kind === "database",
+  );
   const current =
     node.kind === "database" &&
     conn.id === ctx.activeId &&

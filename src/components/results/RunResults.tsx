@@ -242,6 +242,9 @@ export function RunLog({
           ))}
         </tbody>
       </table>
+      {run.rolledBack && (
+        <p className="run-log-note warn">{t("run.rolledBackNote")}</p>
+      )}
     </div>
   );
 }

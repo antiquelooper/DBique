@@ -7,9 +7,9 @@
 | 동작                              | 어디서                               | 방법                                                                         |
 | --------------------------------- | ------------------------------------ | ---------------------------------------------------------------------------- |
 | 쿼리 실행                         | 쿼리 에디터                          | `Ctrl+Enter` (기본, 선택한 부분이 있으면 그 부분만)                          |
-| 모든 문장 실행                    | 쿼리 에디터 (MySQL, MongoDB)         | `Ctrl+Shift+Enter` (기본)                                                    |
-| 실행할 문장 Explain               | 쿼리 에디터 (MySQL)                  | `Ctrl+Shift+E` (기본)                                                        |
-| 실행 중인 쿼리 중지               | 쿼리 탭 (MySQL, MongoDB)             | `Ctrl+.` (기본)                                                              |
+| 모든 문장 실행                    | 쿼리 에디터 (MySQL, SQLite, MongoDB) | `Ctrl+Shift+Enter` (기본)                                                    |
+| 실행할 문장 Explain               | 쿼리 에디터 (MySQL, SQLite)          | `Ctrl+Shift+E` (기본)                                                        |
+| 실행 중인 쿼리 중지               | 쿼리 탭 (MySQL, SQLite, MongoDB)     | `Ctrl+.` (기본)                                                              |
 | 쿼리 히스토리 열기/닫기           | 쿼리 탭                              | `Ctrl+H` (기본, [쿼리 실행](03-query.md))                                    |
 | 에디터에 넣은 AI 쿼리 되돌리기    | 쿼리 에디터                          | `Ctrl+Z`                                                                     |
 | AI에게 메시지 보내기              | AI 패널 입력창                       | `Enter`                                                                      |
@@ -50,7 +50,7 @@
 - 큰 테이블은 `LIMIT`과 조건을 붙이세요. 결과는 1000행에서 잘립니다.
 - MySQL 데이터를 바꾸기 전에는 데이터베이스를 우클릭해 **덤프…**(Dump…)로 백업하세요. [MySQL 도구](06-mysql-tools.md)를 보세요.
 - 글자가 작거나 크면 **설정 → 화면 모양**(Settings → Appearance)에서 패널별 글꼴 크기를 바꾸세요. [설정](10-settings.md)을 보세요.
-- 단축키가 손에 안 맞거나 다른 프로그램과 겹치면 **설정 → 단축키**(Settings → Keyboard)에서 바꾸세요. 엔진(MySQL, MongoDB, Redis)마다 따로 정할 수 있습니다. [설정](10-settings.md)을 보세요.
+- 단축키가 손에 안 맞거나 다른 프로그램과 겹치면 **설정 → 단축키**(Settings → Keyboard)에서 바꾸세요. 엔진(MySQL, SQLite, MongoDB, Redis)마다 따로 정할 수 있습니다. [설정](10-settings.md)을 보세요.
 - Redis에서 이름이 `:`로 구분된 키(`cache:item:1`)는 폴더로 묶여 보입니다. 검색 칸에 `cache:*`처럼 글로브를 쓰면 빠르게 좁힐 수 있습니다. [Redis 키 브라우저](05-redis.md)를 보세요.
 - AI에게 질문할 때 테이블 이름과 원하는 결과를 구체적으로 적으면 더 정확한 쿼리가 나옵니다. [AI 도우미](09-ai.md)를 보세요.
 - 쿼리 결과 표나 문서, 테이블, 키를 **우클릭**해 보세요. 복사 형식, 값으로 필터, 외래 키 따라가기, 쿼리 틀 만들기 같은 도구가 들어 있습니다. [MySQL 도구](06-mysql-tools.md), [MongoDB 도구](07-mongodb-tools.md), [Redis 도구](08-redis-tools.md)를 보세요.

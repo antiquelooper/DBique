@@ -3,6 +3,7 @@ import * as monaco from "monaco-editor/editor";
 import "monaco-editor/features/register.all";
 import "monaco-editor/languages/definitions/javascript/register";
 import "monaco-editor/languages/definitions/mysql/register";
+import "monaco-editor/languages/definitions/sql/register";
 import "monaco-editor/languages/features/json/register";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import JsonWorker from "monaco-editor/language/json/json.worker?worker";
@@ -146,6 +147,7 @@ export function setCompletionTarget(
 
 export const LANGUAGE: Record<Kind, string> = {
   mysql: "mysql",
+  sqlite: "sql",
   // The mongo shell's syntax is JavaScript-like; JSON command documents highlight fine in it.
   mongodb: "javascript",
   redis: "plaintext",
@@ -189,7 +191,7 @@ export function setQueryText(tabId: string, kind: Kind, text: string) {
 
 /**
  * Adds `text` to the end of a query tab, keeping what is there, as one undoable edit:
- * a blank line apart (MySQL also gets the `;` that ends the statement before it, since only `;`
+ * a blank line apart (SQL also gets the `;` that ends the statement before it, since only `;`
  * splits there). Never over a selection, so inserting several answers in a row keeps them all.
  * The cursor ends on the inserted text, so Ctrl+Enter runs exactly that statement.
  */
@@ -203,7 +205,7 @@ export function insertQueryText(tabId: string, kind: Kind, text: string) {
   const lead =
     body === ""
       ? ""
-      : `${kind === "mysql" && !body.endsWith(";") ? ";" : ""}\n\n`;
+      : `${(kind === "mysql" || kind === "sqlite") && !body.endsWith(";") ? ";" : ""}\n\n`;
   // From the end of the last text, so trailing blank lines collapse to the one separator.
   const start = body.length;
   model.pushStackElement();

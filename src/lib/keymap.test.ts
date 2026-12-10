@@ -207,10 +207,11 @@ test("an engine's action wins over Common in that engine's tabs only", () => {
   assert.equal(actionFor(ctrlW, ["mysql", "common"], eff), "mysql.run");
   assert.equal(actionFor(ctrlW, ["mongodb", "common"], eff), "common.closeTab");
   assert.equal(actionFor(ctrlW, ["common"], eff), "common.closeTab");
-  // MySQL and MongoDB share their defaults without clashing: each only answers in its own tabs.
+  // MySQL, SQLite and MongoDB share their defaults without clashing: each only answers in its own tabs.
   const defaults = effectiveOf({});
   const enter = chord("Ctrl+Enter");
   assert.equal(actionFor(enter, ["mysql", "common"], defaults), "mysql.run");
+  assert.equal(actionFor(enter, ["sqlite", "common"], defaults), "sqlite.run");
   assert.equal(
     actionFor(enter, ["mongodb", "common"], defaults),
     "mongodb.run",
@@ -225,6 +226,7 @@ test("conflicts: same scope, and engine against Common, never engine against eng
   assert.deepEqual(ids("mysql.stop", "Ctrl+W"), ["common.closeTab"]);
   assert.deepEqual(ids("common.help", "Ctrl+Enter"), [
     "mysql.run",
+    "sqlite.run",
     "mongodb.run",
   ]);
   assert.deepEqual(ids("mongodb.stop", "Ctrl+Enter"), ["mongodb.run"]);

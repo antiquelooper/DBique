@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useT } from "../../lib/i18n";
 import type { AppError, ImportPreview } from "../../lib/types";
-import { KIND_LABEL, toAppError } from "../../lib/util";
+import { connAddress, KIND_LABEL, toAppError } from "../../lib/util";
 import { EngineIcon } from "../Icon";
 import { ErrorBox, Modal } from "../Modal";
 
@@ -78,8 +78,8 @@ export function ConnectionImportDialog({
               {item.name}
               {item.duplicate && ` (${t("conn.import.duplicate")})`}
             </span>
-            <span className="import-where">
-              {item.host}:{item.port}
+            <span className="import-where" title={item.file}>
+              {connAddress(item)}
             </span>
           </li>
         ))}

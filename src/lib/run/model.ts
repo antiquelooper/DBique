@@ -56,6 +56,8 @@ export interface Run {
   error?: AppError;
   /** Stop ended it. */
   cancelled?: boolean;
+  /** SQLite rolled back a transaction the script left open (or that a failed or stopped statement ended). */
+  rolledBack?: boolean;
 }
 
 export const IDLE: Run = {
@@ -137,10 +139,14 @@ export function buildRun(statements: string[], res: ScriptResult): Run {
     multi,
     log,
     sets,
-    // A script that went wrong or was stopped opens on its log, where the reason is.
-    shown: multi && (failed || res.cancelled || sets.length === 0) ? LOG : 0,
+    // A script that went wrong, was stopped or lost its open transaction opens on its log, where the reason is.
+    shown:
+      multi && (failed || res.cancelled || res.rolledBack || sets.length === 0)
+        ? LOG
+        : 0,
     error: multi ? undefined : log[0]?.error,
     cancelled: res.cancelled || undefined,
+    rolledBack: res.rolledBack || undefined,
   };
 }
 

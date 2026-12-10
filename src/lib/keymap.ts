@@ -26,7 +26,13 @@ export interface Chord {
 
 /** Where an action works. An engine's actions win over Common ones inside that engine's tabs. */
 export type Scope = "common" | Kind;
-export const SCOPES: readonly Scope[] = ["common", "mysql", "mongodb", "redis"];
+export const SCOPES: readonly Scope[] = [
+  "common",
+  "mysql",
+  "sqlite",
+  "mongodb",
+  "redis",
+];
 
 const act = (scope: Scope, label: TextKey, key: string) =>
   ({ scope, label, key }) as const;
@@ -45,6 +51,12 @@ export const ACTIONS = {
   "mysql.explain": act("mysql", "keymap.act.explain", "Ctrl+Shift+E"),
   "mysql.stop": act("mysql", "keymap.act.stop", "Ctrl+."),
   "mysql.format": act("mysql", "keymap.act.format", "Alt+Shift+F"),
+
+  "sqlite.run": act("sqlite", "keymap.act.run", "Ctrl+Enter"),
+  "sqlite.runAll": act("sqlite", "keymap.act.runAll", "Ctrl+Shift+Enter"),
+  "sqlite.explain": act("sqlite", "keymap.act.explain", "Ctrl+Shift+E"),
+  "sqlite.stop": act("sqlite", "keymap.act.stop", "Ctrl+."),
+  "sqlite.format": act("sqlite", "keymap.act.format", "Alt+Shift+F"),
 
   "mongodb.run": act("mongodb", "keymap.act.run", "Ctrl+Enter"),
   "mongodb.runAll": act("mongodb", "keymap.act.runAll", "Ctrl+Shift+Enter"),
@@ -68,11 +80,11 @@ export const scopeOf = (id: ActionId): Scope => ACTIONS[id].scope;
 export const idsOf = (scope: Scope) =>
   ACTION_IDS.filter((id) => scopeOf(id) === scope);
 
-/** The editor actions an engine has under the same names (MySQL and MongoDB; Redis has a CLI). */
+/** The editor actions an engine has under the same names. Redis tabs have a CLI, not an editor, and never ask. */
 export const editorAction = (
   kind: Kind,
   name: "run" | "runAll" | "explain" | "stop",
-): ActionId => `${kind === "mongodb" ? "mongodb" : "mysql"}.${name}`;
+): ActionId => `${kind === "redis" ? "mysql" : kind}.${name}`;
 
 // ---- keys
 

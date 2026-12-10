@@ -7,6 +7,6 @@ const MONGO_DDL =
 
 /** Does the statement change tables, collections or databases (so names must be fetched again)? */
 export function changesSchema(kind: Kind, statement: string): boolean {
-  if (kind === "mysql") return SQL_DDL.test(statement);
+  if (kind === "mysql" || kind === "sqlite") return SQL_DDL.test(statement);
   return kind === "mongodb" && MONGO_DDL.test(statement);
 }

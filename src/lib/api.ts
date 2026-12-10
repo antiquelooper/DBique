@@ -165,6 +165,9 @@ export const api = {
   pickSshKey: () => invoke<string | null>("pick_ssh_key"),
   /** Native file dialog for a TLS CA certificate (PEM); the path, or null when the user cancels. */
   pickTlsCa: () => invoke<string | null>("pick_tls_ca"),
+  /** Native open dialog (create: save dialog, then an empty file is created unless one exists) for a SQLite database file; the path, or null when the user cancels. */
+  pickSqliteFile: (create: boolean) =>
+    invoke<string | null>("pick_sqlite_file", { create }),
   /** The SSH server's host key fingerprint (SHA256:…), for the trust question. Nothing is trusted or logged in. */
   sshHostKey: (ssh: SshTunnel) => invoke<string>("ssh_host_key", { ssh }),
   /** Passphrase first (at least 8 characters), then a native save dialog and every folder and connection as JSON; the saved passwords go in encrypted with it. null when the user cancels. */
@@ -200,7 +203,7 @@ export const api = {
     invoke<boolean | null>("history_enabled", { id }),
   historySetEnabled: (id: string, enabled: boolean | null) =>
     invoke<void>("history_set_enabled", { id, enabled }),
-  /** MySQL tables, views and column types of a database, for completion. */
+  /** MySQL or SQLite tables, views and column types of a database, for completion. */
   schemaNames: (id: string, db: string) =>
     invoke<SchemaNames>("schema_names", { id, db }),
   /** filter: Redis glob or substring for keys; elsewhere a case-insensitive name substring. */
@@ -227,6 +230,9 @@ export const api = {
   /** How many rows one MySQL SELECT returns in all (30 s limit on the server). */
   mysqlCountResult: (id: string, query: string, database: string | null) =>
     invoke<number>("mysql_count_result", { id, query, database }),
+  /** How many rows one SQLite read statement returns in all (stopped after 30 s). */
+  sqliteCountResult: (id: string, query: string, database: string | null) =>
+    invoke<number>("sqlite_count_result", { id, query, database }),
 
   // MySQL tools
 

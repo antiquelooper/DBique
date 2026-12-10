@@ -107,6 +107,122 @@ export function statementIn(ranges: Range[], offset: number): Range | null {
 export const statementAt = (text: string, offset: number) =>
   statementIn(splitSql(text), offset);
 
+/**
+ * Where SQLite's `sqlite3_complete` is in a statement: a `CREATE [TEMP] TRIGGER` (`trigger`) runs on
+ * past its body's `;` to the `END` that follows one of them (`semi` → `end`) and the `;` after it.
+ */
+type TriggerState =
+  | "start"
+  | "normal"
+  | "explain"
+  | "create"
+  | "trigger"
+  | "semi"
+  | "end";
+
+/** The state after a word (`null`: any other token) that is not `;`; see `TriggerState`. */
+function afterToken(state: TriggerState, word: string | null): TriggerState {
+  switch (state) {
+    case "start":
+      return word === "EXPLAIN"
+        ? "explain"
+        : word === "CREATE"
+          ? "create"
+          : "normal";
+    // `EXPLAIN QUERY PLAN CREATE TRIGGER …` is still a trigger.
+    case "explain":
+      return word === "CREATE"
+        ? "create"
+        : word === null
+          ? "explain"
+          : "normal";
+    case "create":
+      return word === "TEMP" || word === "TEMPORARY"
+        ? "create"
+        : word === "TRIGGER"
+          ? "trigger"
+          : "normal";
+    case "semi":
+      return word === "END" ? "end" : "trigger";
+    case "end":
+      return "trigger";
+    default:
+      return state;
+  }
+}
+
+const TRIGGER_WORDS = new Set([
+  "EXPLAIN",
+  "CREATE",
+  "TEMP",
+  "TEMPORARY",
+  "TRIGGER",
+  "END",
+]);
+const SQLITE_WORD = /[\p{L}\p{N}_$]/u;
+
+/**
+ * The statements of SQLite text, cut where the sqlite3 shell cuts them: on `;` outside `'…'`, `"…"`,
+ * `` `…` ``, `[…]`, `--` and block comments (`#` is no comment, and there is no DELIMITER). A
+ * `CREATE TRIGGER … BEGIN … END` is one statement: its body's `;` do not cut it, and neither does a
+ * `CASE … END` inside the body, since only an `END` right after a `;` closes it. Offsets as `splitSql`.
+ */
+export function splitSqlite(text: string): Range[] {
+  const out: Range[] = [];
+  const n = text.length;
+  let start = -1;
+  let end = 0;
+  let state: TriggerState = "start";
+  let i = 0;
+  while (i < n) {
+    const c = text[i];
+    if (c === ";") {
+      if (state === "trigger" || state === "semi") {
+        state = "semi";
+        end = i + 1;
+      } else {
+        if (start >= 0) out.push({ start, end });
+        start = -1;
+        state = "start";
+      }
+      i++;
+    } else if (c === "-" && text[i + 1] === "-") {
+      const at = text.indexOf("\n", i);
+      i = at < 0 ? n : at;
+    } else if (c === "/" && text[i + 1] === "*") {
+      const close = text.indexOf("*/", i + 2);
+      i = close < 0 ? n : close + 2;
+    } else if (/\s/.test(c)) {
+      i++;
+    } else {
+      let j = i + 1;
+      let word: string | null = null;
+      if (c === "'" || c === '"' || c === "`" || c === "[") {
+        const close = c === "[" ? "]" : c;
+        // A doubled quote stays inside; there are no backslash escapes.
+        let at = text.indexOf(close, j);
+        while (at >= 0 && c !== "[" && text[at + 1] === close) {
+          at = text.indexOf(close, at + 2);
+        }
+        j = at < 0 ? n : at + 1;
+      } else if (SQLITE_WORD.test(c)) {
+        while (j < n && SQLITE_WORD.test(text[j])) j++;
+        const upper = text.slice(i, j).toUpperCase();
+        if (TRIGGER_WORDS.has(upper)) word = upper;
+      }
+      state = afterToken(state, word);
+      if (start < 0) start = i;
+      end = j;
+      i = j;
+    }
+  }
+  if (start >= 0) out.push({ start, end });
+  return out;
+}
+
+export const sqliteStatementAt = (text: string, offset: number) =>
+  statementIn(splitSqlite(text), offset);
+
 /** The database a `USE db` statement switches to (backticks allowed); `null` for any other statement. */
 export function usedDb(statement: string): string | null {
   const m = /^use\s+(?:`((?:[^`]|``)+)`|([^\s`]+))$/i.exec(statement);
