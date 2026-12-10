@@ -222,6 +222,7 @@ pub async fn schema_names(db: &Db) -> Result<SchemaNames> {
             }
             budget -= cols.len();
             tables.push(TableNames {
+                schema: None,
                 name,
                 kind: if view { "view" } else { "table" },
                 columns: cols

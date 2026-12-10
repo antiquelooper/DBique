@@ -28,6 +28,7 @@ pub struct Folder {
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Mysql,
+    Postgres,
     Mongodb,
     Redis,
     Sqlite,
@@ -1276,6 +1277,21 @@ mod tests {
 
         let plain = serde_json::to_value(conn("db", None)).unwrap();
         assert!(plain.get("tlsCaFile").is_none() && plain.get("tlsSkipVerify").is_none());
+    }
+
+    #[test]
+    fn a_postgres_connection_is_a_server_like_mysql() {
+        let mut c = Connection {
+            kind: Kind::Postgres,
+            port: 5432,
+            file: Some("/tmp/x.db".into()),
+            ..conn("pg", None)
+        };
+        validate_connection(&mut c).unwrap();
+        assert!(!c.srv && c.file.is_none() && c.database.is_none());
+        assert_eq!(serde_json::to_value(&c).unwrap()["kind"], "postgres");
+        c.port = 0;
+        assert!(validate_connection(&mut c).is_err(), "the port is required");
     }
 
     #[test]

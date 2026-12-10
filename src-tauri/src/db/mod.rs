@@ -1,5 +1,6 @@
 pub mod mongo;
 pub mod mysql;
+pub mod postgres;
 pub mod protect;
 pub mod redis;
 pub mod result_export;
@@ -67,6 +68,8 @@ impl<T> Capped<T> {
 #[serde(rename_all = "lowercase")]
 pub enum ObjectKind {
     Database,
+    /// PostgreSQL: the level between a database and its tables.
+    Schema,
     Table,
     Collection,
     Key,
@@ -79,7 +82,8 @@ pub struct ObjectNode {
     pub path: Vec<String>,
     pub kind: ObjectKind,
     pub leaf: bool,
-    /// MySQL: `view` for a view. Redis: a key's type (`hash`, `ReJSON-RL`, …) or a database's key count.
+    /// MySQL: `view` for a view. PostgreSQL: `view` or `matview` (materialized). Redis: a key's
+    /// type (`hash`, `ReJSON-RL`, …) or a database's key count.
     pub meta: Option<String>,
 }
 
@@ -156,6 +160,8 @@ impl TotalKind {
 #[derive(Clone)]
 pub enum Session {
     MySql(mysql_async::Pool),
+    /// A pool per database, opened as each is first used.
+    Postgres(postgres::Db),
     Mongo(mongodb::Client),
     Redis(::redis::aio::ConnectionManager),
     /// The file to open: SQLite holds no connection between operations.
@@ -167,6 +173,7 @@ impl Session {
     pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Self> {
         match conn.kind {
             Kind::Mysql => mysql::connect(conn, password).await.map(Self::MySql),
+            Kind::Postgres => postgres::connect(conn, password).await.map(Self::Postgres),
             Kind::Mongodb => mongo::connect(conn, password).await.map(Self::Mongo),
             Kind::Redis => redis::connect(conn, password).await.map(Self::Redis),
             Kind::Sqlite => sqlite::connect(conn).await.map(Self::Sqlite),
@@ -196,6 +203,16 @@ impl Session {
         }
     }
 
+    /// The PostgreSQL pools, for the PostgreSQL-only commands.
+    pub fn postgres(&self) -> Result<&postgres::Db> {
+        match self {
+            Self::Postgres(db) => Ok(db),
+            _ => Err(AppError::Invalid(
+                "This needs a PostgreSQL connection".into(),
+            )),
+        }
+    }
+
     /// The MongoDB client, for the MongoDB-only tool commands.
     pub fn mongo(&self) -> Result<&mongodb::Client> {
         match self {
@@ -221,9 +238,13 @@ impl Session {
     }
 
     pub async fn close(self) {
-        if let Self::MySql(pool) = self {
+        match self {
             // Best effort: the server drops the connections anyway once the socket closes.
-            let _ = pool.disconnect().await;
+            Self::MySql(pool) => {
+                let _ = pool.disconnect().await;
+            }
+            Self::Postgres(db) => db.close(),
+            _ => {}
         }
     }
 
@@ -232,6 +253,7 @@ impl Session {
     pub async fn ping(&self) -> Result<()> {
         match self {
             Self::MySql(pool) => mysql::ping(pool).await,
+            Self::Postgres(db) => postgres::ping(db).await,
             Self::Mongo(client) => mongo::ping(client).await,
             Self::Redis(manager) => redis::ping(manager).await,
             Self::Sqlite(db) => sqlite::ping(db).await,
@@ -249,6 +271,7 @@ impl Session {
         let filter = filter.filter(|f| !f.is_empty());
         match self {
             Self::MySql(pool) => mysql::list_objects(pool, path).await,
+            Self::Postgres(db) => postgres::list_objects(db, path).await,
             Self::Mongo(client) => mongo::list_objects(client, path).await,
             Self::Redis(manager) => {
                 return redis::list_objects(manager, target_db(conn, None), path, filter).await;
@@ -275,6 +298,7 @@ impl Session {
         let db = target_db(conn, database);
         let mut result = match self {
             Self::MySql(pool) => mysql::execute(pool, query, db).await,
+            Self::Postgres(pg) => postgres::execute(pg, query, db).await,
             Self::Mongo(client) => mongo::execute(client, query, db).await,
             Self::Redis(manager) => redis::execute(manager, query, db).await,
             Self::Sqlite(file) => sqlite::execute(file, query).await,
@@ -292,6 +316,7 @@ impl Session {
         let db = target_db(conn, database);
         match self {
             Self::MySql(pool) => mysql::schema_summary(pool, db).await,
+            Self::Postgres(pg) => postgres::schema_summary(pg, db).await,
             Self::Mongo(client) => mongo::schema_summary(client, db).await,
             Self::Redis(_) => Ok(String::new()),
             Self::Sqlite(db) => sqlite::schema_summary(db).await,

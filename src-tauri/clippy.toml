@@ -2,6 +2,7 @@
 # not expect, and the release profile aborts on a panic: one odd row from a MariaDB server would
 # close the whole app. Read rows through the helpers in `db/mysql.rs` (`query_rows`, `exec_rows`,
 # `query_row`, `exec_row`, `row_as`, `field`), which return an `AppError` instead.
+# tokio-postgres's `get` panics the same way; its `try_get` returns an error.
 disallowed-methods = [
     { path = "mysql_async::prelude::Queryable::query", reason = "panics on rows that do not convert; use db::mysql::query_rows" },
     { path = "mysql_async::prelude::Queryable::query_first", reason = "panics on rows that do not convert; use db::mysql::query_row" },
@@ -20,4 +21,6 @@ disallowed-methods = [
     { path = "mysql_async::from_row", reason = "panics on a row that does not convert; use db::mysql::row_as" },
     { path = "mysql_async::Row::get", reason = "panics on a value that does not convert; use db::mysql::field" },
     { path = "mysql_async::Row::take", reason = "panics on a value that does not convert; use db::mysql::field" },
+    { path = "tokio_postgres::Row::get", reason = "panics on a value that does not convert; use Row::try_get" },
+    { path = "tokio_postgres::SimpleQueryRow::get", reason = "panics on an index out of range; use SimpleQueryRow::try_get" },
 ]

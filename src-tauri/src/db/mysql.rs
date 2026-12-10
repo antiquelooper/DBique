@@ -21,7 +21,7 @@ use crate::error::{AppError, Result};
 use crate::store::{Connection, Kind};
 
 /// Tables described to the AI at most, to keep the prompt bounded.
-const SCHEMA_TABLE_LIMIT: usize = 200;
+pub(super) const SCHEMA_TABLE_LIMIT: usize = 200;
 /// MySQL reports this character set number for binary strings and blobs.
 pub(super) const BINARY_CHARSET: u16 = 63;
 /// The server's own schemas; schema exploration only wants the user's.
@@ -455,7 +455,7 @@ pub(super) async fn run_on(
 /// tables, and a closing line that counts the ones left out, so the model knows how much it does
 /// not see.
 #[derive(Default)]
-struct SchemaSummary {
+pub(super) struct SchemaSummary {
     out: String,
     current: (String, String),
     tables: usize,
@@ -464,7 +464,14 @@ struct SchemaSummary {
 
 impl SchemaSummary {
     /// One column; the rows of a table come together.
-    fn push(&mut self, schema: String, table: String, column: &str, ty: &str, limit: usize) {
+    pub(super) fn push(
+        &mut self,
+        schema: String,
+        table: String,
+        column: &str,
+        ty: &str,
+        limit: usize,
+    ) {
         if (&self.current.0, &self.current.1) != (&schema, &table) {
             if self.tables == limit {
                 self.omitted += 1;
@@ -484,7 +491,7 @@ impl SchemaSummary {
         }
     }
 
-    fn finish(mut self) -> String {
+    pub(super) fn finish(mut self) -> String {
         if self.tables > 0 {
             self.out.push_str(")\n");
         }

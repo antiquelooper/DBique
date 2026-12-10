@@ -24,6 +24,7 @@ use crate::db::mongo::exec as mongo_exec;
 use crate::db::mysql::dump::restore::{self, RestoreOptions, RestorePick, RestoreReport};
 use crate::db::mysql::dump::{self as mysql_dump, DumpOptions, DumpPlan, DumpReport};
 use crate::db::mysql::exec::{self as mysql_exec, ScriptOptions, ScriptResult};
+use crate::db::postgres::exec as postgres_exec;
 use crate::db::redis::{self, KeyEdit, KeyInfo, KeyList, KeyPage};
 use crate::db::sqlite::exec as sqlite_exec;
 use crate::db::{self, ObjectNode, QueryResult, Session};
@@ -389,8 +390,8 @@ pub async fn list_objects(
         .await
 }
 
-/// Runs the statements the editor cut out of its text, in order (MySQL on one
-/// connection). `request_id` names the run for `cancel_query`. A statement
+/// Runs the statements the editor cut out of its text, in order (MySQL, PostgreSQL and SQLite on
+/// one connection). `request_id` names the run for `cancel_query`. A statement
 /// that fails is an outcome, not an error of the call.
 #[tauri::command]
 pub async fn execute_script(
@@ -412,6 +413,18 @@ pub async fn execute_script(
         Session::MySql(pool) => {
             mysql_exec::run_script(
                 pool,
+                &state.runs,
+                &conn,
+                &request_id,
+                db,
+                &statements,
+                options,
+            )
+            .await
+        }
+        Session::Postgres(pg) => {
+            postgres_exec::run_script(
+                pg,
                 &state.runs,
                 &conn,
                 &request_id,
@@ -452,6 +465,7 @@ pub async fn cancel_query(
     let session = state.session(&conn).await?;
     match &session {
         Session::MySql(pool) => mysql_exec::cancel(pool, &state.runs, &request_id).await,
+        Session::Postgres(pg) => postgres_exec::cancel(pg, &state.runs, &request_id).await,
         Session::Mongo(client) => mongo_exec::cancel(client, &state.mongo_runs, &request_id).await,
         Session::Redis(_) => Ok(false),
         Session::Sqlite(_) => Ok(sqlite_exec::cancel(&state.runs, &request_id)),
@@ -471,6 +485,25 @@ pub async fn mysql_count_result(
     let session = state.session(&conn).await?;
     mysql_exec::count_rows(
         session.mysql()?,
+        db::target_db(&conn, database.as_deref()),
+        &query,
+    )
+    .await
+}
+
+/// How many rows one SELECT, WITH … SELECT, VALUES or TABLE statement returns in all.
+#[tauri::command]
+pub async fn postgres_count_result(
+    state: State<'_, AppState>,
+    id: String,
+    query: String,
+    database: Option<String>,
+) -> Result<u64> {
+    required(&query, "Query")?;
+    let conn = state.connection(&id)?;
+    let session = state.session(&conn).await?;
+    postgres_exec::count_rows(
+        session.postgres()?,
         db::target_db(&conn, database.as_deref()),
         &query,
     )
@@ -995,6 +1028,10 @@ async fn run_approved(
                 options,
             )
             .await?
+        }
+        Session::Postgres(pg) => {
+            postgres_exec::run_script(pg, &state.runs, conn, request_id, db, &statements, options)
+                .await?
         }
         Session::Mongo(client) => {
             mongo_exec::run_script(

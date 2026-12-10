@@ -304,7 +304,7 @@ fn behind_bastion() -> [Connection; 3] {
 /// A query that proves the session talks to the server it should.
 async fn works(session: &Session, conn: &Connection) {
     match conn.kind {
-        Kind::Mysql => {
+        Kind::Mysql | Kind::Postgres => {
             let r = run(session, conn, "SELECT 1 AS one").await;
             assert_eq!(r.columns, ["one"]);
         }

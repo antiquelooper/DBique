@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use crate::db::mongo::{self, CollectionDescription};
 use crate::db::mysql::{self, TableDescription, TableInfo};
 use crate::db::redis::{self, KeySample};
-use crate::db::sqlite;
 use crate::db::{Capped, FIELD_LIMIT, LIST_LIMIT, Session, target_db};
+use crate::db::{postgres, sqlite};
 use crate::error::{AppError, Result};
 use crate::secrets::{self, Secrets};
 use crate::ssh::Tunnel;
@@ -49,6 +49,30 @@ const MYSQL_TOOLS: [Tool; 3] = [
         name: "describe_table",
         description: "Show a table's columns (type, nullability, key, default, extra), indexes and foreign keys.",
         arg: Some(("table", "Table name.")),
+    },
+];
+
+// EXPLAIN without ANALYZE only plans: the plan holds the query's own literals, never row values.
+const POSTGRES_TOOLS: [Tool; 4] = [
+    Tool {
+        name: "list_databases",
+        description: "List the databases on the server one can connect to.",
+        arg: None,
+    },
+    Tool {
+        name: "list_tables",
+        description: "List a database's tables and views as schema.table, with an estimated row count, without the system schemas.",
+        arg: None,
+    },
+    Tool {
+        name: "describe_table",
+        description: "Show a table's or view's columns (type, nullability, primary key, default, identity or generated), indexes and foreign keys.",
+        arg: Some(("table", "schema.table; a bare name is in public.")),
+    },
+    Tool {
+        name: "explain",
+        description: "Show how PostgreSQL would run a read statement (SELECT, WITH … SELECT, VALUES, TABLE), from EXPLAIN without ANALYZE, without running it.",
+        arg: Some(("query", "One read statement.")),
     },
 ];
 
@@ -116,6 +140,7 @@ const SQLITE_TOOLS: [Tool; 4] = [
 fn tools(kind: Kind) -> &'static [Tool] {
     match kind {
         Kind::Mysql => &MYSQL_TOOLS,
+        Kind::Postgres => &POSTGRES_TOOLS,
         Kind::Mongodb => &MONGO_TOOLS,
         Kind::Redis => &REDIS_TOOLS,
         Kind::Sqlite => &SQLITE_TOOLS,
@@ -251,6 +276,7 @@ impl Server {
             .unwrap_or(PROTOCOL_VERSIONS[0]);
         let engine = match self.conn.kind {
             Kind::Mysql => "MySQL",
+            Kind::Postgres => "PostgreSQL",
             Kind::Mongodb => "MongoDB",
             Kind::Redis => "Redis",
             Kind::Sqlite => "SQLite",
@@ -316,6 +342,25 @@ impl Server {
                     subject,
                     &mysql::describe_table(pool, db, subject).await?,
                 )
+            }
+            (Session::Postgres(pg), "list_databases") => {
+                list(postgres::list_databases(pg).await?, false)
+            }
+            (Session::Postgres(pg), "list_tables") => {
+                table_list(&postgres::list_tables(pg, db).await?)
+            }
+            (Session::Postgres(pg), "describe_table") => table_description(
+                pg.database(db),
+                subject,
+                &postgres::describe_table(pg, db, subject).await?,
+            ),
+            (Session::Postgres(pg), "explain") => {
+                let plan = postgres::explain_plan(pg, db, subject).await?;
+                if plan.is_empty() {
+                    "(no plan)".into()
+                } else {
+                    plan
+                }
             }
             (Session::Mongo(client), "list_databases") => {
                 list(mongo::list_databases(client).await?, false)
@@ -611,6 +656,10 @@ mod tests {
             (
                 Kind::Mysql,
                 vec!["list_databases", "list_tables", "describe_table"],
+            ),
+            (
+                Kind::Postgres,
+                vec!["list_databases", "list_tables", "describe_table", "explain"],
             ),
             (
                 Kind::Mongodb,

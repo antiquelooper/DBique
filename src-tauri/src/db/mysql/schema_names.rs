@@ -24,6 +24,9 @@ pub struct SchemaNames {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TableNames {
+    /// PostgreSQL: the table's schema.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
     pub name: String,
     /// `table` or `view`.
     pub kind: &'static str,
@@ -57,33 +60,70 @@ pub async fn mysql(pool: &Pool, db: &str) -> Result<SchemaNames> {
         )
         .await
         .map_err(AppError::query)?;
-    let mut tables: Vec<TableNames> = Vec::new();
-    let mut columns = 0;
-    let mut truncated = false;
+    let mut names = Collect::default();
     while let Some(row) = result.next().await.map_err(AppError::query)? {
         let (table, kind, column, column_type): (String, String, Option<String>, Option<String>) =
             mysql_async::from_row_opt(row).map_err(AppError::query)?;
-        if tables.last().is_none_or(|t| t.name != table) {
-            if tables.len() == MAX_TABLES {
-                truncated = true;
-                break;
+        let kind = if kind == "VIEW" { "view" } else { "table" };
+        let column = column
+            .zip(column_type)
+            .map(|(name, column_type)| ColumnName { name, column_type });
+        if !names.push(None, table, kind, column) {
+            break;
+        }
+    }
+    Ok(names.finish())
+}
+
+/// `SchemaNames` from rows ordered by table, one per column (or one without a column for a table
+/// that has none), up to the caps.
+#[derive(Default)]
+pub(crate) struct Collect {
+    tables: Vec<TableNames>,
+    columns: usize,
+    truncated: bool,
+}
+
+impl Collect {
+    /// `false` once a cap is reached: the rest is left out.
+    pub(crate) fn push(
+        &mut self,
+        schema: Option<String>,
+        table: String,
+        kind: &'static str,
+        column: Option<ColumnName>,
+    ) -> bool {
+        if self
+            .tables
+            .last()
+            .is_none_or(|t| t.name != table || t.schema != schema)
+        {
+            if self.tables.len() == MAX_TABLES {
+                self.truncated = true;
+                return false;
             }
-            tables.push(TableNames {
+            self.tables.push(TableNames {
+                schema,
                 name: table,
-                kind: if kind == "VIEW" { "view" } else { "table" },
+                kind,
                 columns: Vec::new(),
             });
         }
-        if let (Some(name), Some(column_type), Some(last)) =
-            (column, column_type, tables.last_mut())
-        {
-            if columns == MAX_COLUMNS {
-                truncated = true;
-                break;
+        if let (Some(column), Some(last)) = (column, self.tables.last_mut()) {
+            if self.columns == MAX_COLUMNS {
+                self.truncated = true;
+                return false;
             }
-            columns += 1;
-            last.columns.push(ColumnName { name, column_type });
+            self.columns += 1;
+            last.columns.push(column);
+        }
+        true
+    }
+
+    pub(crate) fn finish(self) -> SchemaNames {
+        SchemaNames {
+            tables: self.tables,
+            truncated: self.truncated,
         }
     }
-    Ok(SchemaNames { tables, truncated })
 }

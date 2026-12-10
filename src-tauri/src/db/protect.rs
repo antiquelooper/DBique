@@ -15,6 +15,7 @@ use crate::store::{Connection, Kind};
 pub fn is_write(kind: Kind, query: &str) -> bool {
     match kind {
         Kind::Mysql => mysql_writes(query),
+        Kind::Postgres => postgres_writes(query),
         Kind::Mongodb => mongo_writes(query),
         Kind::Redis => redis_writes(query),
         Kind::Sqlite => sqlite_writes(query),
@@ -453,6 +454,229 @@ fn sqlite_pragma_reads(words: &[String]) -> bool {
         [open, ..] if open == "(" => SQLITE_ARG_PRAGMAS.contains(&name),
         _ => false,
     }
+}
+
+// --- PostgreSQL ---
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PgTokenKind {
+    /// A keyword, name or number (`.` and `$` stay inside: `s.t`, `a$b`, `$1`).
+    Word,
+    /// A string, quoted name or dollar-quoted body.
+    Quoted,
+    Punct,
+    Semicolon,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PgToken {
+    pub kind: PgTokenKind,
+    /// Byte range in the text.
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Cuts SQL into tokens the way PostgreSQL's lexer delimits them, skipping whitespace and
+/// comments (`--`, nested `/* */`): `'…'` strings (`''` inside; backslash escapes in `E'…'`, and
+/// in every string when `backslash`, a server's `standard_conforming_strings = off`), `"…"`
+/// names and `$tag$…$tag$` bodies. Not a parser: enough to find statements and their keywords.
+pub(crate) fn postgres_tokens(sql: &str, backslash: bool) -> Vec<PgToken> {
+    let b = sql.as_bytes();
+    let at = |i: usize| b.get(i).copied();
+    let word_byte =
+        |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.') || c >= 0x80;
+    let mut out: Vec<PgToken> = Vec::new();
+    let mut i = 0;
+    while let Some(c) = at(i) {
+        let start = i;
+        if c == b'$'
+            && let Some(tag) = dollar_tag(&sql[i..])
+        {
+            i += tag.len();
+            i = sql[i..].find(tag).map_or(b.len(), |n| i + n + tag.len());
+            out.push(PgToken {
+                kind: PgTokenKind::Quoted,
+                start,
+                end: i,
+            });
+            continue;
+        }
+        let kind = match c {
+            // `--` runs to the end of the line, which `\r` ends as well as `\n`.
+            b'-' if at(i + 1) == Some(b'-') => {
+                i = sql[i..].find(['\n', '\r']).map_or(b.len(), |n| i + n);
+                continue;
+            }
+            b'/' if at(i + 1) == Some(b'*') => {
+                let mut depth = 0;
+                while i < b.len() {
+                    match (b[i], at(i + 1)) {
+                        (b'/', Some(b'*')) => (depth, i) = (depth + 1, i + 2),
+                        (b'*', Some(b'/')) => (depth, i) = (depth - 1, i + 2),
+                        _ => i += 1,
+                    }
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                continue;
+            }
+            b'\'' | b'"' => {
+                let escapes = c == b'\''
+                    && (backslash
+                        || out.last().is_some_and(|t| {
+                            t.end == start && sql[t.start..t.end].eq_ignore_ascii_case("e")
+                        }));
+                i += 1;
+                while let Some(d) = at(i) {
+                    i += 1;
+                    if d == b'\\' && escapes {
+                        i += 1;
+                    } else if d == c {
+                        // A doubled quote stands for itself.
+                        if at(i) != Some(c) {
+                            break;
+                        }
+                        i += 1;
+                    }
+                }
+                PgTokenKind::Quoted
+            }
+            b';' => {
+                i += 1;
+                PgTokenKind::Semicolon
+            }
+            c if c.is_ascii_whitespace() => {
+                i += 1;
+                continue;
+            }
+            c if word_byte(c) => {
+                while at(i).is_some_and(word_byte) {
+                    i += 1;
+                }
+                PgTokenKind::Word
+            }
+            _ => {
+                i += 1;
+                PgTokenKind::Punct
+            }
+        };
+        out.push(PgToken {
+            kind,
+            start,
+            end: i.min(b.len()),
+        });
+    }
+    out
+}
+
+/// The `$tag$` that opens a dollar-quoted body at the start of `s`; `$1` is a parameter.
+fn dollar_tag(s: &str) -> Option<&str> {
+    let rest = s.strip_prefix('$')?;
+    let len = rest.find('$')?;
+    let tag = &rest[..len];
+    let ok = tag.chars().enumerate().all(|(i, c)| {
+        c.is_alphabetic() || c == '_' || (i > 0 && c.is_ascii_digit()) || !c.is_ascii()
+    });
+    ok.then(|| &s[..len + 2])
+}
+
+/// What quoted text becomes in `postgres_statements`: an empty quoted name, which PostgreSQL
+/// refuses, so no real word or punctuation can be it.
+const PG_QUOTED: &str = "\"\"";
+
+/// Statements as lowercase words and punctuation, split at `;`. Quoted text becomes
+/// `PG_QUOTED`, so it can neither hide nor fake a keyword yet still holds its place.
+pub(crate) fn postgres_statements(sql: &str, backslash: bool) -> Vec<Vec<String>> {
+    let mut out = vec![Vec::new()];
+    for t in postgres_tokens(sql, backslash) {
+        match t.kind {
+            PgTokenKind::Semicolon => out.push(Vec::new()),
+            PgTokenKind::Quoted => {
+                if let Some(last) = out.last_mut() {
+                    last.push(PG_QUOTED.into());
+                }
+            }
+            PgTokenKind::Word | PgTokenKind::Punct => {
+                if let Some(last) = out.last_mut() {
+                    last.push(sql[t.start..t.end].to_lowercase());
+                }
+            }
+        }
+    }
+    out.retain(|words| !words.is_empty());
+    out
+}
+
+fn postgres_writes(sql: &str) -> bool {
+    // Read both ways a server may take a backslash in a '…' string, so a string that one way
+    // hides a statement cannot run it the other way.
+    [false, true].into_iter().any(|backslash| {
+        postgres_statements(sql, backslash)
+            .iter()
+            .any(|words| !postgres_reads(words))
+    })
+}
+
+/// The statement's first keyword, past the parentheses of `(SELECT …) UNION …`.
+pub(crate) fn postgres_verb(words: &[String]) -> &str {
+    words
+        .iter()
+        .find(|w| *w != "(")
+        .map(String::as_str)
+        .unwrap_or_default()
+}
+
+/// One statement's words: does it only read? Only the forms named here do; anything else
+/// (`SET`, `DO`, `CALL`, `COPY`, `LOCK`, a new statement) is a write. Transaction commands read,
+/// as for MySQL: the server's read-only default still holds inside the transaction.
+fn postgres_reads(words: &[String]) -> bool {
+    let has = |w: &str| words.iter().any(|x| x == w);
+    // SELECT INTO creates a table; FOR UPDATE / SHARE / NO KEY UPDATE / KEY SHARE lock rows.
+    let plain = || {
+        !has("into")
+            && !words.windows(2).any(|w| {
+                w[0] == "for" && matches!(w[1].as_str(), "update" | "share" | "no" | "key")
+            })
+    };
+    match postgres_verb(words) {
+        "select" | "values" | "table" => plain(),
+        // A data-modifying statement can only sit in the top-level WITH.
+        "with" => {
+            plain()
+                && !["insert", "update", "delete", "merge"]
+                    .iter()
+                    .any(|w| has(w))
+        }
+        "show" => true,
+        "explain" => explain_reads(&words[1..]),
+        // READ WRITE lifts the read-only default for one transaction.
+        "begin" | "start" => !has("write"),
+        // COMMIT/ROLLBACK PREPARED finish a two-phase transaction another session left behind.
+        "commit" | "end" | "rollback" | "abort" | "savepoint" | "release" => !has("prepared"),
+        // A psql command (`\dt`) is not SQL; the script refuses it unrun.
+        "\\" => true,
+        _ => false,
+    }
+}
+
+/// The words after `EXPLAIN`: it only plans, unless ANALYZE runs the statement, which then decides.
+fn explain_reads(words: &[String]) -> bool {
+    // An option may be a quoted name (`("analyze")`); any quoted word counts as ANALYZE.
+    let analyze = |w: &String| w == "analyze" || w == "analyse" || w == PG_QUOTED;
+    let (options, statement) = if words.first().is_some_and(|w| w == "(") {
+        match words.iter().position(|w| w == ")") {
+            Some(close) => (&words[..close], &words[close + 1..]),
+            None => return false,
+        }
+    } else {
+        let n = words
+            .iter()
+            .take_while(|w| analyze(w) || *w == "verbose")
+            .count();
+        words.split_at(n)
+    };
+    !options.iter().any(analyze) || postgres_reads(statement)
 }
 
 // --- Redis ---
@@ -1099,6 +1323,103 @@ mod tests {
             "(SELECT 1)",
         ] {
             assert!(sqlite(write), "{write}");
+        }
+    }
+
+    #[test]
+    fn postgres_names_the_reads_and_everything_else_writes() {
+        let pg = |q: &str| is_write(Kind::Postgres, q);
+        for read in [
+            "SELECT * FROM t",
+            "select 1; select 2",
+            "(SELECT 1) UNION (SELECT 2)",
+            "VALUES (1), (2)",
+            "TABLE users",
+            "WITH c AS (SELECT 1) SELECT * FROM c",
+            "WITH RECURSIVE n(x) AS (VALUES (1) UNION ALL SELECT x + 1 FROM n) SELECT x FROM n",
+            "SHOW search_path",
+            "EXPLAIN SELECT * FROM t",
+            "EXPLAIN DELETE FROM t",
+            "EXPLAIN (COSTS false) UPDATE t SET a = 1",
+            "EXPLAIN ANALYZE SELECT * FROM t",
+            "EXPLAIN (ANALYZE, BUFFERS) SELECT 1",
+            "EXPLAIN (FORMAT 'json') SELECT 1",
+            "EXPLAIN (\"analyze\") SELECT 1",
+            "SELECT substring('abc' FROM 1 FOR 2)",
+            "SELECT 'DROP TABLE t', \"delete\" FROM t -- DELETE FROM t",
+            "/* DELETE FROM t /* nested */ ; */ SELECT 1",
+            "SELECT 'it''s; DELETE FROM t'",
+            "SELECT E'it\\'s; DELETE FROM t'",
+            "SELECT $$; DELETE FROM t$$, $body$ ; DROP TABLE t $body$",
+            "SELECT $1, a$b FROM t",
+            "SELECT x::text, y FROM s.t WHERE z ILIKE '%a%'",
+            "\\dt",
+            "BEGIN",
+            "START TRANSACTION ISOLATION LEVEL SERIALIZABLE",
+            "COMMIT",
+            "ROLLBACK TO SAVEPOINT s",
+            "END",
+        ] {
+            assert!(!pg(read), "{read}");
+        }
+        for write in [
+            "INSERT INTO t VALUES (1)",
+            "INSERT INTO t VALUES (1) RETURNING *",
+            "UPDATE t SET a = 1",
+            "DELETE FROM t",
+            "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE",
+            "CREATE TABLE t (id int)",
+            "DROP VIEW v",
+            "TRUNCATE t",
+            "SELECT * INTO t2 FROM t",
+            "SELECT * FROM t FOR UPDATE",
+            "SELECT * FROM t FOR NO KEY UPDATE",
+            "SELECT * FROM t FOR SHARE",
+            "SELECT * FROM t FOR KEY SHARE",
+            "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+            "WITH c AS (SELECT 1) INSERT INTO t SELECT * FROM c",
+            "WITH c AS (SELECT 1) UPDATE t SET a = 1",
+            "WITH c AS (SELECT 1) MERGE INTO t USING c ON true WHEN MATCHED THEN DELETE",
+            "EXPLAIN ANALYZE DELETE FROM t",
+            "EXPLAIN (ANALYZE true, FORMAT JSON) INSERT INTO t VALUES (1)",
+            "EXPLAIN ANALYSE VERBOSE UPDATE t SET a = 1",
+            "EXPLAIN (\"analyze\") DELETE FROM t",
+            "EXPLAIN (\"analyze\") CREATE TABLE x AS SELECT 1",
+            "EXPLAIN (FORMAT 'json') DELETE FROM t",
+            "SET search_path = x",
+            "SET default_transaction_read_only = off",
+            "RESET ALL",
+            "DO $$ BEGIN DELETE FROM t; END $$",
+            "CALL p()",
+            "COPY t TO STDOUT",
+            "COPY (SELECT 1) TO '/tmp/x'",
+            "LISTEN c",
+            "NOTIFY c",
+            "VACUUM",
+            "ANALYZE t",
+            "LOCK TABLE t",
+            "PREPARE p AS SELECT 1",
+            "EXECUTE p",
+            "BEGIN READ WRITE",
+            "START TRANSACTION READ WRITE",
+            "COMMIT PREPARED 'x'",
+            "PREPARE TRANSACTION 'x'",
+            "REFRESH MATERIALIZED VIEW mv",
+            "SOME FUTURE STATEMENT",
+            "SELECT 1; DELETE FROM t",
+            "select '; '; drop table t",
+            "SELECT 1 -- x\n; DELETE FROM t",
+            "SELECT 1 -- x\r; DELETE FROM t",
+            "SELECT 1 /* /* */ ; */; DELETE FROM t",
+            "SELECT $$ ; $$; DELETE FROM t",
+            "SELECT \"a;\"\"b\"; DELETE FROM t",
+            // Read with standard_conforming_strings on, the string ends at the second quote
+            // and DELETE runs; off, it does not. Either reading that writes counts.
+            "SELECT 'a\\'; DELETE FROM t; --'",
+            "SELECT 'a\\''; DELETE FROM t; --'",
+            "SELECT E'\\''; DELETE FROM t; --'",
+        ] {
+            assert!(pg(write), "{write}");
         }
     }
 }

@@ -35,6 +35,17 @@ const SCHEMA_TTL: Duration = Duration::from_secs(120);
 pub fn system_prompt(kind: Kind, database: Option<&str>, schema: &str) -> String {
     let (engine, tag, format) = match kind {
         Kind::Mysql => ("MySQL 8", "sql", "Write MySQL 8 SQL."),
+        Kind::Postgres => (
+            "PostgreSQL",
+            "sql",
+            "Write PostgreSQL SQL. Quote identifiers with double quotes only when needed: unquoted \
+             names fold to lower case, so a name with capitals must be quoted exactly (\"OrderItems\"). \
+             Strings take single quotes. Cast with :: (e.g. '2026-01-01'::date), match \
+             case-insensitively with ILIKE, page with LIMIT n OFFSET m, and read jsonb with ->, \
+             ->> and @>. Name tables with their schema (analytics.daily_sales); public tables \
+             also work by their bare name. A connection stays in its database (there is no USE): \
+             to work in another one, add db=<name> to the run block.",
+        ),
         Kind::Mongodb => (
             "MongoDB",
             "json",
@@ -639,6 +650,11 @@ mod tests {
         assert!(p.contains("SQLite 3") && p.contains("tagged sql"));
         assert!(p.contains("double quotes") && p.contains("LIMIT"));
         assert!(p.contains("Schema:\nusers(id INTEGER, name TEXT)\n"));
+
+        let p = system_prompt(Kind::Postgres, Some("shop"), "public.users(id integer)\n");
+        assert!(p.contains("PostgreSQL") && p.contains("tagged sql"));
+        assert!(p.contains("ILIKE") && p.contains("::") && p.contains("jsonb"));
+        assert!(p.contains("Schema:\npublic.users(id integer)\n"));
     }
 
     #[test]

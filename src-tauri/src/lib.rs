@@ -405,6 +405,7 @@ pub fn run() {
             commands::execute_script,
             commands::cancel_query,
             commands::mysql_count_result,
+            commands::postgres_count_result,
             commands::sqlite_count_result,
             commands::pick_sqlite_file,
             // MySQL tools
