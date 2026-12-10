@@ -1,3 +1,4 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useSyncExternalStore } from "react";
 import type { TextKey } from "./i18n";
 
@@ -34,10 +35,14 @@ function apply() {
 osDark.addEventListener("change", apply);
 apply();
 
+// The window's own title bar takes a fixed choice too; `null` hands it back to the OS.
+if (choice !== "system") void getCurrentWindow().setTheme(choice);
+
 export function setTheme(next: ThemeChoice) {
   choice = next;
   localStorage.setItem(STORAGE_KEY, next);
   apply();
+  void getCurrentWindow().setTheme(next === "system" ? null : next);
 }
 
 const subscribe = (notify: () => void) => {

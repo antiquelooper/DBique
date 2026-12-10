@@ -41,7 +41,7 @@ Choose **English** (the default) or **한국어**. The whole UI switches right a
 | Light  | Always a light screen                                                                                                    |
 | Dark   | Always a dark screen                                                                                                     |
 
-The app screen, the query editor, and the result grid all change together.
+The app screen, the query editor, the result grid, and the window's title bar all change together.
 
 ### Tabs
 
