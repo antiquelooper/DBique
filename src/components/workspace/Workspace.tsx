@@ -66,6 +66,7 @@ import type {
 import {
   connAddress,
   databaseOf,
+  homeDb,
   KIND_LABEL,
   redisDb,
   starterQuery,
@@ -181,7 +182,7 @@ const queryDbName = (t: QueryTab, c: Connection) =>
     ? `db${redisDb(c, t.db)}`
     : c.kind === "sqlite"
       ? connAddress(c)
-      : (t.db ?? c.database ?? "default");
+      : (t.db ?? homeDb(c) ?? "default");
 
 const RESULTS: SplitSize = { initial: 300, min: 60, max: 2000 };
 const AI_PANEL: SplitSize = { initial: 360, min: 260, max: 900 };
@@ -338,7 +339,7 @@ export function Workspace({
     activeTab && activeTab.kind !== "diff" ? activeTab.db : undefined;
   // The AI panel follows the shown tab's connection; a comparison tab has none, so it keeps the last one.
   const aiConn = tabConn ?? conn;
-  const aiDb = tabConn ? (tabDb ?? tabConn.database) : db;
+  const aiDb = tabConn ? (tabDb ?? homeDb(tabConn)) : db;
   // A new tab opens where the user works: Redis in the sidebar's database (tabs keep their own), the others in the one in use.
   const newTabDb =
     aiConn?.kind === "redis"
@@ -558,7 +559,10 @@ export function Workspace({
     const out =
       kind === "mongodb"
         ? { text: formatMongo(source) }
-        : formatSql(source, kind === "sqlite");
+        : formatSql(
+            source,
+            kind === "sqlite" || kind === "postgres" ? kind : "mysql",
+          );
     if ("text" in out) {
       ed.pushUndoStop();
       ed.executeEdits("format", [{ range, text: out.text }]);
@@ -673,22 +677,27 @@ export function Workspace({
       bindEditorKeys(ed, monaco, kind, (id) => {
         switch (id) {
           case "mysql.run":
+          case "postgres.run":
           case "sqlite.run":
           case "mongodb.run":
             return commands.current.execute(tabId);
           case "mysql.runAll":
+          case "postgres.runAll":
           case "sqlite.runAll":
           case "mongodb.runAll":
             return commands.current.executeAll(tabId);
           case "mysql.explain":
+          case "postgres.explain":
           case "sqlite.explain":
           case "mongodb.explain":
             return commands.current.explain(tabId);
           case "mysql.format":
+          case "postgres.format":
           case "sqlite.format":
           case "mongodb.format":
             return commands.current.format(tabId, kind);
           case "mysql.stop":
+          case "postgres.stop":
           case "sqlite.stop":
           case "mongodb.stop":
             return commands.current.stop(tabId);
@@ -960,7 +969,7 @@ export function Workspace({
     const name =
       c?.kind === "redis"
         ? redisDb(c, tab.db)
-        : (tab.db ?? c?.database ?? undefined);
+        : (tab.db ?? (c && homeDb(c)) ?? undefined);
     // A table's tab remembers the node it came from: "connId\0db\0name".
     onReveal(
       tab.connId,
@@ -1074,6 +1083,7 @@ export function Workspace({
           }
         },
         "mysql.stop": stopRunning,
+        "postgres.stop": stopRunning,
         "sqlite.stop": stopRunning,
         "mongodb.stop": stopRunning,
       },
@@ -1703,7 +1713,7 @@ const QueryPane = memo(function QueryPane({
   onInsert: (tabId: string, text: string) => void;
   host: Host;
 }) {
-  const db = tab.db ?? conn.database ?? undefined;
+  const db = tab.db ?? homeDb(conn) ?? undefined;
   const { run } = tab;
   const set = run.sets[run.shown];
   const tabDirty = useCallback(
@@ -1934,9 +1944,9 @@ function ResultArea({
           grid?.({ ...at, conn, db: origin.db, query, result, host }) ?? [],
         )
       }
-      // Export reruns the statement through MySQL's or MongoDB's exporter; SQLite has none.
+      // Export reruns the statement through MySQL's or MongoDB's exporter; SQLite and PostgreSQL have none.
       source={
-        conn.kind === "sqlite"
+        conn.kind === "sqlite" || conn.kind === "postgres"
           ? undefined
           : { conn, db: origin.db, query, host }
       }

@@ -223,6 +223,138 @@ export function splitSqlite(text: string): Range[] {
 export const sqliteStatementAt = (text: string, offset: number) =>
   statementIn(splitSqlite(text), offset);
 
+/** Where a PostgreSQL block comment that opens at `i` ends, past its `*\/`; they nest. -1 when it never closes. */
+export function pgCommentEnd(text: string, i: number): number {
+  let depth = 0;
+  for (let j = i; j < text.length - 1; j++) {
+    if (text[j] === "/" && text[j + 1] === "*") {
+      depth++;
+      j++;
+    } else if (text[j] === "*" && text[j + 1] === "/") {
+      j++;
+      if (--depth === 0) return j + 1;
+    }
+  }
+  return -1;
+}
+
+const DOLLAR_TAG = /\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/uy;
+
+/** The `$$` or `$tag$` a PostgreSQL dollar quote opens with at `i`; null for any other `$` (`$1`). */
+export function dollarTag(text: string, i: number): string | null {
+  DOLLAR_TAG.lastIndex = i;
+  return DOLLAR_TAG.exec(text)?.[0] ?? null;
+}
+
+/** Past the quote `q` that closes a literal whose text starts at `from`: a doubled quote stays inside, and with `escapes` so does a backslashed character. The text's end when none closes it. */
+function quoteEnd(text: string, from: number, q: string, escapes: boolean) {
+  let j = from;
+  while (j < text.length) {
+    if (escapes && text[j] === "\\") j += 2;
+    else if (text[j] !== q) j++;
+    else if (text[j + 1] === q) j += 2;
+    else return j + 1;
+  }
+  return text.length;
+}
+
+const PG_WORD = /[\p{L}\p{N}_$]/u;
+/** psql's sign of a routine whose `BEGIN ATOMIC … END` body holds `;`. */
+const ROUTINE = /^CREATE (OR REPLACE )?(FUNCTION|PROCEDURE)( |$)/;
+
+/**
+ * The statements of PostgreSQL text, cut where psql cuts them: on `;` outside parentheses, `'…'`
+ * (`''` inside; `E'…'` also takes backslash escapes), `"…"`, dollar quotes (`$$…$$`,
+ * `$tag$…$tag$`), `--` and block comments, which nest. In `CREATE [OR REPLACE] FUNCTION|PROCEDURE`
+ * a `BEGIN ATOMIC` body runs to its `END` (a `CASE … END` inside it counts too); words inside
+ * parentheses are left out, so a parameter named `begin` opens no body. A psql meta-command (`\dt`)
+ * at the start of a statement is its line, so the server's refusal names it alone. Offsets as
+ * `splitSql`.
+ */
+export function splitPostgres(text: string): Range[] {
+  const out: Range[] = [];
+  const n = text.length;
+  let start = -1;
+  let end = 0;
+  // The statement's first words, the BEGIN/CASE blocks open in a routine's body, and the open
+  // parentheses (a rule's `DO (…; …)` holds `;` too).
+  let head: string[] = [];
+  let routine = false;
+  let depth = 0;
+  let parens = 0;
+  const finish = () => {
+    if (start >= 0) out.push({ start, end });
+    start = -1;
+    head = [];
+    routine = false;
+    depth = 0;
+    parens = 0;
+  };
+  let i = 0;
+  while (i < n) {
+    const c = text[i];
+    if (c === ";" && depth === 0 && parens === 0) {
+      finish();
+      i++;
+    } else if (/\s/.test(c)) {
+      i++;
+    } else if (c === "-" && text[i + 1] === "-") {
+      const at = text.indexOf("\n", i);
+      i = at < 0 ? n : at;
+    } else if (c === "/" && text[i + 1] === "*") {
+      const close = pgCommentEnd(text, i);
+      i = close < 0 ? n : close;
+    } else if (c === "\\" && start < 0) {
+      const at = text.indexOf("\n", i);
+      const line = at < 0 ? n : at;
+      start = i;
+      end = i + text.slice(i, line).trimEnd().length;
+      finish();
+      i = line;
+    } else {
+      let j = i + 1;
+      let word: string | null = null;
+      const tag = c === "$" ? dollarTag(text, i) : null;
+      if (c === "(") {
+        parens++;
+      } else if (c === ")") {
+        if (parens > 0) parens--;
+      } else if (c === "'" || c === '"') {
+        j = quoteEnd(text, j, c, false);
+      } else if (tag) {
+        const close = text.indexOf(tag, i + tag.length);
+        j = close < 0 ? n : close + tag.length;
+      } else if (PG_WORD.test(c)) {
+        while (j < n && PG_WORD.test(text[j])) j++;
+        if ((c === "E" || c === "e") && j === i + 1 && text[j] === "'") {
+          j = quoteEnd(text, j + 1, "'", true);
+        } else {
+          word = text.slice(i, j).toUpperCase();
+        }
+      }
+      if (word !== null) {
+        if (head.length < 4) {
+          head.push(word);
+          routine = ROUTINE.test(head.join(" "));
+        }
+        if (routine && parens === 0) {
+          if (word === "BEGIN") depth++;
+          else if (word === "CASE" && depth > 0) depth++;
+          else if (word === "END" && depth > 0) depth--;
+        }
+      }
+      if (start < 0) start = i;
+      end = j;
+      i = j;
+    }
+  }
+  finish();
+  return out;
+}
+
+export const postgresStatementAt = (text: string, offset: number) =>
+  statementIn(splitPostgres(text), offset);
+
 /** The database a `USE db` statement switches to (backticks allowed); `null` for any other statement. */
 export function usedDb(statement: string): string | null {
   const m = /^use\s+(?:`((?:[^`]|``)+)`|([^\s`]+))$/i.exec(statement);

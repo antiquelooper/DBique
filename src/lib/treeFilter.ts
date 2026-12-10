@@ -2,7 +2,7 @@ import type { ObjectNode, Tree } from "./types";
 
 /**
  * The sidebar's name filter. Rows are named by the connection tree's toggle keys: `f:<folder>`,
- * `c:<connection>`, `o:<connection>\0<db>[\0<table>]`. Object lists are those already loaded,
+ * `c:<connection>`, `o:<connection>\0<db>[\0<schema>][\0<table>]`. Object lists are those already loaded,
  * keyed by `listKey`; a database never expanded is not searched.
  */
 export interface TreeFilter {
@@ -52,22 +52,22 @@ export function filterTree(
     shown.add(`f:${f.id}`);
     up(f.parentId);
   }
-  for (const c of tree.connections) {
-    let below = false;
-    for (const db of lists.get(listKey(c.id, [])) ?? []) {
-      const dbKey = `o:${c.id}\0${db.path.join("\0")}`;
-      let inside = false;
-      for (const o of lists.get(listKey(c.id, db.path)) ?? []) {
-        if (!hit(o.name)) continue;
-        shown.add(`o:${c.id}\0${o.path.join("\0")}`);
-        inside = true;
-      }
-      if (inside) through.add(dbKey);
-      if (inside || hit(db.name)) {
-        shown.add(dbKey);
-        below = true;
+  // A loaded list and the ones below it (PostgreSQL: schemas, then tables); true when a row shows.
+  const walk = (connId: string, path: string[]): boolean => {
+    let any = false;
+    for (const o of lists.get(listKey(connId, path)) ?? []) {
+      const key = `o:${connId}\0${o.path.join("\0")}`;
+      const inside = walk(connId, o.path);
+      if (inside) through.add(key);
+      if (inside || hit(o.name)) {
+        shown.add(key);
+        any = true;
       }
     }
+    return any;
+  };
+  for (const c of tree.connections) {
+    const below = walk(c.id, []);
     if (below) through.add(`c:${c.id}`);
     if (below || hit(c.name)) {
       shown.add(`c:${c.id}`);

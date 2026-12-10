@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  postgresStatementAt,
+  splitPostgres,
   splitSql,
   splitSqlite,
   sqliteStatementAt,
@@ -204,4 +206,108 @@ test("SQLite: the caret's statement", () => {
   assert.equal(at(sql.indexOf("-- two") + 2), "SELECT 1");
   assert.equal(at(sql.indexOf("a;b")), "SELECT [a;b]");
   assert.equal(sqliteStatementAt("-- only", 3), null);
+});
+
+const pg = (sql: string) =>
+  splitPostgres(sql).map((r) => sql.slice(r.start, r.end));
+
+test("PostgreSQL: quotes, E-strings and comments keep their semicolons", () => {
+  assert.deepEqual(pg("SELECT 'a;b'; SELECT \"c;d\"; SELECT 'it'';s'"), [
+    "SELECT 'a;b'",
+    'SELECT "c;d"',
+    "SELECT 'it'';s'",
+  ]);
+  // A backslash is an ordinary character in '…'; E'…' takes escapes, so `\'` stays inside.
+  assert.deepEqual(
+    pg("SELECT 'a\\'; SELECT E'b\\';c'; SELECT e'\\\\'; SELECT 2"),
+    ["SELECT 'a\\'", "SELECT E'b\\';c'", "SELECT e'\\\\'", "SELECT 2"],
+  );
+  // `--` needs no space after it, `#` is no comment, block comments nest.
+  assert.deepEqual(
+    pg("SELECT 1--5; x\n; SELECT /* a /* ; */ ; */ 2 # 3; SELECT 4"),
+    ["SELECT 1", "SELECT /* a /* ; */ ; */ 2 # 3", "SELECT 4"],
+  );
+});
+
+test("PostgreSQL: dollar quotes, with or without a tag", () => {
+  const fn = [
+    "CREATE FUNCTION f() RETURNS int AS $body$",
+    "BEGIN",
+    "  RAISE NOTICE $$a;b$$;",
+    "  RETURN 1;",
+    "END;",
+    "$body$ LANGUAGE plpgsql",
+  ].join("\n");
+  assert.deepEqual(pg(`${fn};\nSELECT 1;`), [fn, "SELECT 1"]);
+  assert.deepEqual(pg("DO $$ BEGIN PERFORM 1; END $$; SELECT 2"), [
+    "DO $$ BEGIN PERFORM 1; END $$",
+    "SELECT 2",
+  ]);
+  // `$1` is a parameter and `a$b` a name, not dollar quotes.
+  assert.deepEqual(pg("SELECT $1, a$b$; SELECT 3"), [
+    "SELECT $1, a$b$",
+    "SELECT 3",
+  ]);
+  // An unclosed quote runs to the end of the text.
+  assert.deepEqual(pg("SELECT $x$ ; SELECT 4"), ["SELECT $x$ ; SELECT 4"]);
+});
+
+test("PostgreSQL: a BEGIN ATOMIC body is one statement, CASE … END inside it too", () => {
+  const fn = [
+    "CREATE OR REPLACE FUNCTION f(a int) RETURNS int LANGUAGE sql",
+    "BEGIN ATOMIC",
+    "  INSERT INTO log VALUES (a);",
+    "  SELECT CASE WHEN a > 0 THEN a END;",
+    "END",
+  ].join("\n");
+  assert.deepEqual(pg(`SELECT 0;\n${fn};\nSELECT 1;`), [
+    "SELECT 0",
+    fn,
+    "SELECT 1",
+  ]);
+  const proc = "create procedure p() begin atomic delete from t; end";
+  assert.deepEqual(pg(`${proc}; select 2`), [proc, "select 2"]);
+  // Outside a routine, BEGIN and END are transaction statements.
+  assert.deepEqual(pg("BEGIN; INSERT INTO a VALUES (1); END;"), [
+    "BEGIN",
+    "INSERT INTO a VALUES (1)",
+    "END",
+  ]);
+  // An unfinished body runs to the end of the text.
+  assert.deepEqual(pg("CREATE FUNCTION f() BEGIN ATOMIC SELECT 1; SELECT 2"), [
+    "CREATE FUNCTION f() BEGIN ATOMIC SELECT 1; SELECT 2",
+  ]);
+  // A parameter named `begin` is a name, not a body.
+  const overlap =
+    "CREATE FUNCTION overlap(begin date, finish date) RETURNS bool AS $$ SELECT begin < finish $$ LANGUAGE sql";
+  assert.deepEqual(pg(`${overlap}; SELECT 1; DELETE FROM t;`), [
+    overlap,
+    "SELECT 1",
+    "DELETE FROM t",
+  ]);
+});
+
+test("PostgreSQL: a ; inside parentheses does not split", () => {
+  const rule =
+    "CREATE RULE r AS ON INSERT TO a DO ALSO (INSERT INTO b VALUES (1); INSERT INTO c VALUES (2))";
+  assert.deepEqual(pg(`${rule}; SELECT 3`), [rule, "SELECT 3"]);
+  // A stray `)` closes nothing.
+  assert.deepEqual(pg("SELECT 1); SELECT 2"), ["SELECT 1)", "SELECT 2"]);
+});
+
+test("PostgreSQL: a psql meta-command is its own line; the caret's statement", () => {
+  assert.deepEqual(pg("\\dt  \nSELECT 1;\n\\c shop\nSELECT 2"), [
+    "\\dt",
+    "SELECT 1",
+    "\\c shop",
+    "SELECT 2",
+  ]);
+  const sql = "SELECT 1;\n-- two\nSELECT $$a;b$$;";
+  const at = (offset: number) => {
+    const r = postgresStatementAt(sql, offset);
+    return r && sql.slice(r.start, r.end);
+  };
+  assert.equal(at(sql.indexOf("-- two") + 2), "SELECT 1");
+  assert.equal(at(sql.indexOf("a;b")), "SELECT $$a;b$$");
+  assert.equal(postgresStatementAt("/* only */", 3), null);
 });

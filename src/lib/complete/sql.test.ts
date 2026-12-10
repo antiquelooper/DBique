@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { changesSchema } from "./ddl.ts";
-import { type SqlContext, sqlContext } from "./sql.ts";
+import { pgTableFor, pgTables, type SqlContext, sqlContext } from "./sql.ts";
 
 const ctx = (sample: string): SqlContext => {
   const [before, after = ""] = sample.split("|");
@@ -259,7 +259,7 @@ test("SQLite quotes names with double quotes and brackets", () => {
     const actual = sqlContext(
       before + after,
       before.length,
-      true,
+      "sqlite",
     ) as unknown as Record<string, unknown>;
     for (const [key, value] of Object.entries(expected)) {
       assert.deepEqual(actual[key], value, `${sample}: ${key}`);
@@ -279,4 +279,57 @@ test("SQLite quotes names with double quotes and brackets", () => {
     kind: "table",
   });
   assert.equal(changesSchema("sqlite", "CREATE VIEW v AS SELECT 1"), true);
+});
+
+test("PostgreSQL: schema-qualified names, dollar quotes, E-strings and nested comments", () => {
+  const pg = (sample: string, expected: Record<string, unknown>) => {
+    const [before, after = ""] = sample.split("|");
+    const actual = sqlContext(
+      before + after,
+      before.length,
+      "postgres",
+    ) as unknown as Record<string, unknown>;
+    for (const [key, value] of Object.entries(expected)) {
+      assert.deepEqual(actual[key], value, `${sample}: ${key}`);
+    }
+  };
+  // `x.` after FROM names a schema; the provider looks its tables up in the tab's database.
+  pg("SELECT * FROM analytics.|", { kind: "table", db: "analytics" });
+  pg('SELECT * FROM "My Schema".t WHERE |', {
+    kind: "expr",
+    tables: [{ db: "My Schema", table: "t" }],
+  });
+  pg("SELECT s.t.| FROM s.t", { kind: "qualified", parts: ["s", "t"] });
+  // A dollar-quoted body, an E-string with `\'` and a nested comment hide what is inside.
+  pg("SELECT $$ FROM |", { kind: "none" });
+  pg("SELECT $f$ a $f$, * FROM |", { kind: "table" });
+  pg("SELECT E'it\\'s', * FROM |", { kind: "table" });
+  pg("SELECT /* a /* b */ FROM |", { kind: "none" });
+  pg("SELECT /* a /* b */ */ * FROM |", { kind: "table" });
+  // A function's BEGIN ATOMIC body is part of its statement.
+  pg("CREATE FUNCTION f() BEGIN ATOMIC DELETE FROM a; UPDATE | ", {
+    kind: "table",
+  });
+  assert.equal(changesSchema("postgres", "CREATE SCHEMA s"), true);
+});
+
+test("PostgreSQL tables: public by name, others with their schema", () => {
+  const tables = [
+    { name: "users", schema: "public" },
+    { name: "events", schema: "analytics" },
+    { name: "users", schema: "audit" },
+  ];
+  const names = (schema?: string) =>
+    pgTables(tables, schema).map((t) => t.names.join("."));
+  assert.deepEqual(names(), ["users", "analytics.events", "audit.users"]);
+  assert.deepEqual(names("Analytics"), ["events"]);
+  assert.deepEqual(names("nope"), []);
+  // A bare name is the public table; a qualified one is the schema's.
+  assert.equal(pgTableFor(tables, { table: "USERS" })?.schema, "public");
+  assert.equal(
+    pgTableFor(tables, { db: "audit", table: "users" })?.schema,
+    "audit",
+  );
+  assert.equal(pgTableFor(tables, { table: "events" })?.schema, "analytics");
+  assert.equal(pgTableFor(tables, { db: "audit", table: "events" }), undefined);
 });

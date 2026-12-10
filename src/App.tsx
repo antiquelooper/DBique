@@ -62,7 +62,7 @@ import type {
   RestorePick,
   Tree,
 } from "./lib/types";
-import { databaseOf, redisDb, toAppError } from "./lib/util";
+import { databaseOf, homeDb, redisDb, toAppError } from "./lib/util";
 
 const SIDEBAR: SplitSize = { initial: 264, min: 180, max: 640 };
 
@@ -277,7 +277,7 @@ export default function App() {
   }, [engine]);
 
   const active = tree.connections.find((c) => c.id === activeId) ?? null;
-  const db = active ? (dbs[active.id] ?? active.database) : null;
+  const db = active ? (dbs[active.id] ?? homeDb(active)) : null;
   const close = () => setDialog(null);
   // Closes `d` only if it is still the open dialog: settling a confirm can open the next one (a
   // production write asks a second time) before the first one finishes closing.
@@ -786,7 +786,7 @@ export default function App() {
             activeDb={
               active?.kind === "redis"
                 ? db
-                : (tabDb ?? active?.database ?? null)
+                : (tabDb ?? (active && homeDb(active)))
             }
             dbs={dbs}
             keyEvent={keyEvent}

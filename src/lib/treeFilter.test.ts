@@ -71,3 +71,20 @@ test("the text is literal, and split puts the hits at odd indexes", () => {
     "",
   ]);
 });
+
+test("PostgreSQL: a table opens its schema and its database", () => {
+  const pg = new Map([
+    [listKey("s", []), [node(["shop"])]],
+    [listKey("s", ["shop"]), [{ ...node(["shop", "sales"]), leaf: false }]],
+    [listKey("s", ["shop", "sales"]), [node(["shop", "sales", "orders"])]],
+  ]);
+  const re = matcher("order");
+  assert.ok(re);
+  const f = filterTree(tree, pg, re);
+  const rows = ["c:s", "f:t", "f:w", "o:s\0shop", "o:s\0shop\0sales"];
+  assert.deepEqual([...f.through].sort(), rows.sort());
+  assert.deepEqual(
+    [...f.shown].sort(),
+    [...rows, "o:s\0shop\0sales\0orders"].sort(),
+  );
+});

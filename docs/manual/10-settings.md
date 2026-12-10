@@ -101,7 +101,7 @@
 
 - **같은 탭 안**(예: MySQL의 실행(Run)과 모두 실행(Run all))에서는 두 동작이 한 키를 나눠 쓸 수 없습니다. **서로 바꾸기**(Swap, 상대 동작이 내가 쓰던 옛 키를 가집니다), **다른 쪽 지우기**(Clear the other, 상대 동작의 키를 지웁니다), **취소**(Cancel) 중에서 고릅니다. 상대가 둘 이상이면 **서로 바꾸기**는 나오지 않습니다.
 - **엔진 탭과 Common**이 같은 키를 쓰면 *그 엔진의 탭 안에서는 엔진의 단축키가 먼저*입니다(예: MySQL 탭에서 중지에 `Ctrl+W`를 주면 `Ctrl+W`는 탭을 닫지 않고 중지합니다. MongoDB나 Redis 탭에서는 그대로 탭을 닫습니다). 안내와 함께 **둘 다 유지**(Keep both)로 그대로 두거나, **서로 바꾸기**, **다른 쪽 지우기**를 고를 수 있습니다.
-- MySQL, SQLite, MongoDB, Redis끼리는 서로 다른 탭에서만 동작하므로 같은 키를 써도 충돌이 아닙니다(그래서 MySQL, SQLite, MongoDB의 기본 키가 같습니다).
+- MySQL, PostgreSQL, SQLite, MongoDB, Redis끼리는 서로 다른 탭에서만 동작하므로 같은 키를 써도 충돌이 아닙니다(그래서 MySQL, PostgreSQL, SQLite, MongoDB의 기본 키가 같습니다).
 
 ### 쓸 수 없는 키
 

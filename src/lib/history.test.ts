@@ -103,6 +103,14 @@ test("saved tabs drop text that sets or sends a password", () => {
   assert.equal(persistable("ALTER USER a IDENTIFIED  BY 'x'", "mysql"), "");
   assert.equal(persistable("db.createUser({user:'a',pwd:'x'})", "mongodb"), "");
   assert.equal(persistable("SELECT 1;\nSET PASSWORD = 'x'", "mysql"), "");
+  assert.equal(
+    persistable("CREATE ROLE a LOGIN ENCRYPTED PASSWORD 'x'", "postgres"),
+    "",
+  );
+  assert.equal(
+    persistable("SELECT * FROM t WHERE kind = 'password'", "postgres"),
+    "SELECT * FROM t WHERE kind = 'password'",
+  );
   assert.equal(persistable("GET a\n  AUTH secret", "redis"), "");
   assert.equal(
     persistable("SELECT password FROM users", "mysql"),

@@ -5,6 +5,7 @@
 export const HELP_TABS = [
   "start",
   "mysql",
+  "postgres",
   "sqlite",
   "mongodb",
   "redis",
@@ -25,6 +26,7 @@ const PAGE_TABS: Record<string, HelpTab> = {
   "08-redis-tools.md": "redis",
   "09-ai.md": "ai",
   "12-sqlite.md": "sqlite",
+  "13-postgres.md": "postgres",
 };
 
 export const tabOf = (pageId: string): HelpTab =>

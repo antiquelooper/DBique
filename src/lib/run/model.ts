@@ -56,7 +56,7 @@ export interface Run {
   error?: AppError;
   /** Stop ended it. */
   cancelled?: boolean;
-  /** SQLite rolled back a transaction the script left open (or that a failed or stopped statement ended). */
+  /** SQLite or PostgreSQL rolled back a transaction the script left open (or that a failed or stopped statement ended). */
   rolledBack?: boolean;
 }
 

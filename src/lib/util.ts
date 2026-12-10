@@ -16,6 +16,12 @@ export function toAppError(e: unknown): AppError {
 export const redisDb = (conn: Connection, picked?: string | null) =>
   picked?.trim() || conn.database?.trim() || "0";
 
+/** The database a tab runs in when none is picked: the connection's. A blank PostgreSQL one is the server's default, named after the user (else `postgres`). */
+export const homeDb = (conn: Connection): string | null =>
+  conn.kind === "postgres"
+    ? conn.database?.trim() || conn.username?.trim() || "postgres"
+    : conn.database;
+
 export const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name);
 
@@ -46,6 +52,7 @@ export function databaseOf(node: ObjectNode): string | undefined {
 }
 
 const mysqlIdent = (s: string) => `\`${s.replace(/`/g, "``")}\``;
+const sqlIdent = (s: string) => `"${s.replace(/"/g, '""')}"`;
 
 /** A key as one argument for the Redis tokenizer: bare when safe, else double-quoted. */
 export function redisArg(key: string): string {
@@ -91,12 +98,16 @@ export function starterQuery(kind: Kind, node: ObjectNode): string {
       }
     }
     case "sqlite":
-      return `SELECT * FROM "${node.name.replace(/"/g, '""')}" LIMIT 100;`;
+      return `SELECT * FROM ${sqlIdent(node.name)} LIMIT 100;`;
+    // Always schema-qualified (`public` too): the server's search_path may not list it.
+    case "postgres":
+      return `SELECT * FROM ${sqlIdent(node.path[1])}.${sqlIdent(node.name)} LIMIT 100;`;
   }
 }
 
 export const DEFAULT_PORT: Record<Kind, number> = {
   mysql: 3306,
+  postgres: 5432,
   sqlite: 0,
   mongodb: 27017,
   redis: 6379,
@@ -104,6 +115,7 @@ export const DEFAULT_PORT: Record<Kind, number> = {
 
 export const KIND_LABEL: Record<Kind, string> = {
   mysql: "MySQL",
+  postgres: "PostgreSQL",
   sqlite: "SQLite",
   mongodb: "MongoDB",
   redis: "Redis",

@@ -101,7 +101,7 @@ Shortcuts shown in button tooltips, menu items, and notes (the tooltip of the `R
 
 - **Within the same tab** (for example Run and Run all in MySQL), two actions cannot share one key. Choose among **Swap** (the other action gets the old key I was using), **Clear the other** (clears the other action's key), and **Cancel**. If there are two or more others, **Swap** does not appear.
 - If an **engine tab and Common** use the same key, _inside that engine's tabs the engine's shortcut takes precedence_ (for example, if you give Stop `Ctrl+W` in a MySQL tab, `Ctrl+W` stops instead of closing the tab. In MongoDB or Redis tabs it still closes the tab). With the note, you can leave it as is with **Keep both**, or choose **Swap** or **Clear the other**.
-- MySQL, SQLite, MongoDB, and Redis work only in different tabs from each other, so using the same key is not a conflict (which is why MySQL's, SQLite's and MongoDB's default keys are the same).
+- MySQL, PostgreSQL, SQLite, MongoDB, and Redis work only in different tabs from each other, so using the same key is not a conflict (which is why MySQL's, PostgreSQL's, SQLite's, and MongoDB's default keys are the same).
 
 ### Keys that cannot be used
 

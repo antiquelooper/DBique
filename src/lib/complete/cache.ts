@@ -27,7 +27,7 @@ function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
 const keyOf = (connId: string, db: string, what: string) =>
   `${connId}\0${db}\0${what}`;
 
-/** MySQL and SQLite: the tables, views and column types of a database. */
+/** MySQL, SQLite and PostgreSQL: the tables, views and column types of a database. */
 export const tablesOf = (connId: string, db: string) =>
   cached<SchemaNames>(keyOf(connId, db, "tables"), () =>
     api.schemaNames(connId, db),

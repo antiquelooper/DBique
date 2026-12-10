@@ -1,7 +1,15 @@
-import { splitSql, splitSqlite } from "../run/split.ts";
+import {
+  dollarTag,
+  pgCommentEnd,
+  splitPostgres,
+  splitSql,
+  splitSqlite,
+} from "../run/split.ts";
 
-// What a caret in MySQL or SQLite text is asking for. Pure: the Monaco provider turns the
-// answer into suggestions from the cached schema.
+// What a caret in MySQL, SQLite or PostgreSQL text is asking for. Pure: the Monaco provider turns
+// the answer into suggestions from the cached schema.
+
+export type SqlDialect = "mysql" | "sqlite" | "postgres";
 
 /** A table a statement reads or writes, as named in it. */
 export interface TableRef {
@@ -51,8 +59,13 @@ interface Comment {
 
 const WORD = /[\p{L}\p{N}_$@]/u;
 
-/** SQLite: `"…"` and `[…]` are names too, `--` needs no space after it, `#` is no comment, no backslash escapes. */
-function tokenize(sql: string, sqlite: boolean) {
+/**
+ * SQLite and PostgreSQL: `"…"` is a name too, `--` needs no space after it, `#` is no comment,
+ * strings take no backslash escapes (PostgreSQL's `E'…'` does). SQLite also quotes names in `[…]`;
+ * PostgreSQL has dollar-quoted strings and nested block comments.
+ */
+function tokenize(sql: string, dialect: SqlDialect) {
+  const mysql = dialect === "mysql";
   const toks: Tok[] = [];
   const comments: Comment[] = [];
   let i = 0;
@@ -62,30 +75,56 @@ function tokenize(sql: string, sqlite: boolean) {
   };
   while (i < sql.length) {
     const c = sql[i];
+    const tag = dialect === "postgres" && c === "$" ? dollarTag(sql, i) : null;
     if (/\s/.test(c)) {
       i++;
     } else if (
       (c === "-" &&
         sql[i + 1] === "-" &&
-        (sqlite || /\s|^$/.test(sql[i + 2] ?? ""))) ||
-      (c === "#" && !sqlite)
+        (!mysql || /\s|^$/.test(sql[i + 2] ?? ""))) ||
+      (c === "#" && mysql)
     ) {
       const end = lineEnd(i);
       comments.push({ start: i, end, open: true });
       i = end;
     } else if (c === "/" && sql[i + 1] === "*") {
-      const close = sql.indexOf("*/", i + 2);
-      const end = close < 0 ? sql.length : close + 2;
+      const at = sql.indexOf("*/", i + 2);
+      const close =
+        dialect === "postgres" ? pgCommentEnd(sql, i) : at < 0 ? -1 : at + 2;
+      const end = close < 0 ? sql.length : close;
       comments.push({ start: i, end, open: close < 0 });
       i = end;
-    } else if (c === "'" || c === '"' || c === "`" || (sqlite && c === "[")) {
-      // A doubled quote stays inside; MySQL strings also take backslash escapes.
+    } else if (tag) {
+      const close = sql.indexOf(tag, i + tag.length);
+      const end = close < 0 ? sql.length : close + tag.length;
+      toks.push({
+        type: "string",
+        text: sql.slice(i + tag.length, close < 0 ? end : close),
+        start: i,
+        end,
+        open: close < 0,
+      });
+      i = end;
+    } else if (
+      c === "'" ||
+      c === '"' ||
+      c === "`" ||
+      (dialect === "sqlite" && c === "[")
+    ) {
+      // A doubled quote stays inside; MySQL strings and PostgreSQL's E'…' also take backslash escapes.
+      const prev = toks[toks.length - 1];
+      const escapes = mysql
+        ? c !== "`"
+        : dialect === "postgres" &&
+          c === "'" &&
+          prev?.end === i &&
+          /^[eE]$/.test(prev.text);
       const close = c === "[" ? "]" : c;
       let j = i + 1;
       let text = "";
       let closed = false;
       while (j < sql.length) {
-        if (!sqlite && c !== "`" && sql[j] === "\\") {
+        if (escapes && sql[j] === "\\") {
           text += sql.slice(j, j + 2);
           j += 2;
         } else if (sql[j] === close) {
@@ -102,7 +141,7 @@ function tokenize(sql: string, sqlite: boolean) {
         }
       }
       toks.push({
-        type: c === "`" || (sqlite && c !== "'") ? "tick" : "string",
+        type: c === "`" || (!mysql && c !== "'") ? "tick" : "string",
         text,
         start: i,
         end: Math.min(j, sql.length),
@@ -242,13 +281,19 @@ function clauseBefore(toks: Tok[], end: number) {
 
 const NONE: SqlContext = { kind: "none" };
 
-/** What the caret at `offset` of the editor text `text` is completing; `sqlite` reads it as SQLite. */
+const SPLIT = {
+  mysql: splitSql,
+  sqlite: splitSqlite,
+  postgres: splitPostgres,
+};
+
+/** What the caret at `offset` of the editor text `text`, read in `dialect`, is completing. */
 export function sqlContext(
   text: string,
   offset: number,
-  sqlite = false,
+  dialect: SqlDialect = "mysql",
 ): SqlContext {
-  const { toks: all, comments } = tokenize(text, sqlite);
+  const { toks: all, comments } = tokenize(text, dialect);
   if (
     comments.some(
       (c) =>
@@ -259,7 +304,7 @@ export function sqlContext(
   }
   // The statement the caret is in: the last one that starts before it, unless a delimiter has
   // ended it since (after a `;` a new statement starts).
-  const last = (sqlite ? splitSqlite : splitSql)(text)
+  const last = SPLIT[dialect](text)
     .filter((r) => r.start <= offset)
     .pop();
   const ended =
@@ -340,4 +385,46 @@ export function sqlContext(
   if (parts.length > 0)
     return { kind: "qualified", parts, tables: refs, ...at };
   return { kind: "expr", tables: kw === "VALUES" ? [] : refs, ...at };
+}
+
+interface SchemaTable {
+  name: string;
+  schema?: string;
+}
+
+/**
+ * The PostgreSQL tables completion offers, each with the names to write: with no `schema`, `public`
+ * tables by name and the others as `schema.table`; after `schema.`, that schema's tables by name.
+ */
+export function pgTables<T extends SchemaTable>(
+  tables: T[],
+  schema?: string,
+): { table: T; names: string[] }[] {
+  const wanted = schema?.toLowerCase();
+  return tables.flatMap((table) => {
+    const own = table.schema ?? "public";
+    if (wanted !== undefined) {
+      return own.toLowerCase() === wanted
+        ? [{ table, names: [table.name] }]
+        : [];
+    }
+    return [
+      { table, names: own === "public" ? [table.name] : [own, table.name] },
+    ];
+  });
+}
+
+/** The PostgreSQL table `ref` names (`db` is its schema); a bare name is looked up in `public` first, as the default search_path does. */
+export function pgTableFor<T extends SchemaTable>(
+  tables: T[],
+  ref: TableRef,
+): T | undefined {
+  const name = ref.table.toLowerCase();
+  const schema = ref.db?.toLowerCase();
+  const named = tables.filter(
+    (t) =>
+      t.name.toLowerCase() === name &&
+      (schema === undefined || (t.schema ?? "public").toLowerCase() === schema),
+  );
+  return named.find((t) => (t.schema ?? "public") === "public") ?? named[0];
 }

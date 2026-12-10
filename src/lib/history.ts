@@ -3,8 +3,9 @@ import { carriesSecret } from "./redisCli/history.ts";
 import type { HistoryEntry, Kind, ScriptResult } from "./types";
 
 // Markers of `carries_secret` in src-tauri/src/history.rs that are not Redis commands.
+// PostgreSQL's `PASSWORD 'x'` clause is one; a quoted `'password'` is a value.
 const SQL_MONGO_SECRET =
-  /identified\s+(by|with)|set\s+password|password\(|master_password|source_password|createuser|updateuser|changeuserpassword/i;
+  /identified\s+(by|with)|set\s+password|password\(|(?<!['"])password\s*['"]|master_password|source_password|createuser|updateuser|changeuserpassword/i;
 
 /**
  * The text to keep in saved tabs (localStorage, plain text): blank when it sets or sends a password,

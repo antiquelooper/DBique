@@ -14,6 +14,7 @@ export const en = {
   "conn.field.password": "Password",
   "conn.field.database": "Database",
   "conn.hint.mysql": "Default schema (optional)",
+  "conn.hint.postgres": "Blank: the database named after the user",
   "conn.hint.mongodb": "Database (optional)",
   "conn.hint.redis": "DB index, e.g. 0",
   "conn.hint.userOptional": "(optional)",
@@ -52,7 +53,7 @@ export const en = {
     "Tabs and the status bar turn red, the tree shows PROD, and every write asks first. MONITOR is refused.",
   "conn.protect.readOnly": "Read-only",
   "conn.protect.readOnlyHint":
-    "Refuses every write, whatever the app asks for. MySQL sessions start READ ONLY.",
+    "Refuses every write, whatever the app asks for. MySQL and PostgreSQL sessions start read-only too.",
   "conn.badge.prod": "PROD",
   "conn.badge.prodTitle": "Production connection: writes ask first",
   "conn.badge.ro": "RO",
@@ -178,6 +179,7 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.field.password": "비밀번호",
   "conn.field.database": "데이터베이스",
   "conn.hint.mysql": "기본 스키마 (선택)",
+  "conn.hint.postgres": "비우면 사용자 이름과 같은 데이터베이스",
   "conn.hint.mongodb": "데이터베이스 (선택)",
   "conn.hint.redis": "DB 번호, 예: 0",
   "conn.hint.userOptional": "(선택)",
@@ -215,7 +217,7 @@ export const ko: Record<keyof typeof en, string> = {
     "탭과 상태 표시줄이 빨갛게 바뀌고 트리에 PROD가 붙으며, 쓰기 작업은 매번 먼저 확인합니다. MONITOR는 실행할 수 없습니다.",
   "conn.protect.readOnly": "읽기 전용",
   "conn.protect.readOnlyHint":
-    "앱에서 어떤 요청이 오든 쓰기는 모두 거부합니다. MySQL 세션은 READ ONLY로 시작합니다.",
+    "앱에서 어떤 요청이 오든 쓰기는 모두 거부합니다. MySQL과 PostgreSQL은 세션도 읽기 전용으로 시작합니다.",
   "conn.badge.prod": "PROD",
   "conn.badge.prodTitle": "운영 커넥션: 쓰기 전에 확인",
   "conn.badge.ro": "RO",

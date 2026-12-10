@@ -45,6 +45,7 @@ function TabIcon({ tab }: { tab: HelpTab }) {
   if (tab === "ai") return <Icon name="sparkle" />;
   if (
     tab === "mysql" ||
+    tab === "postgres" ||
     tab === "sqlite" ||
     tab === "mongodb" ||
     tab === "redis"

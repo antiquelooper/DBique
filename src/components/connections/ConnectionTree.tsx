@@ -74,6 +74,12 @@ function objectMenu(
     );
   }
   const db = node.path[0];
+  // A PostgreSQL schema is only a level between a database and its tables, not where a tab runs.
+  if (node.kind === "schema") {
+    return [
+      { label: t("common.refresh"), onSelect: () => on.refresh(conn, db) },
+    ];
+  }
   return joinGroups(
     [{ label: t("tabs.new"), onSelect: () => on.newQuery(conn, db) }],
     conn.kind === "mysql"
@@ -147,7 +153,7 @@ export interface KeyEvent {
   reveal: boolean;
 }
 
-/** "Reveal in sidebar" from a tab: open the way to `path` ([] = the connection, [db], [db, table]) and show it. */
+/** "Reveal in sidebar" from a tab: open the way to `path` ([] = the connection, [db], [db, table], PostgreSQL [db, schema, table]) and show it. */
 export interface RevealRequest {
   seq: number;
   connId: string;
@@ -1193,7 +1199,8 @@ function ObjectItem({
   ctx: Ctx;
 }) {
   const t = useT();
-  const key = `o:${conn.id}\0${node.path.join("\0")}`;
+  const id = `${conn.id}\0${node.path.join("\0")}`;
+  const key = `o:${id}`;
   const open = isOpen(
     ctx,
     key,
@@ -1204,12 +1211,11 @@ function ObjectItem({
     conn.id === ctx.activeId &&
     node.path[0] === ctx.pathDb;
   // The table, collection or Redis key the shown tab came from.
-  const isObject = `${conn.id}\0${node.path.join("\0")}` === ctx.activeObject;
-  const end =
-    isObject ||
-    (current &&
-      (!open ||
-        !ctx.activeObject?.startsWith(`${conn.id}\0${node.path[0]}\0`)));
+  const isObject = id === ctx.activeObject;
+  const below = !!ctx.activeObject?.startsWith(`${id}\0`);
+  // A PostgreSQL schema is on the path when the shown tab's table is in it.
+  const onPath = current || (node.kind === "schema" && below);
+  const end = isObject || (onPath && (!open || !below));
   const on = ctx.actions;
   // Redis keys: the one a command revealed (`selectedKey`), and the one a reveal scrolls to.
   const ref: KeyRef | null =
@@ -1255,7 +1261,7 @@ function ObjectItem({
         match={ctx.filter?.re}
         className={
           [
-            (current || isObject) && "on-path",
+            (onPath || isObject) && "on-path",
             end && "path-end",
             // Following the shown tab (negative seqs) only scrolls; "Reveal in sidebar" also selects.
             (picked || (revealSeq !== null && revealSeq > 0)) && "selected",
@@ -1277,6 +1283,11 @@ function ObjectItem({
               ctx.selectKey(ref);
               on.openObject(conn, node, true);
             }
+            return;
+          }
+          // A schema only groups tables: it opens and closes, the tab's database stays.
+          if (node.kind === "schema") {
+            flip(ctx, key);
             return;
           }
           on.selectObject(conn, node);

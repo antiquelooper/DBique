@@ -1,6 +1,6 @@
 // TS mirrors of the Rust IPC types (serde camelCase). Change both sides in the same commit.
 
-export type Kind = "mysql" | "mongodb" | "redis" | "sqlite";
+export type Kind = "mysql" | "mongodb" | "redis" | "sqlite" | "postgres";
 
 export interface Folder {
   /** Empty string = new folder; the backend assigns a UUID. */
@@ -35,7 +35,7 @@ export interface Connection {
   host: string;
   port: number;
   username: string | null;
-  /** MySQL schema, MongoDB database, or Redis db index as a string. */
+  /** MySQL schema, PostgreSQL database, MongoDB database, or Redis db index as a string. */
   database: string | null;
   tls: boolean;
   /** PEM file of the CA that signs the server certificate; absent or null: the default roots. */
@@ -120,7 +120,7 @@ export interface Tree {
   connections: Connection[];
 }
 
-export type ObjectKind = "database" | "table" | "collection" | "key";
+export type ObjectKind = "database" | "schema" | "table" | "collection" | "key";
 
 /** Connection ids by session state (`SessionStatus` in lib.rs). `failed`: the last contact with the server failed. */
 export interface SessionStatus {
@@ -155,12 +155,12 @@ export type AboutLink =
 
 export interface ObjectNode {
   name: string;
-  /** Path to pass back to listObjects to expand this node, e.g. ["app"] or ["app", "users"]. */
+  /** Path to pass back to listObjects to expand this node, e.g. ["app"] or ["app", "users"] (PostgreSQL: ["app", "public", "users"]). */
   path: string[];
   kind: ObjectKind;
   /** True when the node has no children (tables, collections, keys). */
   leaf: boolean;
-  /** MySQL and SQLite: "view" for a view. Redis: a key's type ("hash", "ReJSON-RL", …) or a database's key count. */
+  /** MySQL and SQLite: "view" for a view; PostgreSQL also "matview". Redis: a key's type ("hash", "ReJSON-RL", …) or a database's key count. */
   meta: string | null;
 }
 
@@ -234,7 +234,7 @@ export interface ScriptResult {
   outcomes: StatementOutcome[];
   /** Stop was pressed. */
   cancelled: boolean;
-  /** SQLite: a transaction was still open when the script ended (or a failed or stopped statement ended it) and was rolled back. Absent: none was. */
+  /** SQLite and PostgreSQL: a transaction was still open when the script ended (or a failed or stopped statement ended it) and was rolled back. Absent: none was. */
   rolledBack?: boolean;
 }
 
@@ -1460,10 +1460,12 @@ export interface HistoryEntry {
   affected: number | null;
 }
 
-/** Tables, views and column types of one MySQL or SQLite database; no data. */
+/** Tables, views and column types of one MySQL, SQLite or PostgreSQL database; no data. */
 export interface SchemaNames {
   tables: {
     name: string;
+    /** PostgreSQL: the table's schema. */
+    schema?: string;
     kind: "table" | "view";
     columns: { name: string; type: string }[];
   }[];

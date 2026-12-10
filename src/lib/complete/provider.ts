@@ -4,12 +4,21 @@ import { type TextKey, t } from "../i18n";
 import type { Kind } from "../types";
 import { collectionsOf, databasesOf, fieldsOf, tablesOf } from "./cache";
 import { type KeyKind, type MongoContext, mongoContext } from "./mongo";
-import { type SqlContext, sqlContext, type TableRef } from "./sql";
+import {
+  pgTableFor,
+  pgTables,
+  type SqlContext,
+  type SqlDialect,
+  sqlContext,
+  type TableRef,
+} from "./sql";
 import {
   COLLECTION_METHODS,
   CURSOR_METHODS,
   DB_METHODS,
   FIELD_OPERATORS,
+  PG_FUNCTIONS,
+  PG_KEYWORDS,
   PIPELINE_STAGES,
   QUERY_OPERATORS,
   SQL_FUNCTIONS,
@@ -35,8 +44,26 @@ type Item = languages.CompletionItem;
 
 const reserved = (keywords: string[]) =>
   new Set(keywords.filter((k) => !k.includes(" ")).map((k) => k.toUpperCase()));
-const RESERVED = reserved(SQL_KEYWORDS);
-const SQLITE_RESERVED = reserved(SQLITE_KEYWORDS);
+const WORDS: Record<
+  SqlDialect,
+  { keywords: string[]; functions: string[]; reserved: Set<string> }
+> = {
+  mysql: {
+    keywords: SQL_KEYWORDS,
+    functions: SQL_FUNCTIONS,
+    reserved: reserved(SQL_KEYWORDS),
+  },
+  sqlite: {
+    keywords: SQLITE_KEYWORDS,
+    functions: SQLITE_FUNCTIONS,
+    reserved: reserved(SQLITE_KEYWORDS),
+  },
+  postgres: {
+    keywords: PG_KEYWORDS,
+    functions: PG_FUNCTIONS,
+    reserved: reserved(PG_KEYWORDS),
+  },
+};
 
 const CLOSE: Record<string, string> = { "`": "`", '"': '"', "[": "]" };
 
@@ -44,15 +71,18 @@ const CLOSE: Record<string, string> = { "`": "`", '"': '"', "[": "]" };
  * A table or column name as SQL text: in the quote the user opened (`open`), else quoted the
  * engine's way when it is not a plain word or is a keyword.
  */
-function sqlName(name: string, open: string | null, sqlite: boolean): string {
+function sqlName(name: string, open: string | null, dialect: SqlDialect) {
+  // PostgreSQL folds an unquoted name to lower case, so any capital needs quotes.
+  const plain =
+    dialect === "postgres" ? /^[a-z_][a-z0-9_$]*$/ : /^[A-Za-z_][\w$]*$/;
   if (
     open === null &&
-    /^[A-Za-z_][\w$]*$/.test(name) &&
-    !(sqlite ? SQLITE_RESERVED : RESERVED).has(name.toUpperCase())
+    plain.test(name) &&
+    !WORDS[dialect].reserved.has(name.toUpperCase())
   ) {
     return name;
   }
-  const q = open ?? (sqlite ? '"' : "`");
+  const q = open ?? (dialect === "mysql" ? "`" : '"');
   const close = CLOSE[q];
   // `[…]` has no escape for `]`.
   return `${q}${q === "[" ? name : name.split(close).join(close + close)}${close}`;
@@ -134,18 +164,19 @@ async function sqlItems(
   ctx: SqlContext,
   target: CompletionTarget,
   typed: string,
+  dialect: SqlDialect,
 ): Promise<Item[]> {
   if (ctx.kind === "none") return [];
   const range = b.range(ctx.from, ctx.to);
   const { connId } = target;
-  const sqlite = target.kind === "sqlite";
+  const pg = dialect === "postgres";
   // SQLite's only database (files attached by a statement are not in the tree either).
-  const home = target.db ?? (sqlite ? "main" : null);
+  const home = target.db ?? (dialect === "sqlite" ? "main" : null);
   // A quoted name being typed starts with its quote.
   const open = ctx.tick ? typed[0] : null;
 
   const keywords = (): Item[] =>
-    wordsFor(typed, sqlite ? SQLITE_KEYWORDS : SQL_KEYWORDS).map((label) => ({
+    wordsFor(typed, WORDS[dialect].keywords).map((label) => ({
       label,
       kind: b.kind("Keyword"),
       insertText: label,
@@ -153,7 +184,7 @@ async function sqlItems(
       sortText: `1${label}`,
     }));
   const functions = (): Item[] =>
-    wordsFor(typed, sqlite ? SQLITE_FUNCTIONS : SQL_FUNCTIONS).map((label) => ({
+    wordsFor(typed, WORDS[dialect].functions).map((label) => ({
       label,
       kind: b.kind("Function"),
       detail: t("complete.function"),
@@ -161,46 +192,61 @@ async function sqlItems(
       range,
       sortText: `2${label}`,
     }));
+  /** `names`: a name, or a PostgreSQL schema and table, each quoted on its own. */
   const named = (
-    label: string,
+    names: string[],
     kind: Item["kind"],
     detail: string,
     sort: string,
-  ): Item => ({
-    label,
-    kind,
-    detail,
-    insertText: sqlName(label, open, sqlite),
-    filterText: open ? `${open}${label}` : label,
-    range,
-    sortText: `${sort}${label}`,
-  });
-  const tablesIn = async (db: string | null): Promise<Item[]> =>
-    db === null
-      ? []
-      : (await tablesOf(connId, db)).tables.map((table) =>
-          named(
-            table.name,
-            b.kind("Struct"),
-            t(table.kind === "view" ? "complete.view" : "complete.table"),
-            "0",
-          ),
-        );
+  ): Item => {
+    const label = names.join(".");
+    return {
+      label,
+      kind,
+      detail,
+      insertText: names.map((n) => sqlName(n, open, dialect)).join("."),
+      filterText: open ? `${open}${label}` : label,
+      range,
+      sortText: `${sort}${label}`,
+    };
+  };
+  /** The tables of `db`; PostgreSQL: of `schema` when given, see `pgTables`. */
+  const tablesIn = async (
+    db: string | null,
+    schema?: string,
+  ): Promise<Item[]> => {
+    if (db === null) return [];
+    const { tables } = await tablesOf(connId, db);
+    return (
+      pg
+        ? pgTables(tables, schema)
+        : tables.map((table) => ({ table, names: [table.name] }))
+    ).map(({ table, names }) =>
+      named(
+        names,
+        b.kind("Struct"),
+        t(table.kind === "view" ? "complete.view" : "complete.table"),
+        "0",
+      ),
+    );
+  };
   const databases = async (): Promise<Item[]> =>
     (await databasesOf(connId)).map((name) =>
-      named(name, b.kind("Module"), t("complete.database"), "1"),
+      named([name], b.kind("Module"), t("complete.database"), "1"),
     );
   /** The columns of a table the statement names; none when it is not in the schema. */
   const columnsOf = async (ref: TableRef, label = false): Promise<Item[]> => {
-    const db = ref.db ?? home;
+    // PostgreSQL qualifies a table with its schema, always in the tab's database.
+    const db = pg ? home : (ref.db ?? home);
     if (db === null) return [];
+    const { tables } = await tablesOf(connId, db);
     const wanted = ref.table.toLowerCase();
-    const table = (await tablesOf(connId, db)).tables.find(
-      (candidate) => candidate.name.toLowerCase() === wanted,
-    );
+    const table = pg
+      ? pgTableFor(tables, ref)
+      : tables.find((candidate) => candidate.name.toLowerCase() === wanted);
     return (table?.columns ?? []).map((c) =>
       named(
-        c.name,
+        [c.name],
         b.kind("Field"),
         label ? `${c.type} · ${ref.alias ?? ref.table}` : c.type,
         "0",
@@ -214,6 +260,8 @@ async function sqlItems(
     case "database":
       return databases();
     case "table":
+      // PostgreSQL names no other database in a statement: `x.` is a schema.
+      if (pg) return tablesIn(home, ctx.db);
       return ctx.db !== undefined
         ? tablesIn(ctx.db)
         : [...(await tablesIn(home)), ...(await databases())];
@@ -237,7 +285,8 @@ async function sqlItems(
         };
       const columns = await columnsOf(ref);
       if (columns.length > 0) return columns;
-      // Not a table: a database, whose tables follow the dot.
+      // Not a table: a database (PostgreSQL: a schema), whose tables follow the dot.
+      if (pg) return tablesIn(home, first);
       return (await databasesOf(connId)).some((d) => d.toLowerCase() === q)
         ? tablesIn(first)
         : [];
@@ -375,7 +424,8 @@ export function registerCompletion(
             ),
           };
         }
-        const ctx = sqlContext(text, offset, target.kind === "sqlite");
+        const dialect = target.kind;
+        const ctx = sqlContext(text, offset, dialect);
         // A space asks only where a name is expected (after FROM, JOIN, USE …), not after every word.
         if (
           context.triggerCharacter === " " &&
@@ -385,7 +435,7 @@ export function registerCompletion(
           return { suggestions: [] };
         }
         const typed = ctx.kind === "none" ? "" : text.slice(ctx.from, offset);
-        return { suggestions: await sqlItems(b, ctx, target, typed) };
+        return { suggestions: await sqlItems(b, ctx, target, typed, dialect) };
       } catch {
         // The schema could not be read (no connection yet): suggest nothing rather than an error.
         return { suggestions: [] };

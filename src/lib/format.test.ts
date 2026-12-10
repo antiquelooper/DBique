@@ -57,11 +57,29 @@ test("DELIMITER scripts are refused, not broken", () => {
 
 test("SQLite: bracket and double-quoted names keep their text, GLOB is a keyword", () => {
   assert.deepEqual(
-    formatSql('select [my col], "t".x from "t" where a glob \'x*\'', true),
+    formatSql('select [my col], "t".x from "t" where a glob \'x*\'', "sqlite"),
     {
       text: 'SELECT\n  [my col],\n  "t".x\nFROM\n  "t"\nWHERE\n  a GLOB \'x*\'',
     },
   );
+});
+
+test("PostgreSQL: casts, ILIKE, jsonb operators and dollar-quoted bodies keep their text", () => {
+  assert.deepEqual(
+    formatSql(
+      "select a::int, b->>'k' from s.\"T\" where n ilike 'x%' limit 5",
+      "postgres",
+    ),
+    {
+      text: "SELECT\n  a::int,\n  b ->> 'k'\nFROM\n  s.\"T\"\nWHERE\n  n ILIKE 'x%'\nLIMIT\n  5",
+    },
+  );
+  const body = "$$ select 1; $$";
+  const out = formatSql(
+    `create function f() returns int as ${body} language sql`,
+    "postgres",
+  );
+  assert.ok("text" in out && out.text.includes(body), JSON.stringify(out));
 });
 
 test("Mongo: a find one-liner expands one key per line, strings with braces untouched", () => {

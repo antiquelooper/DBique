@@ -34,6 +34,7 @@ const KINDS = Object.keys(DEFAULT_PORT) as Kind[];
 
 const DATABASE_HINT: Record<Exclude<Kind, "sqlite">, TextKey> = {
   mysql: "conn.hint.mysql",
+  postgres: "conn.hint.postgres",
   mongodb: "conn.hint.mongodb",
   redis: "conn.hint.redis",
 };
@@ -519,7 +520,9 @@ export function ConnectionDialog({
                       placeholder={
                         form.kind === "redis"
                           ? t("conn.hint.userOptional")
-                          : "root"
+                          : form.kind === "postgres"
+                            ? "postgres"
+                            : "root"
                       }
                       onChange={(e) => set("username", e.target.value)}
                     />

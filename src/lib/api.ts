@@ -203,7 +203,7 @@ export const api = {
     invoke<boolean | null>("history_enabled", { id }),
   historySetEnabled: (id: string, enabled: boolean | null) =>
     invoke<void>("history_set_enabled", { id, enabled }),
-  /** MySQL or SQLite tables, views and column types of a database, for completion. */
+  /** MySQL, SQLite or PostgreSQL tables, views and column types of a database, for completion. */
   schemaNames: (id: string, db: string) =>
     invoke<SchemaNames>("schema_names", { id, db }),
   /** filter: Redis glob or substring for keys; elsewhere a case-insensitive name substring. */
@@ -233,6 +233,9 @@ export const api = {
   /** How many rows one SQLite read statement returns in all (stopped after 30 s). */
   sqliteCountResult: (id: string, query: string, database: string | null) =>
     invoke<number>("sqlite_count_result", { id, query, database }),
+  /** How many rows one PostgreSQL read statement returns in all (30 s limit on the server). */
+  postgresCountResult: (id: string, query: string, database: string | null) =>
+    invoke<number>("postgres_count_result", { id, query, database }),
 
   // MySQL tools
 

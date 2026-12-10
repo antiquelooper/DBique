@@ -3,6 +3,7 @@ import * as monaco from "monaco-editor/editor";
 import "monaco-editor/features/register.all";
 import "monaco-editor/languages/definitions/javascript/register";
 import "monaco-editor/languages/definitions/mysql/register";
+import "monaco-editor/languages/definitions/pgsql/register";
 import "monaco-editor/languages/definitions/sql/register";
 import "monaco-editor/languages/features/json/register";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
@@ -147,6 +148,7 @@ export function setCompletionTarget(
 
 export const LANGUAGE: Record<Kind, string> = {
   mysql: "mysql",
+  postgres: "pgsql",
   sqlite: "sql",
   // The mongo shell's syntax is JavaScript-like; JSON command documents highlight fine in it.
   mongodb: "javascript",
@@ -205,7 +207,7 @@ export function insertQueryText(tabId: string, kind: Kind, text: string) {
   const lead =
     body === ""
       ? ""
-      : `${(kind === "mysql" || kind === "sqlite") && !body.endsWith(";") ? ";" : ""}\n\n`;
+      : `${kind !== "mongodb" && kind !== "redis" && !body.endsWith(";") ? ";" : ""}\n\n`;
   // From the end of the last text, so trailing blank lines collapse to the one separator.
   const start = body.length;
   model.pushStackElement();

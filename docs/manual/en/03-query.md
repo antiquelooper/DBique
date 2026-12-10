@@ -27,6 +27,7 @@ The shortcuts in the table are the defaults and can be changed in **Settings →
 - **MongoDB** also runs statement by statement. Statements are separated by `;` or a **blank line** (a `;` or blank line inside brackets, strings, or comments does not separate). `Ctrl+Enter`, selection, `Run all`, `Continue on errors`, `Explain current`, `Stop`, and `Format query` work the same way as with MySQL. Details are in [MongoDB](#mongodb) below.
   - In MongoDB, **Format query** lays out shell syntax: objects and arrays are expanded one key per line with 2-space indents. Blank lines between statements are kept (several fold into one) and no new ones are added, so statements split the same way as before. Text inside strings and shell commands such as `use` and `show` stay as they are, and half-written text is formatted as far as possible without an error.
 - **SQLite** runs like MySQL, statement by statement on one connection, with SQLite's own rules (no `#` comments, no `DELIMITER`; a `CREATE TRIGGER … BEGIN … END;` is one statement). **Explain current** shows `EXPLAIN QUERY PLAN`. Each run opens the database file anew, so see [SQLite](12-sqlite.md) for what does and does not carry over between runs.
+- **PostgreSQL** runs like MySQL, statement by statement on one connection, with PostgreSQL's own rules (a `;` inside a dollar quote such as `$$…$$` does not split, so function bodies can be pasted as they are). It connects to each database separately and resets the connection after each run, so see [PostgreSQL](13-postgres.md) for what carries over between runs.
 - **Redis** has no editor. The query tab is a command line (CLI) and there is no Run button. See the "Redis" section below.
 - While running, the status bar shows `Running…` and the **Run** button turns into **Stop**.
 - Queries run in the current DB. The current DB is shown in small text next to the tab title, and changes when you click a database in the sidebar. A tab opened from a table or collection is tied to that database: a click does not move it, only MySQL `USE` or MongoDB `use` does (for Redis it is set per tab; see [Redis key browser](05-redis.md)). If nothing has been chosen, the connection's default Database is used.
@@ -34,13 +35,14 @@ The shortcuts in the table are the defaults and can be changed in **Settings →
 
 ## Double-clicking tables and collections
 
-Double-clicking a table (MySQL, SQLite) or collection (MongoDB) in the sidebar opens a query tab with that name, puts a read-only default query in the editor, and runs it right away. If a tab with the same name already exists, you are taken to it. If that tab's editor is empty or still holds the default query, the query runs again; if you have written your own, your query and its results are left as they are.
+Double-clicking a table (MySQL, PostgreSQL, SQLite) or collection (MongoDB) in the sidebar opens a query tab with that name, puts a read-only default query in the editor, and runs it right away. If a tab with the same name already exists, you are taken to it. If that tab's editor is empty or still holds the default query, the query runs again; if you have written your own, your query and its results are left as they are.
 
-| Engine  | Default query inserted                    |
-| ------- | ----------------------------------------- |
-| MySQL   | ``SELECT * FROM `db`.`table` LIMIT 100;`` |
-| SQLite  | `SELECT * FROM "table" LIMIT 100;`        |
-| MongoDB | `db.collection.find({}).limit(100)`       |
+| Engine     | Default query inserted                      |
+| ---------- | ------------------------------------------- |
+| MySQL      | ``SELECT * FROM `db`.`table` LIMIT 100;``   |
+| PostgreSQL | `SELECT * FROM "schema"."table" LIMIT 100;` |
+| SQLite     | `SELECT * FROM "table" LIMIT 100;`          |
+| MongoDB    | `db.collection.find({}).limit(100)`         |
 
 Double-clicking a Redis key opens a key tab instead of running a query. See [Redis key browser](05-redis.md).
 

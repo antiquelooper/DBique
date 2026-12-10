@@ -49,6 +49,7 @@
     0 8px 24px rgba(1, 4, 9, 0.18), 0 1px 3px rgba(1, 4, 9, 0.12);
   --warn: #9a6700;
   --mysql: #4479a1;
+  --postgres: #4169e1;
   --sqlite: #003b57;
   --mongodb: #47a248;
   --redis: #ff4438;
@@ -96,6 +97,8 @@
   --warn: #c69026;
   /* The brand #4479a1 is too dim on the dark panel for the thin-lined dolphin. */
   --mysql: #6fa3d1;
+  /* The brand #4169e1 is dark against the panel; the elephant needs a lighter blue to read. */
+  --postgres: #7c9cf5;
   /* The brand #003b57 is navy, close to the dark panel itself; this is the feather's light blue. */
   --sqlite: #5eb1e0;
   --bson-num: #6cb6ff;
@@ -2962,6 +2965,10 @@ code.about-path {
   color: var(--mysql);
 }
 
+.engine-postgres {
+  color: var(--postgres);
+}
+
 .engine-sqlite {
   color: var(--sqlite);
 }
@@ -3986,7 +3993,8 @@ code.about-path {
 /* Connection dialog: a list of sections on the left (General, SSH, Options), the fields on the right */
 
 .modal.conn-dialog {
-  width: calc(var(--fs) * 54);
+  /* Wide enough for the five engine buttons on one row. */
+  width: calc(var(--fs) * 60);
 }
 
 .conn-dialog form > .modal-body {

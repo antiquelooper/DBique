@@ -29,6 +29,7 @@ export type Scope = "common" | Kind;
 export const SCOPES: readonly Scope[] = [
   "common",
   "mysql",
+  "postgres",
   "sqlite",
   "mongodb",
   "redis",
@@ -51,6 +52,12 @@ export const ACTIONS = {
   "mysql.explain": act("mysql", "keymap.act.explain", "Ctrl+Shift+E"),
   "mysql.stop": act("mysql", "keymap.act.stop", "Ctrl+."),
   "mysql.format": act("mysql", "keymap.act.format", "Alt+Shift+F"),
+
+  "postgres.run": act("postgres", "keymap.act.run", "Ctrl+Enter"),
+  "postgres.runAll": act("postgres", "keymap.act.runAll", "Ctrl+Shift+Enter"),
+  "postgres.explain": act("postgres", "keymap.act.explain", "Ctrl+Shift+E"),
+  "postgres.stop": act("postgres", "keymap.act.stop", "Ctrl+."),
+  "postgres.format": act("postgres", "keymap.act.format", "Alt+Shift+F"),
 
   "sqlite.run": act("sqlite", "keymap.act.run", "Ctrl+Enter"),
   "sqlite.runAll": act("sqlite", "keymap.act.runAll", "Ctrl+Shift+Enter"),

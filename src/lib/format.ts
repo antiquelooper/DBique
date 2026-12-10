@@ -3,6 +3,7 @@ import {
   type DialectOptions,
   formatDialect,
   mysql,
+  postgresql,
   sqlite,
 } from "sql-formatter";
 
@@ -38,21 +39,27 @@ const withOperators = (base: DialectOptions): DialectOptions => ({
     ),
   },
 });
-const MYSQL = withOperators(mysql);
-const SQLITE = withOperators(sqlite);
+const DIALECTS = {
+  mysql: withOperators(mysql),
+  postgres: withOperators(postgresql),
+  sqlite: withOperators(sqlite),
+};
 
 /**
- * MySQL (or SQLite) text laid out for reading: upper-case keywords, 2-space indents, a blank line
- * between statements. Anything but `text` means the caller leaves the text as it is.
+ * SQL text laid out for reading in its engine's dialect: upper-case keywords, 2-space indents, a
+ * blank line between statements. Anything but `text` means the caller leaves the text as it is.
  */
-export function formatSql(sql: string, isSqlite = false): Formatted {
-  // SQLite has no DELIMITER: such a line is the user's own text, which the parser reports.
-  if (!isSqlite && DELIMITER_LINE.test(sql)) return { delimiter: true };
+export function formatSql(
+  sql: string,
+  kind: keyof typeof DIALECTS = "mysql",
+): Formatted {
+  // Only MySQL has DELIMITER: elsewhere such a line is the user's own text, which the parser reports.
+  if (kind === "mysql" && DELIMITER_LINE.test(sql)) return { delimiter: true };
   try {
     return {
       // formatDialect, not format({ language }): the bundle then carries only these grammars.
       text: formatDialect(sql, {
-        dialect: isSqlite ? SQLITE : MYSQL,
+        dialect: DIALECTS[kind],
         keywordCase: "upper",
         tabWidth: 2,
         linesBetweenQueries: 1,
