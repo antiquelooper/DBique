@@ -23,7 +23,7 @@ export const en = {
 
 export const ko: Record<keyof typeof en, string> = {
   "help.back": "뒤로",
-  "help.tabs": "설명서 구분",
+  "help.tabs": "설명서 분류",
   "help.tab.start": "시작하기",
   "help.tab.mysql": "MySQL",
   "help.tab.mongodb": "MongoDB",
@@ -38,7 +38,7 @@ export const ko: Record<keyof typeof en, string> = {
   "help.next": "다음",
   "help.search": "설명서 검색",
   "help.searchResults": "검색 결과",
-  "help.noResults": "맞는 절이 없습니다.",
+  "help.noResults": "일치하는 항목이 없습니다.",
   "help.searchMove": "이동",
   "help.searchOpen": "열기",
 };

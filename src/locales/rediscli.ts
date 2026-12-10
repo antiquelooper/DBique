@@ -57,7 +57,7 @@ export const ko: Record<keyof typeof en, string> = {
   "rediscli.search": "역방향 검색",
   "rediscli.searchPlaceholder": "기록 검색",
   "rediscli.noMatch": "일치하는 명령이 없습니다",
-  "rediscli.notKey": '"{name}"은(는) db{db}의 키가 아닙니다',
+  "rediscli.notKey": 'db{db}에 "{name}" 키가 없습니다',
   "rediscli.showCommand": "명령 보기",
-  "rediscli.commandCopied": "읽기 명령",
+  "rediscli.commandCopied": "조회 명령",
 };

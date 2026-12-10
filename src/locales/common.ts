@@ -52,7 +52,7 @@ export const ko: Record<keyof typeof en, string> = {
   "common.copiedWhat": "{what} 복사 완료",
   "common.copyFailed": "복사하지 못했습니다: {error}",
 
-  "common.err.connection": "커넥션 오류",
+  "common.err.connection": "연결 오류",
   "common.err.query": "쿼리 오류",
   "common.err.notFound": "찾을 수 없음",
   "common.err.invalid": "잘못된 입력",

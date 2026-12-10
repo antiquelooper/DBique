@@ -49,11 +49,11 @@ export const ko: Record<keyof typeof en, string> = {
   "history.today": "오늘",
   "history.yesterday": "어제",
   "history.empty": "이 커넥션에서 실행한 문장이 아직 없습니다.",
-  "history.noMatch": "맞는 문장이 없습니다.",
+  "history.noMatch": "일치하는 문장이 없습니다.",
   "history.off":
     "이 커넥션은 히스토리가 꺼져 있어 새 문장을 기록하지 않습니다. 커넥션 설정에서 켤 수 있습니다.",
   "history.offProduction":
-    "Production 커넥션은 문장에 실제 데이터가 들어 있어 쿼리 히스토리를 기록하지 않습니다.",
+    "운영 커넥션은 문장에 실제 데이터가 들어 있으므로 쿼리 히스토리를 기록하지 않습니다.",
   "history.loadFailed": "히스토리를 불러오지 못했습니다: {message}",
   "history.failedRun": "실패",
   "history.okRun": "성공",
@@ -70,9 +70,9 @@ export const ko: Record<keyof typeof en, string> = {
   "history.cleared": "히스토리를 지웠습니다",
   "history.record": "쿼리 히스토리 기록",
   "history.recordHint":
-    "이 커넥션의 쿼리 탭에서 실행한 문장을 이 컴퓨터에 평문으로 남깁니다(마지막 1000개).",
+    "이 커넥션의 쿼리 탭에서 실행한 문장을 최근 1000개까지 이 컴퓨터에 평문으로 저장합니다.",
   "history.recordProduction":
-    "Production 커넥션은 기록하지 않습니다. 문장에 실제 데이터가 들어 있고, 히스토리는 평문으로 저장되기 때문입니다.",
+    "운영 커넥션은 기록하지 않습니다. 문장에 실제 데이터가 들어 있고, 히스토리는 평문으로 저장되기 때문입니다.",
   "history.productionDeletes":
     "저장하면 이 커넥션에 지금까지 기록된 문장 {n}개가 삭제됩니다.",
 };

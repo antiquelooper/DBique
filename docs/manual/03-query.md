@@ -29,7 +29,7 @@
 - **Redis**는 에디터가 없습니다. 쿼리 탭이 명령줄(CLI)이고 실행 버튼도 없습니다. 아래 "Redis" 절을 보세요.
 - 실행하는 동안에는 상태 줄에 `실행 중…`(`Running…`)이 표시되고, **실행** 버튼이 **중지**로 바뀝니다.
 - 쿼리는 현재 DB에서 실행됩니다. 현재 DB는 탭 제목 옆에 작게 표시되며, 사이드바에서 데이터베이스를 클릭하면 바뀝니다. 테이블이나 컬렉션에서 연 탭은 그 데이터베이스에 묶여 있어 클릭으로 바뀌지 않고, MySQL의 `USE`나 MongoDB의 `use`로만 바뀝니다(Redis는 탭마다 따로 정합니다. [Redis 키 브라우저](05-redis.md)를 보세요). 아무것도 고르지 않았다면 커넥션에 적어 둔 기본 데이터베이스(Database)를 씁니다.
-- MySQL 결과는 한 번에 한 페이지(기본 100행)만 서버에서 가져와 넘겨 봅니다([결과 보기](04-results.md)). MongoDB의 `find`와 `aggregate`도 한 페이지씩(기본 100개) 가져옵니다. 페이지로 나눌 수 없는 문장(MySQL의 `SHOW`, `EXPLAIN`, `CALL` 등, MongoDB의 `count` 같은 다른 명령)과 Redis는 최대 1000행(MongoDB는 1000개 문서)까지만 가져오고, 넘으면 상태 줄에 `잘림: 처음 N행만 보여 줍니다`(`Truncated: only the first N rows are shown`)가 나옵니다. 필요한 부분만 가져오도록 `LIMIT`이나 조건을 쓰세요.
+- MySQL 결과는 한 번에 한 페이지(기본 100행)만 서버에서 가져와 넘겨 봅니다([결과 보기](04-results.md)). MongoDB의 `find`와 `aggregate`도 한 페이지씩(기본 100개) 가져옵니다. 페이지로 나눌 수 없는 문장(MySQL의 `SHOW`, `EXPLAIN`, `CALL` 등, MongoDB의 `count` 같은 다른 명령)과 Redis는 최대 1000행(MongoDB는 1000개 문서)까지만 가져오고, 넘으면 상태 줄에 `결과가 많아 처음 N행만 보여 줍니다`(`Truncated: only the first N rows are shown`)가 나옵니다. 필요한 부분만 가져오도록 `LIMIT`이나 조건을 쓰세요.
 
 ## 테이블과 컬렉션을 더블클릭하기
 
@@ -124,7 +124,7 @@ db.users.deleteMany({ minor: true });
 
 `updateOne`/`updateMany`의 두 번째 인자에는 `$set` 같은 연산자(또는 집계 파이프라인 배열)가 있어야 합니다. 연산자 없이 `{ age: 32 }`를 쓰면 문서 전체가 바뀌어 버리므로 `replaceOne`을 쓰라는 오류를 냅니다. 반대로 `replaceOne`의 새 문서에는 연산자가 없어야 합니다. `deleteOne`/`deleteMany`는 조건(`{}` 포함)을 꼭 적어야 합니다.
 
-영향받은 개수는 상태 줄에 `N행 영향`(`N affected`)으로 나옵니다.
+영향받은 개수는 상태 줄에 `N행 변경됨`(`N affected`)으로 나옵니다.
 
 ### 인덱스와 기타
 
@@ -245,7 +245,7 @@ SET greeting "hello world"
 
 - 이 앱은 RESP3로 접속하므로 `HGETALL`은 `1) "필드"`, `2) "값"` 대신 `1# "필드" => "값"`으로, `SMEMBERS`는 `1~`로 나옵니다. `ZRANGE … WITHSCORES`의 점수는 `(double) 1.5`입니다.
 - 서버로 실제 보낸 명령이 입력과 다르면 명령 줄 아래에 작은 회색 글씨로 `→ HSCAN user:1 0 COUNT 100`처럼 나옵니다.
-- 응답 안의 문자열을 **더블클릭**하면 그 이름의 키가 미리보기 탭에 열립니다(이 탭의 DB에서). 키가 아니면 `"…"은(는) db0의 키가 아닙니다`(`"…" is not a key in db0`) 알림만 나옵니다.
+- 응답 안의 문자열을 **더블클릭**하면 그 이름의 키가 미리보기 탭에 열립니다(이 탭의 DB에서). 키가 아니면 `db0에 "…" 키가 없습니다`(`"…" is not a key in db0`) 알림만 나옵니다.
 - 항목이 100개를 넘으면 처음 100개만 보이고 `… 항목 150개 더`(`… 150 more items`)와 **모두 보기**(Show all)가 나옵니다. **표로 보기**(Show as table)는 같은 응답을 결과 표([결과 보기](04-results.md))로 바꿔 보여 줍니다(해시는 `key`/`value` 열). **텍스트로 보기**(Show as text)로 돌아옵니다.
 - 서버가 한 번에 1000개를 넘게 돌려주는 응답은 앞의 1000개만 보여 주고 `앞의 1000개만 가져왔습니다`(`Only the first 1000 items were fetched`)를 알려 줍니다. 문자열 하나가 1 MiB를 넘으면 앞부분만 보이고 `… [N bytes]`가 붙습니다.
 

@@ -69,7 +69,7 @@ export const en = {
 
 export const ko: Record<keyof typeof en, string> = {
   "run.run": "실행",
-  "run.runTip": "커서가 있는 문장, 또는 선택한 부분을 실행합니다",
+  "run.runTip": "커서가 있는 문장이나 선택한 부분을 실행합니다",
   "run.runAll": "모두 실행",
   "run.explain": "현재 문장 EXPLAIN",
   "run.continueOnError": "오류가 나도 계속",
@@ -77,20 +77,22 @@ export const ko: Record<keyof typeof en, string> = {
   "run.explainOne": "EXPLAIN할 문장 하나만 선택하세요.",
   "run.explainNo":
     "SELECT, INSERT, UPDATE, DELETE, REPLACE 같은 문장만 EXPLAIN할 수 있습니다.",
-  "run.formatFailed": "정렬하지 못해 그대로 두었습니다: {error}",
+  "run.formatFailed": "정렬하지 못해 쿼리를 그대로 두었습니다: {error}",
   "run.formatDelimiter":
-    "DELIMITER 줄이 있는 글은 정렬할 수 없습니다. 그 사이의 문장만 선택해 정렬하세요.",
+    "DELIMITER 줄이 있으면 정렬할 수 없습니다. DELIMITER 줄 사이의 문장만 선택해서 정렬하세요.",
 
-  "run.discardTitle": "변경을 버릴까요?",
+  "run.discardTitle": "변경 사항을 버릴까요?",
   "run.discardMessage":
-    "이 탭에 적용하지 않은 변경이 있습니다. 버리면 사라집니다.",
+    "이 탭에 적용하지 않은 변경 사항이 있습니다. 계속하면 변경 사항이 사라집니다.",
   "run.discardRun": "버리고 실행",
   "run.discardClose": "버리고 닫기",
   "run.discardPage": "버리고 계속",
   "run.discardSwitch": "버리고 이동",
 
-  "run.hint": "{keys} 키를 누르면 쿼리, 또는 선택한 부분을 실행합니다.",
-  "run.hintButton": "실행 버튼을 누르면 쿼리, 또는 선택한 부분을 실행합니다.",
+  "run.hint":
+    "{keys} 키로 쿼리를 실행합니다. 일부를 선택하면 그 부분만 실행합니다.",
+  "run.hintButton":
+    "실행 버튼을 누르면 쿼리를 실행합니다. 일부를 선택하면 그 부분만 실행합니다.",
   "run.running": "실행 중…",
   "run.ready": "준비됨",
   "run.failed": "실패",
@@ -102,14 +104,14 @@ export const ko: Record<keyof typeof en, string> = {
   "run.executedAffectedOne": "문장을 실행했습니다. {n}행이 영향을 받았습니다.",
   "run.row1": "{n}행",
   "run.rows": "{n}행",
-  "run.affected": "{n}행 영향",
+  "run.affected": "{n}행 변경됨",
   "run.ms": "{n} ms",
-  "run.truncated": "잘림: 처음 {n}행만 보여 줍니다",
+  "run.truncated": "결과가 많아 처음 {n}행만 보여 줍니다",
   "run.editable": "편집 가능",
   "run.editableTip":
-    "셀을 더블클릭하면 고칠 수 있고, Delete는 고른 행을 지울 행으로 표시합니다. 적용하기 전에는 아무것도 저장되지 않습니다.",
+    "셀을 더블클릭해 값을 고치고, Delete 키로 선택한 행을 삭제할 행으로 표시합니다. 적용하기 전에는 아무것도 저장되지 않습니다.",
   "run.readOnly": "읽기 전용",
-  "run.connReadOnly": "읽기 전용 커넥션이라 결과를 고칠 수 없습니다",
+  "run.connReadOnly": "읽기 전용 커넥션이라 결과를 편집할 수 없습니다",
   "run.statements": "문장 {n}개",
   "run.statementsOne": "문장 {n}개",
   "run.failedN": "{n}개 실패",
@@ -128,8 +130,8 @@ export const ko: Record<keyof typeof en, string> = {
   "run.noRowsHere": "이 페이지에는 행이 없습니다",
   "run.total": "전체 {n}행",
   "run.count": "개수 세기",
-  "run.countTip": "이 문장의 전체 행 수를 셉니다 (30초가 지나면 포기합니다)",
+  "run.countTip": "이 문장의 전체 행 수를 셉니다 (30초가 넘으면 중단합니다)",
   "run.counting": "세는 중…",
-  "run.pageSize": "페이지당 행",
+  "run.pageSize": "페이지당 행 수",
   "run.resizeResults": "결과 영역 높이 조절",
 };

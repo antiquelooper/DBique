@@ -54,7 +54,7 @@ export const ko: Record<keyof typeof en, string> = {
   "redismem.menu": "메모리 분석…",
   "redismem.title": "메모리 · db{db}",
   "redismem.intro":
-    "KEYS 대신 SCAN으로 키를 표본으로 뽑아 MEMORY USAGE로 크기를 잽니다. 읽기만 하며, 표본의 크기는 DB 전체의 추정치입니다.",
+    "KEYS 대신 SCAN으로 키 표본을 뽑고 MEMORY USAGE로 키마다 크기를 잽니다. 데이터는 읽기만 하며, 표본으로 잰 크기로 DB 전체 크기를 추정합니다.",
   "redismem.sample": "표본 키 수",
   "redismem.sampleHint":
     "db{db}에 키가 {total}개 있습니다. 그중 {count}개를 표본으로 잽니다.",
@@ -62,11 +62,11 @@ export const ko: Record<keyof typeof en, string> = {
   "redismem.start": "분석",
   "redismem.restart": "다시 분석",
   "redismem.stop": "중지",
-  "redismem.stopping": "멈추는 중…",
+  "redismem.stopping": "중지하는 중…",
   "redismem.progress": "키 {total}개 중 {scanned}개 측정 ({bytes})",
   "redismem.prodTitle": "운영 서버를 분석할까요?",
   "redismem.prodMessage":
-    "“{name}”은(는) 운영 서버로 표시되어 있습니다. 분석은 키 최대 {count}개에 SCAN과 MEMORY USAGE를 실행하므로 서버에 부하가 더해집니다. 언제든 중지할 수 있습니다.",
+    "“{name}”은(는) 운영 커넥션입니다. 분석하는 동안 키 최대 {count}개에 SCAN과 MEMORY USAGE를 실행하므로 서버에 부하가 생깁니다. 언제든 중지할 수 있습니다.",
   "redismem.prodConfirm": "분석",
   "redismem.summary": "요약",
   "redismem.keys": "측정한 키",
@@ -75,15 +75,16 @@ export const ko: Record<keyof typeof en, string> = {
   "redismem.estimated": "DB 전체 추정치",
   "redismem.usedMemory": "서버 used_memory (모든 DB)",
   "redismem.noteSample":
-    "DB의 표본입니다. 추정치는 표본의 크기를 키 {total}개 전체로 환산한 값입니다.",
+    "표본으로 잰 결과입니다. 추정치는 표본 크기를 전체 키 {total}개 기준으로 환산한 값입니다.",
   "redismem.noteComplete": "DB 전체를 훑었습니다.",
-  "redismem.noteCancelled": "중간에 멈췄습니다. 수치는 측정한 키만 포함합니다.",
+  "redismem.noteCancelled":
+    "중간에 중지했습니다. 수치에는 측정을 마친 키만 들어 있습니다.",
   "redismem.top": "가장 큰 키",
   "redismem.topHint": "키를 더블클릭하면 엽니다.",
   "redismem.prefixes": "접두사",
   "redismem.depth": "깊이 {n}",
   "redismem.prefixesCut":
-    "큰 접두사만 보여 줍니다. 나머지도 위의 합계에는 들어 있습니다.",
+    "큰 접두사만 보여 줍니다. 나머지 접두사도 위 합계에는 포함됩니다.",
   "redismem.types": "타입",
   "redismem.colKey": "키",
   "redismem.colType": "타입",
@@ -97,6 +98,6 @@ export const ko: Record<keyof typeof en, string> = {
   "redismem.noTtl": "없음",
   "redismem.empty": "키가 없습니다.",
   "redismem.copyCsv": "CSV로 복사",
-  "redismem.copiedCsv": "{n}행을 CSV로",
-  "redismem.copiedCsvOne": "{n}행을 CSV로",
+  "redismem.copiedCsv": "CSV로 {n}행",
+  "redismem.copiedCsvOne": "CSV로 {n}행",
 };

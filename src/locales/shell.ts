@@ -97,13 +97,13 @@ export const ko: Record<keyof typeof en, string> = {
   "shell.settings": "설정",
   "shell.resizeSidebar": "사이드바 너비 조절",
   "shell.splitterTip":
-    "끌어서 크기를 바꾸고, 더블클릭하면 처음 크기로 돌아갑니다",
+    "드래그하면 크기를 바꾸고, 더블클릭하면 원래 크기로 돌아갑니다",
 
   "shell.deleteConnTitle": "커넥션 삭제",
-  "shell.deleteConnMessage": "“{name}”과(와) 저장된 비밀번호를 삭제할까요?",
+  "shell.deleteConnMessage": "“{name}” 커넥션과 저장된 비밀번호를 삭제할까요?",
   "shell.deleteFolderTitle": "폴더 삭제",
   "shell.deleteFolderMessage":
-    "폴더 “{name}”을(를) 삭제할까요? 빈 폴더만 삭제할 수 있습니다.",
+    "“{name}” 폴더를 삭제할까요? 빈 폴더만 삭제할 수 있습니다.",
 
   "shell.dumpBusy": "“{name}” 덤프 중…",
   "shell.dumpFailed": "“{name}” 덤프에 실패했습니다",
@@ -123,15 +123,17 @@ export const ko: Record<keyof typeof en, string> = {
   "shell.updateAskTitle": "지금 다시 시작해서 업데이트할까요?",
   "shell.updateLosesRuns": "실행 중인 쿼리 {n}개가 멈춥니다.",
   "shell.updateLosesRunsOne": "실행 중인 쿼리가 멈춥니다.",
-  "shell.updateLosesEdits": "탭 {n}개의 적용하지 않은 변경이 사라집니다.",
-  "shell.updateLosesEditsOne": "적용하지 않은 변경이 사라집니다.",
+  "shell.updateLosesEdits":
+    "탭 {n}개에서 적용하지 않은 변경 사항이 사라집니다.",
+  "shell.updateLosesEditsOne":
+    "탭 1개에서 적용하지 않은 변경 사항이 사라집니다.",
   "shell.updated": "DBique {version}(으)로 업데이트했습니다",
-  "shell.updateNotes": "새로운 점",
+  "shell.updateNotes": "변경 내역",
 
-  "tree.noConnections": "커넥션이 아직 없습니다.",
+  "tree.noConnections": "아직 커넥션이 없습니다.",
   "tree.openInTab": "탭에서 열기",
-  "tree.keyHint": "클릭하면 미리 보고, 더블클릭하면 탭으로 엽니다",
-  "tree.leafHint": "더블클릭하면 엽니다 (읽기 쿼리를 실행합니다)",
+  "tree.keyHint": "클릭하면 미리 보고, 더블클릭하면 탭을 계속 열어 둡니다",
+  "tree.leafHint": "더블클릭하면 엽니다 (읽기 전용 쿼리 실행)",
   "tree.copyName": "이름 복사",
   "tree.dump": "덤프…",
   "tree.restore": "복원…",
@@ -139,7 +141,7 @@ export const ko: Record<keyof typeof en, string> = {
   "tree.newConnIn": "{name}에 새 커넥션",
   "tree.newFolderIn": "{name}에 새 폴더",
   "tree.renameFolder": "{name} 이름 바꾸기 또는 이동",
-  "tree.deleteFolder": "폴더 {name} 삭제",
+  "tree.deleteFolder": "{name} 폴더 삭제",
   "tree.connected": "연결됨",
   "tree.connectFailed": "연결 실패",
   "tree.connect": "연결",
@@ -149,27 +151,27 @@ export const ko: Record<keyof typeof en, string> = {
   "tree.duplicateName": "{name} (복사본)",
   "tree.empty": "비어 있음",
   "tree.open": "{name} 열기",
-  "tree.openQuery": "{name} 열기 (읽기 전용 쿼리를 실행합니다)",
-  "tree.filter": "트리 거르기",
-  "tree.filterPlaceholder": "이름으로 거르기",
+  "tree.openQuery": "{name} 열기 (읽기 전용 쿼리 실행)",
+  "tree.filter": "트리 필터",
+  "tree.filterPlaceholder": "이름으로 필터링",
   "tree.filterTip":
-    "불러온 것 가운데 이름에 이 글이 든 폴더, 커넥션, 데이터베이스, 테이블, 컬렉션을 보여 줍니다. Esc로 지우고 트리로 돌아갑니다.",
-  "tree.noMatches": "맞는 것이 없습니다",
+    "이미 불러온 항목 중 이름에 입력한 글자가 들어간 폴더, 커넥션, 데이터베이스, 테이블, 컬렉션을 보여 줍니다. Esc를 누르면 필터를 지우고 트리로 돌아갑니다.",
+  "tree.noMatches": "일치하는 항목이 없습니다",
 
   "tree.createKey": "db{db}에 키 만들기",
   "tree.newKey": "새 키",
-  "tree.reveal": "명령이 쓴 키 따라가기",
+  "tree.reveal": "명령에 쓰인 키 따라가기",
   "tree.revealTip":
-    "명령이 쓴 키 따라가기: 쿼리 탭의 명령이나 보고 있는 키 탭이 이 데이터베이스의 키를 쓰면, 트리를 그 키까지 펼쳐 선택합니다",
+    "명령에 쓰인 키 따라가기: 쿼리 탭의 명령이나 지금 보는 키 탭이 이 데이터베이스의 키를 쓰면 트리를 그 키까지 펼쳐 선택합니다",
   "tree.noKeys": "키가 없습니다",
-  "tree.noKeysMatch": "맞는 키가 없습니다",
-  "tree.keyLimit": "처음 {n}개의 키만 보여 줍니다. 검색으로 좁혀 보세요",
+  "tree.noKeysMatch": "일치하는 키가 없습니다",
+  "tree.keyLimit": "키를 처음 {n}개만 보여 줍니다. 검색해서 범위를 좁혀 보세요",
   "tree.keyBudget":
-    "스캔이 오래 걸려 중단되었습니다. 지금까지 찾은 키만 보여 줍니다. 검색으로 좁혀 보세요",
+    "스캔이 오래 걸려 중단했습니다. 지금까지 찾은 키만 보여 줍니다. 검색해서 범위를 좁혀 보세요",
   "tree.search": "키 검색",
   "tree.searchPlaceholder": "키 검색 (Enter)",
   "tree.searchTip":
-    "부분 문자열이나 user:* 같은 glob. Enter로 검색하고 Esc로 지웁니다.",
+    "부분 문자열이나 user:* 같은 glob 패턴으로 찾습니다. Enter로 검색하고 Esc로 지웁니다.",
   "tree.clearSearch": "검색 지우기",
   "tree.collapseAll": "모두 접기",
 };

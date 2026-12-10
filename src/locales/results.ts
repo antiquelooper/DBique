@@ -43,19 +43,19 @@ export const en = {
 export const ko: Record<keyof typeof en, string> = {
   "results.export": "내보내기",
   "results.exportTitle":
-    "불러온 행만이 아니라 결과 전체를 내보냅니다 (문장을 다시 실행합니다)",
+    "불러온 행뿐 아니라 결과 전체를 내보냅니다 (문장을 다시 실행합니다)",
   "results.exportCsv": "CSV",
   "results.exportJson": "JSON",
   "results.exportXlsx": "Excel (.xlsx)",
   "results.exportBusy": "결과 전체를 내보내는 중…",
   "results.exportFailed": "내보내기에 실패했습니다",
-  "results.exported": "내보내기 완료: {count}{unit} ({size}, {time}) → {path}",
+  "results.exported": "{path}에 내보냈습니다 ({count}{unit}, {size}, {time})",
   "results.exportedCapped":
-    "내보내기 완료: 앞의 {count}{unit} ({size}, {time}) → {path}. 결과가 더 있지만 내보내기는 이 개수에서 멈춥니다.",
+    "{path}에 앞부분만 내보냈습니다 ({count}{unit}, {size}, {time}). 결과가 더 있지만 한 번에 내보낼 수 있는 양은 여기까지입니다.",
   "results.exportClipped":
-    "셀 {cells}개는 Excel 셀 하나에 들어가는 32,767자로 잘렸습니다.",
+    "셀 {cells}개는 Excel 셀 최대 길이인 32,767자에서 잘렸습니다.",
   "results.unitRows": "행",
-  "results.unitDocs": "문서",
+  "results.unitDocs": "개 문서",
   "results.find": "결과에서 찾기",
   "results.findRows": "불러온 행에서 찾기",
   "results.findDocs": "불러온 문서에서 찾기",
@@ -78,6 +78,6 @@ export const ko: Record<keyof typeof en, string> = {
   "results.valueResize": "값 패널 크기 조절",
   "results.transpose": "행 / 열",
   "results.transposeTitle":
-    "선택한 행을 열 이름 | 값 표로 보여 줍니다 (다시 누르면 원래대로)",
+    "선택한 행을 열 | 값 표로 바꿔 보여 줍니다 (다시 누르면 원래대로)",
   "results.column": "열",
 };

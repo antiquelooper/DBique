@@ -18,7 +18,7 @@
 | 결과에서 찾기                     | 결과 표, Mongo 문서 보기             | `Ctrl+F` (기본)                                                              |
 | 셀 전체 값 보기                   | 결과 표                              | 셀 더블클릭                                                                  |
 | 결과 값 고치기 / 행 지우기 표시   | 결과 표, Mongo 문서 보기             | 셀 더블클릭 / `삭제`(`Delete`) ([결과 보기](04-results.md))                  |
-| 고친 내용 검토 후 적용            | 결과 표, Mongo 문서 보기             | `Ctrl+S` (기본)                                                              |
+| 결과 편집 내용 검토 후 적용       | 결과 표, Mongo 문서 보기             | `Ctrl+S` (기본)                                                              |
 | 탭 닫기                           | 탭 줄                                | 탭의 `×`, 마우스 가운데 버튼 클릭, `Ctrl+W` (기본)                           |
 | 닫은 탭 다시 열기                 | 워크스페이스                         | `Ctrl+Shift+T` (기본)                                                        |
 | 탭 정리(다른 탭 닫기, 핀 등)      | 탭 줄                                | 탭 우클릭 ([화면 구성](02-layout.md))                                        |
@@ -26,14 +26,14 @@
 | 탭 줄 좌우 이동                   | 탭 줄                                | 마우스 휠                                                                    |
 | 테이블, 컬렉션 열기               | 사이드바                             | 더블클릭 (또는 ▶ 버튼, 우클릭 → **탭에서 열기**(Open in tab))                |
 | Redis 키 열기                     | 사이드바                             | 더블클릭 (또는 ▶ 버튼)                                                       |
-| 커넥션 트리 거르기                | 사이드바                             | 검색 칸으로 `Ctrl+P` (기본), 지우고 트리로 `Esc` ([화면 구성](02-layout.md)) |
+| 커넥션 트리 필터                  | 사이드바                             | 검색 칸으로 `Ctrl+P` (기본), 지우고 트리로 `Esc` ([화면 구성](02-layout.md)) |
 | 키 검색 실행 / 해제               | Redis 키 검색 칸, 키 탭의 행 검색 칸 | `Enter` / `Esc`                                                              |
 | 이름, TTL 바로 적용               | 키 탭 위쪽 줄                        | 칸에서 `Enter`                                                               |
 | 우클릭 메뉴 고르기 / 닫기         | 메뉴                                 | 방향키와 `Enter` / `Esc`                                                     |
 | 패널 크기 조절                    | 경계선                               | 끌기, 포커스 후 방향키                                                       |
 | 패널 크기를 기본으로              | 경계선                               | 더블클릭                                                                     |
 | 대화 상자, 설정 화면 닫기         | 대화 상자, 설정 화면                 | `Esc`                                                                        |
-| 사용설명서 열기                   | 어디서나                             | `F1` (기본) 또는 사이드바 아래의 물음표 **도움말**(Help) 버튼                |
+| 사용 설명서 열기                  | 어디서나                             | `F1` (기본) 또는 사이드바 아래의 물음표 **도움말**(Help) 버튼                |
 | 사용설명서 닫기                   | 사용설명서 화면                      | **뒤로**(Back) 버튼 또는 `Esc`                                               |
 | 사용설명서 검색                   | 사용설명서 화면                      | `Ctrl+K` 또는 오른쪽 위 검색 칸, 고르기 `↑`/`↓`, 열기 `Enter`, 닫기 `Esc`    |
 | Redis CLI 한 줄 실행 / 줄바꿈     | Redis 탭 입력 줄                     | `Enter` / `Shift+Enter` (기본, [Redis](05-redis.md))                         |
@@ -61,7 +61,7 @@
 
 ![도움말 화면: 위에 탭과 검색 칸, 왼쪽에 고른 탭의 페이지와 지금 페이지의 절, 가운데 선택한 페이지, 오른쪽에 그 페이지의 목차](images/help.png)
 
-- **열기**: 사이드바 맨 아래의 물음표 모양 **도움말**(Help) 버튼(마우스를 올리면 `사용설명서 (F1)`(`User manual (F1)`)), 또는 `F1` 키(기본값, **설정 → 단축키**(Settings → Keyboard)에서 바꿀 수 있습니다)
+- **열기**: 사이드바 맨 아래의 물음표 모양 **도움말**(Help) 버튼(마우스를 올리면 `사용 설명서 (F1)`(`User manual (F1)`)), 또는 `F1` 키(기본값, **설정 → 단축키**(Settings → Keyboard)에서 바꿀 수 있습니다)
 - 설정 화면처럼 앱 전체를 덮습니다. 위 막대에 탭 **시작하기**(Getting started), **MySQL**, **MongoDB**, **Redis**, **AI**, **레퍼런스**(Reference)가 있고, 탭을 누르면 그 탭의 첫 페이지로 갑니다.
 - 왼쪽에는 고른 탭의 페이지가 나오고, 지금 페이지 아래에는 그 페이지의 절이 들여 쓰여 나옵니다. 지금 읽는 절이 표시되고, 절 이름을 누르면 그 절로 갑니다. 본문 위에는 `탭 / 페이지 제목`이 작게 보입니다.
 - 창이 넓으면 오른쪽에 **이 페이지의 목차**가 나옵니다. 지금 읽고 있는 절이 굵게 표시되고, 절 이름을 누르면 그 절로 갑니다. 창이 좁으면 목차는 숨겨집니다.
@@ -87,7 +87,7 @@
 
 ### 접속이 안 돼요
 
-결과 영역이나 사이드바, **테스트**(Test) 결과에 `커넥션 오류`(`Connection error`)가 나옵니다. 다음을 차례로 확인하세요.
+결과 영역이나 사이드바, **테스트**(Test) 결과에 `연결 오류`(`Connection error`)가 나옵니다. 다음을 차례로 확인하세요.
 
 1. **호스트(Host)와 포트(Port)**가 맞는지 확인합니다. 포트는 엔진 기본값(MySQL 3306, MongoDB 27017, Redis 6379)이 아닐 수 있습니다.
 2. 서버가 켜져 있고 이 컴퓨터에서 접근할 수 있는지 확인합니다. 방화벽, VPN, Docker 포트 매핑도 확인하세요.
@@ -100,22 +100,22 @@
 
 오류 종류가 **잘못된 입력**(Invalid input)인 메시지입니다.
 
-| 메시지                                                                                                      | 해결                                                                                                                                                                |
-| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Port is required`                                                                                          | 포트를 입력하세요(SRV는 제외).                                                                                                                                      |
-| `Redis database must be a non-negative number`                                                              | 커넥션의 데이터베이스(Database)에 Redis DB 번호(0, 1, 2…)만 적으세요.                                                                                               |
-| `Select a database to run the MongoDB command on`                                                           | 사이드바에서 MongoDB 데이터베이스를 고르거나 커넥션의 데이터베이스를 지정하세요.                                                                                    |
-| `line 3, column 9: …`                                                                                       | MongoDB 쿼리를 읽지 못했습니다. 메시지가 가리키는 줄과 칸을 확인하세요. 변수, 함수, 산술, 지원하지 않는 메서드는 쓸 수 없습니다. [쿼리 실행](03-query.md)을 보세요. |
-| `unexpected … after the end of the statement; separate statements with …`                                   | MongoDB 문장 사이에 `;`나 빈 줄을 넣으세요.                                                                                                                         |
-| `a command needs a name, e.g. {find: "users"}`                                                              | 빈 문서는 안 됩니다. 명령 이름이 첫 키인 문서를 적으세요.                                                                                                           |
-| `Enter a Redis command`                                                                                     | 에디터가 비어 있습니다.                                                                                                                                             |
-| `Unterminated double quote`, `Unterminated single quote`                                                    | Redis 명령의 따옴표를 닫으세요.                                                                                                                                     |
-| `Folder is not empty; move or delete its items first`                                                       | 폴더 안의 커넥션과 폴더를 먼저 옮기거나 삭제하세요.                                                                                                                 |
-| `A folder cannot be moved into itself or one of its subfolders`                                             | 다른 부모 폴더를 고르세요.                                                                                                                                          |
-| `Base URL must start with http:// or https://`                                                              | AI 설정의 Base URL을 고치세요.                                                                                                                                      |
-| `"…" already exists`, `A key named "…" already exists`                                                      | Redis에서 이미 있는 이름입니다. 다른 이름을 쓰세요.                                                                                                                 |
-| `TTL은 초 단위 정수이거나, 만료 없음은 -1입니다`(`TTL is a whole number of seconds, or -1 for no expiry`)   | TTL에는 정수 초나 `-1`만 적을 수 있습니다.                                                                                                                          |
-| `필드는 {"item": "W-001"}처럼 JSON 객체여야 합니다`(`Fields must be a JSON object, like {"item": "W-001"}`) | Stream 항목의 필드(Fields)를 JSON 객체로 적으세요.                                                                                                                  |
+| 메시지                                                                                                           | 해결                                                                                                                                                                |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Port is required`                                                                                               | 포트를 입력하세요(SRV는 제외).                                                                                                                                      |
+| `Redis database must be a non-negative number`                                                                   | 커넥션의 데이터베이스(Database)에 Redis DB 번호(0, 1, 2…)만 적으세요.                                                                                               |
+| `Select a database to run the MongoDB command on`                                                                | 사이드바에서 MongoDB 데이터베이스를 고르거나 커넥션의 데이터베이스를 지정하세요.                                                                                    |
+| `line 3, column 9: …`                                                                                            | MongoDB 쿼리를 읽지 못했습니다. 메시지가 가리키는 줄과 칸을 확인하세요. 변수, 함수, 산술, 지원하지 않는 메서드는 쓸 수 없습니다. [쿼리 실행](03-query.md)을 보세요. |
+| `unexpected … after the end of the statement; separate statements with …`                                        | MongoDB 문장 사이에 `;`나 빈 줄을 넣으세요.                                                                                                                         |
+| `a command needs a name, e.g. {find: "users"}`                                                                   | 빈 문서는 안 됩니다. 명령 이름이 첫 키인 문서를 적으세요.                                                                                                           |
+| `Enter a Redis command`                                                                                          | 에디터가 비어 있습니다.                                                                                                                                             |
+| `Unterminated double quote`, `Unterminated single quote`                                                         | Redis 명령의 따옴표를 닫으세요.                                                                                                                                     |
+| `Folder is not empty; move or delete its items first`                                                            | 폴더 안의 커넥션과 폴더를 먼저 옮기거나 삭제하세요.                                                                                                                 |
+| `A folder cannot be moved into itself or one of its subfolders`                                                  | 다른 부모 폴더를 고르세요.                                                                                                                                          |
+| `Base URL must start with http:// or https://`                                                                   | AI 설정의 Base URL을 고치세요.                                                                                                                                      |
+| `"…" already exists`, `A key named "…" already exists`                                                           | Redis에서 이미 있는 이름입니다. 다른 이름을 쓰세요.                                                                                                                 |
+| `TTL은 초 단위 정수로 입력하세요. 만료 없음은 -1입니다`(`TTL is a whole number of seconds, or -1 for no expiry`) | TTL에는 정수 초나 `-1`만 적을 수 있습니다.                                                                                                                          |
+| `필드는 {"item": "W-001"}처럼 JSON 객체여야 합니다`(`Fields must be a JSON object, like {"item": "W-001"}`)      | Stream 항목의 필드(Fields)를 JSON 객체로 적으세요.                                                                                                                  |
 
 ### 키링 오류가 나요
 
