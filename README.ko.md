@@ -20,7 +20,7 @@
 
 ![DBique: 커넥션 트리, MySQL 쿼리와 결과, Claude가 연결된 AI 패널](docs/images/screenshot.png)
 
-> **베타 (0.4.0)** 버전입니다. 아직 활발히 개발 중이라 다듬어지지 않은 곳이 있을 수 있습니다. 불편한 점은 [이슈](https://github.com/antiquelooper/DBique/issues)로 알려 주세요.
+> **베타 (0.5.0)** 버전입니다. 아직 활발히 개발 중이라 다듬어지지 않은 곳이 있을 수 있습니다. 불편한 점은 [이슈](https://github.com/antiquelooper/DBique/issues)로 알려 주세요.
 
 ## 설치
 
