@@ -41,7 +41,7 @@ SQLite 데이터베이스는 서버가 아니라 파일 하나입니다. DBique�
 - **현재 문장 EXPLAIN**(Explain current)은 `EXPLAIN QUERY PLAN`을 붙여 실행하고 실행 계획을 표(`id`, `parent`, `detail`)로 보여 줍니다. 문장 자체는 실행하지 않습니다.
 - **중지**(Stop)는 실행 중인 문장을 중단합니다. 그 문장은 `취소됨`(`Cancelled`)으로 남고, 뒤의 문장은 **오류가 나도 계속**을 켜 두었어도 실행하지 않습니다.
 - `.tables`, `.schema` 같은 sqlite3 셸 명령은 SQL이 아니라서 실행하지 않습니다. 오류가 대신 쓸 SQL을 알려 줍니다. 예: `SELECT name FROM sqlite_schema WHERE type='table'`, `PRAGMA table_info(<테이블>)`.
-- 다른 프로그램이 파일에 쓰는 중이면 5초까지 기다린 뒤 `database is locked` 오류가 납니다.
+- 다른 프로그램이 파일에 쓰는 중이면 잠금이 풀리기를 5초쯤(Windows에서는 7초 남짓) 기다리고, 그래도 안 풀리면 `database is locked` 오류가 납니다.
 - 외래 키 제약은 켜진 채로 열립니다(sqlite3 셸은 기본이 꺼짐). 그래서 셸에서는 되던 쓰기가 DBique에서는 `FOREIGN KEY constraint failed`로 거부될 수 있습니다. 끄려면 같은 실행 안에서 `PRAGMA foreign_keys = OFF;`를 먼저 실행하세요.
 - **쿼리 정렬**(Format query, 기본 `Alt+Shift+F`)은 SQLite 문법으로 정렬합니다.
 - 단축키는 **설정 → 단축키**(Settings → Keyboard)에 **SQLite** 묶음이 따로 있고, 기본 키는 MySQL과 같습니다([설정](10-settings.md)).

@@ -41,7 +41,7 @@ Running works as described in [Running queries](03-query.md): `Ctrl+Enter` runs 
 - **Explain current** runs `EXPLAIN QUERY PLAN` with the statement and shows the plan as a grid (`id`, `parent`, `detail`). The statement itself does not run.
 - **Stop** interrupts the running statement. It is logged as `Cancelled`, and the statements after it do not run, even with **Continue on errors**.
 - sqlite3 shell commands such as `.tables` or `.schema` are not SQL and do not run. The error says what SQL to use instead, for example `SELECT name FROM sqlite_schema WHERE type='table'` or `PRAGMA table_info(<table>)`.
-- If another program is writing to the file, DBique waits up to 5 seconds, then the statement fails with `database is locked`.
+- If another program is writing to the file, DBique waits about 5 seconds (a little over 7 on Windows) for the lock to clear, then the statement fails with `database is locked`.
 - Foreign key constraints are on (the sqlite3 shell has them off by default), so a write that works in the shell can fail here with `FOREIGN KEY constraint failed`. To turn them off, run `PRAGMA foreign_keys = OFF;` first in the same run.
 - **Format query** lays out the text by SQLite's rules (`Alt+Shift+F` by default).
 - Shortcuts have their own **SQLite** group in **Settings → Keyboard** ([Settings](10-settings.md)); the default keys are the same as MySQL's.
