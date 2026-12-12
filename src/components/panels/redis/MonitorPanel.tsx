@@ -54,7 +54,7 @@ export function MonitorPanel({ conn, active, host, font }: PanelProps) {
         />
         <button
           type="button"
-          className="btn"
+          className="btn ghost"
           disabled={shown.length === 0}
           onClick={() =>
             host.copy(

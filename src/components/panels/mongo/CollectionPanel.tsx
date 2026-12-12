@@ -116,7 +116,7 @@ export function CollectionPanel({ conn, db, props, active, host }: PanelProps) {
           title={t("mongo.coll.validation")}
           loading={validation.loading}
           actions={
-            <button type="button" className="btn compact" onClick={edit}>
+            <button type="button" className="btn compact ghost" onClick={edit}>
               {t("mongo.coll.validationEdit")}
             </button>
           }

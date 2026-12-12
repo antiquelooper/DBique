@@ -731,21 +731,27 @@ export function ConnectionTree({
         {empty ? (
           !error && (
             <div className="tree-empty">
-              <p>{t("tree.noConnections")}</p>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => actions.newConnection(null)}
-              >
-                <Icon name="plus" /> {t("shell.newConnection")}
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={actions.importConnections}
-              >
-                {t("conn.menu.import")}
-              </button>
+              <span className="tree-empty-tile">
+                <Icon name="database" />
+              </span>
+              <h2>{t("tree.noConnections")}</h2>
+              <p>{t("tree.noConnectionsHint")}</p>
+              <div className="tree-empty-actions">
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={() => actions.newConnection(null)}
+                >
+                  <Icon name="plus" /> {t("shell.newConnection")}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={actions.importConnections}
+                >
+                  {t("conn.menu.import")}
+                </button>
+              </div>
             </div>
           )
         ) : (
@@ -769,7 +775,9 @@ function Row({
   open,
   className,
   title,
+  tags,
   meta,
+  status,
   onClick,
   onDoubleClick,
   onContextMenu,
@@ -784,8 +792,12 @@ function Row({
   open?: boolean;
   className?: string;
   title?: string;
+  /** Small tags right after the name, such as PROD. */
+  tags?: ReactNode;
   /** Trailing detail such as a key count. */
   meta?: ReactNode;
+  /** At the row's far end: the connection's link dot. */
+  status?: ReactNode;
   onClick: () => void;
   onDoubleClick?: () => void;
   onContextMenu?: (e: MouseEvent) => void;
@@ -804,7 +816,7 @@ function Row({
       <button
         type="button"
         className="row-main"
-        style={{ paddingLeft: 4 + depth * 14 }}
+        style={{ paddingLeft: 6 + depth * 14 }}
         aria-expanded={open}
         title={title}
         onClick={onClick}
@@ -822,7 +834,9 @@ function Row({
               )
             : label}
         </span>
+        {tags}
         {meta !== undefined && <span className="row-meta">{meta}</span>}
+        {status}
       </button>
       {actions && <span className="row-actions">{actions}</span>}
     </div>
@@ -844,7 +858,7 @@ function Note({
   return (
     <li
       className={`tree-note${error ? " error" : ""}${wrap ? " wrap" : ""}`}
-      style={{ paddingLeft: 22 + depth * 14 }}
+      style={{ paddingLeft: 26 + depth * 14 }}
     >
       {children}
     </li>
@@ -1024,18 +1038,7 @@ function ConnectionItem({
       <Row
         depth={depth}
         open={open}
-        icon={
-          <span className="conn-icon">
-            <EngineIcon kind={conn.kind} />
-            {link && (
-              <span
-                className={`conn-link ${link}`}
-                role="img"
-                aria-label={t(LINK_LABEL[link])}
-              />
-            )}
-          </span>
-        }
+        icon={<EngineIcon kind={conn.kind} />}
         label={conn.name}
         match={ctx.filter?.re}
         className={
@@ -1055,8 +1058,16 @@ function ConnectionItem({
         title={[conn.file ?? connAddress(conn), link && t(LINK_LABEL[link])]
           .filter(Boolean)
           .join(" · ")}
-        // Read-only and SSH show in the status bar; the tree keeps only the Production warning.
-        meta={conn.production ? <ConnBadges conn={conn} prodOnly /> : undefined}
+        tags={<ConnBadges conn={conn} />}
+        status={
+          link && (
+            <span
+              className={`conn-link ${link}`}
+              role="img"
+              aria-label={t(LINK_LABEL[link])}
+            />
+          )
+        }
         onClick={() => {
           on.selectConnection(conn);
           // The first connection through an SSH tunnel asks whether to trust the server's host key.
@@ -1537,7 +1548,7 @@ function RedisBrowser({
     <ul>
       <li
         className="key-toolbar"
-        style={{ paddingLeft: 4 + depth * 14 }}
+        style={{ paddingLeft: 6 + depth * 14 }}
         onContextMenu={(e) => {
           // The search field keeps its own menu (copy, paste).
           if ((e.target as Element).closest("input")) return;

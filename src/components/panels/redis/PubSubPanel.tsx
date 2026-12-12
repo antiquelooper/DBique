@@ -96,7 +96,7 @@ export function PubSubPanel({ conn, active, host, font }: PanelProps) {
             onChange={(e) => setMatch(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && loadChannels()}
           />
-          <button type="button" className="btn" onClick={loadChannels}>
+          <button type="button" className="btn ghost" onClick={loadChannels}>
             {t("common.refresh")}
           </button>
         </div>
@@ -118,7 +118,7 @@ export function PubSubPanel({ conn, active, host, font }: PanelProps) {
                   <td>
                     <button
                       type="button"
-                      className="btn compact"
+                      className="btn compact ghost"
                       onClick={() => {
                         setTarget(c.name);
                         setAsPattern(false);
@@ -195,7 +195,7 @@ export function PubSubPanel({ conn, active, host, font }: PanelProps) {
         )}
         <button
           type="button"
-          className="btn"
+          className="btn ghost"
           disabled={stream.lines.length === 0}
           onClick={() =>
             host.copy(

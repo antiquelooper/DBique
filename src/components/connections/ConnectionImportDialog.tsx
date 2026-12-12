@@ -43,7 +43,7 @@ export function ConnectionImportDialog({
       actions={
         <>
           <span className="spacer" />
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button

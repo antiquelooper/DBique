@@ -272,7 +272,7 @@ export function RowDialog({
       onSubmit={save}
       actions={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {tr("common.cancel")}
           </button>
           <button type="submit" className="btn primary" disabled={busy}>
@@ -571,7 +571,7 @@ export function NewKeyDialog({
         onSubmit={save}
         actions={
           <>
-            <button type="button" className="btn" onClick={onClose}>
+            <button type="button" className="btn ghost" onClick={onClose}>
               {tr("common.cancel")}
             </button>
             <button

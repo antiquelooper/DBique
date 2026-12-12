@@ -18,6 +18,8 @@ const PATHS = {
   update:
     "M8 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM8 4.5v6M5.5 8.5 8 11l2.5-2.5",
   info: "M8 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM8 7.2v4.3M8 4.8v.1",
+  // A triangle with a bang: the destructive confirm's tile.
+  alert: "M8 2.3 14.4 13.3H1.6zM8 6.4v3.2M8 11.4v.1",
   edit: "M10.5 2.5l3 3L6 13H3v-3zM9 4l3 3",
   trash: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5",
   refresh: "M13 8a5 5 0 1 1-1.6-3.7M13.2 2.5v3h-3",

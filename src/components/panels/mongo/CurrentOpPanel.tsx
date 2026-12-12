@@ -118,7 +118,7 @@ export function CurrentOpPanel({ conn, active, host }: PanelProps) {
                   <td className="actions">
                     <button
                       type="button"
-                      className="btn compact"
+                      className="btn compact ghost"
                       onClick={() => host.copy(op.raw, t("mongo.op.copyWhat"))}
                     >
                       {t("mongo.op.copyJson")}

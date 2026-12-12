@@ -87,7 +87,7 @@ export function PanelBar({
       {loading && <span className="muted">{t("common.loading")}</span>}
       <span className="spacer" />
       {children}
-      <button type="button" className="btn compact" onClick={onRefresh}>
+      <button type="button" className="btn compact ghost" onClick={onRefresh}>
         <Icon name="refresh" />
         {t("common.refresh")}
       </button>

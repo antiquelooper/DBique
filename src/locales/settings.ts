@@ -94,8 +94,8 @@ export const en = {
   "ai.copied": "Copied",
   "ai.generating": "Generating…",
   "ai.compose": "Message to the AI assistant",
-  "ai.composeHint":
-    "Ask a question or for a query…\n(Enter sends, Shift+Enter adds a line)",
+  "ai.composeHint": "Ask a question or for a query…",
+  "ai.composeKeys": "Enter sends, Shift+Enter adds a line",
   "ai.composeNoConn": "Select a connection first",
   "ai.send": "Send",
   "ai.sendTip": "Send (Enter)",
@@ -202,8 +202,8 @@ export const ko: Record<keyof typeof en, string> = {
   "ai.copied": "복사됨",
   "ai.generating": "생성 중…",
   "ai.compose": "AI 어시스턴트에게 보낼 메시지",
-  "ai.composeHint":
-    "질문이나 원하는 쿼리를 적어 주세요…\n(Enter: 보내기, Shift+Enter: 줄 바꿈)",
+  "ai.composeHint": "질문이나 원하는 쿼리를 적어 주세요…",
+  "ai.composeKeys": "Enter: 보내기, Shift+Enter: 줄 바꿈",
   "ai.composeNoConn": "먼저 커넥션을 고르세요",
   "ai.send": "보내기",
   "ai.sendTip": "보내기 (Enter)",

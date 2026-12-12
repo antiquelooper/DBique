@@ -48,14 +48,14 @@ export function UsersPanel({ conn, host, font }: PanelProps) {
         <span className="spacer" />
         <button
           type="button"
-          className="btn compact"
+          className="btn compact ghost"
           onClick={() => setCreating(true)}
         >
           {t("panels.users.new")}
         </button>
         <button
           type="button"
-          className="btn compact"
+          className="btn compact ghost"
           disabled={users.loading}
           onClick={() => {
             void users.reload();
@@ -140,7 +140,7 @@ export function UsersPanel({ conn, host, font }: PanelProps) {
                   <span className="spacer" />
                   <button
                     type="button"
-                    className="btn compact"
+                    className="btn compact ghost"
                     disabled={!granted}
                     onClick={() =>
                       host.newQuery(conn.id, granted?.script ?? "")
@@ -150,7 +150,7 @@ export function UsersPanel({ conn, host, font }: PanelProps) {
                   </button>
                   <button
                     type="button"
-                    className="btn compact"
+                    className="btn compact ghost"
                     disabled={!granted}
                     onClick={() =>
                       host.copy(

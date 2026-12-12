@@ -58,7 +58,7 @@ export function ClientsPanel({ conn, active, host, font }: PanelProps) {
   return (
     <PanelRoot font={font}>
       <div className="rp-bar">
-        <button type="button" className="btn" onClick={load}>
+        <button type="button" className="btn ghost" onClick={load}>
           {t("common.refresh")}
         </button>
         <AutoRefreshControl auto={auto} />

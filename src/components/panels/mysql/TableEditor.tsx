@@ -248,7 +248,7 @@ function ColumnRow({
       <td className="actions">
         <button
           type="button"
-          className="btn compact"
+          className="btn compact ghost"
           aria-label={t("panels.edit.moveColUp", { name: label })}
           title={t("panels.edit.moveUp")}
           disabled={index === 0}
@@ -258,7 +258,7 @@ function ColumnRow({
         </button>
         <button
           type="button"
-          className="btn compact"
+          className="btn compact ghost"
           aria-label={t("panels.edit.moveColDown", { name: label })}
           title={t("panels.edit.moveDown")}
           disabled={index === count - 1}
@@ -459,7 +459,7 @@ function ColumnRow({
       <td className="actions">
         <button
           type="button"
-          className="btn compact"
+          className="btn compact ghost"
           aria-label={t(
             c.dropped
               ? "panels.edit.keepColumn"
@@ -534,7 +534,7 @@ export function ColumnsEditor({
       <div className="my-addrow">
         <button
           type="button"
-          className="btn compact"
+          className="btn compact ghost"
           onClick={() => update((s) => addColumn(s, target))}
         >
           {t("panels.edit.addColumn")}
@@ -659,7 +659,7 @@ function IndexForm({
               <td className="actions">
                 <button
                   type="button"
-                  className="btn compact"
+                  className="btn compact ghost"
                   aria-label={t("panels.edit.moveIndexColUp")}
                   disabled={i === 0}
                   onClick={() => move(i, -1)}
@@ -668,7 +668,7 @@ function IndexForm({
                 </button>
                 <button
                   type="button"
-                  className="btn compact"
+                  className="btn compact ghost"
                   aria-label={t("panels.edit.moveIndexColDown")}
                   disabled={i === draft.parts.length - 1}
                   onClick={() => move(i, 1)}
@@ -719,7 +719,7 @@ function IndexForm({
               <td className="actions">
                 <button
                   type="button"
-                  className="btn compact"
+                  className="btn compact ghost"
                   aria-label={t("panels.edit.removeFromIndex")}
                   onClick={() =>
                     setDraft({
@@ -738,7 +738,7 @@ function IndexForm({
       <div className="my-addrow">
         <button
           type="button"
-          className="btn compact"
+          className="btn compact ghost"
           disabled={live.length === 0}
           onClick={() => {
             const unused = live.find(
@@ -757,7 +757,7 @@ function IndexForm({
           {t("panels.edit.addIndexColumn")}
         </button>
         <span className="spacer" />
-        <button type="button" className="btn compact" onClick={onCancel}>
+        <button type="button" className="btn compact ghost" onClick={onCancel}>
           {t("common.cancel")}
         </button>
         <button
@@ -851,7 +851,7 @@ export function IndexesEditor({
                 <td className="actions">
                   <button
                     type="button"
-                    className="btn compact"
+                    className="btn compact ghost"
                     disabled={i.dropped || i.parts.some((p) => p.col === null)}
                     title={t(
                       i.parts.some((p) => p.col === null)
@@ -864,7 +864,7 @@ export function IndexesEditor({
                   </button>
                   <button
                     type="button"
-                    className="btn compact"
+                    className="btn compact ghost"
                     aria-label={t(
                       i.dropped
                         ? "panels.edit.keepIndex"
@@ -908,7 +908,7 @@ export function IndexesEditor({
         <div className="my-addrow">
           <button
             type="button"
-            className="btn compact"
+            className="btn compact ghost"
             onClick={() =>
               setForm({
                 uid: null,

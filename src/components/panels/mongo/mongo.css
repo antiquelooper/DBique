@@ -17,9 +17,9 @@
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  min-height: calc(var(--fs) * 38 / 13);
-  padding: 4px 12px;
+  gap: 6px;
+  min-height: calc(var(--fs) * 40 / 13);
+  padding: 4px 12px 4px 14px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -35,6 +35,7 @@
 }
 
 .mp-title {
+  color: var(--text-strong);
   font-weight: 600;
 }
 
@@ -64,15 +65,16 @@
 }
 
 .mp-card {
-  padding: 8px 12px;
+  padding: 10px 14px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-alt);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
 }
 
 .mp-card h3 {
   margin: 0 0 6px;
-  font-size: inherit;
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
   font-weight: 600;
 }
 
@@ -108,12 +110,15 @@
   vertical-align: top;
 }
 
+/* A header row is a quiet label row over the data, not a filled bar. */
 .mp-table th {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--panel);
-  font-weight: 600;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -140,19 +145,23 @@
 }
 
 .mp-chip {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  height: calc(var(--fs) * 18 / 13);
   margin: 0 4px 2px 0;
-  padding: 0 7px;
-  border-radius: 10px;
+  padding: 0 6px;
+  border-radius: 4px;
   background: var(--hover);
   color: var(--muted);
-  font-size: calc(var(--fs) * 12 / 13);
+  font-size: calc(var(--fs) * 11 / 13);
+  font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
 }
 
 .mp-chip.accent {
-  background: var(--accent-soft);
-  color: var(--text);
+  background: var(--sel);
+  color: var(--text-strong);
 }
 
 .mp-share {
@@ -169,7 +178,7 @@
 .mp-share > span {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--muted);
 }
 
 /* Server status, collection info and New user */
@@ -195,7 +204,7 @@
 /* A card that needs attention: tinted, with a coloured edge (the text colour stays readable). */
 .mp-card.is-warn {
   border-color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 12%, var(--bg-alt));
+  background: color-mix(in srgb, var(--warn) 12%, var(--panel));
 }
 
 .mp-card.is-danger {
@@ -214,7 +223,7 @@
 .mp-bar-fill > span {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--muted);
 }
 
 .mp-card.is-warn .mp-bar-fill > span {
@@ -234,7 +243,7 @@
 
 .mp-spark polyline {
   fill: none;
-  stroke: var(--accent);
+  stroke: var(--muted);
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
 }
@@ -249,7 +258,8 @@
   align-items: center;
   gap: 8px;
   margin: 0 0 8px;
-  font-size: inherit;
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
   font-weight: 600;
 }
 
@@ -281,22 +291,23 @@
 
 .mp-stats dd {
   margin: 0;
+  color: var(--text-strong);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
 
 .mp-table tr.selected td {
-  background: var(--accent-soft);
+  background: var(--sel);
 }
 
 /* Also used inside the confirm dialog, which is outside .mp. */
 .mp-pre {
   display: block;
   margin: 8px 0 0;
-  padding: 8px 12px;
+  padding: 10px 12px;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--bg-alt);
   font-family: var(--font-mono-base);
   white-space: pre;

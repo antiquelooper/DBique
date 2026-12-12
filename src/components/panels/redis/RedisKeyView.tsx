@@ -420,7 +420,7 @@ export function RedisKeyView({
           <div className="key-bar">
             <button
               type="button"
-              className="btn compact"
+              className="btn compact ghost"
               onClick={() => setDialog({ type: "row", row: null })}
             >
               <Icon name="plus" />
@@ -681,7 +681,7 @@ function ValueEditor({
             </button>
             <button
               type="button"
-              className="btn"
+              className="btn ghost"
               onClick={() => {
                 setDraft(null);
                 setError(null);

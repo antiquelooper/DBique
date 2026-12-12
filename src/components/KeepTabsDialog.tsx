@@ -21,17 +21,20 @@ export function KeepTabsDialog({
   return (
     <Modal
       title={t("tabs.keepTitle")}
+      className="confirm"
+      closeButton={false}
       onClose={onCancel}
       onSubmit={() => onChoose("always")}
       actions={
         <>
           <button
             type="button"
-            className="btn"
+            className="btn ghost"
             onClick={() => onChoose("never")}
           >
             {t("tabs.keepNever")}
           </button>
+          <span className="spacer" />
           {/* The choice that decides nothing for later has the focus: a stray Enter should not turn saving on or off for good. */}
           <button
             ref={notNow}

@@ -139,7 +139,7 @@ export function MysqlRestoreDialog({
       }
       actions={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {tr("common.cancel")}
           </button>
           <button

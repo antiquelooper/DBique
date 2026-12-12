@@ -171,7 +171,7 @@ export function NewTablePanel({
           <span className="spacer" />
           <button
             type="button"
-            className="btn compact"
+            className="btn compact ghost"
             disabled={busy || !dirty}
             onClick={() => {
               setName("");

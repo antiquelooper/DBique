@@ -281,7 +281,7 @@ export function SchemaSyncDialog({
         <>
           <button
             type="button"
-            className="btn"
+            className="btn ghost"
             onClick={
               applying
                 ? () =>
@@ -387,14 +387,14 @@ export function SchemaSyncDialog({
             <span className="spacer" />
             <button
               type="button"
-              className="btn compact"
+              className="btn compact ghost"
               onClick={() => tick(items, true)}
             >
               {t("menus.syncSelectAll")}
             </button>
             <button
               type="button"
-              className="btn compact"
+              className="btn compact ghost"
               onClick={() => tick(items, false)}
             >
               {t("menus.syncClear")}

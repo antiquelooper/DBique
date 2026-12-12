@@ -55,7 +55,7 @@ export function ServerPanel({ conn, active, font }: PanelProps) {
         <AutoRefreshControl auto={auto} />
         <button
           type="button"
-          className="btn compact"
+          className="btn compact ghost"
           disabled={loading}
           onClick={() => void reload()}
         >
@@ -112,7 +112,7 @@ export function ServerPanel({ conn, active, font }: PanelProps) {
                 <button
                   key={s}
                   type="button"
-                  className="btn compact toggle"
+                  className="btn compact toggle ghost"
                   aria-pressed={scope === s}
                   onClick={() => setScope(s)}
                 >

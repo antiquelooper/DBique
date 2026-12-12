@@ -207,7 +207,7 @@ export function NewUserDialog({
       onSubmit={() => void submit()}
       actions={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button type="submit" className="btn primary" disabled={busy}>
@@ -219,6 +219,7 @@ export function NewUserDialog({
       <div className="field">
         <label htmlFor={`${id}-user`}>{t("panels.myUser.user")}</label>
         <input
+          type="text"
           id={`${id}-user`}
           value={user}
           required
@@ -232,6 +233,7 @@ export function NewUserDialog({
       <div className="field">
         <label htmlFor={`${id}-host`}>{t("panels.myUser.host")}</label>
         <input
+          type="text"
           id={`${id}-host`}
           value={userHost}
           required
@@ -319,7 +321,7 @@ export function NewUserDialog({
           <button
             key={p.label}
             type="button"
-            className="btn compact"
+            className="btn compact ghost"
             onClick={() =>
               setPrivileges(
                 p.privileges.filter((x) => x === ALL || valid.includes(x)),
@@ -331,7 +333,7 @@ export function NewUserDialog({
         ))}
         <button
           type="button"
-          className="btn compact"
+          className="btn compact ghost"
           onClick={() => setPrivileges([])}
         >
           {t("panels.myUser.none")}

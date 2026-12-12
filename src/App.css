@@ -14,40 +14,61 @@
   --font-mono: var(--font-mono-base);
   /* Base font size; text and text-bearing controls scale from the nearest panel's value. */
   --fs: 13px;
-  /* The status bar and the sidebar footer beside it: fixed, so the two line up whatever each
-     panel's font size is. */
-  --bar-h: 40px;
-  /* The palette follows GitHub's review screens (Primer): cool neutral panels around a white
-     content area. Green, red and amber mean change state and outcome only. */
+  /* A calm neutral palette: warm grey layers split by hairlines, a rounded hover, and no hue in
+     the chrome. The one action color is an inverted neutral (--primary: a dark button on light,
+     a light one on dark), so nothing here is blue; blue survives only in the engine logos.
+     Green, red and amber mean change state and outcome only. */
+  /* The page: editor area, grid, dialog bodies. */
   --bg: #ffffff;
-  /* Insets (code blocks, card footers) follow the panel color. */
-  --bg-alt: var(--panel);
-  --panel: #f6f8fa;
-  --hover: #eaeef2;
-  --border: #d0d7de;
-  --text: #1f2328;
-  --muted: #59636e;
-  --faint: #818b98;
-  --accent: #0969da;
-  /* Fills behind white text; dark mode needs a deeper blue/red/green than its text colors. */
-  --accent-fill: var(--accent);
-  --accent-soft: rgba(9, 105, 218, 0.12);
-  --radius: 4px;
-  --radius-lg: 6px;
-  --danger: #cf222e;
-  --danger-fill: var(--danger);
-  --danger-soft: rgba(207, 34, 46, 0.08);
+  /* Sidebar, AI panel and headers sit one step off the page. */
+  --panel: #f7f7f5;
+  /* Insets under the page: code blocks, wells, card footers. */
+  --bg-alt: #f1f1ef;
+  /* Floating surfaces (menus, modals, cards, notices): lighter than the page in dark mode so
+     they lift without a hard shadow. */
+  --raise: #ffffff;
+  /* Text fields: white in light, the inset ground in dark. */
+  --field: #ffffff;
+  /* The query editor card. Monaco's background is this value (monaco.ts). */
+  --code: #f7f6f3;
+  --hover: rgba(55, 53, 47, 0.06);
+  /* Pressed buttons and the secondary button's hover. */
+  --press: rgba(55, 53, 47, 0.11);
+  /* Selected rows, pressed toggles, menu hover: a neutral fill instead of an accent. */
+  --sel: rgba(55, 53, 47, 0.08);
+  --border: rgba(55, 53, 47, 0.09);
+  /* Field borders and the outlines of floating cards. */
+  --border-strong: rgba(55, 53, 47, 0.17);
+  --text: #37352f;
+  --text-strong: #1f1e1b;
+  --muted: #66645f;
+  --faint: #777570;
+  /* The one primary action per area, with the text on it. */
+  --primary: #2f2e2b;
+  --primary-fg: #ffffff;
+  --primary-hover: #1f1e1b;
+  /* The 2px focus outline: neutral, so it never reads as a selection color. */
+  --ring: rgba(55, 53, 47, 0.55);
+  --radius: 6px;
+  --radius-lg: 10px;
+  --danger: #c93b33;
+  /* Fill behind white text on destructive and stop buttons. */
+  --danger-fill: #c93b33;
+  --danger-soft: rgba(235, 87, 87, 0.1);
+  /* Production: the PROD tag's text and background. */
+  --prod: #b3261e;
+  --prod-soft: rgba(235, 87, 87, 0.12);
   /* Result cells changed but not applied, and rows marked for deletion. */
-  --edited: #fff8c5;
-  --deleted-row: #ffebe9;
+  --edited: rgba(240, 185, 60, 0.24);
+  --deleted-row: rgba(235, 87, 87, 0.1);
   /* Find-in-results matches and the one being stepped to. */
-  --find: #ffe9a8;
-  --find-current: #ffc04d;
-  --ok: #1a7f37;
-  --ok-soft: rgba(26, 127, 55, 0.1);
+  --find: rgba(240, 185, 60, 0.3);
+  --find-current: rgba(240, 185, 60, 0.6);
+  --ok: #2e9e6b;
+  --ok-soft: rgba(46, 158, 107, 0.1);
   --overlay-shadow:
-    0 8px 24px rgba(1, 4, 9, 0.18), 0 1px 3px rgba(1, 4, 9, 0.12);
-  --warn: #9a6700;
+    0 1px 2px rgba(15, 15, 15, 0.07), 0 6px 18px rgba(15, 15, 15, 0.1);
+  --warn: #8a5f00;
   --mysql: #4479a1;
   --postgres: #4169e1;
   --sqlite: #003b57;
@@ -55,9 +76,11 @@
   --redis: #ff4438;
   /* BSON value colors in the MongoDB document view: the editor's number, string and keyword
      colors (monaco.ts), so a value reads the same as in the query and the value panel. */
-  --bson-num: #0550ae;
-  --bson-str: #0a3069;
-  --bson-kw: #8250df;
+  --bson-num: #b23a0a;
+  --bson-str: #1e6b38;
+  --bson-kw: #7a3db8;
+  /* A text cursor in the strong text color, like the editor's. */
+  caret-color: var(--text-strong);
   color-scheme: light;
   font-family: var(--font-ui);
   font-size: var(--fs);
@@ -69,41 +92,53 @@
 /* theme.ts sets data-theme="dark" on <html> for Dark, and for System while the OS is dark. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  /* Near-black neutral ground (zinc greys), panels a step lighter, near-white text: the dark of
-     T3 Code-style tools rather than GitHub's dimmed blue-gray, which read washed out.
-     --bg matches the dbique-dark Monaco theme (monaco.ts) so the editor blends in. */
-  --bg: #0a0a0b;
-  --bg-alt: var(--panel);
-  --panel: #131315;
-  --hover: #1f1f23;
-  --border: #2a2a2e;
-  --text: #e6edf3;
-  --muted: #a1a1aa;
-  --faint: #71717a;
-  --accent: #6cb6ff;
-  --accent-fill: #316dca;
-  --accent-soft: rgba(83, 155, 245, 0.22);
-  --danger: #f47067;
-  --danger-fill: #b8403b;
-  --danger-soft: rgba(244, 112, 103, 0.12);
-  --edited: #38311e;
-  --deleted-row: #45282a;
-  --find: #5a4c1a;
-  --find-current: #8a6a12;
-  --ok: #57ab5a;
-  --ok-soft: rgba(87, 171, 90, 0.12);
-  /* A black ground swallows a soft shadow; overlays need a deeper one to lift. */
-  --overlay-shadow: 0 8px 24px rgba(0, 0, 0, 0.7), 0 1px 3px rgba(0, 0, 0, 0.6);
-  --warn: #c69026;
+  /* Dark is the design reference: a neutral near-black page (#191919), the sidebar one step
+     lighter, floating surfaces lighter still, and a slightly darker editor card. Layers are
+     told apart by value and hairlines, not by hue. The window itself is painted --bg from the
+     first frame (lib.rs). */
+  --bg: #191919;
+  --panel: #202020;
+  --bg-alt: #161616;
+  --raise: #272727;
+  --field: #161616;
+  --code: #1e1e1e;
+  --hover: rgba(255, 255, 255, 0.055);
+  --press: rgba(255, 255, 255, 0.095);
+  --sel: rgba(255, 255, 255, 0.09);
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.13);
+  --text: #d4d4d4;
+  --text-strong: #ededed;
+  --muted: #9b9b9b;
+  --faint: #858585;
+  --primary: #e8e6e3;
+  --primary-fg: #191919;
+  --primary-hover: #ffffff;
+  --ring: rgba(255, 255, 255, 0.55);
+  --danger: #f2766e;
+  --danger-fill: #c9463d;
+  --danger-soft: rgba(235, 87, 87, 0.13);
+  --prod: #ff8f86;
+  --prod-soft: rgba(235, 87, 87, 0.16);
+  --edited: rgba(229, 184, 76, 0.15);
+  --deleted-row: rgba(235, 87, 87, 0.13);
+  --find: rgba(229, 184, 76, 0.22);
+  --find-current: rgba(229, 184, 76, 0.45);
+  --ok: #4db783;
+  --ok-soft: rgba(77, 183, 131, 0.13);
+  /* A dark ground swallows a soft shadow; overlays need a deeper one to lift. */
+  --overlay-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.32);
+  --warn: #e5b84c;
   /* The brand #4479a1 is too dim on the dark panel for the thin-lined dolphin. */
   --mysql: #6fa3d1;
   /* The brand #4169e1 is dark against the panel; the elephant needs a lighter blue to read. */
   --postgres: #7c9cf5;
   /* The brand #003b57 is navy, close to the dark panel itself; this is the feather's light blue. */
   --sqlite: #5eb1e0;
-  --bson-num: #6cb6ff;
-  --bson-str: #96d0ff;
-  --bson-kw: #b083f0;
+  --bson-num: #f2a97c;
+  --bson-str: #93ce9f;
+  --bson-kw: #c9a0f0;
 }
 
 /* Korean wraps between words, not inside them ("데이터베이|스"); long tokens may still break. */
@@ -141,8 +176,36 @@ samp {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ring);
   outline-offset: -2px;
+}
+
+/* A selection must show on both grounds without borrowing a hue. */
+::selection {
+  background: color-mix(in srgb, var(--text) 22%, transparent);
+}
+
+/* Neutral scrollbars: a rounded thumb that darkens on hover, no arrows and no track. The inset
+   border keeps the thumb thinner than its gutter. */
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 20%, transparent);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text) 34%, transparent);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .sr-only {
@@ -229,9 +292,7 @@ samp {
   user-select: none;
 }
 
-.sidebar-header,
-.toolbar,
-.ai-header {
+.toolbar {
   display: flex;
   flex: none;
   align-items: center;
@@ -242,7 +303,7 @@ samp {
   background: var(--panel);
 }
 
-/* Splitters: a 1px line with a wider invisible grab area and an accent line while active. */
+/* Splitters: a 1px line with a wider invisible grab area and a stronger line while active. */
 .splitter {
   position: relative;
   z-index: 5;
@@ -284,24 +345,35 @@ samp {
 }
 
 .splitter:hover::after {
-  background: var(--accent-fill);
+  background: var(--border-strong);
   transition: background-color 0.1s 0.2s;
 }
 
 .splitter[data-dragging]::after,
 .splitter:focus-visible::after {
-  background: var(--accent-fill);
+  background: var(--faint);
 }
 
 .splitter:focus-visible {
   outline: none;
 }
 
+/* The sidebar's title row: no rule under it, the tree starts right below. Same height as the tab
+   strip so the two read as one line across the window. */
+.sidebar-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  height: calc(var(--fs) * 38 / 13);
+  padding: 0 8px 0 16px;
+}
+
 .sidebar-title {
   flex: 1;
   font-size: calc(var(--fs) * 12 / 13);
   font-weight: 600;
-  color: var(--text);
+  color: var(--muted);
 }
 
 .workspace {
@@ -341,21 +413,29 @@ samp {
   background: var(--hover);
   color: var(--muted);
   font-size: calc(var(--fs) * 12 / 13);
+  font-weight: 500;
   white-space: nowrap;
 }
 
-.btn.toggle[aria-pressed="true"] {
-  border-color: transparent;
-  background: var(--accent-soft);
-}
-
-.toggle .icon {
-  color: var(--accent);
+/* The query editor sits in a rounded card with its header row (the connection, the actions) on
+   top; Monaco paints the card's own ground. */
+.editor-card {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: calc(var(--fs) * 36 / 13 + 80px);
+  margin: 12px 12px 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--code);
+  /* Its header drops the Run label when the card gets narrow (History open beside it). */
+  container: editor-card / inline-size;
 }
 
 .editor {
   flex: 1 1 0;
-  min-height: 80px;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -378,21 +458,6 @@ samp {
   color: var(--faint);
 }
 
-.statusbar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 14px;
-  height: var(--bar-h);
-  padding: 0 12px;
-  border-top: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--muted);
-  font-size: calc(var(--fs) * 12 / 13);
-  white-space: nowrap;
-  user-select: none;
-}
-
 .empty {
   display: flex;
   flex: 1;
@@ -405,28 +470,43 @@ samp {
 
 .empty h1 {
   margin: 0;
-  font-size: calc(var(--fs) * 20 / 13);
+  font-size: calc(var(--fs) * 14 / 13);
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-strong);
 }
 
 .empty p {
+  max-width: calc(var(--fs) * 300 / 13);
   margin: 0 0 12px;
+  line-height: 1.5;
+  text-align: center;
 }
 
 /* Controls */
 
+/* Buttons: the default is a soft neutral fill with no border, `primary` the inverted neutral
+   (one per area), `danger` a red fill for destructive and stop actions, `ghost` no fill until
+   hover (toolbars). The icon is muted and turns to the text color on hover; each variant sets
+   its icon color through --btn-icon so one `.icon` rule serves them all. */
 .btn {
+  --btn-icon: var(--muted);
   display: inline-flex;
   flex: none;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  height: calc(var(--fs) * 26 / 13);
-  padding: 0 10px;
-  border: 1px solid var(--border);
+  height: calc(var(--fs) * 28 / 13);
+  padding: 0 11px;
+  border: 0;
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--hover);
+  color: var(--text);
+  font-weight: 500;
   white-space: nowrap;
+}
+
+.btn .icon {
+  color: var(--btn-icon);
 }
 
 .btn.compact {
@@ -435,50 +515,97 @@ samp {
 }
 
 .btn.square {
-  justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: calc(var(--fs) * 28 / 13);
   padding: 0;
 }
 
 .btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
 .btn:hover:not(:disabled) {
+  --btn-icon: var(--text);
+  background: var(--press);
+}
+
+.btn:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+}
+
+.btn.ghost {
+  background: transparent;
+}
+
+.btn.ghost:hover:not(:disabled) {
   background: var(--hover);
 }
 
-/* Fills only on enabled buttons: a disabled one falls back to the plain faded button, since a
-   faded red or blue reads as pink or pale rather than as "not yet". */
-.btn.primary:enabled {
-  border-color: var(--accent-fill);
-  background: var(--accent-fill);
-  color: #ffffff;
+.btn.ghost:active:not(:disabled) {
+  background: var(--press);
+}
+
+.btn.primary {
+  --btn-icon: var(--primary-fg);
+  background: var(--primary);
+  color: var(--primary-fg);
+  font-weight: 600;
 }
 
 .btn.primary:hover:not(:disabled) {
-  background: var(--accent-fill);
-  filter: brightness(1.08);
+  --btn-icon: var(--primary-fg);
+  background: var(--primary-hover);
 }
 
-.btn.danger:enabled {
-  border-color: var(--danger-fill);
+.btn.primary:active:not(:disabled) {
+  filter: brightness(0.9);
+}
+
+.btn.danger {
+  --btn-icon: #ffffff;
   background: var(--danger-fill);
   color: #ffffff;
+  font-weight: 600;
+}
+
+/* A disabled red button is a pale red tint, not a faded fill: a half-transparent red reads as
+   pink rather than as "not yet". */
+.btn.danger:disabled {
+  --btn-icon: currentcolor;
+  background: color-mix(in srgb, var(--danger-fill) 20%, transparent);
+  color: color-mix(in srgb, var(--danger) 62%, var(--faint));
+  opacity: 1;
 }
 
 .btn.danger:hover:not(:disabled) {
+  --btn-icon: #ffffff;
   background: var(--danger-fill);
-  filter: brightness(1.08);
+  filter: brightness(1.1);
 }
 
+.btn.danger:active:not(:disabled) {
+  background: var(--danger-fill);
+  filter: brightness(0.9);
+}
+
+/* A toggle button is pressed in a neutral fill; the icon turns to the strong text color. */
+.btn.toggle[aria-pressed="true"] {
+  --btn-icon: var(--text-strong);
+  background: var(--sel);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-strong);
+}
+
+.btn.toggle[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--press);
+}
+
+/* No fill, a rounded hover and a neutral pressed state. */
 .icon-btn {
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
   border-radius: var(--radius);
@@ -486,21 +613,44 @@ samp {
   color: var(--muted);
 }
 
-/* Mixed from the text color, not --hover: rows use --hover too, so an icon on a hovered row
-   showed no highlight of its own. */
 .icon-btn:hover {
-  background: color-mix(in srgb, var(--text) 12%, transparent);
+  background: var(--hover);
   color: var(--text);
 }
 
+/* Rows and tabs hover with --hover themselves, so an icon on one needs a stronger fill to show
+   its own. :where keeps this no more specific than the plain hover rule. */
+:where(.row, .tab) .icon-btn:hover {
+  background: var(--press);
+}
+
+.icon-btn:active {
+  background: var(--press);
+}
+
 .icon-btn.danger:hover {
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  background: var(--danger-soft);
   color: var(--danger);
 }
 
 .icon-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.45;
   pointer-events: none;
+}
+
+/* Fields: a 1px strong border on the field ground. Hover darkens the border; focus draws the
+   2px ring flush against it (offset 0). Boxes that style themselves (.key-field, .value-text,
+   .rows-cell, ...) get the same hover and ring at the end of this file, after their own rules. */
+input[type="text"],
+input[type="password"],
+input[type="number"],
+input[type="url"],
+select,
+.field textarea {
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--field);
 }
 
 input[type="text"],
@@ -509,22 +659,33 @@ input[type="number"],
 input[type="url"],
 select {
   height: calc(var(--fs) * 28 / 13);
-  min-width: 0;
   padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
 }
 
-input:focus,
+.field textarea {
+  padding: 6px 8px;
+}
+
+input[type="text"]:hover,
+input[type="password"]:hover,
+input[type="number"]:hover,
+input[type="url"]:hover,
+select:hover {
+  border-color: color-mix(in srgb, var(--text) 32%, transparent);
+}
+
+input[type="text"]:focus,
+input[type="password"]:focus,
+input[type="number"]:focus,
+input[type="url"]:focus,
 select:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
 }
 
-input:disabled {
-  opacity: 0.5;
+input:disabled,
+select:disabled {
+  opacity: 0.45;
 }
 
 /* The dark select popup draws a disabled option like any other unless told otherwise. */
@@ -537,13 +698,136 @@ textarea::placeholder {
   color: var(--faint);
 }
 
-input[type="checkbox"],
-input[type="radio"] {
+/* Checkbox and radio: a neutral box that fills with the inverted primary when on. :where keeps
+   the specificity at zero so the visually hidden radios of the engine picker (.sr-only) stay
+   hidden. */
+:where(input[type="checkbox"], input[type="radio"]) {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: calc(var(--fs) * 16 / 13);
+  height: calc(var(--fs) * 16 / 13);
   margin: 0;
-  /* The fill blue: the dark text blue is too light under the white check. */
-  accent-color: var(--accent-fill);
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1.5px var(--faint);
 }
 
+input[type="radio"] {
+  border-radius: 50%;
+}
+
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
+  outline-offset: 2px;
+}
+
+input[type="checkbox"]:is(:checked, :indeterminate),
+input[type="radio"]:checked {
+  background: var(--primary);
+  box-shadow: none;
+}
+
+input[type="checkbox"]:hover:not(:disabled),
+input[type="radio"]:hover:not(:disabled) {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+
+input[type="checkbox"]:is(:checked, :indeterminate):hover:not(:disabled),
+input[type="radio"]:checked:hover:not(:disabled) {
+  background: var(--primary-hover);
+  box-shadow: none;
+}
+
+input[type="checkbox"]:checked::after {
+  content: "";
+  position: absolute;
+  top: 9%;
+  left: 31%;
+  width: 31%;
+  height: 56%;
+  border: solid var(--primary-fg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+input[type="checkbox"]:indeterminate::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 1px);
+  left: 25%;
+  width: 50%;
+  height: 2px;
+  background: var(--primary-fg);
+}
+
+input[type="radio"]:checked::after {
+  content: "";
+  position: absolute;
+  inset: 31%;
+  border-radius: 50%;
+  background: var(--primary-fg);
+}
+
+/* Switch: a checkbox drawn as a track and a knob; on is the inverted primary. These rules come
+   after the checkbox ones and reset what they draw (the box, its check mark). */
+input[type="checkbox"].switch {
+  --knob: #ffffff;
+  --track: color-mix(in srgb, var(--text) 24%, transparent);
+  width: calc(var(--fs) * 34 / 13);
+  height: calc(var(--fs) * 20 / 13);
+  border-radius: 999px;
+  background: var(--track);
+  box-shadow: none;
+  transition: background-color 0.12s;
+}
+
+:where(:root[data-theme="dark"]) input[type="checkbox"].switch {
+  --knob: #d4d4d4;
+  --track: color-mix(in srgb, var(--text) 17%, transparent);
+}
+
+input[type="checkbox"].switch::after,
+input[type="checkbox"].switch:checked::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--fs) * 2 / 13);
+  left: calc(var(--fs) * 2 / 13);
+  width: calc(var(--fs) * 16 / 13);
+  height: calc(var(--fs) * 16 / 13);
+  border: 0;
+  border-radius: 50%;
+  background: var(--knob);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transform: none;
+  transition: transform 0.12s;
+}
+
+input[type="checkbox"].switch:disabled {
+  opacity: 0.45;
+}
+
+input[type="checkbox"].switch:checked {
+  background: var(--primary);
+}
+
+input[type="checkbox"].switch:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 32%, transparent);
+  box-shadow: none;
+}
+
+input[type="checkbox"].switch:checked:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+input[type="checkbox"].switch:checked::after {
+  background: var(--primary-fg);
+  box-shadow: none;
+  transform: translateX(calc(var(--fs) * 14 / 13));
+}
+
+/* Error, success and warning boxes: a tinted ground and a hairline of the outcome color; the
+   text stays neutral so only the title and the border carry the red. */
 .error-box {
   display: flex;
   flex-direction: column;
@@ -551,20 +835,23 @@ input[type="radio"] {
   grid-column: 1 / -1;
   margin: 10px 12px;
   padding: 8px 12px;
-  border: 1px solid var(--danger);
-  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  border-radius: var(--radius-lg);
   background: var(--danger-soft);
-  color: var(--danger);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
 }
 
+.error-box strong {
+  color: var(--danger);
+}
+
 .notice-box {
   grid-column: 1 / -1;
   padding: 8px 12px;
-  border: 1px solid var(--ok);
-  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--ok) 30%, transparent);
+  border-radius: var(--radius-lg);
   background: var(--ok-soft);
   color: var(--ok);
 }
@@ -582,23 +869,52 @@ input[type="radio"] {
   scrollbar-width: none;
 }
 
+/* A tab is a rounded-top chip: hover fills it, the shown one takes the page ground so it joins
+   the content below. */
 .tab {
+  /* What is behind the tab, for the ring that cuts the Production dot out of the icon. */
+  --tab-bg: var(--panel);
   display: flex;
   flex: 0 1 auto;
   min-width: calc(var(--fs) * 10);
   align-items: center;
   max-width: 440px;
+  border-radius: 8px 8px 0 0;
   color: var(--muted);
+  font-weight: 500;
 }
 
 .tab:hover {
+  --tab-bg: color-mix(in srgb, var(--text) 6%, var(--panel));
+  background: var(--hover);
   color: var(--text);
 }
 
+/* The page ground (--bg) sits only a step below the strip (--panel) in dark, too close to read as
+   "this one"; the raised surface stands out in both themes. */
 .tab.selected {
-  background: var(--bg);
-  box-shadow: inset 0 -2px var(--accent);
-  color: var(--text);
+  --tab-bg: var(--raise);
+  background: var(--raise);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+/* A Production connection's tab: a red dot on the corner of the icon, no red tab. */
+.tab-icon {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.tab-prod {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 1.5px var(--tab-bg);
 }
 
 .tab-main {
@@ -624,9 +940,24 @@ input[type="radio"] {
   margin: 0 4px 0 0;
 }
 
+/* The close button shows on the shown tab, on hover and under the keyboard; it keeps its room so
+   the label does not shift. */
+.tab:not(.selected) :where(.icon-btn) {
+  opacity: 0;
+}
+
+.tab:hover :where(.icon-btn),
+.tab :where(.icon-btn):focus-visible {
+  opacity: 1;
+}
+
+/* The name keeps its width (up to a cap) and the where-it-runs text gives way first; once only
+   names are left, the strip scrolls instead of cutting names to "ord…". */
 .tab-label {
+  flex: none;
+  max-width: calc(var(--fs) * 16);
   overflow: hidden;
-  font-weight: 600;
+  font-weight: inherit;
   text-overflow: ellipsis;
 }
 
@@ -671,8 +1002,7 @@ input[type="radio"] {
 .tree-scroll {
   flex: 1;
   overflow: auto;
-  padding: 4px 0 8px;
-  scrollbar-width: thin;
+  padding: 2px 8px 8px;
 }
 
 .tree,
@@ -682,19 +1012,25 @@ input[type="radio"] {
   list-style: none;
 }
 
+/* 27px rows with a soft rounded fill. The selected row and the end of the shown tab's path take
+   the neutral fill and a hairline ring; the ring is set before the drag rules so a drop mark
+   still wins. */
 .row {
   display: flex;
   align-items: center;
-  height: calc(var(--fs) * 24 / 13);
+  height: calc(var(--fs) * 27 / 13);
   padding-right: 4px;
+  border-radius: var(--radius);
 }
 
 .row:hover {
   background: var(--hover);
 }
 
-.row.selected {
-  background: var(--accent-soft);
+.row.selected,
+.row.path-end {
+  background: var(--sel);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
 /* Moving a folder or connection */
@@ -705,19 +1041,19 @@ input[type="radio"] {
 
 .tree-scroll.drop,
 .row.drop-into {
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: inset 0 0 0 1.5px var(--ring);
 }
 
 .row.drop-into {
-  background: var(--accent-soft);
+  background: var(--sel);
 }
 
 .row.drop-before {
-  box-shadow: inset 0 2px 0 var(--accent);
+  box-shadow: inset 0 2px 0 var(--ring);
 }
 
 .row.drop-after {
-  box-shadow: inset 0 -2px 0 var(--accent);
+  box-shadow: inset 0 -2px 0 var(--ring);
 }
 
 .row.moving {
@@ -728,11 +1064,12 @@ input[type="radio"] {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
   height: 100%;
   padding-right: 4px;
   border: 0;
+  border-radius: var(--radius);
   background: transparent;
   text-align: left;
 }
@@ -755,8 +1092,9 @@ input[type="radio"] {
   transition: transform 0.1s;
 }
 
-.row-main[aria-expanded="true"] .twisty .icon,
-.doc-toggle[aria-expanded="true"] .twisty .icon {
+/* :where keeps this no more specific than a plain `.x .icon` rule, so rules after it can set an
+   icon without being outranked. */
+:where(.row-main, .doc-toggle)[aria-expanded="true"] :where(.twisty) .icon {
   transform: rotate(90deg);
 }
 
@@ -770,28 +1108,55 @@ input[type="radio"] {
 .tree-filter {
   display: flex;
   flex: none;
-  padding: 6px 8px 2px;
+  gap: 2px;
+  padding: 2px 8px 8px;
 }
 
-.row-label mark {
-  border-radius: 2px;
-  color: inherit;
-  background: var(--find);
-}
-
-/* The shown tab's path: its folders, connection, database and table read in full
-   text color and weight, its deepest visible row gets a gray fill, and every other row dims.
-   Hovering a dimmed row brings it back, so the rest of the tree still scans. */
-.row.on-path .row-label {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.row.path-end {
+/* A search field rests as a soft fill and takes the field ground once it has the focus. :where
+   keeps these no more specific than the plain field rules. */
+:where(.tree-filter, .settings-search) .key-search input[type="text"] {
+  border-color: var(--border);
   background: var(--hover);
 }
 
-.focus-path .row:not(.on-path, .selected):not(:hover) .row-label {
+:where(.tree-filter, .settings-search)
+  .key-search
+  input[type="text"]:where(:hover) {
+  background: var(--press);
+}
+
+:where(.tree-filter, .settings-search)
+  .key-search
+  input[type="text"]:where(:focus) {
+  background: var(--field);
+}
+
+/* A neutral highlight: amber means an unapplied change. */
+.row-label mark {
+  margin: 0 -1px;
+  padding: 0 1px;
+  border-radius: 3px;
+  color: var(--text-strong);
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+/* The shown tab's path: its folders, connection, database and table read in full
+   text color and weight, its deepest visible row gets the selection fill, and every other row
+   dims. Hovering a dimmed row brings it back, so the rest of the tree still scans. */
+:where(.row.on-path) .row-label {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+:where(.row.selected) .row-label {
+  color: var(--text-strong);
+}
+
+:where(.row.on-path, .row.selected) .row-main > .icon {
+  color: var(--text-strong);
+}
+
+:where(.focus-path .row:not(.on-path, .selected, :hover)) .row-label {
   color: var(--muted);
 }
 
@@ -813,7 +1178,7 @@ input[type="radio"] {
   display: flex;
 }
 
-.row-actions .icon-btn {
+.row .row-actions :where(.icon-btn) {
   width: 20px;
   height: 20px;
 }
@@ -840,14 +1205,53 @@ input[type="radio"] {
   white-space: normal;
 }
 
+/* No connections: a tile, a title and a line of help, then the two ways to add one. */
 .tree-empty {
-  padding: 24px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: calc(var(--fs) * 40 / 13) 24px 24px;
   text-align: center;
   color: var(--muted);
 }
 
+.tree-empty-tile {
+  display: grid;
+  place-items: center;
+  width: calc(var(--fs) * 40 / 13);
+  height: calc(var(--fs) * 40 / 13);
+  margin-bottom: 10px;
+  border-radius: 11px;
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--muted);
+}
+
+.tree-empty-tile .icon {
+  width: calc(var(--fs) * 18 / 13);
+  height: calc(var(--fs) * 18 / 13);
+}
+
+.tree-empty h2 {
+  margin: 0;
+  font-size: calc(var(--fs) * 14 / 13);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text-strong);
+}
+
 .tree-empty p {
-  margin: 0 0 10px;
+  margin: 0;
+  line-height: 1.5;
+}
+
+.tree-empty-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
 }
 
 /* Redis key browser */
@@ -907,7 +1311,7 @@ input[type="radio"] {
 .key-type {
   flex: none;
   width: calc(var(--fs) * 32 / 13);
-  border-radius: 3px;
+  border-radius: 4px;
   font-size: calc(var(--fs) * 9 / 13);
   font-weight: 700;
   line-height: calc(var(--fs) * 15 / 13);
@@ -917,8 +1321,9 @@ input[type="radio"] {
   background: color-mix(in srgb, var(--key, var(--muted)) 15%, transparent);
 }
 
+/* Strings are the default type: neutral, so no type color is a blue. */
 .key-str {
-  --key: #2f6fd0;
+  --key: var(--muted);
 }
 
 .key-hash {
@@ -943,10 +1348,6 @@ input[type="radio"] {
 
 .key-json {
   --key: #c0531a;
-}
-
-:root[data-theme="dark"] .key-str {
-  --key: #6ea8ff;
 }
 
 :root[data-theme="dark"] .key-hash {
@@ -975,6 +1376,12 @@ input[type="radio"] {
 
 /* Redis key view */
 
+/* Declared before the key-field rules below so it does not follow the more specific `.key-field input:focus`. */
+.type-confirm-input input {
+  width: 100%;
+  padding-right: calc(var(--fs) * 28 / 13);
+}
+
 .key-header {
   display: flex;
   flex: none;
@@ -989,19 +1396,14 @@ input[type="radio"] {
   align-items: center;
   height: calc(var(--fs) * 30 / 13);
   padding-right: 3px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--field);
 }
 
 .key-field.grow {
-  flex: 1 1 320px;
+  flex: 1 1 calc(var(--fs) * 12);
   min-width: 0;
-}
-
-.key-field:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .key-field input[type="text"],
@@ -1013,7 +1415,7 @@ input[type="radio"] {
 }
 
 .key-field input:focus {
-  box-shadow: none;
+  outline: none;
 }
 
 .key-field input.ttl {
@@ -1028,7 +1430,7 @@ input[type="radio"] {
   padding: 0 10px;
   border-right: 1px solid var(--border);
   border-radius: var(--radius) 0 0 var(--radius);
-  background: var(--panel);
+  background: var(--hover);
   color: var(--muted);
 }
 
@@ -1066,7 +1468,6 @@ input[type="radio"] {
 
 .key-table {
   width: 100%;
-  border: 1px solid var(--border);
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -1082,12 +1483,15 @@ input[type="radio"] {
   white-space: nowrap;
 }
 
+/* A header row is a quiet label row over the data, not a filled bar. */
 .key-table th {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--panel);
-  font-weight: 600;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
+  font-weight: 500;
 }
 
 .key-table td {
@@ -1138,12 +1542,12 @@ input[type="radio"] {
 
 .key-table [aria-sort="ascending"] .sort::after {
   content: "↑";
-  color: var(--accent);
+  color: var(--text);
 }
 
 .key-table [aria-sort="descending"] .sort::after {
   content: "↓";
-  color: var(--accent);
+  color: var(--text);
 }
 
 .key-table td.key-empty {
@@ -1167,7 +1571,7 @@ input[type="radio"] {
 .value-text,
 .value-input,
 .value-view {
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   font-family: var(--font-mono);
   font-size: calc(var(--fs) * 12 / 13);
@@ -1177,7 +1581,7 @@ input[type="radio"] {
   flex: 1;
   min-height: 120px;
   padding: 10px;
-  background: var(--bg);
+  background: var(--field);
   resize: none;
 }
 
@@ -1188,19 +1592,13 @@ input[type="radio"] {
 .value-input {
   min-width: 0;
   padding: 6px 8px;
-  background: var(--bg);
+  background: var(--field);
   resize: vertical;
-}
-
-.value-text:focus,
-.value-input:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .value-view {
   grid-column: 1 / -1;
+  border-color: var(--border);
   max-height: 60vh;
   margin: 0;
   padding: 10px;
@@ -1221,28 +1619,82 @@ input[type="radio"] {
   max-height: calc(100vh - 32px);
   overflow: hidden;
   padding: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  background: var(--bg);
+  background: var(--raise);
   color: var(--text);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--overlay-shadow);
 }
 
 .modal > form {
+  position: relative;
   display: flex;
   flex-direction: column;
   max-height: calc(100vh - 34px);
 }
 
-.modal::backdrop {
-  background: rgba(0, 0, 0, 0.32);
+/* The backdrop is picked per theme by selector: ::backdrop does not reliably inherit custom
+   properties in every webview. */
+.modal::backdrop,
+.help-search::backdrop {
+  background: rgba(15, 15, 15, 0.25);
 }
 
-.modal h2 {
+:root[data-theme="dark"] .modal::backdrop,
+:root[data-theme="dark"] .help-search::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.modal-head {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 20px 0;
+}
+
+.modal-head:has(.modal-tile) {
+  align-items: center;
+}
+
+/* The × sits in the corner; a confirm has none, so its title runs to the body's margin. */
+.modal:not(.confirm) .modal-head {
+  padding-right: calc(var(--fs) * 48 / 13);
+}
+
+.modal-close {
+  position: absolute;
+  top: 15px;
+  right: 14px;
+}
+
+.modal-head h2 {
+  flex: 1;
+  min-width: 0;
   margin: 0;
-  padding: 16px 18px 0;
-  font-size: calc(var(--fs) * 14 / 13);
+  padding-top: 1px;
+  color: var(--text-strong);
+  font-size: calc(var(--fs) * 15 / 13);
   font-weight: 600;
+  line-height: calc(var(--fs) * 24 / 13);
+  overflow-wrap: anywhere;
+}
+
+/* The warning mark of a destructive confirm: red on a soft red tile. */
+.modal-tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: calc(var(--fs) * 32 / 13);
+  height: calc(var(--fs) * 32 / 13);
+  border-radius: 9px;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.modal-tile .icon {
+  width: calc(var(--fs) * 18 / 13);
+  height: calc(var(--fs) * 18 / 13);
 }
 
 .modal-body {
@@ -1253,9 +1705,9 @@ input[type="radio"] {
       1fr
     );
   align-items: center;
-  gap: 8px 12px;
+  gap: 10px 12px;
   min-height: 0;
-  padding: 14px 18px 16px;
+  padding: 14px 20px 18px;
   overflow-y: auto;
 }
 
@@ -1267,6 +1719,7 @@ input[type="radio"] {
 .modal-text {
   grid-column: 1 / -1;
   margin: 0;
+  line-height: 1.55;
 }
 
 .hint {
@@ -1330,13 +1783,65 @@ input[type="radio"] {
 
 .modal-actions {
   justify-content: flex-end;
+  align-items: center;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 12px 18px;
+  padding: 12px 20px;
   border-top: 1px solid var(--border);
-  background: var(--panel);
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+/* A confirm is a short question: a narrower box, the buttons straight under the text. */
+.modal.confirm {
+  width: calc(var(--fs) * 33.8);
+}
+
+.modal.confirm .modal-head {
+  padding: 20px 20px 0;
+}
+
+.modal.confirm .modal-body {
+  padding-top: 12px;
+  padding-bottom: 16px;
+}
+
+.modal.confirm .modal-actions {
+  padding: 0 20px 16px;
+  border-top: 0;
+}
+
+/* "Type NAME to confirm": a sentence over the field, the name as a chip, a check once it matches. */
+.type-confirm > span:first-child {
+  color: var(--text);
+}
+
+.type-confirm code {
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--text-strong);
+  font-weight: 500;
+}
+
+.type-confirm > .type-confirm-input {
+  position: relative;
+  display: block;
+  color: var(--text);
+}
+
+.type-confirm-ok {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  display: grid;
+  color: var(--ok);
+  transform: translateY(-50%);
+}
+
+.type-confirm-ok .icon {
+  width: calc(var(--fs) * 14 / 13);
+  height: calc(var(--fs) * 14 / 13);
+  stroke-width: 1.8;
 }
 
 .modal.wide {
@@ -1369,61 +1874,54 @@ input[type="radio"] {
   display: none;
 }
 
-/* Same height as the status bar beside it, so their top borders line up. */
+/* The sidebar's foot: Settings and Help as rows like the tree's, under a hairline. */
 .sidebar-footer {
   display: flex;
   flex: none;
-  align-items: center;
-  gap: 4px;
-  height: var(--bar-h);
-  padding: 0 6px;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px 8px;
   border-top: 1px solid var(--border);
 }
 
+/* A navigation row, the tree row's grammar: the sidebar footer, Settings' section list and the
+   connection dialog's sections. */
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
-  height: calc(var(--fs) * 28 / 13);
-  padding: 0 8px;
+  height: calc(var(--fs) * 27 / 13);
+  padding: 0 6px;
   border: 0;
   border-radius: var(--radius);
   background: transparent;
-  color: var(--muted);
+  color: var(--text);
   text-align: left;
 }
 
-/* Icons only: labels at a large sidebar font no longer fit the fixed-height footer. */
-.sidebar-footer .icon-btn {
-  width: 28px;
-  height: 28px;
+.nav-item .icon {
+  flex: none;
+  color: var(--nav-icon, var(--muted));
+}
+
+.nav-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* A downloaded release: the one footer item that asks for attention, in the "done" green (it is
-   downloaded and verified) rather than the blue of actions, with a dot like an unread badge. */
+   downloaded and verified) rather than the neutral of actions. */
 .sidebar-footer .update-ready {
-  position: relative;
-  margin-left: auto;
+  --nav-icon: var(--ok);
   color: var(--ok);
   animation: update-in 280ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.sidebar-footer .update-ready::after {
-  content: "";
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--ok);
-  box-shadow: 0 0 0 2px var(--panel);
-}
-
 .sidebar-footer .update-ready:hover {
   background: var(--ok-soft);
-  color: var(--ok);
 }
 
 @keyframes update-in {
@@ -1441,13 +1939,13 @@ input[type="radio"] {
 
 .nav-item:hover {
   background: var(--hover);
-  color: var(--text);
 }
 
 .nav-item[aria-current="page"],
 .nav-item[aria-selected="true"] {
-  background: var(--accent-soft);
-  color: var(--text);
+  --nav-icon: var(--text-strong);
+  background: var(--sel);
+  color: var(--text-strong);
 }
 
 /* A section that does not apply (SSH for a SQLite file); its title says why. */
@@ -1464,12 +1962,24 @@ input[type="radio"] {
   border-right: 1px solid var(--border);
 }
 
-.settings-kbd {
-  padding: 0 4px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  color: var(--faint);
+/* A key name, shared by Settings and Help: a small raised chip. */
+.settings-kbd,
+.help-screen kbd {
+  display: inline-flex;
+  align-items: center;
+  height: calc(var(--fs) * 18 / 13);
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--hover);
+  box-shadow:
+    inset 0 0 0 1px var(--border-strong),
+    0 1px 0 var(--border-strong);
+  color: var(--muted);
   font-size: calc(var(--fs) * 11 / 13);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
 .settings-search {
@@ -1506,8 +2016,8 @@ input[type="radio"] {
 
 .settings-nav-group h2 {
   margin: 0;
-  padding: 0 8px 2px;
-  color: var(--faint);
+  padding: 0 6px 2px;
+  color: var(--muted);
   font-size: calc(var(--fs) * 12 / 13);
   font-weight: 600;
 }
@@ -1547,9 +2057,11 @@ input[type="radio"] {
 
 .settings-title {
   margin: 0 0 2px;
-  font-size: calc(var(--fs) * 20 / 13);
+  font-size: calc(var(--fs) * 22 / 13);
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.35;
+  letter-spacing: -0.012em;
+  color: var(--text-strong);
 }
 
 .settings-lead {
@@ -1560,8 +2072,8 @@ input[type="radio"] {
 .settings-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: calc(var(--fs) * 8 / 13);
+  gap: 2px;
+  margin-top: calc(var(--fs) * 14 / 13);
 }
 
 /* Every row hid itself from the search. */
@@ -1571,37 +2083,43 @@ input[type="radio"] {
 
 .settings-group-label {
   margin: 0;
-  padding: 0 2px;
-  color: var(--muted);
-  font-size: calc(var(--fs) * 12 / 13);
+  color: var(--text-strong);
+  font-size: calc(var(--fs) * 15 / 13);
   font-weight: 600;
+  line-height: 1.5;
 }
 
 /* A sentence in place of the group name, e.g. where a keyboard scope applies. */
 .settings-group-note {
+  color: var(--muted);
+  font-size: var(--fs);
   font-weight: 400;
 }
 
+/* The rows lie flat under the group's title, split by hairlines, with no box around them. */
 .settings-box {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg);
-  overflow: hidden;
+  display: block;
 }
 
 /* Wraps the control under the text only when the two no longer fit side by side. */
 .settings-row {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 16px;
+  gap: 6px 24px;
   width: 100%;
   min-height: calc(var(--fs) * 48 / 13);
-  padding: calc(var(--fs) * 8 / 13) 14px;
+  padding: calc(var(--fs) * 14 / 13) 0;
 }
 
+/* A row that is one button: the hover fill needs room, so it reaches a little past the column. */
 .settings-row.settings-button {
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding-inline: 8px;
   border: 0;
+  border-radius: var(--radius);
   background: transparent;
   text-align: left;
 }
@@ -1610,9 +2128,16 @@ input[type="radio"] {
   border-top: 1px solid var(--border);
 }
 
-/* Differs from the default. */
-.settings-row.modified {
-  box-shadow: inset 2px 0 var(--accent);
+/* Differs from the default: a dot in the margin beside the row's name. */
+.settings-row.modified::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--fs) * 20 / 13);
+  left: -14px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
 }
 
 .settings-row.settings-button:hover {
@@ -1627,11 +2152,17 @@ input[type="radio"] {
   min-width: 0;
 }
 
+.settings-row-label {
+  font-weight: 500;
+  color: var(--text-strong);
+}
+
 .settings-row-desc,
 .settings-row-hint {
   margin: 0;
   color: var(--muted);
-  font-size: calc(var(--fs) * 12 / 13);
+  font-size: calc(var(--fs) * 12.5 / 13);
+  line-height: 1.45;
 }
 
 .settings-row-control {
@@ -1651,9 +2182,9 @@ input[type="radio"] {
 }
 
 .settings-main mark {
-  border-radius: 2px;
-  background: var(--accent-soft);
-  color: inherit;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+  color: var(--text-strong);
 }
 
 /* Shown while the row is hovered or holds the focus. */
@@ -1755,6 +2286,7 @@ input[type="radio"] {
   gap: 6px;
   padding: 0 10px;
   border: 0;
+  border-radius: 8px 8px 0 0;
   background: none;
   color: var(--muted);
   font-weight: 600;
@@ -1762,13 +2294,14 @@ input[type="radio"] {
 }
 
 .help-tab:hover {
+  background: var(--hover);
   color: var(--text);
 }
 
-/* Selected like the work tabs: text color over the 2px blue underline. */
+/* Selected like the work tabs: the page ground and the strong text color. */
 .help-tab[aria-current="page"] {
-  color: var(--text);
-  box-shadow: inset 0 -2px var(--accent);
+  background: var(--bg);
+  color: var(--text-strong);
 }
 
 /* Engine logos (1.4em) at about the sparkle's size, smaller than the tree's. */
@@ -1790,13 +2323,14 @@ input[type="radio"] {
   padding: 0 4px 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--hover);
   color: var(--faint);
   text-align: left;
   cursor: text;
 }
 
 .help-search-open:hover {
+  background: var(--press);
   color: var(--muted);
 }
 
@@ -1811,17 +2345,6 @@ input[type="radio"] {
   display: flex;
   flex: none;
   gap: 3px;
-}
-
-/* Key names, small and quiet. */
-.help-screen kbd {
-  padding: 0 4px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
-  color: var(--muted);
-  font-size: calc(var(--fs) * 11 / 13);
-  line-height: 1.5;
 }
 
 .help-layout {
@@ -1844,13 +2367,13 @@ input[type="radio"] {
 }
 
 /* The tab's pages in text color, the open one in weight; its sections hang below it, indented and
-   muted, and the one being read gets a neutral fill rather than Settings' blue, since nothing here
-   is a selection to act on. */
+   muted. The page or section being read takes the selection fill, like a tree row. */
 .help-nav-page,
 .help-nav-section {
   flex: none;
   width: 100%;
-  padding: calc(var(--fs) * 5 / 13) 8px;
+  min-height: calc(var(--fs) * 27 / 13);
+  padding: calc(var(--fs) * 4 / 13) 8px;
   border: 0;
   border-radius: var(--radius);
   background: none;
@@ -1865,10 +2388,15 @@ input[type="radio"] {
 }
 
 .help-nav-page:hover,
-.help-nav-section:hover,
-.help-nav-section[aria-current] {
+.help-nav-section:hover {
   background: var(--hover);
   color: var(--text);
+}
+
+.help-nav-section[aria-current],
+.help-nav-page[aria-current="page"] {
+  background: var(--sel);
+  color: var(--text-strong);
 }
 
 .help-nav-page[aria-current="page"] {
@@ -2109,7 +2637,7 @@ input[type="radio"] {
   font-weight: 600;
 }
 
-/* A note box: a full border on the code-block ground, no accent bar. */
+/* A note box: a full border on the code-block ground, no colored bar. */
 .manual blockquote {
   margin: 0 0 16px;
   padding: 12px 16px;
@@ -2130,8 +2658,10 @@ input[type="radio"] {
   border-radius: var(--radius-lg);
 }
 
+/* Links read as text with an underline, never as a hue. */
 .manual a {
-  color: var(--accent);
+  color: inherit;
+  text-decoration: underline;
   text-underline-offset: 2px;
 }
 
@@ -2149,20 +2679,16 @@ input[type="radio"] {
   margin: 12vh auto auto;
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  background: var(--bg);
+  background: var(--raise);
   color: var(--text);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--overlay-shadow);
 }
 
 .help-search[open] {
   display: flex;
   flex-direction: column;
-}
-
-.help-search::backdrop {
-  background: rgba(0, 0, 0, 0.32);
 }
 
 .help-search-field {
@@ -2188,7 +2714,7 @@ input[type="radio"] {
 }
 
 .help-search-field input:focus {
-  box-shadow: none;
+  outline: none;
 }
 
 .help-search-results {
@@ -2228,7 +2754,7 @@ input[type="radio"] {
 }
 
 .help-search-hit[aria-selected="true"] {
-  background: var(--accent-soft);
+  background: var(--sel);
 }
 
 .help-search-path,
@@ -2253,9 +2779,9 @@ input[type="radio"] {
 }
 
 .help-search mark {
-  border-radius: 2px;
-  background: var(--find);
-  color: inherit;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+  color: var(--text-strong);
 }
 
 .help-search-keys {
@@ -2281,8 +2807,8 @@ input[type="radio"] {
 }
 
 .keymap-keys[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  background: var(--sel);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
 .keymap-keys kbd {
@@ -2348,11 +2874,11 @@ input[type="radio"] {
 }
 
 .provider:has(:checked) {
-  background: var(--accent-soft);
+  background: var(--sel);
 }
 
 .provider:has(:focus-visible) {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
 
@@ -2511,8 +3037,14 @@ input[type="radio"] {
   display: none;
 }
 
+/* Title-less: the agent and its model on the left, the panel's icon buttons on the right. */
 .ai-header {
-  gap: 8px;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: calc(var(--fs) * 38 / 13);
+  padding: 0 8px 0 12px;
   user-select: none;
 }
 
@@ -2548,9 +3080,27 @@ code.about-path {
   user-select: text;
 }
 
+/* The agent and model read as pickers: a soft fill with a hairline ring. */
+.ai-provider,
+.btn.ai-model {
+  height: calc(var(--fs) * 26 / 13);
+  border-radius: var(--radius);
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: var(--fs);
+  font-weight: 500;
+}
+
 .ai-provider {
+  gap: 6px;
   min-width: 0;
+  padding: 0 9px 0 7px;
   overflow: hidden;
+  color: var(--text);
+}
+
+.btn.ai-model {
+  padding: 0 6px 0 9px;
 }
 
 .ai-provider-name {
@@ -2579,26 +3129,39 @@ code.about-path {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 10px;
+  gap: 16px;
   min-height: 0;
   margin: 0;
-  padding: 12px;
+  padding: 12px 16px;
   overflow-y: auto;
   list-style: none;
-  scrollbar-width: thin;
 }
 
+/* No messages yet: a tile and the line that says what the panel does. */
 .ai-empty {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
   margin: auto 4px;
   color: var(--muted);
   line-height: 1.5;
+  text-align: center;
 }
 
-.ai-empty > svg {
-  margin-top: 1px;
-  color: var(--accent);
+.ai-empty-tile {
+  display: grid;
+  place-items: center;
+  width: calc(var(--fs) * 40 / 13);
+  height: calc(var(--fs) * 40 / 13);
+  border-radius: 11px;
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.ai-empty-tile .icon {
+  width: calc(var(--fs) * 18 / 13);
+  height: calc(var(--fs) * 18 / 13);
 }
 
 .ai-msg {
@@ -2606,67 +3169,143 @@ code.about-path {
   user-select: text;
 }
 
-/* The user's message sits right in a tinted bubble; replies run full width on the panel, so a
+/* The user's message sits right in a bubble; replies run beside the assistant's mark, so a
    question and its answer read apart at a glance. */
 .ai-user {
   align-self: flex-end;
-  max-width: 85%;
-  padding: 6px 10px;
-  border-radius: var(--radius-lg);
-  background: var(--accent-soft);
+  max-width: 84%;
+  padding: 8px 12px;
+  border-radius: 14px 14px 4px;
+  background: var(--press);
+  color: var(--text-strong);
+  line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .ai-reply {
   display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ai-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: calc(var(--fs) * 22 / 13);
+  height: calc(var(--fs) * 22 / 13);
+  margin-top: 1px;
+  border-radius: 7px;
+  background: var(--raise);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--muted);
+}
+
+.ai-avatar .icon {
+  width: calc(var(--fs) * 13 / 13);
+  height: calc(var(--fs) * 13 / 13);
+}
+
+.ai-reply-body {
+  display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: 8px;
+  gap: 14px;
+  min-width: 0;
 }
 
 .ai-text {
   margin: 0;
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
+/* A code block, and the Run card when the AI proposes a query: the question or the outcome in
+   the header, the query on the inset ground, then the actions. */
 .ai-block {
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  background: var(--bg);
-}
-
-/* A query the AI asks to run: set apart so approving it is a deliberate act. */
-.ai-block.run {
-  border-color: var(--accent);
+  background: var(--raise);
 }
 
 .ai-run-head {
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--accent-soft);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  color: var(--text-strong);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.ai-run-icon {
+  display: inline-flex;
+  flex: none;
+  margin-top: 1px;
+  color: var(--muted);
+}
+
+.ai-run-icon.warn {
+  color: var(--warn);
+}
+
+.ai-run-icon.ok {
+  color: var(--ok);
+}
+
+.ai-run-icon.err {
+  color: var(--danger);
+}
+
+.ai-run-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ai-run-badge {
+  margin-left: 6px;
+  vertical-align: 1px;
+}
+
+.ai-run-note {
+  color: var(--muted);
   font-size: calc(var(--fs) * 12 / 13);
+  font-weight: 400;
 }
 
 .ai-code {
   max-height: 260px;
-  margin: 0;
-  padding: 8px 10px;
+  margin: 0 8px;
+  padding: 10px 12px;
   overflow: auto;
+  border-radius: 7px;
+  background: var(--bg-alt);
   font-family: var(--font-mono);
-  font-size: calc(var(--fs) * 12 / 13);
+  font-size: calc(var(--fs) * 11.5 / 13);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
+.ai-run-error {
+  margin: 8px 8px 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--danger-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 30%, transparent);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .ai-actions {
   display: flex;
-  gap: 6px;
-  padding: 6px 8px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-alt);
+  align-items: center;
+  gap: 2px;
+  padding: 8px;
 }
 
 .ai-error .error-box {
@@ -2685,43 +3324,63 @@ code.about-path {
   }
 }
 
+/* The composer is one raised box: the text on top, the key hint and the round send button under
+   it. The box takes the field's hover and focus states; the textarea inside has none of its own. */
 .ai-compose {
-  position: relative;
   flex: none;
-  padding: 8px;
-  border-top: 1px solid var(--border);
+  margin: 0 12px 12px;
+  padding: 10px 10px 8px 12px;
+  border-radius: 12px;
+  background: var(--raise);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.ai-compose:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 32%, transparent);
+}
+
+.ai-compose:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
 }
 
 .ai-compose textarea {
   display: block;
   width: 100%;
-  min-height: 64px;
+  min-height: calc(var(--fs) * 40 / 13);
   max-height: 240px;
-  padding: 8px 42px 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg);
-  line-height: 1.4;
-  resize: vertical;
-}
-
-.ai-compose textarea:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  line-height: 1.5;
+  /* Grows with the text up to max-height; the box has no corner to drag. */
+  field-sizing: content;
+  resize: none;
 }
 
 .ai-compose textarea:disabled {
   opacity: 0.5;
 }
 
+.ai-compose-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.ai-compose-hint {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: calc(var(--fs) * 11.5 / 13);
+}
+
 .ai-send {
-  position: absolute;
-  right: 15px;
-  bottom: 15px;
-  justify-content: center;
-  width: 28px;
+  width: calc(var(--fs) * 28 / 13);
   padding: 0;
+  border-radius: 50%;
 }
 
 /* Glide Data Grid overlay editor */
@@ -2748,9 +3407,8 @@ code.about-path {
   align-items: center;
   gap: 4px 6px;
   /* Wraps in a narrow results pane, like .result-bar. */
-  min-height: calc(var(--fs) * 34 / 13);
-  padding: 3px 8px;
-  border-bottom: 1px solid var(--border);
+  min-height: calc(var(--fs) * 38 / 13);
+  padding: 4px 12px;
   white-space: nowrap;
   user-select: none;
 }
@@ -2759,34 +3417,39 @@ code.about-path {
   height: calc(var(--fs) * 24 / 13);
 }
 
+/* A segmented control is a --hover track with a raised thumb under the chosen option. */
 .segmented {
   display: inline-flex;
+  gap: 2px;
+  min-inline-size: 0;
   margin: 0 0 0 6px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-
-.segmented button {
-  height: calc(var(--fs) * 22 / 13);
-  padding: 0 10px;
+  padding: 2px;
+  /* Most are <fieldset>s: drop the browser's grooved frame. */
   border: 0;
-  background: transparent;
-  color: var(--muted);
-}
-
-.segmented button + button {
-  border-left: 1px solid var(--border);
-}
-
-.segmented button:hover {
+  border-radius: calc(var(--radius) + 1px);
   background: var(--hover);
 }
 
-.segmented button[aria-pressed="true"] {
-  background: var(--accent-soft);
+.segmented button {
+  height: calc(var(--fs) * 24 / 13);
+  padding: 0 10px;
+  border: 0;
+  border-radius: calc(var(--radius) - 1px);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.segmented button:hover {
   color: var(--text);
+}
+
+.segmented button[aria-pressed="true"] {
+  background: var(--raise);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.25),
+    inset 0 0 0 1px var(--border);
+  color: var(--text-strong);
 }
 
 /* In Settings it is a control, not a toolbar item. */
@@ -2815,8 +3478,8 @@ code.about-path {
   margin-bottom: 8px;
   padding: 8px 36px 8px 28px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-alt);
+  border-radius: var(--radius-lg);
+  background: var(--code);
   overflow-wrap: anywhere;
 }
 
@@ -2856,8 +3519,8 @@ code.about-path {
 
 /* Editing in place. */
 .doc-card[aria-selected="true"] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  border-color: var(--text-strong);
+  box-shadow: 0 0 0 1px var(--text-strong);
 }
 
 .doc-card.deleted {
@@ -2932,23 +3595,15 @@ code.about-path {
   height: 100%;
 }
 
-/* A connection's logo, with a dot at its corner while a session is open. */
-.conn-icon {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-}
-
-/* Green: connected. Red: the last contact with the server failed (a ping, a call, or connecting). */
+/* The connection row's dot at the far end while a session is open. Green: connected. Red: the
+   last contact with the server failed (a ping, a call, or connecting). */
 .conn-link {
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: calc(var(--fs) * 7 / 13);
-  height: calc(var(--fs) * 7 / 13);
+  flex: none;
+  width: calc(var(--fs) * 6 / 13);
+  height: calc(var(--fs) * 6 / 13);
+  margin-left: auto;
   border-radius: 50%;
   background: var(--ok);
-  box-shadow: 0 0 0 2px var(--panel);
 }
 
 .conn-link.failed {
@@ -2956,8 +3611,8 @@ code.about-path {
 }
 
 /* Icons of rows off the shown tab's path dim with their labels (rules near .row-label). */
-.focus-path .row:not(.on-path, .selected):not(:hover) .engine-icon,
-.focus-path .row:not(.on-path, .selected):not(:hover) .row-main > .icon {
+:where(.focus-path .row:not(.on-path, .selected, :hover))
+  :is(.engine-icon, .row-main > .icon) {
   opacity: 0.55;
 }
 
@@ -2988,10 +3643,10 @@ code.about-path {
   z-index: 1000;
   min-width: calc(var(--fs) * 13);
   padding: 4px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  background: var(--bg);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+  background: var(--raise);
+  box-shadow: var(--overlay-shadow);
   outline: none;
   user-select: none;
   /* Long engine menus scroll instead of running off screen. */
@@ -3002,10 +3657,10 @@ code.about-path {
 .menu-item {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
-  height: calc(var(--fs) * 26 / 13);
-  padding: 0 12px;
+  height: calc(var(--fs) * 28 / 13);
+  padding: 0 8px;
   border: 0;
   border-radius: var(--radius);
   background: transparent;
@@ -3015,27 +3670,32 @@ code.about-path {
 }
 
 .menu-item:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
 .menu-item:hover:not(:disabled),
 .menu-item:focus:not(:disabled) {
-  background: var(--accent-soft);
+  background: var(--sel);
 }
 
 .menu-item.danger {
   color: var(--danger);
 }
 
+.menu-item.danger:hover:not(:disabled),
+.menu-item.danger:focus:not(:disabled) {
+  background: var(--danger-soft);
+}
+
 .menu-arrow {
   display: flex;
   margin-left: auto;
   padding-left: 16px;
-  color: var(--muted);
+  color: var(--faint);
 }
 
 .menu-item.has-submenu[aria-expanded="true"] {
-  background: var(--accent-soft);
+  background: var(--sel);
 }
 
 .menu-sep {
@@ -3051,17 +3711,16 @@ code.about-path {
 .notices {
   position: fixed;
   right: 12px;
-  /* Above the workspace status bar, which keeps its host and position readable. */
-  bottom: calc(var(--bar-h) + 8px);
+  bottom: 12px;
   z-index: 900;
   display: flex;
   flex-direction: column;
   width: min(calc(var(--fs) * 26), calc(100vw - 24px));
   max-height: 60vh;
   overflow: auto;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  background: var(--bg);
+  background: var(--raise);
   box-shadow: var(--overlay-shadow);
 }
 
@@ -3070,7 +3729,7 @@ code.about-path {
   flex: none;
   width: auto;
   max-height: 40%;
-  margin: 0 8px 8px;
+  margin: 0 12px 12px;
   box-shadow: none;
 }
 
@@ -3085,7 +3744,7 @@ code.about-path {
   justify-content: space-between;
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
-  background: var(--panel);
+  color: var(--muted);
   font-size: calc(var(--fs) * 12 / 13);
   font-weight: 600;
 }
@@ -3094,20 +3753,21 @@ code.about-path {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--text);
   font-weight: 400;
+  text-decoration: underline;
 }
 
 .notices-clear:hover {
-  text-decoration: underline;
+  color: var(--text-strong);
 }
 
 .notice {
   position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 6px 8px 12px;
+  gap: 10px;
+  padding: 10px 6px 10px 12px;
   overflow: hidden;
 }
 
@@ -3132,16 +3792,22 @@ code.about-path {
 }
 
 .notice-spin {
-  width: 14px;
-  height: 14px;
-  margin-left: 1px;
-  border: 1.5px solid var(--border);
-  border-top-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--text-strong);
   border-radius: 50%;
   animation: notice-spin 0.9s linear infinite;
 }
 
-/* Work still running: a thin bar runs along the row's bottom edge. */
+/* In a Run card's header the ring is a little smaller and lines up with the title. */
+.ai-run-head .notice-spin {
+  width: 14px;
+  height: 14px;
+  margin: 2px 1px 0;
+}
+
+/* Work still running: a thin neutral bar runs along the row's bottom edge. */
 .notice.busy::after {
   content: "";
   position: absolute;
@@ -3149,7 +3815,7 @@ code.about-path {
   left: 0;
   width: 30%;
   height: 2px;
-  background: var(--accent);
+  background: var(--primary);
   animation: notice-run 1.6s ease-in-out infinite;
 }
 
@@ -3180,13 +3846,11 @@ code.about-path {
   padding-top: 1px;
   max-height: 40vh;
   overflow: auto;
+  color: var(--text-strong);
+  font-weight: 500;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
-}
-
-.notice.busy .notice-text {
-  color: var(--muted);
 }
 
 /* Schema diff tab */
@@ -3221,7 +3885,7 @@ code.about-path {
 
 /* The sync control sits in a gap of the seam: no box at rest, just "» Sync" on the header's own
    color, which breaks the divider around it. A gray fill shows only on hover. Neutral like the
-   other header buttons: blue stays for selection and focus. */
+   other header buttons. */
 .diff-sync {
   position: absolute;
   top: 50%;
@@ -3258,9 +3922,9 @@ code.about-path {
   place-items: center;
   width: calc(var(--fs) * 18 / 13);
   height: calc(var(--fs) * 18 / 13);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
+  border-radius: 4px;
+  background: var(--press);
+  color: var(--text-strong);
   font-size: calc(var(--fs) * 11 / 13);
   font-weight: 600;
 }
@@ -3315,7 +3979,7 @@ code.about-path {
   max-height: 50vh;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 8px;
 }
 
 .sync-group + .sync-group {
@@ -3327,7 +3991,7 @@ code.about-path {
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  background: var(--panel);
+  background: var(--hover);
 }
 
 .sync-check {
@@ -3388,38 +4052,6 @@ code.about-path {
   gap: 6px;
 }
 
-/* Engine choice in the connection dialog: radios drawn as logo buttons. */
-
-.engines {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.engine {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: calc(var(--fs) * 28 / 13);
-  padding: 0 10px 0 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.engine:hover {
-  background: var(--hover);
-}
-
-.engine:has(input:checked) {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.engine:has(input:focus-visible) {
-  outline: 2px solid var(--accent);
-}
-
 /* Result edits waiting to be applied */
 
 .edit-bar {
@@ -3427,33 +4059,56 @@ code.about-path {
   flex: none;
   align-items: center;
   gap: 10px;
-  padding: 4px 8px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
+  min-height: calc(var(--fs) * 46 / 13);
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--raise);
   white-space: nowrap;
   /* A narrow results pane puts the buttons under the counts instead of cutting them. */
   flex-wrap: wrap;
 }
 
-/* Counts in the diff's own colors: amber for changes, red for deletions. */
-.edit-changed {
-  color: var(--warn);
-  font-weight: 600;
+/* Counts with a dot in the diff's own colors: amber for changes, red for deletions. */
+.edit-changed,
+.edit-deleted {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text);
+  font-weight: 500;
 }
 
-.edit-deleted {
-  color: var(--danger);
-  font-weight: 600;
+.edit-changed::before,
+.edit-deleted::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.edit-changed::before {
+  background: var(--warn);
+}
+
+.edit-deleted::before {
+  background: var(--danger);
+}
+
+.edit-changed:has(+ .edit-deleted)::after {
+  content: "·";
+  margin-left: 3px;
+  color: var(--faint);
 }
 
 .edit-preview {
   max-height: 50vh;
   margin: 8px 0 0;
-  padding: 8px 10px;
+  padding: 10px 12px;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-alt);
+  border-radius: 8px;
+  background: var(--code);
   font-family: var(--font-mono);
   font-size: calc(var(--fs) * 12 / 13);
   /* Wrapped, not scrolled sideways: every statement is read in full before it runs. */
@@ -3488,7 +4143,7 @@ code.about-path {
   padding: 4px 8px;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 8px;
 }
 
 .pick-item {
@@ -3523,7 +4178,7 @@ code.about-path {
   overflow-wrap: anywhere;
   list-style: none;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 8px;
   background: var(--bg-alt);
 }
 
@@ -3552,9 +4207,9 @@ code.about-path {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 3px 8px;
+  padding: 4px 12px;
   border-bottom: 1px solid var(--border);
-  background: var(--accent-soft);
+  background: var(--hover);
   color: var(--muted);
 }
 
@@ -3588,9 +4243,9 @@ code.about-path {
 .rows-cell {
   width: 100%;
   min-width: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--field);
   font-family: var(--font-mono);
   font-size: calc(var(--fs) * 12 / 13);
 }
@@ -3602,12 +4257,6 @@ code.about-path {
   /* Grows with its text where the webview supports it; Shift+Enter adds a line. */
   field-sizing: content;
   resize: vertical;
-}
-
-.rows-cell:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .rows-cell.bad,
@@ -3673,7 +4322,7 @@ code.about-path {
 }
 
 .tab-list-row[aria-selected="true"] {
-  background: var(--accent-soft);
+  background: var(--sel);
 }
 
 .tab-list-row.active {
@@ -3686,133 +4335,171 @@ code.about-path {
   color: var(--muted);
 }
 
-/* Running queries: the editor bar, result tabs, pager, log */
+/* Running queries: the editor card's header, result tabs, pager, log */
 
-/* The query tab's action row under the tab strip: run controls and History on the left, where
-   the tab runs (connection · database) on the right, so a truncated tab title never hides it. */
-.editor-bar {
+/* The editor card's top row, one line above the code: where the tab runs on the left (the
+   connection, the database, the connection's badges), the tab's actions on the right. The
+   host and port are only in the connection chip's tooltip. */
+.editor-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: calc(var(--fs) * 38 / 13);
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+
+.editor-chip {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: calc(var(--fs) * 26 / 13);
+  padding: 0 9px 0 7px;
+  border-radius: var(--radius);
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.editor-chip > .icon {
+  flex: none;
+  color: var(--muted);
+}
+
+/* The tooltip is the chip's, not the logo's. */
+.editor-chip .engine-icon {
+  flex: none;
+  pointer-events: none;
+}
+
+/* A narrow card (History open beside it) cuts the names short but never to nothing. */
+.editor-chip-name {
+  min-width: 3ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Below this the names would be all but gone: Run keeps its icon, the chips their names; what
+   the dropped parts said stays in the tooltips. */
+@container editor-card (max-width: 400px) {
+  .run-label,
+  .editor-chip > .icon,
+  .editor-chip > .engine-icon {
+    display: none;
+  }
+}
+
+.editor-slash {
+  flex: none;
+  color: var(--faint);
+}
+
+.editor-actions {
   display: flex;
   flex: none;
   align-items: center;
   gap: 2px;
-  height: calc(var(--fs) * 32 / 13);
-  padding: 0 6px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
-  user-select: none;
 }
 
-/* The bar's buttons are the editor's main controls, so they are larger and brighter than the
-   24px muted icon buttons elsewhere; a key tab's header buttons are its main controls too. */
-.editor-bar .icon-btn,
+/* Run and Stop take the same room, so the icons beside them stay put when one becomes the other. */
+.run-label {
+  min-width: 2.8em;
+  text-align: center;
+}
+
+/* A key tab's header buttons are its main controls: larger and brighter than the 26px muted icon
+   buttons elsewhere. */
 .key-header > .icon-btn {
   width: calc(var(--fs) * 28 / 13);
   height: calc(var(--fs) * 28 / 13);
   color: var(--text);
 }
 
-.editor-bar .icon-btn svg,
 .key-header > .icon-btn svg {
   width: calc(var(--fs) * 19 / 13);
   height: calc(var(--fs) * 19 / 13);
 }
 
-.editor-bar .icon-play {
-  color: var(--ok);
-}
-
-.editor-bar .icon-stop {
-  color: var(--danger);
-}
-
 .icon-btn[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--sel);
+  color: var(--text-strong);
+}
+
+.icon-btn[aria-pressed="true"]:hover {
+  background: var(--press);
 }
 
 .bar-sep {
   flex: none;
   width: 1px;
   height: 16px;
-  margin: 0 4px;
-  background: var(--border);
-}
-
-.editor-bar-conn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--muted);
-  font-size: calc(var(--fs) * 12 / 13);
-}
-
-.editor-bar-conn-name {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  margin: 0 6px;
+  background: var(--border-strong);
 }
 
 /* The statement Ctrl+Enter runs (a Monaco decoration, so it is not scoped to a panel). */
 .current-statement {
-  background: var(--accent-soft);
+  background: var(--hover);
 }
 
 .result-tabs {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 0;
-  padding: 0 8px;
+  gap: 2px;
+  padding: 6px 12px;
   overflow-x: auto;
   border-bottom: 1px solid var(--border);
-  background: var(--panel);
   white-space: nowrap;
   user-select: none;
 }
 
 .result-tab {
-  align-self: stretch;
-  padding: 5px 10px;
+  align-self: center;
+  height: calc(var(--fs) * 24 / 13);
+  padding: 0 10px;
   border: 0;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--muted);
+  font-weight: 500;
 }
 
 .result-tab:hover {
+  background: var(--hover);
   color: var(--text);
 }
 
 .result-tab.selected {
-  box-shadow: inset 0 -2px var(--accent);
-  color: var(--text);
+  background: var(--sel);
+  color: var(--text-strong);
 }
 
-.result-bar {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
+/* The page controls under a paged result. */
+.result-bar.pager {
   gap: 8px;
-  padding: 3px 8px;
   border-top: 1px solid var(--border);
-  background: var(--panel);
   color: var(--muted);
   font-size: calc(var(--fs) * 12 / 13);
-  white-space: nowrap;
 }
 
 .page-jump,
 .page-size {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .result-bar .page-input,
 .result-bar .page-select {
-  height: calc(var(--fs) * 22 / 13);
-  padding: 0 4px;
+  height: calc(var(--fs) * 24 / 13);
+  padding: 0 6px;
 }
 
 .result-bar .page-input {
@@ -3833,21 +4520,30 @@ code.about-path {
 .run-log th {
   position: sticky;
   top: 0;
-  padding: 3px 8px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--border);
-  background: var(--panel);
+  background: var(--bg);
   color: var(--muted);
-  font-weight: 600;
+  font-size: calc(var(--fs) * 12 / 13);
+  font-weight: 500;
   text-align: left;
 }
 
 .run-log td {
-  padding: 3px 8px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--border);
   vertical-align: top;
 }
 
-.run-log tr.error {
+.run-log td:first-child {
+  color: var(--faint);
+}
+
+.run-log tbody tr:hover {
+  background: var(--hover);
+}
+
+.run-log tbody tr.error {
   background: var(--danger-soft);
 }
 
@@ -3866,14 +4562,14 @@ code.about-path {
 
 .run-log-note {
   margin: 0;
-  padding: 6px 8px;
+  padding: 8px 12px;
 }
 
 .link {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: inherit;
   text-decoration: underline;
 }
 
@@ -3886,6 +4582,7 @@ code.about-path {
   min-height: 0;
 }
 
+/* The result toolbar: ghost buttons on the left, the run's status at the right end. */
 .result-bar {
   display: flex;
   flex: none;
@@ -3893,11 +4590,41 @@ code.about-path {
   align-items: center;
   gap: 4px 6px;
   /* A narrow results pane wraps the controls onto more lines instead of hiding them. */
-  min-height: calc(var(--fs) * 34 / 13);
-  padding: 3px 8px;
-  border-bottom: 1px solid var(--border);
+  min-height: calc(var(--fs) * 38 / 13);
+  padding: 4px 12px;
   white-space: nowrap;
   user-select: none;
+}
+
+/* An icon-only toolbar button is as wide as the compact buttons are high. */
+.result-bar .btn.compact.square,
+.docs-bar .btn.compact.square {
+  width: calc(var(--fs) * 24 / 13);
+}
+
+/* How the run stands, and the rows, time and edit state of the shown result. */
+.result-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
+}
+
+.result-status > span + span::before {
+  content: "·";
+  margin-right: 8px;
+  color: var(--faint);
+}
+
+/* On a line of its own (a narrow pane) the status still sits at the right. */
+.result-bar > .result-status {
+  margin-left: auto;
+}
+
+/* The view switch ends the controls; the status stands apart from it. */
+.docs-bar .result-status {
+  margin-left: 8px;
 }
 
 .result-body {
@@ -3906,46 +4633,60 @@ code.about-path {
   min-height: 0;
 }
 
+/* The find field takes the place of the search button in the toolbar; the ring marks it as the
+   one holding the keyboard. */
 .find-bar {
-  position: absolute;
-  top: 3px;
-  right: 18px;
-  z-index: 6;
   display: flex;
+  /* The bar wraps on its items' basis, not their shrunk size: a modest basis keeps the status on
+     the same line at the usual pane widths. */
+  flex: 0 1 calc(var(--fs) * 200 / 13);
   align-items: center;
   gap: 2px;
-  padding: 3px 4px 3px 6px;
-  border: 1px solid var(--border);
+  min-width: 0;
+  height: calc(var(--fs) * 28 / 13);
+  padding: 0 3px 0 8px;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  background: var(--panel);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  background: var(--field);
 }
 
-.find-bar input[type="text"] {
-  width: calc(var(--fs) * 190 / 13);
-  height: calc(var(--fs) * 24 / 13);
-  font-size: calc(var(--fs) * 12 / 13);
+.find-bar:hover {
+  border-color: color-mix(in srgb, var(--text) 32%, transparent);
+}
+
+.find-bar:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
+}
+
+.find-bar > .icon {
+  margin-right: 4px;
+  color: var(--muted);
+}
+
+.find-bar input[type="text"],
+.find-bar input[type="text"]:focus {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
 }
 
 .find-count {
   min-width: calc(var(--fs) * 56 / 13);
-  padding: 0 4px;
+  padding: 0 6px;
   color: var(--muted);
   font-size: calc(var(--fs) * 12 / 13);
   text-align: right;
   white-space: nowrap;
 }
 
-.docs {
-  position: relative;
-}
-
 .docs:focus {
   outline: none;
-}
-
-.docs .find-bar {
-  top: calc(var(--fs) * 38 / 13);
 }
 
 /* Documents the find matches, and the one it is stepped to. */
@@ -3979,81 +4720,280 @@ code.about-path {
   flex: none;
   align-items: center;
   gap: 6px;
-  height: calc(var(--fs) * 34 / 13);
-  padding: 0 6px 0 10px;
-  border-bottom: 1px solid var(--border);
+  height: calc(var(--fs) * 40 / 13);
+  padding: 0 8px 0 14px;
 }
 
 .value-title {
   overflow: hidden;
+  color: var(--text-strong);
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Connection dialog: a list of sections on the left (General, SSH, Options), the fields on the right */
+/* Connection dialog: engine cards, a 6-column field grid, the SSH tunnel as a closed section and
+   the protection settings as switches. Only the body scrolls. */
 
 .modal.conn-dialog {
-  /* Wide enough for the five engine buttons on one row. */
-  width: calc(var(--fs) * 60);
+  /* 560px at 13px: the five engine cards fit one row. */
+  width: calc(var(--fs) * 43);
 }
 
-.conn-dialog form > .modal-body {
+/* The body is one column of its own, not the label/field grid of the other dialogs. */
+.modal.conn-dialog .modal-body {
+  display: block;
+}
+
+.conn-body {
   display: flex;
-  align-items: stretch;
-  margin-top: 12px;
-  padding: 0;
-  border-top: 1px solid var(--border);
-  overflow: hidden;
+  flex-direction: column;
+  gap: 16px;
 }
 
-.conn-nav {
-  flex: none;
-  width: calc(var(--fs) * 9.5);
-  border-right: 1px solid var(--border);
-  background: var(--bg-alt);
-}
-
-/* The fields keep the dialog's own label/field grid (it is a .modal-body too) and scroll on their own. */
-.conn-main {
-  flex: 1;
+/* A field with its label above; the label is the first child (a span, or a label with `for`). */
+.fl {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
 }
 
-.tab-mark {
-  margin-left: auto;
-  font-size: 0.7em;
-  color: var(--accent);
-}
-
-.tab-panels {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-  /* Room for the longest tab (SSH with a key file, on edit), so changing a field does not resize it. */
-  min-height: calc(var(--fs) * 20);
-}
-
-/* All tabs share one cell: the dialog keeps the tallest one's height whichever is open. */
-.tab-panel {
-  display: grid;
-  grid-area: 1 / 1 / 2 / -1;
-  grid-template-columns: subgrid;
-  align-content: start;
-  align-items: center;
-  gap: 8px 12px;
-}
-
-.tab-panel.off {
-  visibility: hidden;
-}
-
-/* The SSH fields, disabled while the tunnel is off; the fieldset leaves the grid to its fields. */
-.tab-fields {
-  display: contents;
-}
-
-.tab-fields:disabled {
+.fl > :is(span, label):first-child {
   color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
+  font-weight: 500;
+}
+
+.fl > :is(input, select),
+.fl .field-row > :is(input, select, .btn) {
+  height: calc(var(--fs) * 32 / 13);
+}
+
+.fl > :is(input, select) {
+  width: 100%;
+}
+
+.fl > .checks {
+  min-height: calc(var(--fs) * 32 / 13);
+  align-items: center;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* Beats .check, .checks and .hint, which place themselves in the label/field grid. */
+.form-grid > .c1 {
+  grid-column: span 1;
+}
+
+.form-grid > .c2 {
+  grid-column: span 2;
+}
+
+.form-grid > .c3 {
+  grid-column: span 3;
+}
+
+.form-grid > .c4 {
+  grid-column: span 4;
+}
+
+.form-grid > .c5 {
+  grid-column: span 5;
+}
+
+.form-grid > .c6 {
+  grid-column: span 6;
+}
+
+.form-grid > .hint {
+  margin: 0;
+}
+
+/* A port is five digits: the spin buttons would take a third of its box. */
+.conn-dialog input[type="number"]::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+/* Engine choice: radios drawn as cards, the logo over its name, a check on the picked one. */
+.engines {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.engine {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 4px 10px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text);
+  font-weight: 500;
+  text-align: center;
+}
+
+/* The logo is 1.4em: 28px at the default size. */
+.engine .engine-icon {
+  font-size: calc(var(--fs) * 20 / 13);
+}
+
+.engine:hover {
+  background: var(--hover);
+}
+
+.engine:has(input:checked) {
+  background: var(--sel);
+  box-shadow: inset 0 0 0 1.5px var(--text-strong);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.engine:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.engine-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: none;
+  color: var(--text-strong);
+}
+
+.engine-check .icon {
+  width: calc(var(--fs) * 12 / 13);
+  height: calc(var(--fs) * 12 / 13);
+  stroke-width: 2;
+}
+
+.engine:has(input:checked) .engine-check {
+  display: grid;
+}
+
+/* Beside the Test button: what the last test found. */
+.okline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-left: 6px;
+  color: var(--ok);
+  font-weight: 500;
+}
+
+.okline .icon {
+  flex: none;
+}
+
+/* A section that opens on demand: its title and, at the far end, whether it is on. */
+.disc-section {
+  border-top: 1px solid var(--border);
+}
+
+.disc {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: calc(var(--fs) * 38 / 13);
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-weight: 500;
+  text-align: left;
+}
+
+.disc:disabled {
+  opacity: 0.45;
+}
+
+.disc:hover:not(:disabled) {
+  color: var(--text-strong);
+}
+
+.disc .icon {
+  color: var(--faint);
+}
+
+.disc[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.disc-state {
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.disc-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 2px 0 12px;
+}
+
+.disc-panel[hidden] {
+  display: none;
+}
+
+/* The SSH fields, disabled while the tunnel is off. */
+.ssh-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ssh-fields:disabled {
+  color: var(--muted);
+}
+
+/* A setting with a switch: its name and one line on what it does on the left. */
+.switches {
+  border-top: 1px solid var(--border);
+}
+
+.switch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 24px;
+  padding: 12px 0;
+}
+
+.switch-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.switch-label {
+  color: var(--text-strong);
+  font-weight: 500;
+}
+
+.switch-desc {
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12.5 / 13);
+  line-height: 1.45;
+}
+
+.switch-desc.danger {
+  color: var(--danger);
+}
+
+.switch-row:has(.switch:disabled) .switch-text > :not(.danger) {
+  opacity: 0.55;
 }
 
 .host-key {
@@ -4075,32 +5015,12 @@ code.about-path {
   white-space: nowrap;
 }
 
-/* The second field of a row, with its own label: "Username [..] Password [..]". */
-.field-row .inline {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.field-row .inline > span {
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.field-row .inline > input,
-.field-row .inline > select {
-  flex: 1;
-  min-width: 0;
-}
-
 .trust-box {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  border-color: var(--warn);
-  background: var(--bg-alt);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  background: color-mix(in srgb, var(--warn) 11%, transparent);
   color: var(--text);
 }
 
@@ -4113,43 +5033,37 @@ code.about-path {
   gap: 8px;
 }
 
-/* Small tags after a connection's name in the tree and in the status bar. */
+/* Small tags after a connection's name: the grey tag for read-only and SSH, and the soft red
+   PROD tag. */
 .conn-badges {
   display: inline-flex;
   gap: 4px;
 }
 
 .conn-badge {
-  padding: 0 4px;
-  border: 1px solid var(--faint);
-  border-radius: 3px;
-  font-size: calc(var(--fs) * 10 / 13);
-  font-weight: 700;
-  letter-spacing: 0.03em;
+  display: inline-flex;
+  align-items: center;
+  height: calc(var(--fs) * 18 / 13);
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--hover);
   color: var(--muted);
+  font-size: calc(var(--fs) * 11 / 13);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .conn-badge.prod {
-  border-color: var(--danger-fill);
-  background: var(--danger-fill);
-  color: #fff;
+  background: var(--prod-soft);
+  color: var(--prod);
 }
 
-/* A production connection is red wherever it shows: tree badge, tabs and the status bar. */
-.tab.prod {
-  box-shadow: inset 0 2px var(--danger);
-}
-
-.tab.prod.selected {
-  background: var(--danger-soft);
-  box-shadow:
-    inset 0 2px var(--danger),
-    inset 0 -2px var(--danger);
-}
-
-.statusbar.prod {
-  border-top-color: var(--danger);
-  background: var(--danger-soft);
+.editor-head .conn-badge {
+  height: calc(var(--fs) * 20 / 13);
+  padding: 0 7px;
+  font-size: calc(var(--fs) * 11.5 / 13);
 }
 
 .import-list {
@@ -4160,13 +5074,13 @@ code.about-path {
   overflow: auto;
   list-style: none;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 8px;
 }
 
 .import-row {
   display: flex;
   gap: 8px;
-  padding: 4px 8px;
+  padding: 6px 12px;
 }
 
 .import-row + .import-row {
@@ -4180,17 +5094,24 @@ code.about-path {
   white-space: nowrap;
 }
 
-.value-note {
-  flex: none;
-  padding: 4px 10px;
-  border-bottom: 1px solid var(--border);
-  color: var(--muted);
-  font-size: calc(var(--fs) * 12 / 13);
-}
-
+/* The value reads in an inset card on the code ground; the size sits under it. */
 .value-body {
   flex: 1;
   min-height: 0;
+  margin: 0 10px;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--code);
+}
+
+.value-note {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: calc(var(--fs) * 36 / 13);
+  padding: 0 14px;
+  color: var(--faint);
+  font-size: calc(var(--fs) * 12 / 13);
 }
 
 .value-empty {
@@ -4223,6 +5144,17 @@ code.about-path {
   min-height: 0;
 }
 
+/* Between the editor card and the results the splitter is a gap with a grab area; its line
+   shows on hover and while dragging. */
+.query-main > .splitter.horizontal {
+  height: 8px;
+  background: transparent;
+}
+
+.query-main > .splitter.horizontal::after {
+  inset: 3px 12px;
+}
+
 .history-panel {
   display: flex;
   flex: 0 1 auto;
@@ -4237,9 +5169,9 @@ code.about-path {
   flex: none;
   align-items: center;
   gap: 6px;
-  height: calc(var(--fs) * 38 / 13);
-  padding: 0 6px 0 12px;
-  border-bottom: 1px solid var(--border);
+  height: calc(var(--fs) * 40 / 13);
+  padding: 0 8px 0 14px;
+  color: var(--text-strong);
   user-select: none;
 }
 
@@ -4247,7 +5179,7 @@ code.about-path {
   display: flex;
   flex: none;
   gap: 6px;
-  padding: 8px 10px;
+  padding: 0 10px 8px;
 }
 
 .history-search {
@@ -4273,9 +5205,8 @@ code.about-path {
   position: sticky;
   top: 0;
   margin: 0;
-  padding: 4px 12px;
+  padding: 8px 14px 4px;
   background: var(--panel);
-  border-bottom: 1px solid var(--border);
   color: var(--muted);
   font-size: calc(var(--fs) * 11 / 13);
   font-weight: 600;
@@ -4292,10 +5223,11 @@ code.about-path {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  width: 100%;
-  padding: 5px 12px;
+  width: calc(100% - 12px);
+  margin: 0 6px;
+  padding: 6px 8px;
   border: 0;
-  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius);
   background: transparent;
   text-align: left;
   user-select: none;
@@ -4306,7 +5238,7 @@ code.about-path {
 }
 
 .history-row.selected {
-  background: var(--accent-soft);
+  background: var(--sel);
 }
 
 .history-meta {
@@ -4338,9 +5270,9 @@ code.about-path {
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   max-height: 40%;
-  padding: 8px 12px;
+  padding: 10px 12px;
   overflow: auto;
   border-top: 1px solid var(--border);
 }
@@ -4351,12 +5283,11 @@ code.about-path {
 
 .history-full {
   margin: 0;
-  padding: 6px 8px;
+  padding: 8px 10px;
   overflow: auto;
   max-height: 180px;
-  border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--bg-alt);
   font-family: var(--font-mono);
   white-space: pre-wrap;
   word-break: break-word;
@@ -4370,22 +5301,29 @@ code.about-path {
 
 /* Redis CLI: the query tab of a Redis connection */
 
+/* The CLI sits in the editor card, under the card's header (the connection, History). */
 .redis-cli {
   --fs: var(--fs-results, 13px);
   --font-ui: var(--ff-results, var(--ff-ui, var(--font-ui-base)));
   --font-mono: var(--ffm-results, var(--font-mono-base));
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   font-family: var(--font-ui);
   font-size: var(--fs);
 }
 
+/* The CLI's toolbar: Clear on the left, whether it is ready or running at the right end. */
 .cli-bar {
   display: flex;
   flex: none;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px;
+  min-height: calc(var(--fs) * 36 / 13);
+  padding: 4px 12px;
   border-bottom: 1px solid var(--border);
-  background: var(--panel);
 }
 
 .cli-title {
@@ -4406,6 +5344,8 @@ code.about-path {
   margin: 0;
   color: var(--faint);
   font-family: var(--font-ui);
+  /* ↑ and ↓ otherwise fall back to the color emoji font and come out blue. */
+  font-variant-emoji: text;
 }
 
 .cli-entry {
@@ -4423,7 +5363,7 @@ code.about-path {
 }
 
 .cli-prompt {
-  color: var(--accent);
+  color: var(--text-strong);
   font-weight: 600;
   white-space: pre;
   user-select: none;
@@ -4440,7 +5380,7 @@ code.about-path {
 }
 
 .cli-num {
-  color: var(--accent);
+  color: var(--bson-num);
 }
 
 .cli-status {
@@ -4458,7 +5398,7 @@ code.about-path {
 
 .cli-str:hover {
   border-radius: 2px;
-  background: var(--accent-soft);
+  background: var(--hover);
 }
 
 .cli-foot {
@@ -4488,17 +5428,18 @@ code.about-path {
   flex-wrap: wrap;
   gap: 2px 12px;
   margin: 0;
-  padding: 3px 12px;
+  padding: 4px 12px;
   border-top: 1px solid var(--border);
-  background: var(--panel);
+  background: var(--bg-alt);
   color: var(--muted);
   font-family: var(--font-mono);
   list-style: none;
 }
 
 .cli-menu .current {
-  background: var(--accent-soft);
-  color: var(--text);
+  border-radius: 3px;
+  background: var(--sel);
+  color: var(--text-strong);
 }
 
 .cli-search {
@@ -4506,9 +5447,8 @@ code.about-path {
   flex: none;
   align-items: center;
   gap: 8px;
-  padding: 3px 12px;
+  padding: 4px 12px;
   border-top: 1px solid var(--border);
-  background: var(--panel);
 }
 
 .cli-search-input {
@@ -4528,7 +5468,7 @@ code.about-path {
   flex: none;
   align-items: flex-start;
   gap: 8px;
-  padding: 6px 12px;
+  padding: 8px 12px;
   border-top: 1px solid var(--border);
   font-family: var(--font-mono);
 }
@@ -4548,4 +5488,28 @@ code.about-path {
   font: inherit;
   line-height: 1.4;
   resize: none;
+}
+
+/* Field states of the boxes that style themselves: the same darker border on hover and 2px ring
+   on focus as the plain inputs above. They come last so their specificity only goes up after
+   each box's own rules. */
+.key-field:hover,
+.value-text:hover,
+.value-input:hover,
+.rows-cell:hover,
+.field textarea:hover {
+  border-color: color-mix(in srgb, var(--text) 32%, transparent);
+}
+
+.rows-cell.bad:hover {
+  border-color: var(--danger);
+}
+
+.key-field:focus-within,
+.value-text:focus,
+.value-input:focus,
+.rows-cell:focus,
+.field textarea:focus {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
 }

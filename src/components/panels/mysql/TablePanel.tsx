@@ -208,7 +208,7 @@ export function TablePanel({
           <span className="spacer" />
           <button
             type="button"
-            className="btn compact"
+            className="btn compact ghost"
             disabled={!data}
             onClick={() => host.copy(data?.ddl ?? "", "DDL")}
           >
@@ -216,7 +216,7 @@ export function TablePanel({
           </button>
           <button
             type="button"
-            className="btn compact"
+            className="btn compact ghost"
             disabled={loading || editing}
             onClick={() => void reload()}
           >
@@ -225,7 +225,7 @@ export function TablePanel({
           {data && data.kind !== "VIEW" && !editing && (
             <button
               type="button"
-              className="btn compact"
+              className="btn compact ghost"
               disabled={busy || !db || conn.readOnly}
               title={t(
                 conn.readOnly ? "conn.badge.roTitle" : "panels.table.editTitle",
@@ -238,7 +238,7 @@ export function TablePanel({
           {editing && (
             <button
               type="button"
-              className="btn compact"
+              className="btn compact ghost"
               disabled={busy}
               onClick={() => void leave()}
             >
@@ -256,7 +256,7 @@ export function TablePanel({
             <span className="spacer" />
             <button
               type="button"
-              className="btn compact"
+              className="btn compact ghost"
               disabled={busy || !dirty}
               onClick={() => setEdit({ ...edit, state: edit.initial })}
             >
@@ -400,7 +400,7 @@ function ExactCount({
     <>
       <button
         type="button"
-        className="btn compact"
+        className="btn compact ghost"
         title={t("menus.countRowsTitle")}
         disabled={busy}
         onClick={run}

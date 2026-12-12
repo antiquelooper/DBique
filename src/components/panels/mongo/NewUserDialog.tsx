@@ -151,7 +151,7 @@ export function NewUserDialog({
       onSubmit={() => void submit()}
       actions={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button type="submit" className="btn primary" disabled={busy}>
@@ -168,6 +168,7 @@ export function NewUserDialog({
       <div className="field">
         <label htmlFor={`${id}-user`}>{t("mongo.newUser.user")}</label>
         <input
+          type="text"
           id={`${id}-user`}
           value={user}
           required
@@ -203,6 +204,7 @@ export function NewUserDialog({
       <div className="field">
         <label htmlFor={`${id}-auth`}>{t("mongo.newUser.authDb")}</label>
         <input
+          type="text"
           id={`${id}-auth`}
           list={listId}
           value={authDb}
@@ -229,7 +231,7 @@ export function NewUserDialog({
             <button
               key={role}
               type="button"
-              className="btn compact"
+              className="btn compact ghost"
               onClick={() => preset(role)}
             >
               {t(label)}
@@ -273,6 +275,7 @@ export function NewUserDialog({
               )}
             </select>
             <input
+              type="text"
               aria-label={t("mongo.newUser.roleDb")}
               list={listId}
               value={row.db}
@@ -283,14 +286,14 @@ export function NewUserDialog({
             />
             <button
               type="button"
-              className="btn compact"
+              className="btn compact ghost"
               onClick={() => setRows((all) => all.filter((r) => r !== row))}
             >
               {t("mongo.newUser.removeRole")}
             </button>
           </div>
         ))}
-        <button type="button" className="btn compact" onClick={addRow}>
+        <button type="button" className="btn compact ghost" onClick={addRow}>
           {t("mongo.newUser.addRole")}
         </button>
       </div>

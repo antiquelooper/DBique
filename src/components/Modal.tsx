@@ -3,6 +3,7 @@ import type { PromptField } from "../lib/host";
 import { type TextKey, useT } from "../lib/i18n";
 import type { AppError, ErrorKind } from "../lib/types";
 import { toAppError } from "../lib/util";
+import { Icon } from "./Icon";
 
 const ERROR_TITLE: Record<ErrorKind, TextKey> = {
   connection: "common.err.connection",
@@ -31,6 +32,8 @@ export function Modal({
   actions,
   children,
   className = "",
+  icon,
+  closeButton = true,
 }: {
   title: string;
   onClose: () => void;
@@ -39,7 +42,12 @@ export function Modal({
   children: ReactNode;
   /** Extra class on the <dialog>, e.g. "wide". */
   className?: string;
+  /** A tile before the title: the warning mark of a destructive confirm. */
+  icon?: ReactNode;
+  /** The × in the header. A confirm has none: its Cancel button is the way out. */
+  closeButton?: boolean;
 }) {
+  const t = useT();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -59,9 +67,30 @@ export function Modal({
           onSubmit();
         }}
       >
-        <h2 id={titleId}>{title}</h2>
+        <header className="modal-head">
+          {icon && (
+            <span className="modal-tile" aria-hidden="true">
+              {icon}
+            </span>
+          )}
+          <h2 id={titleId}>{title}</h2>
+        </header>
         <div className="modal-body">{children}</div>
         <footer className="modal-actions">{actions}</footer>
+        {closeButton && (
+          // Last in the DOM and out of the tab order: showModal() focuses the first focusable
+          // element, which must stay the first field. Esc and Cancel close the dialog too.
+          <button
+            type="button"
+            className="icon-btn modal-close"
+            tabIndex={-1}
+            aria-label={t("common.close")}
+            title={t("common.close")}
+            onClick={() => ref.current?.close()}
+          >
+            <Icon name="close" />
+          </button>
+        )}
       </form>
     </dialog>
   );
@@ -83,7 +112,7 @@ export function TypeToConfirm({
   const t = useT();
   return (
     // Its own full-width row: the name to type reads as an instruction, not a field label.
-    <label className="field stack">
+    <label className="field stack type-confirm">
       <span>
         {t("common.typeToConfirm")
           .split("{name}")
@@ -91,15 +120,23 @@ export function TypeToConfirm({
             i === 0 ? [part] : [<code key="name">{name}</code>, part],
           )}
       </span>
-      <input
-        type="text"
-        value={value}
-        // biome-ignore lint/a11y/noAutofocus: the field that was just asked for.
-        autoFocus={focus}
-        spellCheck={false}
-        autoComplete="off"
-        onChange={(e) => onChange(e.target.value)}
-      />
+      <span className="type-confirm-input">
+        <input
+          type="text"
+          value={value}
+          // biome-ignore lint/a11y/noAutofocus: the field that was just asked for.
+          autoFocus={focus}
+          spellCheck={false}
+          autoComplete="off"
+          placeholder={name}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        {value === name && (
+          <span className="type-confirm-ok" aria-hidden="true">
+            <Icon name="check" />
+          </span>
+        )}
+      </span>
     </label>
   );
 }
@@ -142,11 +179,14 @@ export function ConfirmDialog({
   return (
     <Modal
       title={title}
+      className="confirm"
+      closeButton={false}
+      icon={danger ? <Icon name="alert" /> : undefined}
       onClose={onClose}
       onSubmit={submit}
       actions={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button
@@ -209,7 +249,7 @@ export function PromptDialog({
       onSubmit={() => !missing && onSubmit(values)}
       actions={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button type="submit" className="btn primary" disabled={missing}>

@@ -62,7 +62,7 @@ export function UsersPanel({ conn, db, active, host }: PanelProps) {
         </label>
         <button
           type="button"
-          className="btn compact"
+          className="btn compact ghost"
           onClick={() => setCreating(true)}
         >
           {t("mongo.users.new")}

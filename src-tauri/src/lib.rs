@@ -337,7 +337,7 @@ pub fn run() {
             // opposite to the OS in Settings still shows the OS color for that moment.
             let dark = os_prefers_dark();
             let background = if dark {
-                Color(0x0a, 0x0a, 0x0b, 0xff)
+                Color(0x19, 0x19, 0x19, 0xff)
             } else {
                 Color(0xff, 0xff, 0xff, 0xff)
             };

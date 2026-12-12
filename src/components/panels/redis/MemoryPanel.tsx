@@ -229,7 +229,7 @@ export function MemoryPanel({ conn, db, host, font }: PanelProps) {
               <span className="rp-note">{t("redismem.topHint")}</span>
               <button
                 type="button"
-                className="btn"
+                className="btn ghost"
                 disabled={report.top.length === 0}
                 onClick={() =>
                   copyCsv(
@@ -300,7 +300,7 @@ export function MemoryPanel({ conn, db, host, font }: PanelProps) {
                 <button
                   key={n}
                   type="button"
-                  className="btn toggle"
+                  className="btn toggle ghost"
                   aria-pressed={depth === n}
                   onClick={() => setDepth(n)}
                 >
@@ -309,7 +309,7 @@ export function MemoryPanel({ conn, db, host, font }: PanelProps) {
               ))}
               <button
                 type="button"
-                className="btn"
+                className="btn ghost"
                 disabled={prefixRows.length === 0}
                 onClick={() =>
                   copyCsv(
@@ -361,7 +361,7 @@ export function MemoryPanel({ conn, db, host, font }: PanelProps) {
               <h3 className="mem-h">{t("redismem.types")}</h3>
               <button
                 type="button"
-                className="btn"
+                className="btn ghost"
                 disabled={report.types.length === 0}
                 onClick={() =>
                   copyCsv(

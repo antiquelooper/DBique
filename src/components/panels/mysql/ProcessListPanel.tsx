@@ -75,7 +75,7 @@ export function ProcessListPanel({ conn, active, host, font }: PanelProps) {
         <AutoRefreshControl auto={auto} />
         <button
           type="button"
-          className="btn compact"
+          className="btn compact ghost"
           disabled={loading}
           onClick={() => void reload()}
         >
@@ -123,7 +123,7 @@ export function ProcessListPanel({ conn, active, host, font }: PanelProps) {
                   <td className="actions">
                     <button
                       type="button"
-                      className="btn compact"
+                      className="btn compact ghost"
                       disabled={own}
                       title={
                         own
@@ -136,7 +136,7 @@ export function ProcessListPanel({ conn, active, host, font }: PanelProps) {
                     </button>
                     <button
                       type="button"
-                      className="btn compact"
+                      className="btn compact ghost"
                       disabled={own}
                       title={
                         own
@@ -149,7 +149,7 @@ export function ProcessListPanel({ conn, active, host, font }: PanelProps) {
                     </button>
                     <button
                       type="button"
-                      className="btn compact"
+                      className="btn compact ghost"
                       disabled={!p.info}
                       title={t("panels.proc.copyTitle")}
                       onClick={() =>

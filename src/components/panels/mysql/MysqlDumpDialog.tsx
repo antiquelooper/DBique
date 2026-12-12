@@ -110,7 +110,7 @@ export function MysqlDumpDialog({
       }}
       actions={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {tr("common.cancel")}
           </button>
           <button type="submit" className="btn primary" disabled={blocked}>
@@ -148,14 +148,14 @@ export function MysqlDumpDialog({
           <div className="pick-bar">
             <button
               type="button"
-              className="btn compact"
+              className="btn compact ghost"
               onClick={() => setPicked(new Set(plan.tables.map((t) => t.name)))}
             >
               {tr("menus.syncSelectAll")}
             </button>
             <button
               type="button"
-              className="btn compact"
+              className="btn compact ghost"
               onClick={() => setPicked(new Set())}
             >
               {tr("dump.selectNone")}

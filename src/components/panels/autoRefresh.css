@@ -1,9 +1,14 @@
-/* Auto refresh control shared by the monitoring panels. */
+/* Auto refresh control shared by the monitoring panels: a soft pill, the checkbox and its label
+   first, then the interval as a plain select inside it. */
 
 .rf-auto {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  height: calc(var(--fs, 13px) * 24 / 13);
+  padding: 0 2px 0 8px;
+  border-radius: var(--radius);
+  background: var(--hover);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -12,4 +17,16 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.rf-auto select {
+  height: calc(var(--fs, 13px) * 20 / 13);
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: inherit;
+}
+
+.rf-auto select:hover:not(:disabled) {
+  background: var(--press);
 }

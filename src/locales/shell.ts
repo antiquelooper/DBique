@@ -7,6 +7,7 @@ export const en = {
   "shell.folderName": "Name",
   "shell.folderParent": "Parent",
   "shell.settings": "Settings",
+  "shell.help": "Help",
   "shell.resizeSidebar": "Resize sidebar",
   "shell.splitterTip": "Drag to resize, double-click to reset",
 
@@ -40,7 +41,9 @@ export const en = {
   "shell.updateNotes": "What's new",
 
   // Connection tree
-  "tree.noConnections": "No connections yet.",
+  "tree.noConnections": "No connections yet",
+  "tree.noConnectionsHint":
+    "Add a database to browse its tables and run queries.",
   "tree.openInTab": "Open in tab",
   "tree.keyHint": "Click to preview, double-click to keep it open",
   "tree.leafHint": "Double-click to open (runs a read-only query)",
@@ -95,6 +98,7 @@ export const ko: Record<keyof typeof en, string> = {
   "shell.folderName": "이름",
   "shell.folderParent": "상위 폴더",
   "shell.settings": "설정",
+  "shell.help": "도움말",
   "shell.resizeSidebar": "사이드바 너비 조절",
   "shell.splitterTip":
     "드래그하면 크기를 바꾸고, 더블클릭하면 원래 크기로 돌아갑니다",
@@ -130,7 +134,9 @@ export const ko: Record<keyof typeof en, string> = {
   "shell.updated": "DBique {version}(으)로 업데이트했습니다",
   "shell.updateNotes": "변경 내역",
 
-  "tree.noConnections": "아직 커넥션이 없습니다.",
+  "tree.noConnections": "아직 커넥션이 없습니다",
+  "tree.noConnectionsHint":
+    "데이터베이스를 추가하면 테이블을 둘러보고 쿼리를 실행할 수 있습니다.",
   "tree.openInTab": "탭에서 열기",
   "tree.keyHint": "클릭하면 미리 보고, 더블클릭하면 탭을 계속 열어 둡니다",
   "tree.leafHint": "더블클릭하면 엽니다 (읽기 전용 쿼리 실행)",

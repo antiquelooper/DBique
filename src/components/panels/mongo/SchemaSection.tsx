@@ -61,7 +61,7 @@ export function SchemaSection({
             />
             {t("mongo.coll.sampleDocs")}
           </label>
-          <button type="button" className="btn compact" onClick={analyze}>
+          <button type="button" className="btn compact ghost" onClick={analyze}>
             {t("mongo.coll.analyze")}
           </button>
           <input

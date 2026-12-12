@@ -16,6 +16,7 @@ import type {
 } from "../../lib/types";
 import { KIND_LABEL, toAppError } from "../../lib/util";
 import { ContextMenu, type MenuEntry } from "../ContextMenu";
+import { ConnBadges } from "../connections/ConnBadges";
 import { Icon, IconButton } from "../Icon";
 import { ErrorBox } from "../Modal";
 import { setNoticeDock } from "../Notices";
@@ -438,7 +439,9 @@ export function AiPanel({
       >
         {messages.length === 0 && !busy && (
           <li className="ai-empty">
-            <Icon name="sparkle" />
+            <span className="ai-empty-tile">
+              <Icon name="sparkle" />
+            </span>
             {conn
               ? t("ai.empty", { engine: KIND_LABEL[conn.kind] })
               : t("ai.emptyNoConn")}
@@ -449,95 +452,85 @@ export function AiPanel({
           m.role === "reply" && m.end === "streaming" && !m.text ? null : (
             <li key={m.id} className={`ai-msg ai-${m.role}`}>
               {m.role === "user" && m.text}
-              {m.role === "reply" &&
-                splitReply(m.text).map((part, i) => {
-                  const key = `${m.id}:${i}`;
-                  const status = chat.runs[key];
-                  const target = part.db ?? db;
-                  // A card in an answer that did not finish may hold a cut query: it never runs.
-                  const rejected =
-                    !status && (m.end === "stopped" || m.end === "failed");
-                  return part.code ? (
-                    <div
-                      key={key}
-                      className={part.run ? "ai-block run" : "ai-block"}
-                    >
-                      {part.run && (
-                        <div className="ai-run-head">
-                          {t("ai.runOnPre")}
-                          <strong>{target ?? t("ai.defaultDb")}</strong>
-                          {t("ai.runOnPost")}
-                          <span className="muted"> · {t("ai.resultSent")}</span>
-                        </div>
-                      )}
-                      <pre className="ai-code">
-                        <code>{part.text}</code>
-                      </pre>
-                      <div className="ai-actions">
-                        {part.run && (
-                          <button
-                            type="button"
-                            className={
-                              status || rejected
-                                ? "btn compact"
-                                : "btn compact primary"
-                            }
-                            title={
-                              rejected
-                                ? t("ai.rejectedTip")
-                                : status?.state === "failed"
-                                  ? status.summary
-                                  : status?.state === "cancelled"
-                                    ? t("ai.runCancelledTip")
-                                    : t("ai.runTip")
-                            }
-                            disabled={busy || !!status || rejected}
-                            onClick={() => run(key, part.text, target)}
-                          >
-                            <Icon
-                              name={
-                                status?.state === "done"
-                                  ? "check"
-                                  : status?.state === "cancelled"
-                                    ? "stop"
-                                    : rejected
-                                      ? "close"
-                                      : "play"
-                              }
+              {m.role === "reply" && (
+                <>
+                  <span className="ai-avatar" aria-hidden="true">
+                    <Icon name="sparkle" />
+                  </span>
+                  <div className="ai-reply-body">
+                    {splitReply(m.text).map((part, i) => {
+                      const key = `${m.id}:${i}`;
+                      const status = chat.runs[key];
+                      const target = part.db ?? db;
+                      // A card in an answer that did not finish may hold a cut query: it never runs.
+                      const rejected =
+                        !status && (m.end === "stopped" || m.end === "failed");
+                      return part.code ? (
+                        <div key={key} className="ai-block">
+                          {part.run && (
+                            <RunHead
+                              conn={conn}
+                              target={target}
+                              status={status}
+                              rejected={rejected}
                             />
-                            {rejected
-                              ? t("ai.rejected")
-                              : !status
-                                ? t("run.run")
-                                : status.state === "running"
-                                  ? t("run.running")
-                                  : status.state === "done"
-                                    ? status.summary
-                                    : status.state === "cancelled"
-                                      ? t("run.cancelled")
-                                      : t("run.failed")}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn compact"
-                          title={t("ai.insertTip")}
-                          onClick={() => onInsert(part.text)}
-                        >
-                          <Icon name="insert" />
-                          {t("ai.insert")}
-                        </button>
-                        <CopyButton text={part.text} />
-                      </div>
-                    </div>
-                  ) : (
-                    <p key={key} className="ai-text">
-                      {part.text}
-                    </p>
-                  );
-                })}
-              {m.role === "reply" && m.end === "stopped" && (
-                <p className="ai-text muted">{t("ai.stopped")}</p>
+                          )}
+                          <pre className="ai-code">
+                            <code>{part.text}</code>
+                          </pre>
+                          {status?.state === "failed" && (
+                            <div className="ai-run-error">{status.summary}</div>
+                          )}
+                          <div className="ai-actions">
+                            <button
+                              type="button"
+                              className="btn compact ghost"
+                              title={t("ai.insertTip")}
+                              onClick={() => onInsert(part.text)}
+                            >
+                              <Icon name="insert" />
+                              {t("ai.insert")}
+                            </button>
+                            <CopyButton text={part.text} />
+                            <span className="spacer" />
+                            {part.run && !status && !rejected && (
+                              <button
+                                type="button"
+                                className="btn compact primary"
+                                title={t("ai.runTip")}
+                                disabled={busy}
+                                onClick={() => run(key, part.text, target)}
+                              >
+                                <Icon name="play" />
+                                {t("run.run")}
+                              </button>
+                            )}
+                            {status?.state === "running" &&
+                              chat.request?.run && (
+                                <button
+                                  type="button"
+                                  className="btn compact danger"
+                                  title={t("run.stopTip")}
+                                  disabled={chat.request.stopping}
+                                  onClick={stop}
+                                >
+                                  <Icon name="stop" />
+                                  {t("ai.stop")}
+                                </button>
+                              )}
+                          </div>
+                        </div>
+                      ) : (
+                        <p key={key} className="ai-text">
+                          {part.text}
+                        </p>
+                      );
+                    })}
+                    {m.end === "stopped" && (
+                      <p className="ai-text muted">{t("ai.stopped")}</p>
+                    )}
+                  </div>
+                </>
               )}
               {m.role === "error" && <ErrorBox error={m.error} />}
             </li>
@@ -557,7 +550,7 @@ export function AiPanel({
         }}
       >
         <textarea
-          rows={3}
+          rows={2}
           aria-label={t("ai.compose")}
           placeholder={conn ? t("ai.composeHint") : t("ai.composeNoConn")}
           disabled={!conn}
@@ -575,30 +568,109 @@ export function AiPanel({
             }
           }}
         />
-        {chat.request ? (
-          <button
-            type="button"
-            className="btn primary ai-send"
-            aria-label={t("ai.stop")}
-            title={chat.request.run ? t("run.stopTip") : t("ai.stopTip")}
-            disabled={chat.request.stopping}
-            onClick={stop}
-          >
-            <Icon name="stop" />
-          </button>
-        ) : (
-          <button
-            type="submit"
-            className="btn primary ai-send"
-            aria-label={t("ai.send")}
-            title={t("ai.sendTip")}
-            disabled={!conn || busy || !draft.trim()}
-          >
-            <Icon name="send" />
-          </button>
-        )}
+        <div className="ai-compose-foot">
+          <span className="ai-compose-hint">{t("ai.composeKeys")}</span>
+          {chat.request ? (
+            <button
+              type="button"
+              className="btn primary ai-send"
+              aria-label={t("ai.stop")}
+              title={chat.request.run ? t("run.stopTip") : t("ai.stopTip")}
+              disabled={chat.request.stopping}
+              onClick={stop}
+            >
+              <Icon name="stop" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="btn primary ai-send"
+              aria-label={t("ai.send")}
+              title={t("ai.sendTip")}
+              disabled={!conn || busy || !draft.trim()}
+            >
+              <Icon name="send" />
+            </button>
+          )}
+        </div>
       </form>
     </aside>
+  );
+}
+
+/** A Run card's header: the question before the run (with PROD on a Production connection), then how the run went. */
+function RunHead({
+  conn,
+  target,
+  status,
+  rejected,
+}: {
+  conn: Connection | null;
+  target: string | null;
+  status: RunState | undefined;
+  rejected: boolean;
+}) {
+  const t = useT();
+  if (rejected)
+    return (
+      <div className="ai-run-head" title={t("ai.rejectedTip")}>
+        <span className="ai-run-icon">
+          <Icon name="close" />
+        </span>
+        <span className="ai-run-title">{t("ai.rejected")}</span>
+      </div>
+    );
+  if (!status)
+    return (
+      <div className="ai-run-head">
+        <span className="ai-run-icon warn">
+          <Icon name="alert" />
+        </span>
+        <span className="ai-run-title">
+          {t("ai.runOnPre")}
+          <strong>{target ?? t("ai.defaultDb")}</strong>
+          {t("ai.runOnPost")}
+          {conn?.production && (
+            <span className="ai-run-badge">
+              <ConnBadges conn={conn} prodOnly />
+            </span>
+          )}
+          <span className="ai-run-note"> · {t("ai.resultSent")}</span>
+        </span>
+      </div>
+    );
+  if (status.state === "running")
+    return (
+      <div className="ai-run-head">
+        <span className="notice-spin" aria-hidden="true" />
+        <span className="ai-run-title">{t("run.running")}</span>
+      </div>
+    );
+  if (status.state === "done")
+    return (
+      <div className="ai-run-head">
+        <span className="ai-run-icon ok">
+          <Icon name="done" />
+        </span>
+        <span className="ai-run-title">{status.summary}</span>
+      </div>
+    );
+  if (status.state === "cancelled")
+    return (
+      <div className="ai-run-head" title={t("ai.runCancelledTip")}>
+        <span className="ai-run-icon">
+          <Icon name="stop" />
+        </span>
+        <span className="ai-run-title">{t("run.cancelled")}</span>
+      </div>
+    );
+  return (
+    <div className="ai-run-head">
+      <span className="ai-run-icon err">
+        <Icon name="failed" />
+      </span>
+      <span className="ai-run-title">{t("run.failed")}</span>
+    </div>
   );
 }
 
@@ -613,7 +685,7 @@ function CopyButton({ text }: { text: string }) {
   return (
     <button
       type="button"
-      className="btn compact"
+      className="btn compact ghost"
       onClick={() =>
         navigator.clipboard.writeText(text).then(() => setCopied(true))
       }

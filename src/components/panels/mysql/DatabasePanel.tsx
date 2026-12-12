@@ -106,7 +106,7 @@ export function DatabasePanel({ conn, db, host, font }: PanelProps) {
         <span className="spacer" />
         <button
           type="button"
-          className="btn compact"
+          className="btn compact ghost"
           disabled={!data}
           onClick={() =>
             data && host.copy(summaryText(data), t("panels.db.summaryWhat"))
@@ -116,7 +116,7 @@ export function DatabasePanel({ conn, db, host, font }: PanelProps) {
         </button>
         <button
           type="button"
-          className="btn compact"
+          className="btn compact ghost"
           disabled={loading}
           onClick={() => void reload()}
         >

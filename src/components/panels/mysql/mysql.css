@@ -17,13 +17,15 @@
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: 6px;
+  min-height: calc(var(--fs) * 40 / 13);
+  padding: 4px 12px 4px 14px;
   border-bottom: 1px solid var(--border);
-  background: var(--panel);
+  background: var(--bg);
 }
 
 .my-title {
+  color: var(--text-strong);
   font-weight: 600;
 }
 
@@ -49,8 +51,9 @@
 }
 
 .my-section h3 {
-  margin: 0 0 6px;
-  font-size: calc(var(--fs) * 13 / 13);
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
   font-weight: 600;
 }
 
@@ -73,10 +76,10 @@
 }
 
 .my-card {
-  padding: 8px 12px;
+  padding: 10px 14px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-alt);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
 }
 
 .my-card-label {
@@ -85,6 +88,7 @@
 }
 
 .my-card-value {
+  color: var(--text-strong);
   font-size: calc(var(--fs) * 16 / 13);
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -98,24 +102,26 @@
 
 .my-table {
   width: 100%;
-  border: 1px solid var(--border);
   border-collapse: collapse;
 }
 
 .my-table th,
 .my-table td {
-  padding: 4px 10px;
+  padding: 5px 10px;
   border-bottom: 1px solid var(--border);
   text-align: left;
   vertical-align: top;
 }
 
+/* A header row is a quiet label row over the data, not a filled bar. */
 .my-table th {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--panel);
-  font-weight: 600;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: calc(var(--fs) * 12 / 13);
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -176,12 +182,16 @@
 }
 
 .my-badge {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  height: calc(var(--fs) * 18 / 13);
   padding: 0 6px;
-  border-radius: 8px;
+  border-radius: 4px;
   background: var(--hover);
   color: var(--muted);
   font-size: calc(var(--fs) * 11 / 13);
+  font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
 }
 
@@ -191,16 +201,16 @@
 }
 
 .my-badge.key {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--sel);
+  color: var(--text-strong);
 }
 
 .my-pre {
   margin: 0;
-  padding: 8px 12px;
+  padding: 10px 12px;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--bg-alt);
   white-space: pre;
   user-select: text;
@@ -246,7 +256,7 @@
 .my-list {
   flex: 1 1 0;
   margin: 0;
-  padding: 0;
+  padding: 0 6px 6px;
   overflow: auto;
   list-style: none;
 }
@@ -258,6 +268,7 @@
   width: 100%;
   padding: 4px 12px;
   border: 0;
+  border-radius: var(--radius);
   background: none;
   text-align: left;
 }
@@ -267,7 +278,8 @@
 }
 
 .my-list button[aria-pressed="true"] {
-  background: var(--accent-soft);
+  background: var(--sel);
+  color: var(--text-strong);
 }
 
 .my-list .name {
@@ -309,9 +321,9 @@
   width: 100%;
   min-width: calc(var(--fs) * 6);
   padding: 2px 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--field);
 }
 
 .my-in.mono {
@@ -418,10 +430,10 @@
   flex-direction: column;
   gap: 8px;
   margin-top: 8px;
-  padding: 8px 12px;
+  padding: 10px 14px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-alt);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
 }
 
 .my-form-row {

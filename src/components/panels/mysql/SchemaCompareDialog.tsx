@@ -97,7 +97,7 @@ export function SchemaCompareDialog({
       }
       actions={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button type="submit" className="btn primary" disabled={!ready}>
