@@ -122,6 +122,8 @@ Good to know:
 
 - Choosing **Selected tables** includes only the chosen tables and those **tables' triggers**. **Views are not included**, and procedures, functions, and events are included for the whole database regardless of the table selection (if turned on). If a table was dropped elsewhere after you opened the list, it fails before creating the file, so a file that already existed is not damaged.
 - A file made with the default options does not contain `CREATE DATABASE`, because you choose the target database yourself when restoring.
+- A view comes after the views it selects from. MySQL before 8.0.13 and MariaDB do not tell which views use which, so the order is found by looking for other views' names in each `CREATE VIEW` text.
+- If writing the dump fails (for example the disk is full), the statement being read is stopped on the server and the dump ends; it does not wait to read the rest of the rows.
 - You get consistent data from a single point in time (for InnoDB). Tables are not locked.
 - Data is read in small chunks and written straight to the file, so even a large database does not use much memory.
 - On failure, `Dump of "name" failed: reason` appears and the partially written file is deleted.
@@ -137,7 +139,7 @@ Choose a `.sql` file and run it on the selected database (or on a database to be
 2. Choose a `.sql` file in the file dialog (`Choose a .sql file`). Cancelling does nothing.
 3. DBique first **reads** the chosen file from start to end. It executes nothing. For a large file this takes a while, during which the notice `Reading a .sql file for "name"…` is shown.
 4. The `Restore database` dialog appears. The top shows the file name, size, and statement count, and the list below shows what the file does.
-   - **Tables dropped**: **tables that will be dropped** by `DROP TABLE`. If there are any, the list is red and the **Restore** button is red too. The list holds only what the restore will really run: with `Ignore` on, a `DROP TABLE` naming another database (`DROP TABLE prod.orders`) is skipped and listed under the skipped statements instead; with `Ignore` off it is listed here, in red, because it drops a table of that other database.
+   - **Tables dropped**: **tables that will be dropped** by `DROP TABLE`. If there are any, the list is red and the **Restore** button is red too. On a **Production** connection you must also type a name, as when dropping a table, before **Restore** turns on (the database name when restoring into this database; the connection name when restoring into a new database while letting the file reach other databases). The list holds only what the restore will really run: with `Ignore` on, a `DROP TABLE` naming another database (`DROP TABLE prod.orders`) is skipped and listed under the skipped statements instead; with `Ignore` off it is listed here, in red, because it drops a table of that other database.
    - **Tables created**: tables that will be created by `CREATE TABLE`, listed the same way.
    - **Triggers, routines and events created**: triggers, procedures, functions, and events that will be created (like `TRIGGER name`).
    - **Statements reaching beyond the database**: `USE` and `CREATE`/`DROP`/`ALTER DATABASE`, user and role changes (`GRANT`, `CREATE USER`, …), global settings (`SET GLOBAL`, …), and table statements that name another database (`DELETE FROM prod.orders`, …). Depending on the option below, they are shown as `skipped` or `will run` (`DROP TABLE` and `CREATE TABLE` of such tables are listed here as `DROP TABLE prod.orders` while skipped). Table statements naming the right-clicked database itself (`DELETE FROM shop.orders` on `shop`) run when you restore into it, so they are not listed; once you choose `A new database` they are listed too, because they would reach back to the original database.
@@ -158,6 +160,7 @@ Good to know:
 
 - The file is run split on `;`. A `;` inside quotes or comments is not treated as the end of a statement, and `DELIMITER` lines, used for triggers and the like, are followed.
 - Before running, the target database is fixed (`USE`). Statements without a database name, like in dumps made by DBique, go into the selected database. A statement in the file that writes a database name directly, like `` `otherdb`.`table` ``, **targets that database**: with the `Ignore` option on it is skipped when the database is not the one restored into, with it off it runs there. So with `Ignore` off, check the lists above first for files made elsewhere: a `DROP TABLE otherdb.table` drops that table.
+- A statement with several tables checks all of them: every name of `RENAME TABLE a TO b, otherdb.c TO d`, and the tables after `FROM`, `JOIN` or a comma in `UPDATE a, otherdb.b SET …` and `DELETE a FROM a JOIN otherdb.b …`. If any is not the target, the statement is skipped. MariaDB's `/*M! … */` in a dump is treated as code and run (MySQL reads it as a comment).
 - Statement numbers are positions in the file. Skipped statements also take a number, so the statement count in the list and the numbers in errors match positions in the file.
 - On an error (with `Continue on errors` off) it stops there and tells you **which statement** failed with what error, together with the beginning of that statement, like `Restore of "name" failed: Statement 12 failed: …`. Statements run before stopping are already applied to the database and are not rolled back automatically. If a restore into a new database fails, that database remains created. The list is refreshed even on failure.
 - There is no option to wrap it in a transaction, because MySQL commits structural changes such as `CREATE` and `DROP` statement by statement, so there would be no way to roll back after a mid-way failure.
@@ -349,6 +352,8 @@ Loads a CSV file into a table. Right-click the table and choose **Import CSV…*
 > **Caution**: all rows go in as a single transaction and are **rolled back at the first error**. However, tables of engines other than InnoDB are not rolled back. The error message states **which line** of the CSV is the problem (field count mismatch, an unclosed quote, a row the server rejected, etc.). It does not delete existing data and only **adds** rows, so duplicate keys stop it with an error.
 
 - All values are inserted as strings and the server converts them to the column type. That is why binary columns cannot be exchanged via CSV. For a table containing binary, export with **SQL INSERTs…** and load with **Restore…** or the editor.
+- A **SQL INSERTs…** file has the same header and footer as a dump (`NO_AUTO_VALUE_ON_ZERO`, `FOREIGN_KEY_CHECKS=0`, UTC time zone), so a 0 in an AUTO_INCREMENT column does not turn into a new id when loaded again.
+- In a one-column table, a NULL row is a blank line in CSV. Only a file whose mapping has one column reads a blank line back as a NULL row (an empty string if **Empty fields are NULL** is off); in any other file blank lines are skipped.
 - A leading UTF-8 BOM is ignored. A line can be up to 16 MB.
 
 ### Rename table / Rename view
@@ -362,6 +367,8 @@ Loads a CSV file into a table. Right-click the table and choose **Import CSV…*
 > **Warning**: **deletes every row** of the table and cannot be undone.
 
 Right-click a table and choose **Truncate table…** and a confirmation dialog saying `This deletes every row of database.table and cannot be undone.` appears. The **Truncate table** button turns on only when you **type the table name exactly**. This item does not exist for views.
+
+Tables of `mysql`, `sys`, `information_schema` and `performance_schema` (the server's own databases) are refused for truncate, drop, rename and CSV import. The one exception is the summary tables of `performance_schema`, which can be truncated.
 
 ### Drop table / Drop view
 

@@ -60,7 +60,7 @@ Running works as described in [Running queries](03-query.md): `Ctrl+Enter` runs 
 
 A PostgreSQL connection cannot move to another database, so DBique keeps separate connections for each database and connects the first time that database is used.
 
-- Each database gets up to 4 connections. When all 4 are busy, the next task waits until one is free. Expanding many databases opens that many more server connections (number of databases × up to 4).
+- Each database gets up to 4 connections. When all 4 are busy, the next task waits until one is free. Expanding many databases opens that many more server connections (number of databases × up to 4). A connection unused for more than 5 minutes is closed (checked while you use the app), and a quiet connection sends a TCP keepalive after 30 seconds so a connection a firewall dropped silently is noticed.
 - A run keeps one connection from start to end, so `BEGIN … COMMIT`, temporary tables, and `SET` carry through one run. A long query does not block the sidebar, which uses another connection.
 - When a run ends, its connection is reset (`DISCARD ALL`), so `SET`, temporary tables, and prepared statements (`PREPARE`) do not carry over to the next run. To use them together, select the statements and run the selection, or use **Run all**.
 - A transaction still open when the run ends (a `BEGIN` with no `COMMIT`, or a transaction stopped by an error) is **rolled back**, and its changes are not saved. The Log says so, and the status bar shows `Transaction rolled back`. Run `BEGIN` through `COMMIT` in one run to keep the changes. A run you **Stop** has its transaction rolled back too.

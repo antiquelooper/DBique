@@ -143,7 +143,7 @@ Copies a collection inside the server.
 2. Enter a new name in **New collection** (default `original-name_copy`) and click **Duplicate**.
 3. The notice `Copying … to …` appears, and when done the number of copied documents and indexes is shown, like `Copied 120 documents and 2 indexes into …`.
 
-It copies documents and indexes (except the `_id` index), and the capped size, validation rules, and collation if present. If the name already exists or the source is a view or a time-series collection, nothing is copied. If copying fails midway, the half-created target collection is deleted.
+It copies documents and indexes (except the `_id` index), and the capped size, validation rules, and collation if present. If the name already exists or the source is a view or a time-series collection, nothing is copied. If copying fails midway, or you stop it with **Cancel** in the notice, the half-created target collection is deleted.
 
 If the validation rules were added later and some existing documents break them, the copy is retried with validation bypassed so those documents come along as they are. Bypassing validation needs the `bypassDocumentValidation` privilege (for example the `dbAdmin` role); without it nothing is copied and the notice says why.
 
@@ -244,6 +244,7 @@ Right-click a collection and choose a format in **Export** ›.
 - A dialog asks where to save; cancelling does nothing.
 - During the work the notice `Exporting …` is shown, and when finished the notice `Exported 120 documents (1.2 KB) to path`.
 - The file is written under a temporary name and renamed when finished. On failure the temporary file is deleted and any existing file stays.
+- **Cancel** in the notice stops the export; the temporary file is deleted and any existing file stays.
 - Small integers (Int64) cannot be distinguished in JSON, so they may be imported as Int32.
 - CSV cannot export a collection with more than 5000 top-level fields.
 
@@ -265,7 +266,8 @@ Right-click a collection and choose **Import** ›.
 - Documents the server rejects (duplicate `_id`, validation failure, etc.) are counted and skipped, and the rest continue to be inserted.
 - If there is an item that is not a document, it is refused with its position.
 - If reading the file fails, the number inserted so far is stated in the error.
-- Files are inserted in batches of 500, so even a large file does not use much memory.
+- Files are inserted in batches of 500 documents or about 16 MiB of file text, so even a large file does not use much memory.
+- **Cancel** in the notice stops it. Documents already inserted stay, and the notice says how many.
 
 **Import JSON…** (database menu) asks for a **Collection** name in the `Import JSON` dialog (it is created if it does not exist) and lets you choose a JSON or JSON lines file with **Choose file…**.
 

@@ -12,9 +12,10 @@ When you run a query, the result appears in the results area below the editor. M
 | Selection         | Click or drag cells to choose a range. Clicking a column header selects the whole column, and clicking the top of the row number column (the top-left corner) selects every row. Click it again to clear. |
 | Copy              | Select a cell or range and press `Ctrl+C`. Values are tab-separated; `NULL` is copied as `NULL` and an empty string as an empty field.                                                                    |
 
+- In the **JSON** copy format, columns with the same name get a suffix (`id`, `id_2`) so no value is lost.
 - A `NULL` value is shown as `NULL` in faded text. An empty string is simply empty.
 - Right-clicking a cell or column header in a result table opens a menu with copy formats, filter by value, follow a foreign key, generate SQL, and so on. These are available on MySQL results. See [MySQL tools](06-mysql-tools.md).
-- Numbers are right-aligned. Objects and arrays are shown as one-line JSON.
+- Numbers are right-aligned (also numeric columns that arrive as text, such as BIGINT and DECIMAL). Objects and arrays are shown as one-line JSON.
 - A value that is too long (over 500 characters) shows only its beginning in the cell, shortened with `…`. The double-click popup and copy contain the whole value.
 - If a Redis result exceeds 1000 rows, only the first 1000 are shown and a warning appears in the status bar. A MySQL `SELECT` is fetched in pages instead of being cut off at 1000 rows (see "Multiple results and paging" below). Even for a very large result, only the visible part is drawn, so it does not slow down.
 - A change statement (`INSERT`, `UPDATE`, `DELETE`, etc.) shows `Statement executed, N rows affected.` instead of a table.
@@ -46,7 +47,7 @@ Values that cannot be converted to text, such as binary, may appear as garbled c
 When you run two or more statements (`Run all`, or running a selection that contains several statements), tabs appear above the result.
 
 - Each statement that returned rows gets its own **Result 1**, **Result 2**… tab. Hovering over a tab shows its statement. A statement with no table, such as `INSERT` or `UPDATE`, has no tab and appears only in the **Log**.
-- The last **Log** tab shows the statements you ran, one line each in order: number, statement, result (`50 rows`, `3 affected`, `OK`, `Failed`, `Cancelled`, `Skipped`), and elapsed time. Failed lines are shown in red with the server's error message attached. Clicking `N rows` on a line that returned rows takes you to that result tab.
+- The last **Log** tab shows the statements you ran (with very many, the first 500 lines are drawn and a **Show more** button adds 500 at a time), one line each in order: number, statement, result (`50 rows`, `3 affected`, `OK`, `Failed`, `Cancelled`, `Skipped`), and elapsed time. Failed lines are shown in red with the server's error message attached. Clicking `N rows` on a line that returned rows takes you to that result tab.
 - By default it **stops at the first error**. The remaining statements are recorded as `Skipped` in the Log, and the result tabs so far remain. For a run that ended with an error or a stop, the Log tab opens first and a red dot is placed next to the tab. If you turn on **Continue on errors** in the ▾ menu next to **Run**, only the statement that errored is marked as failed and execution continues.
 - At most 20 result tabs are created; for statements after that, only the row count appears in the Log.
 - When you run just one statement, the result appears without tabs, and an error appears in a red box as usual.
@@ -69,7 +70,8 @@ Below the result of a `SELECT` that returns rows (including `WITH … SELECT` an
 - The total row count is counted **only when you click Count**. `COUNT(*)` can take a long time on a large table, so it is not done automatically. When you reach the last page it is already known.
 - A `LIMIT` you wrote in the statement (for example `LIMIT 250`, `LIMIT 20, 30`) limits the total rows as is. With a limit of 250 rows and a page size of 100, the pages have 100, 100, and 50 rows.
 - The following statements are not paged and run as they are, showing up to 1000 rows (there is no page bar): `SHOW`, `EXPLAIN`, `DESCRIBE`, `CALL`, `INSERT`/`UPDATE`/`DELETE`, `SELECT … INTO`, `SELECT … FOR UPDATE`/`FOR SHARE`, and a non-numeric `LIMIT` such as `LIMIT @variable`.
-- Paging re-runs only the statement, so values created earlier with `SET @x = …` cannot be used on the next page.
+- If the cell data of one result adds up to more than 64 MiB (big BLOBs or very long text), it stops before the row limit and the warning `Truncated: only the first N rows are shown` appears. Rows are cut whole, never a cell.
+- Paging re-runs only the statement, so values created earlier with `SET @x = …` cannot be used on the next page. So in a script, the result of a second or later statement that reads an `@variable`, or that follows a temporary table (`CREATE TEMPORARY TABLE`) or a prepared statement (`PREPARE`), shows one line of explanation instead of the page bar, and has no next page, **Count**, export, or editing.
 - **Edits apply only to the visible page.** If you change page or page size while there are unapplied edits, it first asks whether it is OK to discard them, and applying the edits fetches the same page again.
 
 ## MongoDB document view
@@ -137,6 +139,8 @@ The `Value` button opens a panel to the right of the grid that shows **the value
 | Binary column (`0x…`)    | A hex dump (offset, 16 bytes per line, ASCII) and the byte count. Only the first 64 KiB are drawn |
 | `NULL`                   | `NULL`                                                                                            |
 
+If the number tokens of JSON text would change when indented (integers over 16 digits, `10.50`, `1.0`), the panel shows the original text, and `Copy` of a string value always copies the original.
+
 In a cell that cannot be edited, if the value is long (over 120 characters, or containing line breaks) or is an object, array, or JSON text, **double-clicking (or Enter) opens this panel instead of a popup**. Short values still show a popup as before, and editable cells open the editor.
 
 ### Rows / Columns (vertical view)
@@ -164,11 +168,11 @@ In the MySQL grid and the MongoDB document view you can edit values and delete r
   - MySQL: the result must come from a single table, and all of that table's primary key columns must be in the result. Results with a JOIN, results with only computed columns, and tables or views without a primary key are read-only. A computed column (`COUNT(*)`, etc.) cannot be edited by itself.
   - MongoDB: the result must be from a `find` whose collection is known (without projection) or an aggregate that outputs documents as they are, and each document must have an `_id`.
 - **Editing**: double-click a cell, select a cell and press Enter, or just start typing. Enter confirms and Esc cancels. An edited cell turns yellow, and the mark disappears if you restore the original value.
-  - In MySQL, the server converts the text you type to the column type. Write binary columns as hexadecimal after `0x`. Set NULL with right-click → **Set to NULL**. This item appears only when the columns of the selected cells all allow NULL.
+  - In MySQL, the server converts the text you type to the column type. Write binary columns as hexadecimal after `0x`. Set NULL with right-click → **Set to NULL**. Confirming an empty editor on a NULL cell gives an empty string, not NULL. This item appears only when the columns of the selected cells all allow NULL.
   - The MongoDB List view edits only single values such as numbers, strings, dates, and ObjectIds in place, and **keeps the original BSON type** (putting `abc` into an `int` is refused). For objects, arrays, and changing types, edit the whole document with right-click on the document → **Edit document (JSON)…** (`_id` cannot be changed). In the Table view too, top-level fields are edited like cells.
 - **Deleting**: select a row (document card) and press the **Delete** key, and it is marked in red as a row to delete. Press again or use right-click → **Restore row** to undo.
 - Use **Revert cell** / **Revert field** / **Revert document** in the right-click menu to undo an edit.
-- When something has changed, a yellow bar appears above the result (`2 cells changed · 1 to delete`). **Discard** throws everything away, and **Review & apply…** (Ctrl+S) shows the SQL or Mongo commands that will run and asks for confirmation. If anything is being deleted, the confirm button is red.
+- When something has changed, a yellow bar appears above the result (`2 cells changed · 1 to delete`). **Discard** throws everything away, and **Review & apply…** (Ctrl+S; it does nothing while a dialog is open or Settings or Help covers the screen) shows the SQL or Mongo commands that will run and asks for confirmation. If anything is being deleted, the confirm button is red.
 - Applying:
   - MySQL uses a single transaction. It checks that each row is found as exactly one row by primary key, and if even one fails (someone deleted it in the meantime, or a server error) it **rolls everything back** and tells you which row.
   - MongoDB first checks that every `_id` exists (if not, nothing is changed), then changes documents one at a time. If one fails midway, it stops there and tells you how many were applied.
