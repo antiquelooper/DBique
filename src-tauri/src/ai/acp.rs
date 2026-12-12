@@ -29,6 +29,9 @@ const PROTOCOL_VERSION: u64 = 1;
 const GENERATE_TIMEOUT: Duration = Duration::from_secs(180);
 /// How long a cancelled or closed turn may take to wind down before the agent is dropped.
 const GRACE: Duration = Duration::from_secs(5);
+/// How long one message to the agent may take to be written. An agent that stops reading its
+/// input fills the pipe, and the write would hold the agent (and every chat on it) for good.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const STDERR_TAIL: usize = 1000;
 const METHOD_NOT_FOUND: i64 = -32601;
 const AUTH_REQUIRED: i64 = -32000;
@@ -223,12 +226,18 @@ impl Agent {
                     .await
                 {
                     Ok(session) => {
-                        process.sessions.insert(key.to_string(), session.clone());
                         let first = first_turn(&system, history, text, mcp.is_some());
-                        process
-                            .rpc
-                            .prompt(&session, &first, deadline, stop, on_chunk)
-                            .await
+                        first_prompt(
+                            &mut process.rpc,
+                            &mut process.sessions,
+                            key,
+                            session,
+                            &first,
+                            deadline,
+                            stop,
+                            on_chunk,
+                        )
+                        .await
                     }
                     Err(e) => Err(e),
                 }
@@ -391,6 +400,30 @@ async fn settle<T>(slot: &mut Option<Process>, result: Result<T>) -> Result<T> {
     result
 }
 
+/// Runs the first turn of a new session `session` for chat `key`. The session is kept for the
+/// next turn, except when the turn fails: the caller does not record a failed turn, so the next
+/// one starts over with the system prompt, and an agent that may have half taken this one in
+/// must not carry it along. The failed session is closed, not left in the agent.
+#[allow(clippy::too_many_arguments)]
+async fn first_prompt<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    rpc: &mut Rpc<R, W>,
+    sessions: &mut HashMap<String, String>,
+    key: &str,
+    session: String,
+    first: &str,
+    deadline: Instant,
+    stop: &mut watch::Receiver<bool>,
+    on_chunk: &mut (dyn FnMut(Chunk) + Send),
+) -> Result<Reply> {
+    let result = rpc.prompt(&session, first, deadline, stop, on_chunk).await;
+    if result.is_ok() {
+        sessions.insert(key.to_string(), session);
+    } else {
+        rpc.close_session(&session).await;
+    }
+    result
+}
+
 /// The first prompt of a session: instructions, the chat so far (when an earlier session was
 /// lost), then the user's message.
 fn first_turn(system: &str, history: &[Message], text: &str, mcp: bool) -> String {
@@ -503,23 +536,10 @@ impl Process {
         model: &str,
         deadline: Instant,
     ) -> Result<String> {
-        let (session, created) = self.rpc.create_session(cwd, mcp_servers, deadline).await?;
-        let choice = ModelChoice::from_session(&created);
-        if let Some(choice) = &choice
-            && let Some(value) = choice.value_for(model)
-            && value != choice.default
-        {
-            self.rpc
-                .set_config_option(&session, &choice.config_id, value, deadline)
-                .await?;
-        }
-        // claude-agent-acp has no built-in tools to restrict, and its plan mode would get its
-        // MCP calls refused; every other agent is only asked to be read-only, best effort.
-        if self.agent != AcpAgent::Claude
-            && let Some(mode) = read_only_mode(&created)
-        {
-            let _ = self.rpc.set_mode(&session, mode, deadline).await;
-        }
+        let (session, choice) = self
+            .rpc
+            .open_session(cwd, mcp_servers, model, self.agent, deadline)
+            .await?;
         self.model = Some(choice);
         Ok(session)
     }
@@ -663,6 +683,8 @@ struct Rpc<R, W> {
     broken: bool,
     /// The current turn was cancelled; permission requests still coming get `cancelled`.
     cancelling: bool,
+    /// Limit of one message write; a field so tests can shorten it.
+    write_timeout: Duration,
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
@@ -679,6 +701,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
             reply: String::new(),
             broken: false,
             cancelling: false,
+            write_timeout: WRITE_TIMEOUT,
         }
     }
 
@@ -726,6 +749,39 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
     ) -> Result<(String, Option<ModelChoice>)> {
         let (session, created) = self.create_session(cwd, mcp_servers, deadline).await?;
         Ok((session, ModelChoice::from_session(&created)))
+    }
+
+    /// Opens a session and switches it to `model` (empty: the agent's default) when the agent
+    /// offers that model and does not start with it. A session that cannot be switched is
+    /// closed again, not left in the agent. Also returns the model option the agent reports.
+    async fn open_session(
+        &mut self,
+        cwd: &Path,
+        mcp_servers: Value,
+        model: &str,
+        agent: AcpAgent,
+        deadline: Instant,
+    ) -> Result<(String, Option<ModelChoice>)> {
+        let (session, created) = self.create_session(cwd, mcp_servers, deadline).await?;
+        let choice = ModelChoice::from_session(&created);
+        if let Some(choice) = &choice
+            && let Some(value) = choice.value_for(model)
+            && value != choice.default
+            && let Err(e) = self
+                .set_config_option(&session, &choice.config_id, value, deadline)
+                .await
+        {
+            self.close_session(&session).await;
+            return Err(e);
+        }
+        // claude-agent-acp has no built-in tools to restrict, and its plan mode would get its
+        // MCP calls refused; every other agent is only asked to be read-only, best effort.
+        if agent != AcpAgent::Claude
+            && let Some(mode) = read_only_mode(&created)
+        {
+            let _ = self.set_mode(&session, mode, deadline).await;
+        }
+        Ok((session, choice))
     }
 
     /// `session/new`: the session id and the agent's whole result.
@@ -804,12 +860,26 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
         self.session = session.to_string();
         self.reply.clear();
         self.cancelling = false;
-        let id = self
-            .request(
-                "session/prompt",
-                json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] }),
-            )
-            .await?;
+        let request = self.request(
+            "session/prompt",
+            json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] }),
+        );
+        // The write can block on an agent that does not read: Stop and the deadline apply to it
+        // too. A write cut off half way leaves the stream out of sync.
+        let id = match cut_in(request, deadline, stop).await {
+            Ok(id) => id?,
+            Err(Cut::Stopped) => {
+                self.broken = true;
+                return Ok(Reply {
+                    text: String::new(),
+                    stopped: true,
+                });
+            }
+            Err(Cut::Late) => {
+                self.broken = true;
+                return Err(deadline_error());
+            }
+        };
         // Once `session/cancel` went out: whether the user asked for it, and until when the turn
         // may wind down. Waiting for its end keeps late messages out of the next turn.
         let mut cancel: Option<(bool, Instant)> = None;
@@ -845,8 +915,17 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
             };
             cancel = Some((by_user, Instant::now() + GRACE));
             self.cancelling = true;
-            self.notify("session/cancel", json!({ "sessionId": session }))
-                .await?;
+            let sent = timeout(
+                GRACE,
+                self.notify("session/cancel", json!({ "sessionId": session })),
+            )
+            .await;
+            if !matches!(sent, Ok(Ok(()))) {
+                // The agent takes no more input: nothing is left to wait for, and the
+                // connection is dropped by the owner.
+                self.broken = true;
+                break Ok(Value::Null);
+            }
         };
         match cancel {
             // Whatever the agent made of the cancel, the user gets what came so far.
@@ -856,12 +935,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
                     stopped: true,
                 });
             }
-            Some((false, _)) => {
-                return Err(AppError::Ai(format!(
-                    "AI agent did not answer within {} seconds",
-                    GENERATE_TIMEOUT.as_secs()
-                )));
-            }
+            Some((false, _)) => return Err(deadline_error()),
             None => {}
         }
         let reason = outcome?["stopReason"].as_str().unwrap_or("").to_string();
@@ -881,8 +955,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
     }
 
     async fn call(&mut self, method: &str, params: Value, deadline: Instant) -> Result<Value> {
-        let id = self.request(method, params).await?;
-        match timeout_at(deadline, self.wait(id)).await {
+        let exchange = async {
+            let id = self.request(method, params).await?;
+            self.wait(id).await
+        };
+        match timeout_at(deadline, exchange).await {
             Ok(result) => result,
             Err(_) => {
                 self.broken = true;
@@ -1007,10 +1084,18 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
     async fn send(&mut self, msg: Value) -> Result<()> {
         let mut bytes = serde_json::to_vec(&msg).map_err(AppError::internal)?;
         bytes.push(b'\n');
-        let mut written = self.writer.write_all(&bytes).await;
-        if written.is_ok() {
-            written = self.writer.flush().await;
-        }
+        let limit = self.write_timeout;
+        let write = async {
+            self.writer.write_all(&bytes).await?;
+            self.writer.flush().await
+        };
+        let written = match timeout(limit, write).await {
+            Ok(written) => written,
+            Err(_) => Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "it stopped reading its input",
+            )),
+        };
         written.map_err(|e| self.broke(format!("Lost connection to the AI agent: {e}")))
     }
 
@@ -1040,6 +1125,31 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
         self.broken = true;
         AppError::Ai(message)
     }
+}
+
+enum Cut {
+    Stopped,
+    Late,
+}
+
+/// `work`, unless the user presses Stop or `until` passes first.
+async fn cut_in<T>(
+    work: impl Future<Output = T>,
+    until: Instant,
+    stop: &mut watch::Receiver<bool>,
+) -> std::result::Result<T, Cut> {
+    match timeout_at(until, unless_stopped(work, stop)).await {
+        Ok(Some(done)) => Ok(done),
+        Ok(None) => Err(Cut::Stopped),
+        Err(_) => Err(Cut::Late),
+    }
+}
+
+fn deadline_error() -> AppError {
+    AppError::Ai(format!(
+        "AI agent did not answer within {} seconds",
+        GENERATE_TIMEOUT.as_secs()
+    ))
 }
 
 /// Picks a reject option so the agent never runs tools on the user's machine through DBique.
@@ -1523,6 +1633,171 @@ mod tests {
         };
         let (result, ()) = tokio::join!(client, script);
         assert_eq!(result.unwrap(), "Claude Agent 0.1.0 is ready");
+    }
+
+    #[tokio::test]
+    async fn a_failed_first_turn_closes_its_session_and_a_good_one_keeps_it() {
+        let (mut rpc, mut agent) = pair();
+        let script = async {
+            let init = json!({
+                "protocolVersion": 1,
+                "agentCapabilities": { "sessionCapabilities": { "close": {} } },
+            });
+            let req = agent.handshake(init).await;
+            agent.reply(&req, json!({ "sessionId": "s1" })).await;
+            let prompt = agent.recv().await;
+            let error = json!({ "code": -32603, "message": "boom" });
+            agent
+                .send(json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": error }))
+                .await;
+            // The turn is not recorded by the caller, so its session must not stay open.
+            let close = agent.recv().await;
+            assert_eq!(close["method"], "session/close");
+            assert_eq!(close["params"]["sessionId"], "s1");
+            agent.reply(&close, json!({})).await;
+
+            let req = agent.recv().await;
+            assert_eq!(req["method"], "session/new");
+            agent.reply(&req, json!({ "sessionId": "s2" })).await;
+            let prompt = agent.recv().await;
+            agent.chunk("s2", "ok").await;
+            agent
+                .reply(&prompt, json!({ "stopReason": "end_turn" }))
+                .await;
+        };
+        let client = async {
+            let (_stop_sender, mut stop) = watch::channel(false);
+            let mut sessions = HashMap::new();
+            rpc.initialize(deadline(5000)).await?;
+            let (session, _) = rpc
+                .new_session(Path::new("/work"), json!([]), deadline(5000))
+                .await?;
+            let failed = first_prompt(
+                &mut rpc,
+                &mut sessions,
+                "chat",
+                session,
+                "hi",
+                deadline(5000),
+                &mut stop,
+                &mut |_: Chunk| {},
+            )
+            .await;
+            assert!(failed.is_err());
+            assert!(sessions.is_empty(), "no session for a failed first turn");
+
+            let (session, _) = rpc
+                .new_session(Path::new("/work"), json!([]), deadline(5000))
+                .await?;
+            first_prompt(
+                &mut rpc,
+                &mut sessions,
+                "chat",
+                session,
+                "hi",
+                deadline(5000),
+                &mut stop,
+                &mut |_: Chunk| {},
+            )
+            .await?;
+            Ok::<_, AppError>(sessions)
+        };
+        let (sessions, ()) = tokio::join!(client, script);
+        assert_eq!(sessions.unwrap()["chat"], "s2");
+        assert!(!rpc.broken);
+    }
+
+    #[tokio::test]
+    async fn a_session_that_cannot_switch_model_is_closed() {
+        let (mut rpc, mut agent) = pair();
+        let script = async {
+            let init = json!({
+                "protocolVersion": 1,
+                "agentCapabilities": { "sessionCapabilities": { "close": {} } },
+            });
+            let req = agent.handshake(init).await;
+            let options = json!([
+                { "id": "model", "category": "model", "type": "select", "currentValue": "opus",
+                  "options": [
+                      { "value": "opus", "name": "Opus" },
+                      { "value": "haiku", "name": "Haiku" },
+                  ] },
+            ]);
+            agent
+                .reply(&req, json!({ "sessionId": "s1", "configOptions": options }))
+                .await;
+            let set = agent.recv().await;
+            assert_eq!(set["method"], "session/set_config_option");
+            let error = json!({ "code": -32602, "message": "no such model" });
+            agent
+                .send(json!({ "jsonrpc": "2.0", "id": set["id"], "error": error }))
+                .await;
+            let close = agent.recv().await;
+            assert_eq!(close["method"], "session/close");
+            assert_eq!(close["params"]["sessionId"], "s1");
+            agent.reply(&close, json!({})).await;
+        };
+        let client = async {
+            rpc.initialize(deadline(5000)).await?;
+            rpc.open_session(
+                Path::new("/work"),
+                json!([]),
+                "haiku",
+                AcpAgent::Custom,
+                deadline(5000),
+            )
+            .await
+        };
+        let (result, ()) = tokio::join!(client, script);
+        assert!(matches!(result, Err(AppError::Ai(_))));
+        assert!(!rpc.broken);
+    }
+
+    /// An agent that never reads its input: the pipe fills and writes stall.
+    fn deaf() -> (FakeRpc, DuplexStream) {
+        let (client, agent) = duplex(16);
+        let (client_read, client_write) = split(client);
+        let mut rpc = Rpc::new(client_read, client_write);
+        rpc.write_timeout = Duration::from_millis(100);
+        (rpc, agent)
+    }
+
+    #[tokio::test]
+    async fn a_write_the_agent_never_reads_fails_instead_of_hanging() {
+        let (mut rpc, _agent) = deaf();
+        let big = "x".repeat(10_000);
+        let sent = rpc.notify("session/cancel", json!({ "pad": big })).await;
+        assert!(matches!(sent, Err(AppError::Ai(_))));
+        assert!(rpc.broken);
+
+        // Inside a call too.
+        let (mut rpc, _agent) = deaf();
+        let called = rpc
+            .call("session/new", json!({ "pad": big }), deadline(5000))
+            .await;
+        assert!(matches!(called, Err(AppError::Ai(_))));
+        assert!(rpc.broken);
+    }
+
+    #[tokio::test]
+    async fn stop_beats_a_prompt_the_agent_does_not_read() {
+        let (mut rpc, _agent) = deaf();
+        rpc.write_timeout = Duration::from_secs(60);
+        let (stop_sender, mut stop) = watch::channel(false);
+        let pressed = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            stop_sender.send(true).unwrap();
+        };
+        let big = "x".repeat(10_000);
+        let mut sink = |_: Chunk| {};
+        let turn = rpc.prompt("s1", &big, deadline(5000), &mut stop, &mut sink);
+        let (reply, ()) = tokio::join!(turn, pressed);
+        let reply = reply.unwrap();
+        assert!(reply.stopped && reply.text.is_empty());
+        assert!(
+            rpc.broken,
+            "a half written message leaves the stream unusable"
+        );
     }
 
     #[tokio::test]
