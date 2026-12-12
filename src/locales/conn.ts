@@ -45,12 +45,12 @@ export const en = {
   "conn.testOk": "Connection succeeded.",
 
   // Production and read-only
-  "conn.tab.general": "General",
-  "conn.tab.ssh": "SSH",
-  "conn.tab.options": "Options",
+  "conn.section.ssh": "SSH tunnel",
+  "conn.ssh.on": "On",
+  "conn.ssh.off": "Off",
   "conn.protect.production": "Production",
   "conn.protect.productionHint":
-    "Tabs and the status bar turn red, the tree shows PROD, and every write asks first. MONITOR is refused.",
+    "Tags the connection PROD and asks before every write. MONITOR is refused.",
   "conn.protect.readOnly": "Read-only",
   "conn.protect.readOnlyHint":
     "Refuses every write, whatever the app asks for. MySQL and PostgreSQL sessions start read-only too.",
@@ -91,7 +91,7 @@ export const en = {
   // SSH tunnel
   "conn.ssh.use": "Connect through an SSH tunnel",
   "conn.ssh.useHint":
-    "For a database behind an SSH server (a bastion). The DB host on the General tab is then its address as seen from that server.",
+    "For a database behind an SSH server (a bastion). The DB host is then its address as seen from that server.",
   "conn.hint.hostViaSsh":
     "The database address as seen from the SSH server: 127.0.0.1 when it runs there.",
   "conn.ssh.host": "SSH host",
@@ -209,12 +209,12 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.saving": "저장 중…",
   "conn.testOk": "접속에 성공했습니다.",
 
-  "conn.tab.general": "일반",
-  "conn.tab.ssh": "SSH",
-  "conn.tab.options": "옵션",
+  "conn.section.ssh": "SSH 터널",
+  "conn.ssh.on": "켜짐",
+  "conn.ssh.off": "꺼짐",
   "conn.protect.production": "운영(Production)",
   "conn.protect.productionHint":
-    "탭과 상태 표시줄이 빨갛게 바뀌고 트리에 PROD가 붙으며, 쓰기 작업은 매번 먼저 확인합니다. MONITOR는 실행할 수 없습니다.",
+    "커넥션에 PROD 표시를 붙이고, 쓰기 작업은 매번 먼저 확인합니다. MONITOR는 실행할 수 없습니다.",
   "conn.protect.readOnly": "읽기 전용",
   "conn.protect.readOnlyHint":
     "앱에서 어떤 요청이 오든 쓰기는 모두 거부합니다. MySQL과 PostgreSQL은 세션도 읽기 전용으로 시작합니다.",
@@ -251,7 +251,7 @@ export const ko: Record<keyof typeof en, string> = {
 
   "conn.ssh.use": "SSH 터널로 접속",
   "conn.ssh.useHint":
-    "데이터베이스가 SSH 서버(배스천) 뒤에 있을 때 씁니다. 이때 일반 탭의 DB 호스트에는 SSH 서버에서 본 주소를 적습니다.",
+    "데이터베이스가 SSH 서버(배스천) 뒤에 있을 때 씁니다. 이때 DB 호스트에는 SSH 서버에서 본 주소를 적습니다.",
   "conn.hint.hostViaSsh":
     "SSH 서버에서 본 데이터베이스 주소입니다. 데이터베이스가 SSH 서버에서 돌고 있으면 127.0.0.1을 적습니다.",
   "conn.ssh.host": "SSH 호스트",

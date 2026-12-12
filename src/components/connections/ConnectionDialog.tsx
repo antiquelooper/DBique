@@ -18,7 +18,7 @@ import {
   KIND_LABEL,
   toAppError,
 } from "../../lib/util";
-import { EngineIcon, Icon, type IconName } from "../Icon";
+import { EngineIcon, Icon } from "../Icon";
 import { ErrorBox, Modal } from "../Modal";
 
 // A stable ref callback runs once, when the element mounts: the dialog body scrolls, so the trust
@@ -39,7 +39,40 @@ const DATABASE_HINT: Record<Exclude<Kind, "sqlite">, TextKey> = {
   redis: "conn.hint.redis",
 };
 
-type Tab = "general" | "ssh" | "options";
+/** One setting that is either on or off: its name and a line on what it does, the switch at the end. */
+function SwitchRow({
+  label,
+  hint,
+  note,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  /** More under the hint, e.g. a consequence in red. */
+  note?: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <label className="switch-row">
+      <span className="switch-text">
+        <span className="switch-label">{label}</span>
+        <span className="switch-desc">{hint}</span>
+        {note && <span className="switch-desc danger">{note}</span>}
+      </span>
+      <input
+        type="checkbox"
+        className="switch"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+    </label>
+  );
+}
 
 /** The SSH host key the server presented, waiting for the user's answer. */
 interface Trust {
@@ -99,11 +132,12 @@ export function ConnectionDialog({
   const engineId = useId();
   const fileId = useId();
   const sshAuthId = useId();
-  const tabsId = useId();
-  const [tab, setTab] = useState<Tab>("general");
+  const sshPanelId = useId();
+  // The SSH section opens on demand; the summary beside its title says whether the tunnel is on.
+  const [sshOpen, setSshOpen] = useState(false);
   // The tunnel last switched off: its fields stay on show (disabled) and come back when it is on again.
   const [lastSsh, setLastSsh] = useState<SshTunnel | null>(null);
-  const panelsRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (conn) {
@@ -116,10 +150,10 @@ export function ConnectionDialog({
     }
   }, [conn]);
 
-  // A required field on a hidden tab cannot show its message: open that tab, then report it again.
+  // A required field in the closed SSH section cannot show its message: open it, then report again.
   useEffect(() => {
-    const panels = panelsRef.current;
-    if (!panels) return;
+    const body = bodyRef.current;
+    if (!body) return;
     let handled = false;
     const onInvalid = (e: Event) => {
       // Only the first invalid field of a check decides; the rest fire in the same task.
@@ -129,13 +163,12 @@ export function ConnectionDialog({
         handled = false;
       });
       const field = e.target as HTMLInputElement;
-      const hidden = field.closest<HTMLElement>(".tab-panel.off");
-      if (!hidden) return;
-      flushSync(() => setTab(hidden.dataset.tab as Tab));
+      if (!field.closest(".disc-panel[hidden]")) return;
+      flushSync(() => setSshOpen(true));
       setTimeout(() => field.reportValidity());
     };
-    panels.addEventListener("invalid", onInvalid, true);
-    return () => panels.removeEventListener("invalid", onInvalid, true);
+    body.addEventListener("invalid", onInvalid, true);
+    return () => body.removeEventListener("invalid", onInvalid, true);
   }, []);
 
   const set = <K extends keyof Connection>(key: K, value: Connection[K]) =>
@@ -294,7 +327,7 @@ export function ConnectionDialog({
   };
 
   const ssh = form.ssh;
-  // What the SSH tab shows: the live tunnel, else the one switched off, else empty fields.
+  // What the SSH section shows: the live tunnel, else the one switched off, else empty fields.
   const sv = ssh ?? lastSsh ?? NEW_SSH;
   const storedSsh = secrets?.ssh ?? !isNew;
   const sshSecretHint = (optionalHint: string) =>
@@ -309,19 +342,6 @@ export function ConnectionDialog({
       ? t("conn.password.keep")
       : t("conn.password.unset");
   const noTlsTitle = ssh ? t("conn.ssh.noTls") : undefined;
-  // The mark tells a setting is on while its tab is closed.
-  const tabs: [Tab, TextKey, IconName, boolean][] = [
-    ["general", "conn.tab.general", "database", false],
-    ["ssh", "conn.tab.ssh", "key", !sqlite && ssh !== null],
-    ["options", "conn.tab.options", "gear", form.production || form.readOnly],
-  ];
-  const panel = (id: Tab) => ({
-    role: "tabpanel",
-    "aria-labelledby": `${tabsId}-${id}`,
-    "data-tab": id,
-    className: tab === id ? "tab-panel" : "tab-panel off",
-  });
-
   return (
     <Modal
       title={
@@ -342,8 +362,14 @@ export function ConnectionDialog({
           >
             {busy === "test" ? t("conn.testing") : t("conn.test")}
           </button>
+          {notice && (
+            <span className="okline" role="status">
+              <Icon name="done" />
+              {notice}
+            </span>
+          )}
           <span className="spacer" />
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button
@@ -356,324 +382,301 @@ export function ConnectionDialog({
         </>
       }
     >
-      <div
-        className="settings-list conn-nav"
-        role="tablist"
-        aria-orientation="vertical"
-      >
-        {tabs.map(([id, label, icon, marked]) => (
-          <button
-            key={id}
-            id={`${tabsId}-${id}`}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className="nav-item"
-            disabled={id === "ssh" && sqlite}
-            title={id === "ssh" && sqlite ? t("conn.ssh.noSqlite") : undefined}
-            onClick={() => setTab(id)}
-          >
-            <Icon name={icon} />
-            {t(label)}
-            {marked && (
-              <span className="tab-mark" aria-hidden="true">
-                ●
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-      {/* Only this side scrolls (a trust question or an error below the fields); the list stays. */}
-      <div className="modal-body conn-main">
-        {/* Every tab stays laid out in one grid cell, so the dialog keeps the tallest tab's height. */}
-        <div className="tab-panels" ref={panelsRef}>
-          <div {...panel("general")}>
-            <div className="field">
-              <span>{t("conn.field.name")}</span>
+      {/* The body scrolls (a trust question or an error below the fields); the header and buttons stay. */}
+      <div className="conn-body" ref={bodyRef}>
+        <div className="fl">
+          <span id={engineId}>{t("conn.field.engine")}</span>
+          <div className="engines" role="radiogroup" aria-labelledby={engineId}>
+            {KINDS.map((k) => (
+              <label key={k} className="engine">
+                <input
+                  type="radio"
+                  name={engineId}
+                  className="sr-only"
+                  checked={form.kind === k}
+                  onChange={() => changeKind(k)}
+                />
+                <EngineIcon kind={k} />
+                {KIND_LABEL[k]}
+                <span className="engine-check" aria-hidden="true">
+                  <Icon name="check" />
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+        <div className="form-grid">
+          <label className="fl c4">
+            <span>{t("conn.field.name")}</span>
+            <input
+              type="text"
+              required
+              ref={autofocus}
+              value={form.name}
+              placeholder="orders-primary"
+              onChange={(e) => set("name", e.target.value)}
+            />
+          </label>
+          <label className="fl c2">
+            <span>{t("conn.field.folder")}</span>
+            <select
+              value={form.folderId ?? ""}
+              onChange={(e) => set("folderId", e.target.value || null)}
+            >
+              <option value="">{t("conn.field.root")}</option>
+              {folderOptions(folders).map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {form.kind === "sqlite" ? (
+            <div className="fl c6">
+              <label htmlFor={fileId}>{t("conn.field.file")}</label>
               <div className="field-row">
                 <input
+                  id={fileId}
                   type="text"
                   required
-                  ref={autofocus}
-                  aria-label={t("conn.field.name")}
-                  value={form.name}
-                  placeholder="orders-primary"
-                  onChange={(e) => set("name", e.target.value)}
+                  spellCheck={false}
+                  value={form.file ?? ""}
+                  placeholder={t("conn.hint.file")}
+                  title={form.file ?? undefined}
+                  onChange={(e) => set("file", e.target.value)}
+                  // A typed or pasted path names the connection too, once it is complete.
+                  onBlur={(e) => {
+                    const path = e.target.value.trim();
+                    if (path) takeFile(path);
+                  }}
                 />
-                <label className="inline">
-                  <span>{t("conn.field.folder")}</span>
-                  <select
-                    value={form.folderId ?? ""}
-                    onChange={(e) => set("folderId", e.target.value || null)}
-                  >
-                    <option value="">{t("conn.field.root")}</option>
-                    {folderOptions(folders).map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
+                <button
+                  type="button"
+                  className="btn"
+                  title={t("conn.file.openTip")}
+                  onClick={() => chooseFile(false)}
+                >
+                  {t("conn.file.open")}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  title={t("conn.file.newTip")}
+                  onClick={() => chooseFile(true)}
+                >
+                  {t("conn.file.new")}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="fl c5">
+                <label
+                  htmlFor={hostId}
+                  title={ssh ? t("conn.hint.hostViaSsh") : undefined}
+                >
+                  {t(ssh ? "conn.field.hostViaSsh" : "conn.field.host")}
                 </label>
+                <input
+                  id={hostId}
+                  type="text"
+                  required
+                  value={form.host}
+                  placeholder={form.srv ? "cluster0.example.net" : "127.0.0.1"}
+                  title={ssh ? t("conn.hint.hostViaSsh") : undefined}
+                  onChange={(e) => set("host", e.target.value)}
+                />
               </div>
-            </div>
-            <div className="field">
-              <span id={engineId}>{t("conn.field.engine")}</span>
-              <div
-                className="engines"
-                role="radiogroup"
-                aria-labelledby={engineId}
-              >
-                {KINDS.map((k) => (
-                  <label key={k} className="engine">
-                    <input
-                      type="radio"
-                      name={engineId}
-                      className="sr-only"
-                      checked={form.kind === k}
-                      onChange={() => changeKind(k)}
-                    />
-                    <EngineIcon kind={k} />
-                    {KIND_LABEL[k]}
-                  </label>
-                ))}
-              </div>
-            </div>
-            {form.kind === "sqlite" ? (
-              <div className="field">
-                <label htmlFor={fileId}>{t("conn.field.file")}</label>
-                <div className="field-row">
+              <label className="fl c1">
+                <span>{t("conn.field.port")}</span>
+                <input
+                  type="number"
+                  title={t("conn.field.port")}
+                  required
+                  min={1}
+                  max={65535}
+                  value={form.port || ""}
+                  onChange={(e) => set("port", e.target.valueAsNumber || 0)}
+                />
+              </label>
+              <label className="fl c3">
+                <span>{t("conn.field.username")}</span>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  value={form.username ?? ""}
+                  placeholder={
+                    form.kind === "redis"
+                      ? t("conn.hint.userOptional")
+                      : form.kind === "postgres"
+                        ? "postgres"
+                        : "root"
+                  }
+                  onChange={(e) => set("username", e.target.value)}
+                />
+              </label>
+              <label className="fl c3">
+                <span>{t("conn.field.password")}</span>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={password}
+                  disabled={clearPassword}
+                  placeholder={passwordHint}
+                  title={passwordHint || undefined}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </label>
+              {!isNew && (secrets === null || secrets.password) && (
+                <label className="check c6">
                   <input
-                    id={fileId}
-                    type="text"
-                    required
-                    spellCheck={false}
-                    value={form.file ?? ""}
-                    placeholder={t("conn.hint.file")}
-                    title={form.file ?? undefined}
-                    onChange={(e) => set("file", e.target.value)}
-                    // A typed or pasted path names the connection too, once it is complete.
-                    onBlur={(e) => {
-                      const path = e.target.value.trim();
-                      if (path) takeFile(path);
-                    }}
+                    type="checkbox"
+                    checked={clearPassword}
+                    onChange={(e) => setClearPassword(e.target.checked)}
                   />
-                  <button
-                    type="button"
-                    className="btn"
-                    title={t("conn.file.openTip")}
-                    onClick={() => chooseFile(false)}
-                  >
-                    {t("conn.file.open")}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    title={t("conn.file.newTip")}
-                    onClick={() => chooseFile(true)}
-                  >
-                    {t("conn.file.new")}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="field">
-                  <label
-                    htmlFor={hostId}
-                    title={ssh ? t("conn.hint.hostViaSsh") : undefined}
-                  >
-                    {t(ssh ? "conn.field.hostViaSsh" : "conn.field.host")}
-                  </label>
-                  <div className="field-row">
-                    <input
-                      id={hostId}
-                      type="text"
-                      required
-                      value={form.host}
-                      placeholder={
-                        form.srv ? "cluster0.example.net" : "127.0.0.1"
-                      }
-                      title={ssh ? t("conn.hint.hostViaSsh") : undefined}
-                      onChange={(e) => set("host", e.target.value)}
-                    />
-                    <input
-                      type="number"
-                      className="port"
-                      aria-label={t("conn.field.port")}
-                      title={t("conn.field.port")}
-                      required
-                      min={1}
-                      max={65535}
-                      value={form.port || ""}
-                      onChange={(e) => set("port", e.target.valueAsNumber || 0)}
-                    />
-                  </div>
-                </div>
-                <div className="field">
-                  <span>{t("conn.field.username")}</span>
-                  <div className="field-row">
-                    <input
-                      type="text"
-                      autoComplete="off"
-                      aria-label={t("conn.field.username")}
-                      value={form.username ?? ""}
-                      placeholder={
-                        form.kind === "redis"
-                          ? t("conn.hint.userOptional")
-                          : form.kind === "postgres"
-                            ? "postgres"
-                            : "root"
-                      }
-                      onChange={(e) => set("username", e.target.value)}
-                    />
-                    <label className="inline">
-                      <span>{t("conn.field.password")}</span>
-                      <input
-                        type="password"
-                        autoComplete="new-password"
-                        value={password}
-                        disabled={clearPassword}
-                        placeholder={passwordHint}
-                        title={passwordHint || undefined}
-                        onChange={(e) => setPassword(e.target.value)}
-                      />
-                    </label>
-                  </div>
-                </div>
-                {!isNew && (secrets === null || secrets.password) && (
-                  <label className="check">
+                  {t("conn.password.clear")}
+                </label>
+              )}
+              <label className="fl c6">
+                <span>{t("conn.field.database")}</span>
+                <input
+                  type="text"
+                  value={form.database ?? ""}
+                  placeholder={t(DATABASE_HINT[form.kind])}
+                  onChange={(e) => set("database", e.target.value)}
+                />
+              </label>
+              {form.kind === "mongodb" && (
+                <label className="fl c6" title={t("mongoshell.authDbTip")}>
+                  <span>{t("mongoshell.authDb")}</span>
+                  <input
+                    type="text"
+                    value={form.authDatabase ?? ""}
+                    placeholder={t("mongoshell.authDbHint")}
+                    onChange={(e) => set("authDatabase", e.target.value)}
+                  />
+                </label>
+              )}
+              <div className="checks c6">
+                <label className="check" title={noTlsTitle}>
+                  <input
+                    type="checkbox"
+                    checked={form.tls}
+                    disabled={ssh !== null}
+                    onChange={(e) => set("tls", e.target.checked)}
+                  />
+                  {t("conn.tls")}
+                </label>
+                {form.kind === "mongodb" && (
+                  <label className="check" title={noTlsTitle}>
                     <input
                       type="checkbox"
-                      checked={clearPassword}
-                      onChange={(e) => setClearPassword(e.target.checked)}
+                      checked={form.srv}
+                      disabled={ssh !== null}
+                      onChange={(e) => set("srv", e.target.checked)}
                     />
-                    {t("conn.password.clear")}
+                    {t("conn.srv")}
                   </label>
                 )}
-                <div className="field">
-                  <span>{t("conn.field.database")}</span>
-                  <div className="field-row">
-                    <input
-                      type="text"
-                      aria-label={t("conn.field.database")}
-                      value={form.database ?? ""}
-                      placeholder={t(DATABASE_HINT[form.kind])}
-                      onChange={(e) => set("database", e.target.value)}
-                    />
-                    <label className="check" title={noTlsTitle}>
+              </div>
+              {form.tls && !ssh && (
+                <>
+                  <div className="fl c6">
+                    <span>{t("conn.tls.ca")}</span>
+                    <div className="field-row">
                       <input
-                        type="checkbox"
-                        checked={form.tls}
-                        disabled={ssh !== null}
-                        onChange={(e) => set("tls", e.target.checked)}
+                        type="text"
+                        readOnly
+                        disabled={form.tlsSkipVerify}
+                        value={form.tlsCaFile ?? ""}
+                        placeholder={t("conn.tls.caNone")}
+                        aria-label={t("conn.tls.ca")}
+                        title={form.tlsCaFile ?? undefined}
                       />
-                      {t("conn.tls")}
-                    </label>
-                    {form.kind === "mongodb" && (
-                      <label className="check" title={noTlsTitle}>
-                        <input
-                          type="checkbox"
-                          checked={form.srv}
-                          disabled={ssh !== null}
-                          onChange={(e) => set("srv", e.target.checked)}
-                        />
-                        {t("conn.srv")}
-                      </label>
-                    )}
-                  </div>
-                </div>
-                {form.tls && !ssh && (
-                  <>
-                    <div className="field">
-                      <span>{t("conn.tls.ca")}</span>
-                      <div className="field-row">
-                        <input
-                          type="text"
-                          readOnly
-                          disabled={form.tlsSkipVerify}
-                          value={form.tlsCaFile ?? ""}
-                          placeholder={t("conn.tls.caNone")}
-                          aria-label={t("conn.tls.ca")}
-                          title={form.tlsCaFile ?? undefined}
-                        />
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={form.tlsSkipVerify}
+                        onClick={chooseCa}
+                      >
+                        {t("conn.ssh.choose")}
+                      </button>
+                      {form.tlsCaFile && (
                         <button
                           type="button"
                           className="btn"
                           disabled={form.tlsSkipVerify}
-                          onClick={chooseCa}
+                          onClick={() => set("tlsCaFile", null)}
                         >
-                          {t("conn.ssh.choose")}
+                          {t("conn.tls.caClear")}
                         </button>
-                        {form.tlsCaFile && (
-                          <button
-                            type="button"
-                            className="btn"
-                            disabled={form.tlsSkipVerify}
-                            onClick={() => set("tlsCaFile", null)}
-                          >
-                            {t("conn.tls.caClear")}
-                          </button>
-                        )}
-                      </div>
+                      )}
                     </div>
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        checked={form.tlsSkipVerify ?? false}
-                        onChange={(e) => set("tlsSkipVerify", e.target.checked)}
-                      />
-                      <span className="danger">{t("conn.tls.skipVerify")}</span>
-                    </label>
-                    {form.tlsSkipVerify && (
-                      <p className="hint">{t("conn.tls.skipVerifyHint")}</p>
-                    )}
-                  </>
-                )}
-                {form.kind === "mongodb" && (
-                  <label className="field" title={t("mongoshell.authDbTip")}>
-                    <span>{t("mongoshell.authDb")}</span>
+                  </div>
+                  <label className="check c6">
                     <input
-                      type="text"
-                      value={form.authDatabase ?? ""}
-                      placeholder={t("mongoshell.authDbHint")}
-                      onChange={(e) => set("authDatabase", e.target.value)}
+                      type="checkbox"
+                      checked={form.tlsSkipVerify ?? false}
+                      onChange={(e) => set("tlsSkipVerify", e.target.checked)}
                     />
+                    <span className="danger">{t("conn.tls.skipVerify")}</span>
                   </label>
-                )}
-              </>
-            )}
-          </div>
+                  {form.tlsSkipVerify && (
+                    <p className="hint c6">{t("conn.tls.skipVerifyHint")}</p>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
 
-          <div {...panel("ssh")}>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={ssh !== null}
-                onChange={(e) => {
-                  const on = e.target.checked;
-                  if (!on) setLastSsh(form.ssh);
-                  setForm((f) => withSshRoute(f, on, lastSsh));
-                }}
-              />
-              {t("conn.ssh.use")}
-            </label>
-            <p className="hint">{t("conn.ssh.useHint")}</p>
-            <fieldset className="tab-fields" disabled={!ssh || sqlite}>
-              <div className="field">
-                <span>{t("conn.ssh.host")}</span>
-                <div className="field-row">
+        <section className="disc-section">
+          <button
+            type="button"
+            className="disc"
+            aria-expanded={sshOpen && !sqlite}
+            aria-controls={sshPanelId}
+            disabled={sqlite}
+            title={sqlite ? t("conn.ssh.noSqlite") : undefined}
+            onClick={() => setSshOpen((open) => !open)}
+          >
+            <Icon name="chevron" />
+            {t("conn.section.ssh")}
+            <span className="spacer" />
+            <span className="disc-state">
+              {t(ssh && !sqlite ? "conn.ssh.on" : "conn.ssh.off")}
+            </span>
+          </button>
+          <div
+            id={sshPanelId}
+            className="disc-panel"
+            hidden={!sshOpen || sqlite}
+          >
+            <SwitchRow
+              label={t("conn.ssh.use")}
+              hint={t("conn.ssh.useHint")}
+              checked={ssh !== null}
+              onChange={(on) => {
+                if (!on) setLastSsh(form.ssh);
+                setForm((f) => withSshRoute(f, on, lastSsh));
+              }}
+            />
+            <fieldset className="ssh-fields" disabled={!ssh || sqlite}>
+              <div className="form-grid">
+                <label className="fl c5">
+                  <span>{t("conn.ssh.host")}</span>
                   <input
                     type="text"
                     required
                     value={sv.host}
                     placeholder="bastion.example.com"
-                    aria-label={t("conn.ssh.host")}
                     onChange={(e) => setSsh({ host: e.target.value })}
                   />
+                </label>
+                <label className="fl c1">
+                  <span>{t("conn.field.port")}</span>
                   <input
                     type="number"
-                    className="port"
-                    aria-label={t("conn.field.port")}
                     title={t("conn.field.port")}
                     required
                     min={1}
@@ -683,23 +686,23 @@ export function ConnectionDialog({
                       setSsh({ port: e.target.valueAsNumber || 0 })
                     }
                   />
-                </div>
-              </div>
-              <div className="field">
-                <span>{t("conn.ssh.user")}</span>
-                <div className="field-row">
+                </label>
+                <label className="fl c3">
+                  <span>{t("conn.ssh.user")}</span>
                   <input
                     type="text"
                     required
                     autoComplete="off"
-                    aria-label={t("conn.ssh.user")}
                     value={sv.username}
                     onChange={(e) => setSsh({ username: e.target.value })}
                   />
+                </label>
+                <div className="fl c3">
+                  <span id={`${sshAuthId}-label`}>{t("conn.ssh.auth")}</span>
                   <div
                     className="checks"
                     role="radiogroup"
-                    aria-label={t("conn.ssh.auth")}
+                    aria-labelledby={`${sshAuthId}-label`}
                   >
                     {(["password", "key"] as const).map((auth) => (
                       <label key={auth} className="check">
@@ -718,129 +721,120 @@ export function ConnectionDialog({
                     ))}
                   </div>
                 </div>
-              </div>
-              {sv.auth === "key" && (
-                <div className="field">
-                  <span>{t("conn.ssh.keyFile")}</span>
-                  <div className="field-row">
-                    <input
-                      type="text"
-                      readOnly
-                      required
-                      value={sv.keyPath ?? ""}
-                      placeholder={t("conn.ssh.keyNone")}
-                      aria-label={t("conn.ssh.keyFile")}
-                      title={sv.keyPath ?? undefined}
-                    />
-                    <button type="button" className="btn" onClick={chooseKey}>
-                      {t("conn.ssh.choose")}
-                    </button>
+                {sv.auth === "key" && (
+                  <div className="fl c6">
+                    <span>{t("conn.ssh.keyFile")}</span>
+                    <div className="field-row">
+                      <input
+                        type="text"
+                        readOnly
+                        required
+                        value={sv.keyPath ?? ""}
+                        placeholder={t("conn.ssh.keyNone")}
+                        aria-label={t("conn.ssh.keyFile")}
+                        title={sv.keyPath ?? undefined}
+                      />
+                      <button type="button" className="btn" onClick={chooseKey}>
+                        {t("conn.ssh.choose")}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
-              <label className="field">
-                <span>
-                  {t(
-                    sv.auth === "key"
-                      ? "conn.ssh.passphrase"
-                      : "conn.ssh.password",
-                  )}
-                </span>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={sshSecret}
-                  disabled={clearSshSecret}
-                  placeholder={sshSecretHint(
-                    sv.auth === "key" ? t("conn.ssh.passphraseOptional") : "",
-                  )}
-                  onChange={(e) => setSshSecret(e.target.value)}
-                />
-              </label>
-              {!isNew && storedSsh && (
-                <label className="check">
+                )}
+                <label className="fl c6">
+                  <span>
+                    {t(
+                      sv.auth === "key"
+                        ? "conn.ssh.passphrase"
+                        : "conn.ssh.password",
+                    )}
+                  </span>
                   <input
-                    type="checkbox"
-                    checked={clearSshSecret}
-                    onChange={(e) => setClearSshSecret(e.target.checked)}
+                    type="password"
+                    autoComplete="new-password"
+                    value={sshSecret}
+                    disabled={clearSshSecret}
+                    placeholder={sshSecretHint(
+                      sv.auth === "key" ? t("conn.ssh.passphraseOptional") : "",
+                    )}
+                    onChange={(e) => setSshSecret(e.target.value)}
                   />
-                  {t("conn.ssh.secretClear")}
                 </label>
-              )}
-              <div className="field">
-                <span>{t("conn.ssh.hostKey")}</span>
-                <div className="field-row">
-                  <label className="check">
+                {!isNew && storedSsh && (
+                  <label className="check c6">
                     <input
                       type="checkbox"
-                      checked={sv.verifyHostKey}
-                      onChange={(e) =>
-                        setSsh({ verifyHostKey: e.target.checked })
-                      }
+                      checked={clearSshSecret}
+                      onChange={(e) => setClearSshSecret(e.target.checked)}
                     />
-                    {t("conn.ssh.verify")}
+                    {t("conn.ssh.secretClear")}
                   </label>
-                  {sv.verifyHostKey &&
-                    (sv.hostKey ? (
-                      <>
-                        <code className="host-key">{sv.hostKey}</code>
-                        <button
-                          type="button"
-                          className="btn"
-                          onClick={() => setSsh({ hostKey: null })}
-                        >
-                          {t("conn.ssh.forget")}
-                        </button>
-                      </>
-                    ) : (
-                      <span className="muted">{t("conn.ssh.hostKeyNone")}</span>
-                    ))}
+                )}
+                <div className="fl c6">
+                  <span>{t("conn.ssh.hostKey")}</span>
+                  <div className="field-row">
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={sv.verifyHostKey}
+                        onChange={(e) =>
+                          setSsh({ verifyHostKey: e.target.checked })
+                        }
+                      />
+                      {t("conn.ssh.verify")}
+                    </label>
+                    {sv.verifyHostKey &&
+                      (sv.hostKey ? (
+                        <>
+                          <code className="host-key">{sv.hostKey}</code>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => setSsh({ hostKey: null })}
+                          >
+                            {t("conn.ssh.forget")}
+                          </button>
+                        </>
+                      ) : (
+                        <span className="muted">
+                          {t("conn.ssh.hostKeyNone")}
+                        </span>
+                      ))}
+                  </div>
                 </div>
               </div>
             </fieldset>
           </div>
+        </section>
 
-          <div {...panel("options")}>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={form.production}
-                onChange={(e) => set("production", e.target.checked)}
-              />
-              {t("conn.protect.production")}
-            </label>
-            <p className="hint">{t("conn.protect.productionHint")}</p>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={form.readOnly}
-                onChange={(e) => set("readOnly", e.target.checked)}
-              />
-              {t("conn.protect.readOnly")}
-            </label>
-            <p className="hint">{t("conn.protect.readOnlyHint")}</p>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={recordsHistory(history, form.production)}
-                disabled={form.production}
-                onChange={(e) => setHistory(e.target.checked)}
-              />
-              {t("history.record")}
-            </label>
-            <p className="hint">
-              {t(
-                form.production
-                  ? "history.recordProduction"
-                  : "history.recordHint",
-              )}
-            </p>
-            {form.production && recorded > 0 && (
-              <p className="hint danger">
-                {t("history.productionDeletes", { n: recorded })}
-              </p>
+        <div className="switches">
+          <SwitchRow
+            label={t("conn.protect.production")}
+            hint={t("conn.protect.productionHint")}
+            checked={form.production}
+            onChange={(on) => set("production", on)}
+          />
+          <SwitchRow
+            label={t("conn.protect.readOnly")}
+            hint={t("conn.protect.readOnlyHint")}
+            checked={form.readOnly}
+            onChange={(on) => set("readOnly", on)}
+          />
+          <SwitchRow
+            label={t("history.record")}
+            hint={t(
+              form.production
+                ? "history.recordProduction"
+                : "history.recordHint",
             )}
-          </div>
+            note={
+              form.production && recorded > 0
+                ? t("history.productionDeletes", { n: recorded })
+                : undefined
+            }
+            checked={recordsHistory(history, form.production)}
+            disabled={form.production}
+            onChange={setHistory}
+          />
         </div>
         {trust && (
           <div
@@ -874,11 +868,6 @@ export function ConnectionDialog({
           </div>
         )}
         {error && <ErrorBox error={error} />}
-        {notice && (
-          <div className="notice-box" role="status">
-            {notice}
-          </div>
-        )}
       </div>
     </Modal>
   );
