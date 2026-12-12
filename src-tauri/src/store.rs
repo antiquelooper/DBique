@@ -3,6 +3,7 @@ use std::fs;
 use std::io::Write;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -345,10 +346,6 @@ impl Store {
             *slot = conn.clone();
         }
         self.commit(tree)?;
-        // The settings are saved even if this fails; the error says the history is still there.
-        if conn.production {
-            crate::history::clear(&self.dir, &conn.id)?;
-        }
         Ok(conn)
     }
 
@@ -457,7 +454,7 @@ impl Store {
         })
     }
 
-    /// What `import_bundle` would do with `bundle`, without doing it.
+    /// What `import_connections` would do with `bundle`, without doing it.
     pub fn preview_import(&self, bundle: ConnectionBundle) -> Result<ImportPreview> {
         self.merge(bundle).map(|merged| merged.preview)
     }
@@ -493,33 +490,6 @@ impl Store {
         })
     }
 
-    /// Adds the folders and connections of an import file. New ids everywhere;
-    /// a folder with the same name under the same parent is reused, and a connection with the
-    /// same name, host and port as an existing one is skipped.
-    ///
-    /// With a `passphrase` the file's sealed secrets are opened (a wrong one fails before
-    /// anything is added) and `save_secrets` gets those of the connections actually created,
-    /// under their new ids; skipped connections keep what the keyring has. A connection's
-    /// secrets are only restored if its entry in the file still has the endpoint they were
-    /// saved for; otherwise it is imported without them and counted in `secrets_rejected`.
-    /// The secrets are saved before the connections are written, so when `save_secrets` fails
-    /// the store is as it was: no connection arrives without the passwords it was exported
-    /// with. That is the three steps above in a row, for a caller that may hold the store
-    /// throughout; one whose later write can still fail must remove the saved secrets itself.
-    pub fn import_bundle(
-        &mut self,
-        bundle: ConnectionBundle,
-        passphrase: Option<&str>,
-        save_secrets: impl FnOnce(&[(String, ConnSecrets)]) -> Result<()>,
-    ) -> Result<ImportReport> {
-        let plan = self.plan_import(bundle)?;
-        let secrets = plan.secrets(passphrase)?;
-        if !secrets.items.is_empty() {
-            save_secrets(&secrets.items)?;
-        }
-        self.apply_import(plan, &secrets)
-    }
-
     fn merge(&self, bundle: ConnectionBundle) -> Result<Merged> {
         let bundle = bundle.validated()?;
         let mut tree = self.tree.clone();
@@ -531,7 +501,9 @@ impl Store {
         let mut items = Vec::with_capacity(bundle.connections.len());
         let mut created = Vec::new();
         for (at, conn) in bundle.connections.iter().enumerate() {
-            let duplicate = tree.connections.iter().any(|c| same_server(c, conn));
+            // Against what was stored before the import: two entries of the file that differ
+            // only in user or database are two connections, and both arrive.
+            let duplicate = self.tree.connections.iter().any(|c| same_server(c, conn));
             items.push(ImportItem {
                 name: conn.name.clone(),
                 kind: conn.kind,
@@ -1023,6 +995,43 @@ struct Merged {
     created: Vec<(usize, String)>,
 }
 
+/// Adds the folders and connections of an import file. New ids everywhere; a folder with the
+/// same name under the same parent is reused, and a connection with the same name, host and
+/// port as one already stored is skipped.
+///
+/// With a `passphrase` the file's sealed secrets are opened (a wrong one fails before anything
+/// is added) and `restore` gets those of the connections actually created, under their new
+/// ids; skipped connections keep what the keyring has. A connection's secrets are only
+/// restored if its entry in the file still has the endpoint they were saved for; otherwise it
+/// is imported without them and counted in `secrets_rejected`. The secrets are saved before the
+/// connections are written, so when `restore` fails the store is as it was: no connection
+/// arrives without the passwords it was exported with; and `discard` takes them back when the
+/// write fails after that (the connections changed meanwhile). The store lock is held for the
+/// plan and the final write only: opening the secrets and the keyring in between are slow.
+pub fn import_connections(
+    store: &Mutex<Store>,
+    bundle: ConnectionBundle,
+    passphrase: Option<&str>,
+    restore: impl FnOnce(&[(String, ConnSecrets)]) -> Result<()>,
+    discard: impl FnOnce(&[(String, ConnSecrets)]),
+) -> Result<ImportReport> {
+    let lock = || {
+        store
+            .lock()
+            .map_err(|_| AppError::Internal("Connection store is unavailable".into()))
+    };
+    let plan = lock()?.plan_import(bundle)?;
+    let secrets = plan.secrets(passphrase)?;
+    if !secrets.items.is_empty() {
+        restore(&secrets.items)?;
+    }
+    let applied = lock().and_then(|mut store| store.apply_import(plan, &secrets));
+    if applied.is_err() {
+        discard(&secrets.items);
+    }
+    applied
+}
+
 /// An import worked out against the store as it was; see `Store::plan_import`.
 pub struct ImportPlan {
     merged: Merged,
@@ -1475,7 +1484,7 @@ mod tests {
     }
 
     #[test]
-    fn production_connections_keep_no_history() {
+    fn production_connections_record_no_history() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::load(dir.path().to_path_buf()).unwrap();
         let mut x = store.save_connection(conn("x", None)).unwrap();
@@ -1496,10 +1505,6 @@ mod tests {
 
         x.production = true;
         let x = store.save_connection(x).unwrap();
-        assert!(
-            crate::history::list(dir.path(), &x.id).unwrap().is_empty(),
-            "turning Production on deletes what was recorded"
-        );
         assert!(
             !crate::history::record(dir.path(), &x, ran()).unwrap(),
             "nothing is recorded, whatever the user chose"
@@ -1955,20 +1960,26 @@ mod tests {
         let preview = store.preview_import(file.clone()).unwrap();
         assert_eq!(preview.new_folders, 2);
         let dupes: Vec<_> = preview.items.iter().map(|i| i.duplicate).collect();
-        assert_eq!(dupes, [false, false, true, true]);
+        assert_eq!(
+            dupes,
+            [false, false, true, false],
+            "only what was stored before the import counts as already there"
+        );
         assert_eq!(store.tree().connections.len(), 1, "a preview adds nothing");
 
-        let report = store.import_bundle(file.clone(), None, |_| Ok(())).unwrap();
+        let store = Mutex::new(store);
+        let report = import(&store, file.clone(), None, |_| Ok(())).unwrap();
         assert_eq!(
             report,
             ImportReport {
-                added: 2,
-                skipped: 2,
+                added: 3,
+                skipped: 1,
                 folders_added: 2,
                 secrets_restored: 0,
                 secrets_rejected: 0
             }
         );
+        let store = store.into_inner().unwrap();
         let tree = store.tree();
         let prod = tree.folders.iter().find(|f| f.name == "Prod").unwrap();
         let orders = tree.folders.iter().find(|f| f.name == "Orders").unwrap();
@@ -1984,7 +1995,8 @@ mod tests {
         assert!(tree.connections.iter().any(|c| c.id == existing.id));
 
         // Importing the same file again changes nothing: folders are reused, connections skipped.
-        let again = store.import_bundle(file, None, |_| Ok(())).unwrap();
+        let store = Mutex::new(store);
+        let again = import(&store, file, None, |_| Ok(())).unwrap();
         assert_eq!(
             again,
             ImportReport {
@@ -1995,8 +2007,9 @@ mod tests {
                 secrets_rejected: 0
             }
         );
+        let store = store.into_inner().unwrap();
         assert_eq!(store.tree().folders.len(), 2);
-        assert_eq!(store.tree().connections.len(), 3);
+        assert_eq!(store.tree().connections.len(), 4);
         // What was written reloads.
         let reloaded = Store::load(dir.path().to_path_buf()).unwrap();
         assert_eq!(reloaded.tree(), store.tree());
@@ -2090,6 +2103,20 @@ mod tests {
         panic!("no secrets may be saved here")
     }
 
+    /// The import the app runs, with `restore` standing in for the keyring. `discard` is not
+    /// expected: a test whose write fails after the secrets are saved calls
+    /// `import_connections` itself.
+    fn import(
+        store: &Mutex<Store>,
+        bundle: ConnectionBundle,
+        passphrase: Option<&str>,
+        restore: impl FnOnce(&[(String, ConnSecrets)]) -> Result<()>,
+    ) -> Result<ImportReport> {
+        import_connections(store, bundle, passphrase, restore, |_| {
+            panic!("nothing was saved, so nothing is taken back")
+        })
+    }
+
     #[test]
     fn export_seals_the_secrets_and_import_restores_them() {
         let dir = tempfile::tempdir().unwrap();
@@ -2124,20 +2151,21 @@ mod tests {
         }
         assert!(!dir.path().join("export.json.tmp").exists());
 
-        let mut target = Store::load(dir.path().join("b")).unwrap();
+        let target = Store::load(dir.path().join("b")).unwrap();
         let preview = target.preview_import(read_bundle(&file).unwrap()).unwrap();
         assert!(preview.has_secrets);
+        let target = Mutex::new(target);
         let mut restored = Vec::new();
-        let report = target
-            .import_bundle(preview.bundle, Some(PASSPHRASE), |items| {
-                restored = items.to_vec();
-                Ok(())
-            })
-            .unwrap();
+        let report = import(&target, preview.bundle, Some(PASSPHRASE), |items| {
+            restored = items.to_vec();
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(
             (report.added, report.folders_added, report.secrets_restored),
             (2, 1, 1)
         );
+        let target = target.into_inner().unwrap();
         let (a, b) = (&source.tree().connections[0], &target.tree().connections[0]);
         assert_ne!(a.id, b.id);
         assert_eq!(restored, [(b.id.clone(), saved(b).unwrap())]);
@@ -2192,17 +2220,18 @@ mod tests {
         // "db" is already here (same name, host and port): skipped, so its keyring stays as it is.
         let mut target = Store::load(dir.path().join("b")).unwrap();
         let existing = target.save_connection(conn("db", None)).unwrap();
+        let target = Mutex::new(target);
         let mut restored = Vec::new();
-        let report = target
-            .import_bundle(file, Some(PASSPHRASE), |items| {
-                restored = items.to_vec();
-                Ok(())
-            })
-            .unwrap();
+        let report = import(&target, file, Some(PASSPHRASE), |items| {
+            restored = items.to_vec();
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(
             (report.added, report.skipped, report.secrets_restored),
             (1, 1, 1)
         );
+        let target = target.into_inner().unwrap();
         let other = target
             .tree()
             .connections
@@ -2221,8 +2250,9 @@ mod tests {
         let file = source.export_bundle(PASSPHRASE, saved).unwrap();
 
         // A wrong passphrase fails before anything is added.
-        let mut target = Store::load(dir.path().join("b")).unwrap();
-        let message = match target.import_bundle(
+        let target = Mutex::new(Store::load(dir.path().join("b")).unwrap());
+        let message = match import(
+            &target,
             file.clone(),
             Some("wrong passphrase"),
             keyring_must_stay_untouched,
@@ -2231,16 +2261,14 @@ mod tests {
             other => panic!("expected a refusal, got {other:?}"),
         };
         assert!(message.starts_with("Wrong passphrase"), "{message}");
-        assert!(target.tree().connections.is_empty());
+        assert!(target.lock().unwrap().tree().connections.is_empty());
         let reloaded = Store::load(dir.path().join("b")).unwrap();
         assert!(reloaded.tree().connections.is_empty());
 
         // No passphrase: the connections come without passwords, as a file without secrets does.
         for (i, none) in [None, Some("")].into_iter().enumerate() {
-            let mut fresh = Store::load(dir.path().join(format!("none{i}"))).unwrap();
-            let report = fresh
-                .import_bundle(file.clone(), none, keyring_must_stay_untouched)
-                .unwrap();
+            let fresh = Mutex::new(Store::load(dir.path().join(format!("none{i}"))).unwrap());
+            let report = import(&fresh, file.clone(), none, keyring_must_stay_untouched).unwrap();
             assert_eq!((report.added, report.secrets_restored), (1, 0));
         }
 
@@ -2248,11 +2276,16 @@ mod tests {
         let old = bundle(serde_json::json!({
             "dbique": 1, "folders": [], "connections": [entry("c", "h", None)]
         }));
-        let mut legacy = Store::load(dir.path().join("legacy")).unwrap();
-        assert!(!legacy.preview_import(old.clone()).unwrap().has_secrets);
-        let report = legacy
-            .import_bundle(old, Some(PASSPHRASE), keyring_must_stay_untouched)
-            .unwrap();
+        let legacy = Mutex::new(Store::load(dir.path().join("legacy")).unwrap());
+        assert!(
+            !legacy
+                .lock()
+                .unwrap()
+                .preview_import(old.clone())
+                .unwrap()
+                .has_secrets
+        );
+        let report = import(&legacy, old, Some(PASSPHRASE), keyring_must_stay_untouched).unwrap();
         assert_eq!((report.added, report.secrets_restored), (1, 0));
     }
 
@@ -2292,14 +2325,14 @@ mod tests {
                     .find(|c| c.name == name)
                     .unwrap(),
             );
-            let mut target = Store::load(dir.path().join(format!("t{n}"))).unwrap();
+            let target = Mutex::new(Store::load(dir.path().join(format!("t{n}"))).unwrap());
             let mut restored = Vec::new();
-            let report = target
-                .import_bundle(bundle, Some(PASSPHRASE), |items| {
-                    restored = items.to_vec();
-                    Ok(())
-                })
-                .unwrap();
+            let report = import(&target, bundle, Some(PASSPHRASE), |items| {
+                restored = items.to_vec();
+                Ok(())
+            })
+            .unwrap();
+            let target = target.into_inner().unwrap();
             let mut names: Vec<_> = restored
                 .iter()
                 .map(|(id, _)| target.connection(id).unwrap().name.clone())
@@ -2405,17 +2438,50 @@ mod tests {
         let mut target = Store::load(dir.path().join("b")).unwrap();
         target.save_connection(conn("keep", None)).unwrap();
         let before = target.tree().clone();
-        let failed = target.import_bundle(file, Some(PASSPHRASE), |_| {
+        let target = Mutex::new(target);
+        let failed = import(&target, file, Some(PASSPHRASE), |_| {
             Err(AppError::Internal("keyring: boom".into()))
         });
         assert!(matches!(failed, Err(AppError::Internal(_))));
         assert_eq!(
-            target.tree(),
+            target.lock().unwrap().tree(),
             &before,
             "no connection without its passwords"
         );
         let reloaded = Store::load(dir.path().join("b")).unwrap();
         assert_eq!(reloaded.tree(), &before);
+    }
+
+    #[test]
+    fn secrets_saved_for_an_import_that_then_fails_are_taken_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut source = Store::load(dir.path().join("a")).unwrap();
+        source.save_connection(conn("db", None)).unwrap();
+        let file = source.export_bundle(PASSPHRASE, saved).unwrap();
+
+        let target = Mutex::new(Store::load(dir.path().join("b")).unwrap());
+        let mut kept = Vec::new();
+        let mut taken_back = Vec::new();
+        let failed = import_connections(
+            &target,
+            file,
+            Some(PASSPHRASE),
+            |items| {
+                kept = items.to_vec();
+                // The keyring runs without the store locked: a save in that window makes the
+                // plan stale, so the final write is refused.
+                target
+                    .lock()
+                    .unwrap()
+                    .save_connection(conn("meanwhile", None))
+                    .unwrap();
+                Ok(())
+            },
+            |items| taken_back = items.to_vec(),
+        );
+        assert!(matches!(failed, Err(AppError::Invalid(_))));
+        assert_eq!(kept.len(), 1);
+        assert_eq!(taken_back, kept, "no password stays under an unused id");
     }
 
     #[test]

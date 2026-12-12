@@ -9,7 +9,10 @@ use dbique_lib::db::{QueryResult, Session, mysql};
 use dbique_lib::error::AppError;
 use dbique_lib::secrets::Secrets;
 use dbique_lib::ssh::{self, Tunnel};
-use dbique_lib::store::{Connection, Kind, Ssh, SshAuth, Store, read_bundle, write_bundle};
+use dbique_lib::store::{
+    Connection, Kind, Ssh, SshAuth, Store, import_connections, read_bundle, write_bundle,
+};
+use std::sync::Mutex;
 use tokio::net::TcpStream;
 
 const PASSWORD: &str = "dbique";
@@ -519,30 +522,38 @@ fn export_seals_the_secrets_and_import_restores_them_with_the_passphrase() {
     );
 
     // No passphrase: the connection comes without its passwords.
-    let mut bare = Store::load(dir.path().join("bare")).unwrap();
-    let report = bare
-        .import_bundle(read_bundle(&file).unwrap(), None, |items| {
-            secrets.restore(items)
-        })
-        .unwrap();
+    let bare = Mutex::new(Store::load(dir.path().join("bare")).unwrap());
+    let report = import_connections(
+        &bare,
+        read_bundle(&file).unwrap(),
+        None,
+        |items| secrets.restore(items),
+        |items| secrets.discard(items),
+    )
+    .unwrap();
     assert_eq!((report.added, report.secrets_restored), (1, 0));
-    let bare_id = bare.tree().connections[0].id.clone();
+    let bare_id = bare.lock().unwrap().tree().connections[0].id.clone();
     assert_eq!(secrets.get(&Secrets::conn_account(&bare_id)).unwrap(), None);
     assert_eq!(secrets.get(&Secrets::ssh_account(&bare_id)).unwrap(), None);
 
     // The passphrase brings them back, under the new id.
-    let mut target = Store::load(dir.path().join("target")).unwrap();
+    let target = Store::load(dir.path().join("target")).unwrap();
     let preview = target.preview_import(read_bundle(&file).unwrap()).unwrap();
     assert_eq!(preview.items.len(), 1);
     assert!(!preview.items[0].duplicate);
     assert!(preview.has_secrets);
-    let report = target
-        .import_bundle(preview.bundle, Some(passphrase), |items| {
-            secrets.restore(items)
-        })
-        .unwrap();
+    let target = Mutex::new(target);
+    let report = import_connections(
+        &target,
+        preview.bundle,
+        Some(passphrase),
+        |items| secrets.restore(items),
+        |items| secrets.discard(items),
+    )
+    .unwrap();
     assert_eq!((report.added, report.secrets_restored), (1, 1));
 
+    let target = target.into_inner().unwrap();
     let imported = &target.tree().connections[0];
     assert_ne!(imported.id, saved.id, "an import gets new ids");
     assert!(imported.production, "the protection travels");

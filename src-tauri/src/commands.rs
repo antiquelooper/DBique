@@ -30,6 +30,7 @@ use crate::db::sqlite::exec as sqlite_exec;
 use crate::db::{self, ObjectNode, QueryResult, Session};
 use crate::error::{AppError, Result};
 use crate::fonts;
+use crate::history;
 use crate::secrets::{AI_ACCOUNT, Secrets};
 use crate::ssh;
 use crate::store::{self, AiSettings, Connection, Folder, Kind, Provider, Ssh, Tree};
@@ -101,7 +102,15 @@ pub async fn save_connection(
     if is_new && applied.is_err() {
         discard_connection(&state, &saved.id);
     }
+    // A Production connection keeps no history. Last, so a file that cannot be removed does not
+    // skip the steps above; the error says the history is still there.
+    let purged = if saved.production {
+        history::clear(&state.config_dir, &saved.id)
+    } else {
+        Ok(())
+    };
     applied?;
+    purged?;
     Ok(saved)
 }
 
@@ -355,17 +364,13 @@ pub async fn import_connections(
     bundle: store::ConnectionBundle,
     passphrase: Option<String>,
 ) -> Result<store::ImportReport> {
-    // Plan and apply take the store lock; the key derivation and the keyring in between do not.
-    let plan = state.store()?.plan_import(bundle)?;
-    let secrets = plan.secrets(passphrase.as_deref())?;
-    if !secrets.items.is_empty() {
-        state.secrets.restore(&secrets.items)?;
-    }
-    let applied = state.store()?.apply_import(plan, &secrets);
-    if applied.is_err() {
-        state.secrets.discard(&secrets.items);
-    }
-    applied
+    store::import_connections(
+        &state.store,
+        bundle,
+        passphrase.as_deref(),
+        |items| state.secrets.restore(items),
+        |items| state.secrets.discard(items),
+    )
 }
 
 /// Does `query` write? Production connections ask before running one. Read off
