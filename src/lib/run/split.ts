@@ -87,8 +87,10 @@ export function splitSql(text: string): Range[] {
   return out;
 }
 
+// The server's lexer takes an ASCII space or control character (DEL included) after `--`, not a
+// Unicode space such as U+00A0.
 const dashEnds = (c: string | undefined) =>
-  c === undefined || /\s/.test(c) || c.charCodeAt(0) < 32;
+  c === undefined || c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127;
 
 /**
  * The statement the caret at `offset` belongs to: the last one that starts at or before it, so a

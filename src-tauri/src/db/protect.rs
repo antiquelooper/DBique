@@ -51,8 +51,9 @@ fn mysql_writes(sql: &str) -> bool {
 
 /// Statements as lowercase words, split at `;`. Comments are dropped and the contents of
 /// strings and quoted identifiers are replaced by nothing, so neither can hide or fake a
-/// keyword. An executable comment (`/*! ... */`, MariaDB's `/*M! ... */`) becomes the word
-/// `/*!`, which no read has.
+/// keyword. A backtick or double-quoted name leaves the word `QUOTED`, so `SET SESSION
+/// `sql_mode` = ...` is not taken for a bare `SET`. An executable comment (`/*! ... */`,
+/// MariaDB's `/*M! ... */`) becomes the word `/*!`, which no read has.
 fn statements(sql: &str) -> Vec<Vec<String>> {
     let mut out = vec![Vec::new()];
     let mut word = String::new();
@@ -68,6 +69,11 @@ fn statements(sql: &str) -> Vec<Vec<String>> {
         match c {
             '\'' | '"' | '`' => {
                 flush(&mut word, &mut out);
+                if c != '\''
+                    && let Some(last) = out.last_mut()
+                {
+                    last.push(QUOTED.into());
+                }
                 while let Some(d) = chars.next() {
                     if d == '\\' && c != '`' {
                         chars.next();
@@ -80,8 +86,12 @@ fn statements(sql: &str) -> Vec<Vec<String>> {
             '#' => skip_line(&mut chars),
             '-' if chars.peek() == Some(&'-') => {
                 chars.next();
-                // `--` starts a comment only before whitespace.
-                if chars.peek().is_none_or(|n| n.is_whitespace()) {
+                // `--` starts a comment only before an ASCII space or control character, as the
+                // server's lexer reads it: a Unicode space such as U+00A0 is no comment there.
+                if chars
+                    .peek()
+                    .is_none_or(|n| n.is_ascii_whitespace() || n.is_ascii_control())
+                {
                     skip_line(&mut chars);
                 } else {
                     word.push_str("--");
@@ -121,6 +131,10 @@ fn statements(sql: &str) -> Vec<Vec<String>> {
     out.retain(|words| !words.is_empty());
     out
 }
+
+/// What a backtick or double-quoted name becomes in `statements`: upper case, which no word
+/// of the lowercased text can be.
+const QUOTED: &str = "QUOTED";
 
 fn skip_line(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
     for d in chars.by_ref() {
@@ -184,6 +198,8 @@ fn set_reads(words: &[String]) -> bool {
     let utf8_next = |i: usize| words.get(i + 1).is_some_and(|w| w.starts_with("utf8"));
     !words.iter().enumerate().any(|(i, w)| match w.as_str() {
         "global" | "persist" | "persist_only" | "password" | "transaction" | "default" => true,
+        // A quoted name could be `sql_mode`, `character_set_client` or `read_only` itself.
+        QUOTED => true,
         "names" | "charset" => !utf8_next(i),
         "character" => words.get(i + 1).is_some_and(|n| n == "set") && !utf8_next(i + 1),
         // Spaced forms (`@@global . x`) leave the prefix as a word of its own.
@@ -215,7 +231,6 @@ const MONGO_READS: &[&str] = &[
     "collstats",
     "dbhash",
     "datasize",
-    "validate",
     "serverstatus",
     "hostinfo",
     "buildinfo",
@@ -1020,6 +1035,10 @@ mod tests {
             "EXPLAIN ANALYZE FORMAT=TREE SELECT 1",
             "START TRANSACTION READ ONLY",
             "/* M! DROP TABLE t */ SELECT 1",
+            // An ASCII control character after `--` starts a comment, as it does for the server.
+            "SELECT 1 --\u{1} DELETE FROM t",
+            "SELECT 1 --\u{7f} DELETE FROM t",
+            "SELECT 1 --",
         ] {
             assert!(!sql(read), "{read}");
         }
@@ -1071,6 +1090,18 @@ mod tests {
             "SET @@global . max_connections = 10",
             "SET STATEMENT max_statement_time=1 FOR DELETE FROM t",
             "SET STATEMENT max_statement_time=1",
+            // A quoted variable name is as good as a bare one, so it counts as the name.
+            "SET SESSION `sql_mode` = 'NO_BACKSLASH_ESCAPES'",
+            "SET `sql_mode`='NO_BACKSLASH_ESCAPES'",
+            "SET @@session.`sql_mode` = ''",
+            "SET SESSION `character_set_client` = gbk",
+            "SET SESSION `transaction_read_only` = 0",
+            "SET SESSION \"sql_mode\" = ''",
+            // `--` before a Unicode space is code, so the `;` after it splits; before a control
+            // character it is a comment, which hides the quote the classifier would open.
+            "SELECT 1 --\u{a0}x; DELETE FROM t",
+            "SELECT 1 --\u{1} '\n; DELETE FROM t; -- '",
+            "SELECT 1 --\u{7f} '\n; DELETE FROM t; -- '",
         ] {
             assert!(sql(write), "{write}");
         }
@@ -1103,6 +1134,9 @@ mod tests {
             r#"{"aggregate": "orders", "pipeline": [{"$match": {}}, {"$out": "copy"}], "cursor": {}}"#,
             r#"{"aggregate": "orders", "pipeline": [{"$merge": {"into": "copy"}}], "cursor": {}}"#,
             r#"{"someFutureCommand": 1}"#,
+            // Takes an exclusive lock, and rebuilds indexes with `repair`.
+            r#"{"validate": "c"}"#,
+            r#"{"validate": "c", "repair": true}"#,
             // Text that does not read as a command is not classified, so it asks.
             "not json",
             "{}",

@@ -48,6 +48,19 @@ test("comments are not code", () => {
   assert.deepEqual(texts(sql), ["SELECT 1", "SELECT /* in; */ 2"]);
   // `--` needs whitespace after it; `--5` is a minus sign twice.
   assert.deepEqual(texts("SELECT 1--5; SELECT 2"), ["SELECT 1--5", "SELECT 2"]);
+  // ASCII whitespace or control characters count, a Unicode space does not.
+  assert.deepEqual(texts("SELECT 1 --\u00a0x; SELECT 2"), [
+    "SELECT 1 --\u00a0x",
+    "SELECT 2",
+  ]);
+  assert.deepEqual(texts("SELECT 1 --\u0001 x; y\n; SELECT 2"), [
+    "SELECT 1",
+    "SELECT 2",
+  ]);
+  assert.deepEqual(texts("SELECT 1 --\u007f x; y\n; SELECT 2"), [
+    "SELECT 1",
+    "SELECT 2",
+  ]);
   // A comment alone is no statement.
   assert.deepEqual(texts("-- nothing\n/* here */"), []);
   // The executable forms are code.
