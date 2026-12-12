@@ -153,13 +153,15 @@ export async function dropDatabase(conn: Connection, db: string, host: Host) {
 }
 
 export function exportDatabase(conn: Connection, db: string, host: Host) {
+  const requestId = crypto.randomUUID();
   return host.background(
     t("menus.exporting", { name: db }),
     t("menus.exportFailed"),
     async () => {
-      const r = await api.mongoExportDatabase(conn.id, db);
+      const r = await api.mongoExportDatabase(conn.id, requestId, db);
       return r && exportText(r.collections, r.documents, r.bytes, r.path);
     },
+    () => api.cancelQuery(conn.id, requestId),
   );
 }
 
@@ -203,15 +205,23 @@ function runImport(
   format: MongoImportFormat,
   host: Host,
 ) {
+  const requestId = crypto.randomUUID();
   return host.background(
     t("mgmenu.importing", { name: `${db}.${collection}` }),
     t("menus.importFailed"),
     async () => {
-      const r = await api.mongoImport(conn.id, db, collection, format);
+      const r = await api.mongoImport(
+        conn.id,
+        requestId,
+        db,
+        collection,
+        format,
+      );
       if (!r) return null;
       host.refresh(conn.id, db);
       return importText(db, collection, r);
     },
+    () => api.cancelQuery(conn.id, requestId),
   );
 }
 
@@ -261,18 +271,21 @@ export function exportCollection(
   format: MongoExportFormat,
   host: Host,
 ) {
+  const requestId = crypto.randomUUID();
   return host.background(
     t("menus.exporting", { name: `${db}.${collection}` }),
     t("menus.exportFailed"),
     async () => {
       const r = await api.mongoExportCollection(
         conn.id,
+        requestId,
         db,
         collection,
         format,
       );
       return r && exportText(r.collections, r.documents, r.bytes, r.path);
     },
+    () => api.cancelQuery(conn.id, requestId),
   );
 }
 
@@ -350,11 +363,18 @@ export async function duplicateCollection(
   if (!to) return;
   const what = t("conn.write.copyCollection", { from: collection, to });
   if (!(await confirmProduction(host, conn, what))) return;
+  const requestId = crypto.randomUUID();
   await host.background(
     t("mgmenu.copying", { from: collection, to }),
     t("mgmenu.dupFailed"),
     async () => {
-      const r = await api.mongoDuplicateCollection(conn.id, db, collection, to);
+      const r = await api.mongoDuplicateCollection(
+        conn.id,
+        requestId,
+        db,
+        collection,
+        to,
+      );
       host.refresh(conn.id, db);
       const indexes = t(
         r.indexes === 1 ? "mgmenu.indexOne" : "mgmenu.indexMany",
@@ -368,6 +388,7 @@ export async function duplicateCollection(
         to,
       });
     },
+    () => api.cancelQuery(conn.id, requestId),
   );
 }
 

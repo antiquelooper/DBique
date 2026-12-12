@@ -604,15 +604,17 @@ export const api = {
   /** Fails when `to` exists. */
   mongoRenameCollection: (id: string, db: string, from: string, to: string) =>
     invoke<void>("mongo_rename_collection", { id, db, from, to }),
-  /** Copies documents, indexes and create-time options; fails when `to` exists. */
+  /** Copies documents, indexes and create-time options; fails when `to` exists. `cancelQuery(id, requestId)` stops it. */
   mongoDuplicateCollection: (
     id: string,
+    requestId: string,
     db: string,
     from: string,
     to: string,
   ) =>
     invoke<MongoDuplicateReport>("mongo_duplicate_collection", {
       id,
+      requestId,
       db,
       from,
       to,
@@ -655,47 +657,54 @@ export const api = {
   /** Opens a native save dialog and streams the collection there; null when the user cancels. */
   mongoExportCollection: (
     id: string,
+    requestId: string,
     db: string,
     collection: string,
     format: MongoExportFormat,
   ) =>
     invoke<MongoExportReport | null>("mongo_export_collection", {
       id,
+      requestId,
       db,
       collection,
       format,
       title: t("common.dialog.exportAs", { format: FORMAT_NAME[format] }),
     }),
-  /** Runs the find/aggregate of a result again and streams all its documents to a native save dialog's file; null when the user cancels. */
+  /** Runs the find/aggregate of a result again and streams all its documents to a native save dialog's file; null when the user cancels. `cancelQuery(id, requestId)` stops it. */
   mongoExportQuery: (
     id: string,
+    requestId: string,
     db: string,
     query: string,
     format: ResultFormat,
   ) =>
     invoke<ResultExportReport | null>("mongo_export_query", {
       id,
+      requestId,
       db,
       query,
       format,
       title: t("common.dialog.exportResult", { format: FORMAT_NAME[format] }),
     }),
-  /** Opens a native save dialog and streams every collection into one JSON file; null when the user cancels. */
-  mongoExportDatabase: (id: string, db: string) =>
+  /** Opens a native save dialog and streams every collection into one JSON file; null when the user cancels. `cancelQuery(id, requestId)` stops it. */
+  mongoExportDatabase: (id: string, requestId: string, db: string) =>
     invoke<MongoExportReport | null>("mongo_export_database", {
       id,
+      requestId,
       db,
       title: t("common.dialog.exportDatabase"),
     }),
-  /** Opens a native file dialog and inserts its documents into `collection`; null when the user cancels. */
+  /** Opens a native file dialog and inserts its documents into `collection`; null when the user cancels. `cancelQuery(id, requestId)` stops it. */
   mongoImport: (
     id: string,
+    requestId: string,
     db: string,
     collection: string,
     format: MongoImportFormat,
   ) =>
     invoke<MongoImportReport | null>("mongo_import", {
       id,
+      requestId,
       db,
       collection,
       format,

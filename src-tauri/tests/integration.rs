@@ -1408,6 +1408,7 @@ fn uuid_like() -> String {
 
 // --- MongoDB tools ---
 
+use dbique_lib::db::mongo::exec::Job;
 use dbique_lib::db::mongo::tools as mt;
 use mongodb::bson::{Bson, Document, doc};
 
@@ -1559,7 +1560,7 @@ async fn mongo_tools_collection_lifecycle() {
     mt::create_index(client, &db, "log", &mt_spec(r#"{"msg": 1}"#))
         .await
         .unwrap();
-    let copy = mt::duplicate_collection(client, &db, "log", "log_copy")
+    let copy = mt::duplicate_collection(client, &db, "log", "log_copy", &Job::default())
         .await
         .unwrap();
     assert_eq!((copy.documents, copy.indexes), (3, 1));
@@ -1577,11 +1578,11 @@ async fn mongo_tools_collection_lifecycle() {
         mt_all(client, &db, "log").await
     );
     assert!(matches!(
-        mt::duplicate_collection(client, &db, "log", "log_copy").await,
+        mt::duplicate_collection(client, &db, "log", "log_copy", &Job::default()).await,
         Err(AppError::Invalid(_))
     ));
     assert!(matches!(
-        mt::duplicate_collection(client, &db, "missing", "x").await,
+        mt::duplicate_collection(client, &db, "missing", "x", &Job::default()).await,
         Err(AppError::NotFound(_))
     ));
     // The failed attempts left nothing behind.
@@ -1990,23 +1991,37 @@ async fn mongo_tools_json_export_and_import_round_trip() {
         (ExportFormat::Jsonl, "src.jsonl", "from_jsonl"),
     ] {
         let path = dir.path().join(file);
-        let report = mt::export_collection(client, &db, "src", format, &path)
+        let report = mt::export_collection(client, &db, "src", format, &path, &Job::default())
             .await
             .unwrap();
         assert_eq!(report.documents, 1203);
         assert_eq!(report.bytes, std::fs::metadata(&path).unwrap().len());
         assert!(!dir.path().join(format!("{file}.dbique-part")).exists());
 
-        let imported = mt::import_file(client, &db, target, ImportFormat::Json, &path)
-            .await
-            .unwrap();
+        let imported = mt::import_file(
+            client,
+            &db,
+            target,
+            ImportFormat::Json,
+            &path,
+            &Job::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!((imported.inserted, imported.skipped), (1203, 0));
         assert_eq!(mt_all(client, &db, target).await, original, "{file}");
 
         // Importing again hits every _id: all skipped, none lost or doubled.
-        let again = mt::import_file(client, &db, target, ImportFormat::Json, &path)
-            .await
-            .unwrap();
+        let again = mt::import_file(
+            client,
+            &db,
+            target,
+            ImportFormat::Json,
+            &path,
+            &Job::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!((again.inserted, again.skipped), (0, 1203));
         assert!(again.first_error.unwrap().contains("duplicate"));
         assert_eq!(mt_all(client, &db, target).await.len(), 1203);
@@ -2025,19 +2040,41 @@ async fn mongo_tools_json_export_and_import_round_trip() {
     // Files that are not importable fail with a reason and insert nothing.
     let bad = dir.path().join("bad.json");
     std::fs::write(&bad, "[{\"a\": 1}, {\"a\": ").unwrap();
-    let err = mt::import_file(client, &db, "from_bad", ImportFormat::Json, &bad)
-        .await
-        .unwrap_err();
+    let err = mt::import_file(
+        client,
+        &db,
+        "from_bad",
+        ImportFormat::Json,
+        &bad,
+        &Job::default(),
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(err, AppError::Invalid(_)), "{err}");
     std::fs::write(&bad, "[1, 2]").unwrap();
     assert!(
-        mt::import_file(client, &db, "from_bad", ImportFormat::Json, &bad)
-            .await
-            .is_err()
+        mt::import_file(
+            client,
+            &db,
+            "from_bad",
+            ImportFormat::Json,
+            &bad,
+            &Job::default()
+        )
+        .await
+        .is_err()
     );
     let missing = dir.path().join("missing.json");
     assert!(matches!(
-        mt::import_file(client, &db, "from_bad", ImportFormat::Json, &missing).await,
+        mt::import_file(
+            client,
+            &db,
+            "from_bad",
+            ImportFormat::Json,
+            &missing,
+            &Job::default()
+        )
+        .await,
         Err(AppError::Invalid(_))
     ));
     assert!(
@@ -2052,9 +2089,16 @@ async fn mongo_tools_json_export_and_import_round_trip() {
         .await
         .unwrap();
     let empty = dir.path().join("empty.json");
-    let report = mt::export_collection(client, &db, "empty", ExportFormat::Json, &empty)
-        .await
-        .unwrap();
+    let report = mt::export_collection(
+        client,
+        &db,
+        "empty",
+        ExportFormat::Json,
+        &empty,
+        &Job::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(report.documents, 0);
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&std::fs::read(&empty).unwrap()).unwrap(),
@@ -2062,9 +2106,16 @@ async fn mongo_tools_json_export_and_import_round_trip() {
     );
     let nowhere = dir.path().join("no-such-dir").join("x.json");
     assert!(
-        mt::export_collection(client, &db, "src", ExportFormat::Json, &nowhere)
-            .await
-            .is_err()
+        mt::export_collection(
+            client,
+            &db,
+            "src",
+            ExportFormat::Json,
+            &nowhere,
+            &Job::default()
+        )
+        .await
+        .is_err()
     );
 
     mt::drop_database(client, &db).await.unwrap();
@@ -2095,9 +2146,16 @@ async fn mongo_tools_csv_export_and_import() {
     .await;
 
     let path = dir.path().join("people.csv");
-    let report = mt::export_collection(client, &db, "people", ExportFormat::Csv, &path)
-        .await
-        .unwrap();
+    let report = mt::export_collection(
+        client,
+        &db,
+        "people",
+        ExportFormat::Csv,
+        &path,
+        &Job::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(report.documents, 2);
     let text = std::fs::read_to_string(&path).unwrap();
     assert_eq!(report.bytes, text.len() as u64);
@@ -2113,9 +2171,16 @@ async fn mongo_tools_csv_export_and_import() {
         "{text}"
     );
 
-    let imported = mt::import_file(client, &db, "again", ImportFormat::Csv, &path)
-        .await
-        .unwrap();
+    let imported = mt::import_file(
+        client,
+        &db,
+        "again",
+        ImportFormat::Csv,
+        &path,
+        &Job::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!((imported.inserted, imported.skipped), (2, 0));
     let docs = mt_all(client, &db, "again").await;
     assert_eq!(docs.len(), 2);
@@ -2143,7 +2208,15 @@ async fn mongo_tools_csv_export_and_import() {
     let ragged = dir.path().join("ragged.csv");
     std::fs::write(&ragged, "a,b\n1,2,3\n").unwrap();
     assert!(matches!(
-        mt::import_file(client, &db, "ragged", ImportFormat::Csv, &ragged).await,
+        mt::import_file(
+            client,
+            &db,
+            "ragged",
+            ImportFormat::Csv,
+            &ragged,
+            &Job::default()
+        )
+        .await,
         Err(AppError::Invalid(_))
     ));
 
@@ -2181,7 +2254,9 @@ async fn mongo_tools_database_export_writes_every_collection() {
         .unwrap();
 
     let path = dir.path().join("db.json");
-    let report = mt::export_database(client, &db, &path).await.unwrap();
+    let report = mt::export_database(client, &db, &path, &Job::default())
+        .await
+        .unwrap();
     assert_eq!((report.collections, report.documents), (3, 3));
     assert_eq!(report.bytes, std::fs::metadata(&path).unwrap().len());
     let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();

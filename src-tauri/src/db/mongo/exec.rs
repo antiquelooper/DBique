@@ -8,9 +8,11 @@
 //! cheap. A query without an order of its own is sorted by `_id` so the pages neither overlap nor
 //! skip documents while nothing changes. A pipeline that reshapes documents is not: the server
 //! cannot move that sort before such a stage, so every page would run the whole pipeline, and
-//! after `$unwind` an `_id` no longer names one document.
+//! after `$unwind` an `_id` no longer names one document. Nor is a view or a time-series
+//! collection, which have no `_id` index to sort by.
 
 use std::collections::HashMap;
+use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -21,9 +23,7 @@ use mongodb::{Client, Database};
 
 use super::shell::{self, Statement};
 use super::{canonical, check_write_reply, default_batch_size, docs_to_table, kill_cursor};
-use crate::db::mysql::exec::{
-    MAX_RESULT_SETS, ScriptOptions, ScriptResult, StatementOutcome, Status,
-};
+use crate::db::mysql::exec::{ScriptOptions, ScriptResult, StatementOutcome, Status};
 use crate::db::{MongoMeta, Paging, QueryResult, ROW_LIMIT, TotalKind, protect};
 use crate::error::{AppError, Result};
 use crate::store::Connection;
@@ -37,7 +37,7 @@ const INTERRUPTED_CODES: [i32; 2] = [11601, 11600];
 /// Commands the request id goes into as `comment`, so `cancel` can find their operation. Only
 /// commands that take one on every supported server; the writes can only be stopped between
 /// statements.
-const COMMENTED: [&str; 8] = [
+const COMMENTED: [&str; 9] = [
     "find",
     "aggregate",
     "count",
@@ -46,10 +46,17 @@ const COMMENTED: [&str; 8] = [
     "update",
     "delete",
     "createIndexes",
+    "explain",
 ];
+/// The key the request id has in a `comment` that also holds the user's own.
+const TAG_KEY: &str = "dbique";
 /// Pipeline stages whose output order means something, so no sort is added after them.
-const ORDERED_STAGES: [&str; 6] = [
+const ORDERED_STAGES: [&str; 10] = [
     "$sort",
+    "$sortByCount",
+    "$setWindowFields",
+    "$fill",
+    "$densify",
     "$geoNear",
     "$search",
     "$vectorSearch",
@@ -69,32 +76,89 @@ const RESHAPING_STAGES: [&str; 8] = [
     "$unionWith",
 ];
 
-/// The runs in flight by request id (their "stop" flags), so `cancel` can find them.
-#[derive(Default)]
-pub struct Runs(Mutex<HashMap<String, Arc<AtomicBool>>>);
+/// What a run shares with `cancel`: its request id, which its commands carry as `comment`, and
+/// its "stop" flag. `Job::default()` has no request id, so nothing cancels it and its commands
+/// carry no comment.
+#[derive(Default, Clone)]
+pub struct Job {
+    id: String,
+    cancelled: Arc<AtomicBool>,
+}
 
-impl Runs {
-    fn map(&self) -> MutexGuard<'_, HashMap<String, Arc<AtomicBool>>> {
-        // The map stays consistent whatever a panicking holder did, so poisoning is ignored.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+impl Job {
+    /// The request id for `tag_command`; none for a job nothing can cancel.
+    pub fn tag(&self) -> Option<&str> {
+        (!self.id.is_empty()).then_some(self.id.as_str())
     }
 
-    /// Registers a run before it starts, so a `Stop` pressed early is not lost.
-    fn start<'a>(&'a self, id: &'a str) -> Registered<'a> {
-        let cancelled = Arc::new(AtomicBool::new(false));
-        self.map().insert(id.to_string(), cancelled.clone());
-        Registered {
-            runs: self,
-            id,
-            cancelled,
+    pub fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Ends a long job between documents or batches once `cancel` was asked.
+    pub fn check(&self) -> Result<()> {
+        if self.cancelled() {
+            return Err(AppError::Query("Cancelled".into()));
+        }
+        Ok(())
+    }
+
+    /// `outcome`, except that after `cancel` a failure reads "Cancelled": the operation `killOp`
+    /// stopped fails as "interrupted", which says less.
+    pub fn finish<T>(&self, outcome: Result<T>) -> Result<T> {
+        match outcome {
+            Err(_) if self.cancelled() => Err(AppError::Query("Cancelled".into())),
+            other => other,
         }
     }
 }
 
-struct Registered<'a> {
+/// A run in flight, with the client it runs on, so `cancel` reaches that server even after a
+/// saved edit pointed the connection's session at another one.
+#[derive(Clone)]
+struct Run {
+    job: Job,
+    client: Client,
+}
+
+/// The runs in flight by request id: editor scripts and the file tools (export, import, copy).
+#[derive(Default)]
+pub struct Runs(Mutex<HashMap<String, Run>>);
+
+impl Runs {
+    fn map(&self) -> MutexGuard<'_, HashMap<String, Run>> {
+        // The map stays consistent whatever a panicking holder did, so poisoning is ignored.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Registers a run before it starts (or asks for a file), so a `Stop` pressed early is not
+    /// lost.
+    pub fn start<'a>(&'a self, id: &str, client: &Client) -> Registered<'a> {
+        let job = Job {
+            id: id.to_string(),
+            cancelled: Arc::default(),
+        };
+        let run = Run {
+            job: job.clone(),
+            client: client.clone(),
+        };
+        self.map().insert(id.to_string(), run);
+        Registered { runs: self, job }
+    }
+}
+
+/// A run registered under its request id until dropped.
+pub struct Registered<'a> {
     runs: &'a Runs,
-    id: &'a str,
-    cancelled: Arc<AtomicBool>,
+    job: Job,
+}
+
+impl Deref for Registered<'_> {
+    type Target = Job;
+
+    fn deref(&self) -> &Job {
+        &self.job
+    }
 }
 
 impl Drop for Registered<'_> {
@@ -102,10 +166,10 @@ impl Drop for Registered<'_> {
         let mut map = self.runs.map();
         // A newer run may have reused the id.
         if map
-            .get(self.id)
-            .is_some_and(|flag| Arc::ptr_eq(flag, &self.cancelled))
+            .get(&self.job.id)
+            .is_some_and(|run| Arc::ptr_eq(&run.job.cancelled, &self.job.cancelled))
         {
-            map.remove(self.id);
+            map.remove(&self.job.id);
         }
     }
 }
@@ -156,43 +220,23 @@ pub async fn run_script(
     statements: &[String],
     options: ScriptOptions,
 ) -> Result<ScriptResult> {
-    let registered = runs.start(request_id);
-    let cancelled = &registered.cancelled;
+    let job = runs.start(request_id, client);
     // One extra document tells whether another page exists, and a page stays within the row cap.
     let size = options.page_size.clamp(1, ROW_LIMIT - 1);
     let mut db = db.map(str::to_string);
     let mut outcomes = Vec::with_capacity(statements.len());
     let mut kept = 0;
     for text in statements {
-        if cancelled.load(Ordering::SeqCst) {
+        if job.cancelled() {
             break;
         }
         let started = Instant::now();
         let ran = run_text(client, conn, &mut db, text, request_id, options.page, size).await;
         let elapsed_ms = crate::db::elapsed_ms(started);
         let (outcome, go_on) = match ran {
-            Ok(mut result) => {
-                result.elapsed_ms = elapsed_ms;
-                let rows = result.rows.len();
-                let dropped = !result.columns.is_empty() && kept >= MAX_RESULT_SETS;
-                if dropped {
-                    result.rows.clear();
-                    result.documents = None;
-                } else if !result.columns.is_empty() {
-                    kept += 1;
-                }
-                let outcome = StatementOutcome {
-                    status: Status::Ok,
-                    elapsed_ms,
-                    result: Some(result),
-                    rows,
-                    dropped,
-                    error: None,
-                };
-                (outcome, true)
-            }
+            Ok(result) => (StatementOutcome::ok(result, elapsed_ms, &mut kept), true),
             Err(Failed { error, interrupted }) => {
-                let interrupted = interrupted && cancelled.load(Ordering::SeqCst);
+                let interrupted = interrupted && job.cancelled();
                 let outcome = StatementOutcome {
                     status: if interrupted {
                         Status::Cancelled
@@ -215,7 +259,7 @@ pub async fn run_script(
     }
     Ok(ScriptResult {
         outcomes,
-        cancelled: cancelled.load(Ordering::SeqCst),
+        cancelled: job.cancelled(),
         rolled_back: false,
     })
 }
@@ -323,9 +367,8 @@ async fn run_command(
     let mut tagged = command.clone();
     if let Some(tag) = tag
         && COMMENTED.contains(&name.as_str())
-        && !tagged.contains_key("comment")
     {
-        tagged.insert("comment", tag);
+        tag_command(&mut tagged, tag);
     }
     // What the tools get to read is the user's command, not the page the server was asked for.
     let source = matches!(name.as_str(), "find" | "aggregate").then(|| canonical(command));
@@ -334,15 +377,85 @@ async fn run_command(
         command: source,
         select: None,
     };
-    let paged = paging.and_then(|(page, size)| {
-        page_command(&tagged, page, size).map(|query| (query, page, size))
-    });
+    let paged = match paging {
+        Some((page, size)) => {
+            let mut query = page_command(&tagged, page, size, true);
+            if query.is_some() {
+                // Look the collection up only when a default `_id` sort was added.
+                let plain = page_command(&tagged, page, size, false);
+                if plain != query && !sorts_by_id(&database, &name, &tagged).await {
+                    query = plain;
+                }
+            }
+            query.map(|query| (query, page, size))
+        }
+        None => None,
+    };
     let mut result = match paged {
-        Some((query, page, size)) => run_page(&database, command, query, page, size).await?,
+        Some((query, page, size)) => run_page(&database, command, query, page, size, tag).await?,
         None => run_unpaged(&database, &name, tagged).await?,
     };
     result.mongo = Some(meta);
     Ok(result)
+}
+
+/// Puts the request id into the command's `comment`, which is how `cancel` finds its operation.
+/// A comment of the user's own stays, next to the id in a document: dropping the id would make
+/// the command impossible to stop.
+pub(super) fn tag_command(command: &mut Document, tag: &str) {
+    let comment = match command.get("comment") {
+        None => Bson::String(tag.into()),
+        Some(own) => Bson::Document(doc! { TAG_KEY: tag, "comment": own.clone() }),
+    };
+    command.insert("comment", comment);
+}
+
+/// Whether the pages of a `find`/`aggregate` on this collection may be sorted by `_id`. A view
+/// has no index of its own (the sort would run over its whole pipeline for every page) and a
+/// time-series collection has no `_id` index, so those pages keep the server's order. A lookup
+/// that fails, for lack of the privilege say, assumes a plain collection.
+async fn sorts_by_id(database: &Database, name: &str, command: &Document) -> bool {
+    if !matches!(name, "find" | "aggregate") {
+        return true;
+    }
+    let Ok(collection) = command.get_str(name) else {
+        return true;
+    };
+    let Ok(mut reply) = database
+        .run_command(
+            doc! { "listCollections": 1, "filter": { "name": collection }, "nameOnly": true },
+        )
+        .await
+    else {
+        return true;
+    };
+    let specs = reply
+        .get_document_mut("cursor")
+        .map(|c| take_batch(c, "firstBatch"))
+        .unwrap_or_default();
+    !specs
+        .first()
+        .is_some_and(|spec| matches!(spec.get_str("type"), Ok("view" | "timeseries")))
+}
+
+/// Whether an `explain` reply says its query was killed. `explain` runs the query for
+/// `executionStats`, and one that `killOp` stopped still answers `ok`, with the failure in the
+/// statistics (of a `find`, or of the `$cursor` stage of an `aggregate`).
+fn explain_interrupted(reply: &Document) -> bool {
+    let error_code = |stats: &Document| {
+        stats
+            .get_document("executionStats")
+            .ok()
+            .and_then(|s| s.get_i32("errorCode").ok())
+    };
+    let code = error_code(reply).or_else(|| {
+        reply
+            .get_array("stages")
+            .ok()?
+            .iter()
+            .find_map(|stage| error_code(stage.as_document()?.get_document("$cursor").ok()?))
+    });
+    code.is_some_and(|c| INTERRUPTED_CODES.contains(&c))
 }
 
 /// The command as it is, up to the row cap: any command that is not a `find`/`aggregate` page.
@@ -350,6 +463,12 @@ async fn run_unpaged(database: &Database, name: &str, mut command: Document) -> 
     default_batch_size(name, &mut command);
     let mut reply = database.run_command(command).await?;
     check_write_reply(&reply)?;
+    if explain_interrupted(&reply) {
+        return Err(Failed {
+            error: AppError::Query("The operation was interrupted".into()),
+            interrupted: true,
+        });
+    }
 
     if let Ok(cursor) = reply.get_document_mut("cursor")
         && let Some(Bson::Array(batch)) = cursor.remove("firstBatch")
@@ -427,8 +546,14 @@ fn whole(value: &Bson) -> Option<i64> {
 /// `find`/`aggregate`, an `explain`ed aggregate, or a pipeline that writes (`$out`, `$merge`).
 ///
 /// A `find` keeps its own `skip` and `limit`: the pages are slices of what it would return. An
-/// `aggregate` gets `$skip` and `$limit` stages after its pipeline.
-pub(crate) fn page_command(command: &Document, page: usize, size: usize) -> Option<PageQuery> {
+/// `aggregate` gets `$skip` and `$limit` stages after its pipeline. `by_id`: a query without an
+/// order of its own may be sorted by `_id` (see `sorts_by_id`).
+pub(crate) fn page_command(
+    command: &Document,
+    page: usize,
+    size: usize,
+    by_id: bool,
+) -> Option<PageQuery> {
     let offset = page.saturating_mul(size) as u64;
     let want = size as u64 + 1;
     let mut command = command.clone();
@@ -440,7 +565,7 @@ pub(crate) fn page_command(command: &Document, page: usize, size: usize) -> Opti
                 Some(limit) => (limit as u64).saturating_sub(offset).min(want),
                 None => want,
             };
-            if needs_default_sort(&command) {
+            if by_id && needs_default_sort(&command) {
                 command.insert("sort", doc! { "_id": 1 });
             }
             let start = skip.unwrap_or(0) as u64 + offset;
@@ -465,7 +590,7 @@ pub(crate) fn page_command(command: &Document, page: usize, size: usize) -> Opti
             if protect::pipeline_writes(&pipeline) {
                 return None;
             }
-            if needs_default_pipeline_sort(&command, &pipeline) {
+            if by_id && needs_default_pipeline_sort(&command, &pipeline) {
                 pipeline.push(Bson::Document(doc! { "$sort": { "_id": 1 } }));
             }
             if offset > 0 {
@@ -543,6 +668,7 @@ async fn run_page(
     query: PageQuery,
     page: usize,
     size: usize,
+    tag: Option<&str>,
 ) -> Ran<QueryResult> {
     let mut docs = if query.ask == 0 {
         Vec::new()
@@ -558,7 +684,7 @@ async fn run_page(
     let (total, total_kind) = if !has_more {
         ((page == 0 || shown > 0).then_some(end), TotalKind::Exact)
     } else if page == 0 {
-        match count_find(database, user_command, end).await {
+        match count_find(database, user_command, end, tag).await {
             Some((total, kind)) => (Some(total), kind),
             None => (None, TotalKind::Exact),
         }
@@ -634,11 +760,14 @@ fn take_batch(cursor: &mut Document, key: &str) -> Vec<Document> {
 /// How many documents a `find` returns in all, given that at least `seen` exist.
 /// Without a filter, `skip` or `limit` the collection's metadata answers at once (`~N`); with
 /// them the documents are counted, for at most 5 s (`N+` when that is not enough). A count that
-/// fails for another reason gives no total: the page is what matters.
+/// fails for another reason gives no total: the page is what matters. Both carry `tag` like the
+/// page does, so `Stop` reaches them, and both are bounded: on a view or a time-series
+/// collection even the unfiltered count reads the documents.
 async fn count_find(
     database: &Database,
     command: &Document,
     seen: u64,
+    tag: Option<&str>,
 ) -> Option<(u64, TotalKind)> {
     let collection = command.get_str("find").ok()?;
     let filter = command
@@ -647,39 +776,40 @@ async fn count_find(
         .filter(|f| !f.is_empty());
     let skip = command.get("skip").and_then(whole).filter(|n| *n > 0);
     let limit = command.get("limit").and_then(whole).filter(|n| *n > 0);
-    if filter.is_none() && skip.is_none() && limit.is_none() {
-        let reply = database
-            .run_command(doc! { "count": collection })
-            .await
-            .ok()?;
-        let n = reply.get("n").and_then(whole)?;
-        return Some(((n.max(0) as u64).max(seen), TotalKind::Estimate));
-    }
-    // What `countDocuments` runs: it counts the documents rather than trusting the metadata.
-    let mut pipeline = vec![Bson::Document(
-        doc! { "$match": filter.cloned().unwrap_or_default() },
-    )];
-    if let Some(skip) = skip {
-        pipeline.push(Bson::Document(doc! { "$skip": skip }));
-    }
-    if let Some(limit) = limit {
-        pipeline.push(Bson::Document(doc! { "$limit": limit }));
-    }
-    pipeline.push(Bson::Document(
-        doc! { "$group": { "_id": 1, "n": { "$sum": 1 } } },
-    ));
-    let mut count = doc! {
-        "aggregate": collection,
-        "pipeline": pipeline,
-        "cursor": {},
-        "maxTimeMS": COUNT_TIMEOUT_MS,
-    };
-    for key in ["hint", "collation"] {
-        if let Some(value) = command.get(key) {
-            count.insert(key, value.clone());
+    let estimate = filter.is_none() && skip.is_none() && limit.is_none();
+    let mut count = if estimate {
+        doc! { "count": collection }
+    } else {
+        // What `countDocuments` runs: it counts the documents rather than trusting the metadata.
+        let mut pipeline = vec![Bson::Document(
+            doc! { "$match": filter.cloned().unwrap_or_default() },
+        )];
+        if let Some(skip) = skip {
+            pipeline.push(Bson::Document(doc! { "$skip": skip }));
         }
+        if let Some(limit) = limit {
+            pipeline.push(Bson::Document(doc! { "$limit": limit }));
+        }
+        pipeline.push(Bson::Document(
+            doc! { "$group": { "_id": 1, "n": { "$sum": 1 } } },
+        ));
+        let mut count = doc! { "aggregate": collection, "pipeline": pipeline, "cursor": {} };
+        for key in ["hint", "collation"] {
+            if let Some(value) = command.get(key) {
+                count.insert(key, value.clone());
+            }
+        }
+        count
+    };
+    count.insert("maxTimeMS", COUNT_TIMEOUT_MS);
+    if let Some(tag) = tag {
+        tag_command(&mut count, tag);
     }
     match database.run_command(count).await {
+        Ok(reply) if estimate => {
+            let n = reply.get("n").and_then(whole)?;
+            Some(((n.max(0) as u64).max(seen), TotalKind::Estimate))
+        }
         Ok(reply) => {
             let n = reply
                 .get_document("cursor")
@@ -699,21 +829,26 @@ async fn count_find(
 
 // ---- Stopping ----
 
-/// Stops what `request_id` runs: ends the script after the current statement and kills the
-/// statement's operation, found by the `comment` it was tagged with. `false`: nothing runs under
-/// that id (it just finished). Works on a read-only connection: it only stops what the user ran.
-pub async fn cancel(client: &Client, runs: &Runs, request_id: &str) -> Result<bool> {
-    let Some(flag) = runs.map().get(request_id).cloned() else {
+/// Stops what `request_id` runs: ends the script (or file job) at the next statement, document
+/// or batch and kills the operation, found by the `comment` it was tagged with, on the client
+/// the run started on. `false`: nothing runs under that id (it just finished). Works on a
+/// read-only connection: it only stops what the user ran.
+pub async fn cancel(runs: &Runs, request_id: &str) -> Result<bool> {
+    let Some(Run { job, client }) = runs.map().get(request_id).cloned() else {
         return Ok(false);
     };
-    flag.store(true, Ordering::SeqCst);
+    job.cancelled.store(true, Ordering::SeqCst);
     let admin = client.database("admin");
     let mut reply = admin
         .run_command(doc! {
             "aggregate": 1,
             "pipeline": [
                 { "$currentOp": {} },
-                { "$match": { "command.comment": request_id } },
+                // The second form is a comment of the user's own, which holds the id as `TAG_KEY`.
+                { "$match": { "$or": [
+                    { "command.comment": request_id },
+                    { "command.comment.dbique": request_id },
+                ] } },
                 { "$project": { "opid": 1 } },
             ],
             "cursor": {},
@@ -741,7 +876,7 @@ mod tests {
     use super::*;
 
     fn page(command: Document, page: usize, size: usize) -> PageQuery {
-        page_command(&command, page, size).expect("a paged command")
+        page_command(&command, page, size, true).expect("a paged command")
     }
 
     #[test]
@@ -893,6 +1028,17 @@ mod tests {
                 "{name}"
             );
         }
+        // These put the documents in an order of their own (count, window, or fill order).
+        for name in [
+            "$sort",
+            "$sortByCount",
+            "$setWindowFields",
+            "$fill",
+            "$densify",
+        ] {
+            assert!(ORDERED_STAGES.contains(&name), "{name}");
+            assert!(!sorted(vec![doc! { name: {} }]), "{name}");
+        }
         assert!(!sorted(vec![
             doc! { "$lookup": { "from": "u", "localField": "u", "foreignField": "_id", "as": "u" } },
             doc! { "$unwind": "$u" },
@@ -910,13 +1056,75 @@ mod tests {
             doc! { "aggregate": "c", "pipeline": [], "explain": true },
             doc! { "explain": { "find": "c" }, "verbosity": "queryPlanner" },
         ] {
-            assert_eq!(page_command(&command, 0, 10), None, "{command}");
+            assert_eq!(page_command(&command, 0, 10, true), None, "{command}");
         }
+    }
+
+    #[test]
+    fn pages_of_a_view_or_time_series_keep_the_servers_order() {
+        let find = |c: Document| page_command(&c, 0, 10, false).unwrap().command;
+        assert!(!find(doc! { "find": "v" }).contains_key("sort"));
+        assert_eq!(
+            find(doc! { "find": "v", "sort": { "ts": -1 } }).get_document("sort"),
+            Ok(&doc! { "ts": -1 })
+        );
+        let aggregate = page_command(
+            &doc! { "aggregate": "v", "pipeline": [{ "$match": {} }], "cursor": {} },
+            1,
+            10,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            aggregate.command.get_array("pipeline").unwrap(),
+            &vec![
+                Bson::Document(doc! { "$match": {} }),
+                Bson::Document(doc! { "$skip": 10_i64 }),
+                Bson::Document(doc! { "$limit": 11_i64 }),
+            ]
+        );
     }
 
     #[test]
     fn only_long_running_commands_carry_the_request_id() {
         assert!(COMMENTED.contains(&"find") && COMMENTED.contains(&"aggregate"));
+        assert!(COMMENTED.contains(&"explain"));
         assert!(!COMMENTED.contains(&"ping") && !COMMENTED.contains(&"listCollections"));
+    }
+
+    #[test]
+    fn an_explain_whose_query_was_killed_counts_as_interrupted() {
+        let killed = doc! { "executionSuccess": false, "errorCode": 11601 };
+        assert!(explain_interrupted(
+            &doc! { "executionStats": killed.clone() }
+        ));
+        assert!(explain_interrupted(&doc! { "stages": [
+            { "$cursor": { "executionStats": killed } },
+            { "$group": {} },
+        ] }));
+        // A query that failed for another reason, or none, is not.
+        let other = doc! { "executionSuccess": false, "errorCode": 2 };
+        assert!(!explain_interrupted(&doc! { "executionStats": other }));
+        assert!(!explain_interrupted(
+            &doc! { "executionStats": { "executionSuccess": true } }
+        ));
+        assert!(!explain_interrupted(&doc! { "n": 1 }));
+    }
+
+    #[test]
+    fn a_comment_of_the_users_keeps_the_request_id_beside_it() {
+        let mut plain = doc! { "find": "c" };
+        tag_command(&mut plain, "r1");
+        assert_eq!(plain.get_str("comment"), Ok("r1"));
+
+        let mut own = doc! { "find": "c", "comment": "nightly report", "limit": 1 };
+        tag_command(&mut own, "r1");
+        assert_eq!(
+            own.get_document("comment"),
+            Ok(&doc! { "dbique": "r1", "comment": "nightly report" })
+        );
+        // The command keeps its name first and its other options.
+        assert_eq!(own.keys().next().map(String::as_str), Some("find"));
+        assert_eq!(own.get_i32("limit"), Ok(1));
     }
 }

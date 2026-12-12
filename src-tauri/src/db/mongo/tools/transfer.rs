@@ -22,11 +22,15 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 
 use super::validate_collection_name;
 use crate::db::elapsed_ms;
+use crate::db::mongo::exec::Job;
 use crate::db::result_export::part_path;
 use crate::error::{AppError, Result};
 
 /// Documents per `insertMany`.
 const IMPORT_BATCH: usize = 500;
+/// Bytes of file text per `insertMany`: a batch of large documents is cut here, not at
+/// `IMPORT_BATCH` documents, so memory stays bounded whatever their size.
+const IMPORT_BATCH_BYTES: u64 = 16 << 20;
 /// Bytes of the file one JSON document may take. The parser holds a whole value in memory, so a
 /// file that is one huge value would otherwise take it all. Twice BSON's 16 MiB limit, since
 /// Extended JSON runs larger than the BSON it stands for (base64 binary by a third).
@@ -143,12 +147,15 @@ pub(super) fn extjson(doc: Document) -> Result<Vec<u8>> {
     serde_json::to_vec(&Bson::Document(doc).into_relaxed_extjson()).map_err(AppError::internal)
 }
 
-async fn open_cursor(collection: &Collection<Document>) -> Result<Cursor<Document>> {
-    collection
-        .find(doc! {})
-        .batch_size(1000)
-        .await
-        .map_err(AppError::mongo)
+/// A cursor over the whole collection. Its `find` carries the job's request id, so `cancel` can
+/// kill it while the server is still working on the first batch.
+async fn open_cursor(collection: &Collection<Document>, job: &Job) -> Result<Cursor<Document>> {
+    let find = collection.find(doc! {}).batch_size(1000);
+    match job.tag() {
+        Some(tag) => find.comment(tag).await,
+        None => find.await,
+    }
+    .map_err(AppError::mongo)
 }
 
 /// Writes every document of `collection` as a JSON array (`array`) or as lines.
@@ -156,13 +163,15 @@ async fn write_json(
     out: &mut Output,
     collection: &Collection<Document>,
     array: bool,
+    job: &Job,
 ) -> Result<u64> {
-    let mut cursor = open_cursor(collection).await?;
+    let mut cursor = open_cursor(collection, job).await?;
     let mut count = 0;
     if array {
         out.write(b"[").await?;
     }
     while cursor.advance().await.map_err(AppError::mongo)? {
+        job.check()?;
         let line = extjson(cursor.deserialize_current().map_err(AppError::mongo)?)?;
         match (array, count) {
             (true, 0) => out.write(b"\n").await?,
@@ -183,11 +192,12 @@ async fn write_json(
 
 /// Two passes: the first collects the union of top-level fields for the header, the second
 /// writes the rows. Fields that only appear in documents inserted in between are left out.
-async fn write_csv(out: &mut Output, collection: &Collection<Document>) -> Result<u64> {
+async fn write_csv(out: &mut Output, collection: &Collection<Document>, job: &Job) -> Result<u64> {
     let mut columns: Vec<String> = Vec::new();
     let mut known: HashSet<String> = HashSet::new();
-    let mut cursor = open_cursor(collection).await?;
+    let mut cursor = open_cursor(collection, job).await?;
     while cursor.advance().await.map_err(AppError::mongo)? {
+        job.check()?;
         for entry in cursor.current() {
             let (key, _) = entry.map_err(AppError::query)?;
             if !known.contains(key) {
@@ -204,9 +214,10 @@ async fn write_csv(out: &mut Output, collection: &Collection<Document>) -> Resul
     }
     out.write(csv_line(columns.iter().map(String::as_str)).as_bytes())
         .await?;
-    let mut cursor = open_cursor(collection).await?;
+    let mut cursor = open_cursor(collection, job).await?;
     let mut count = 0;
     while cursor.advance().await.map_err(AppError::mongo)? {
+        job.check()?;
         let doc: Document = cursor.deserialize_current().map_err(AppError::mongo)?;
         let cells: Vec<String> = columns
             .iter()
@@ -247,27 +258,33 @@ pub async fn export_collection(
     collection: &str,
     format: ExportFormat,
     path: &Path,
+    job: &Job,
 ) -> Result<TransferReport> {
     let started = Instant::now();
     let collection = client.database(db).collection::<Document>(collection);
     let mut out = Output::create(path).await?;
     let written = match format {
         ExportFormat::Json => {
-            let written = write_json(&mut out, &collection, true).await;
+            let written = write_json(&mut out, &collection, true, job).await;
             match written {
                 Ok(n) => out.write(b"\n").await.map(|()| n),
                 err => err,
             }
         }
-        ExportFormat::Jsonl => write_json(&mut out, &collection, false).await,
-        ExportFormat::Csv => write_csv(&mut out, &collection).await,
+        ExportFormat::Jsonl => write_json(&mut out, &collection, false, job).await,
+        ExportFormat::Csv => write_csv(&mut out, &collection, job).await,
     };
-    finish_export(out, written, 1, started).await
+    finish_export(out, job.finish(written), 1, started).await
 }
 
 /// One JSON object, `{"<collection>": [documents…], …}`, written collection by collection.
 /// Views and `system.*` collections are skipped.
-pub async fn export_database(client: &Client, db: &str, path: &Path) -> Result<TransferReport> {
+pub async fn export_database(
+    client: &Client,
+    db: &str,
+    path: &Path,
+    job: &Job,
+) -> Result<TransferReport> {
     let started = Instant::now();
     let database = client.database(db);
     let mut names = Vec::new();
@@ -294,13 +311,14 @@ pub async fn export_database(client: &Client, db: &str, path: &Path) -> Result<T
             out.write(separator).await?;
             out.write(key.as_bytes()).await?;
             out.write(b": ").await?;
-            documents += write_json(&mut out, &database.collection::<Document>(name), true).await?;
+            documents +=
+                write_json(&mut out, &database.collection::<Document>(name), true, job).await?;
         }
         out.write(b"\n}\n").await?;
         Ok(documents)
     }
     .await;
-    finish_export(out, written, names.len() as u64, started).await
+    finish_export(out, job.finish(written), names.len() as u64, started).await
 }
 
 // ---- CSV ----
@@ -474,32 +492,36 @@ pub(crate) fn csv_value(column: &str, cell: &str) -> Bson {
 /// when the consumer is gone.
 struct Batcher<'a> {
     batch: Vec<Document>,
+    /// File text the batch was read from.
+    bytes: u64,
     emit: &'a mut dyn FnMut(Vec<Document>) -> bool,
     count: u64,
     stopped: bool,
 }
 
 impl Batcher<'_> {
-    /// `Ok(false)` once the consumer stopped listening.
-    fn push(&mut self, doc: Document) -> bool {
+    /// `bytes`: how much file text `doc` came from. `false` once the consumer stopped listening.
+    fn push(&mut self, doc: Document, bytes: u64) -> bool {
         self.count += 1;
+        self.bytes += bytes;
         self.batch.push(doc);
-        if self.batch.len() >= IMPORT_BATCH {
+        if self.batch.len() >= IMPORT_BATCH || self.bytes >= IMPORT_BATCH_BYTES {
             self.flush();
         }
         !self.stopped
     }
 
     fn flush(&mut self) {
+        self.bytes = 0;
         if !self.batch.is_empty() && !(self.emit)(std::mem::take(&mut self.batch)) {
             self.stopped = true;
         }
     }
 
-    fn push_json(&mut self, value: Json) -> Result<bool> {
+    fn push_json(&mut self, value: Json, bytes: u64) -> Result<bool> {
         let number = self.count + 1;
         match Bson::try_from(value) {
-            Ok(Bson::Document(doc)) => Ok(self.push(doc)),
+            Ok(Bson::Document(doc)) => Ok(self.push(doc, bytes)),
             Ok(_) => Err(AppError::Invalid(format!(
                 "Item {number} is not a JSON object"
             ))),
@@ -523,8 +545,7 @@ impl<'de> Visitor<'de> for Elements<'_, '_> {
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<(), A::Error> {
         while let Some(value) = seq.next_element::<Json>()? {
-            self.1.set(0);
-            match self.0.push_json(value) {
+            match self.0.push_json(value, self.1.replace(0)) {
                 Ok(true) => {}
                 // The consumer is gone; the caller ignores the resulting syntax error.
                 Ok(false) => break,
@@ -595,9 +616,9 @@ fn syntax_error(e: impl fmt::Display) -> AppError {
     AppError::Invalid(format!("Invalid JSON: {e}"))
 }
 
-/// Parses `reader` into batches of at most `IMPORT_BATCH` documents for `emit`. Returns how many
-/// documents were read. Stops quietly once `emit` says nobody listens any more. A JSON document
-/// may take at most `max_document` bytes of the file.
+/// Parses `reader` into batches of at most `IMPORT_BATCH` documents, or about `IMPORT_BATCH_BYTES`
+/// of text, for `emit`. Returns how many documents were read. Stops quietly once `emit` says
+/// nobody listens any more. A JSON document may take at most `max_document` bytes of the file.
 pub(crate) fn read_documents(
     mut reader: impl BufRead,
     format: ImportFormat,
@@ -607,6 +628,7 @@ pub(crate) fn read_documents(
     skip_bom(&mut reader).map_err(read_error)?;
     let mut batcher = Batcher {
         batch: Vec::new(),
+        bytes: 0,
         emit,
         count: 0,
         stopped: false,
@@ -664,8 +686,7 @@ fn read_json(reader: &mut impl BufRead, batcher: &mut Batcher, max_document: u64
                             .into(),
                     ));
                 }
-                used.set(0);
-                if !batcher.push_json(value)? {
+                if !batcher.push_json(value, used.replace(0))? {
                     break;
                 }
             }
@@ -704,7 +725,8 @@ fn read_csv(reader: &mut impl BufRead, batcher: &mut Batcher) -> Result<()> {
                 doc.insert(name.clone(), csv_value(name, cell));
             }
         }
-        if !doc.is_empty() && !batcher.push(doc) {
+        let bytes = cells.iter().map(|c| c.len() as u64).sum();
+        if !doc.is_empty() && !batcher.push(doc, bytes) {
             break;
         }
     }
@@ -716,9 +738,15 @@ async fn insert_batch(
     collection: &Collection<Document>,
     batch: Vec<Document>,
     report: &mut ImportReport,
+    job: &Job,
 ) -> Result<()> {
     let len = batch.len() as u64;
-    match collection.insert_many(batch).ordered(false).await {
+    let insert = collection.insert_many(batch).ordered(false);
+    let inserted = match job.tag() {
+        Some(tag) => insert.comment(tag).await,
+        None => insert.await,
+    };
+    match inserted {
         Ok(_) => report.inserted += len,
         Err(e) => {
             let errors = match &*e.kind {
@@ -760,6 +788,7 @@ pub async fn import_file(
     collection: &str,
     format: ImportFormat,
     path: &Path,
+    job: &Job,
 ) -> Result<ImportReport> {
     let started = Instant::now();
     validate_collection_name(collection)?;
@@ -781,7 +810,8 @@ pub async fn import_file(
     };
     let inserted = async {
         while let Some(item) = rx.recv().await {
-            insert_batch(&collection, item?, &mut report).await?;
+            job.check()?;
+            insert_batch(&collection, item?, &mut report, job).await?;
         }
         Ok::<(), AppError>(())
     }
@@ -789,7 +819,8 @@ pub async fn import_file(
     // Dropping the receiver stops a reader that is still producing after a failure.
     drop(rx);
     reader.await.map_err(AppError::internal)?;
-    inserted.map_err(|e| after_inserting(e, report.inserted))?;
+    job.finish(inserted)
+        .map_err(|e| after_inserting(e, report.inserted))?;
     report.elapsed_ms = elapsed_ms(started);
     Ok(report)
 }
@@ -1042,6 +1073,28 @@ mod tests {
         .unwrap();
         assert_eq!(calls, 1);
         assert_eq!(count as usize, IMPORT_BATCH);
+    }
+
+    #[test]
+    fn a_batch_of_large_documents_is_cut_by_size_not_only_by_count() {
+        // 40 documents of 1 MiB of text: 16 fit a batch, so 16 + 16 + 8, not one batch of 40.
+        let big = "x".repeat(1 << 20);
+        let text = (0..40)
+            .map(|_| format!(r#"{{"a": "{big}"}}"#))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut sizes = Vec::new();
+        read_documents(
+            Cursor::new(text.as_bytes()),
+            ImportFormat::Json,
+            MAX_DOCUMENT,
+            &mut |b| {
+                sizes.push(b.len());
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!(sizes, [16, 16, 8]);
     }
 
     #[test]

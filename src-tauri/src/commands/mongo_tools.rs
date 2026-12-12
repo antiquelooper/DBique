@@ -171,19 +171,24 @@ pub async fn mongo_rename_collection(
     mongo_tools::rename_collection(&client(&state, &id).await?, &db, &from, &to).await
 }
 
-/// Copies documents, indexes and create-time options into a new collection.
+/// Copies documents, indexes and create-time options into a new collection. `request_id` names
+/// the copy for `cancel_query`.
 #[tauri::command]
 pub async fn mongo_duplicate_collection(
     state: State<'_, AppState>,
     id: String,
+    request_id: String,
     db: String,
     from: String,
     to: String,
 ) -> Result<DuplicateReport> {
     state.writable(&id)?;
+    required(&request_id, "Request id")?;
     collection_target(&db, &from)?;
     required(&to, "New name")?;
-    mongo_tools::duplicate_collection(&client(&state, &id).await?, &db, &from, &to).await
+    let client = client(&state, &id).await?;
+    let job = state.mongo_runs.start(&request_id, &client);
+    mongo_tools::duplicate_collection(&client, &db, &from, &to, &job).await
 }
 
 #[tauri::command]
@@ -273,19 +278,25 @@ pub async fn mongo_set_validation(
     mongo_tools::set_validation(&client(&state, &id).await?, &db, &collection, &validation).await
 }
 
-/// Streams a collection to a file the user picks. `None` if they cancel the dialog.
+/// Streams a collection to a file the user picks. `None` if they cancel the dialog. `request_id`
+/// names the export for `cancel_query`.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mongo_export_collection(
     window: WebviewWindow,
     state: State<'_, AppState>,
     id: String,
+    request_id: String,
     db: String,
     collection: String,
     format: ExportFormat,
     title: String,
 ) -> Result<Option<TransferReport>> {
+    required(&request_id, "Request id")?;
     collection_target(&db, &collection)?;
     let client = client(&state, &id).await?;
+    // Before the dialog: the busy notice offers Cancel from the start.
+    let job = state.mongo_runs.start(&request_id, &client);
     let (filter, extension): ((&str, &[&str]), _) = match format {
         ExportFormat::Json => (("JSON", &["json"]), "json"),
         ExportFormat::Jsonl => (("JSON Lines", &["jsonl", "ndjson"]), "jsonl"),
@@ -295,47 +306,56 @@ pub async fn mongo_export_collection(
     let Some(path) = pick_path(&window, &title, filter, Some(name)).await? else {
         return Ok(None);
     };
-    mongo_tools::export_collection(&client, &db, &collection, format, &path)
+    mongo_tools::export_collection(&client, &db, &collection, format, &path, &job)
         .await
         .map(Some)
 }
 
 /// Runs the `find` or `aggregate` of a result again and writes all its documents (not just the
-/// ones the view holds) to a file the user picks. `None` if they cancel.
+/// ones the view holds) to a file the user picks. `None` if they cancel. `request_id` names the
+/// export for `cancel_query`.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mongo_export_query(
     window: WebviewWindow,
     state: State<'_, AppState>,
     id: String,
+    request_id: String,
     db: String,
     query: String,
     format: ResultFormat,
     title: String,
 ) -> Result<Option<ResultExportReport>> {
+    required(&request_id, "Request id")?;
     required(&db, "Database")?;
     // Before the dialog: a query that cannot be exported should not ask for a file.
     let (command, collection) = query_export::read_command(&query)?;
     let client = client(&state, &id).await?;
+    let job = state.mongo_runs.start(&request_id, &client);
     let name = format.file_name(&collection);
     let Some(path) = pick_path(&window, &title, format.filter(), Some(name)).await? else {
         return Ok(None);
     };
-    query_export::export_query(&client, &db, &command, format, &path, ROW_CAP)
+    query_export::export_query(&client, &db, &command, format, &path, ROW_CAP, &job)
         .await
         .map(Some)
 }
 
 /// Streams every collection of a database into one JSON file. `None` if they cancel the dialog.
+/// `request_id` names the export for `cancel_query`.
 #[tauri::command]
 pub async fn mongo_export_database(
     window: WebviewWindow,
     state: State<'_, AppState>,
     id: String,
+    request_id: String,
     db: String,
     title: String,
 ) -> Result<Option<TransferReport>> {
+    required(&request_id, "Request id")?;
     required(&db, "Database")?;
     let client = client(&state, &id).await?;
+    let job = state.mongo_runs.start(&request_id, &client);
     let Some(path) = pick_path(
         &window,
         &title,
@@ -346,26 +366,31 @@ pub async fn mongo_export_database(
     else {
         return Ok(None);
     };
-    mongo_tools::export_database(&client, &db, &path)
+    mongo_tools::export_database(&client, &db, &path, &job)
         .await
         .map(Some)
 }
 
 /// Inserts the documents of a file the user picks into `collection` (created if missing). The
 /// frontend asks for confirmation first. `None` if the user cancels the file dialog.
+/// `request_id` names the import for `cancel_query`.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mongo_import(
     window: WebviewWindow,
     state: State<'_, AppState>,
     id: String,
+    request_id: String,
     db: String,
     collection: String,
     format: ImportFormat,
     title: String,
 ) -> Result<Option<ImportReport>> {
     state.writable(&id)?;
+    required(&request_id, "Request id")?;
     collection_target(&db, &collection)?;
     let client = client(&state, &id).await?;
+    let job = state.mongo_runs.start(&request_id, &client);
     let filter: (&str, &[&str]) = match format {
         ImportFormat::Json => ("JSON", &["json", "jsonl", "ndjson"]),
         ImportFormat::Csv => ("CSV", &["csv"]),
@@ -373,7 +398,7 @@ pub async fn mongo_import(
     let Some(path) = pick_path(&window, &title, filter, None).await? else {
         return Ok(None);
     };
-    mongo_tools::import_file(&client, &db, &collection, format, &path)
+    mongo_tools::import_file(&client, &db, &collection, format, &path, &job)
         .await
         .map(Some)
 }

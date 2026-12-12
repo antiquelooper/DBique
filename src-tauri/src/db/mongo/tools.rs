@@ -18,6 +18,7 @@ pub use self::transfer::{
     import_file,
 };
 pub use self::users::{NewUser, create_user, create_user_preview, custom_roles};
+use super::exec::{self, Job};
 use super::{FieldInfo, bson_to_json, check_write_reply, sample_fields};
 use crate::db::ROW_LIMIT;
 use crate::error::{AppError, Result};
@@ -971,12 +972,13 @@ pub struct DuplicateReport {
 
 /// Copies documents, indexes and create-time options (capped size, validator, collation) of a
 /// collection into a new one. The copy runs on the server (`$merge`), so no document passes
-/// through the app. A failed copy removes the half-made target.
+/// through the app. A failed or cancelled copy removes the half-made target.
 pub async fn duplicate_collection(
     client: &Client,
     db: &str,
     from: &str,
     to: &str,
+    job: &Job,
 ) -> Result<DuplicateReport> {
     validate_collection_name(to)?;
     let database = client.database(db);
@@ -999,7 +1001,7 @@ pub async fn duplicate_collection(
         create.extend(options.clone());
     }
     run(&database, create).await?;
-    match copy_into(&database, from, to).await {
+    match job.finish(copy_into(&database, from, to, job).await) {
         Ok(report) => Ok(report),
         Err(e) => {
             // Best effort: the original error is the one worth reporting.
@@ -1009,25 +1011,38 @@ pub async fn duplicate_collection(
     }
 }
 
-async fn copy_into(database: &Database, from: &str, to: &str) -> Result<DuplicateReport> {
+async fn copy_into(
+    database: &Database,
+    from: &str,
+    to: &str,
+    job: &Job,
+) -> Result<DuplicateReport> {
+    job.check()?;
+    // Each step carries the request id, so `cancel` can kill the one the server is running.
+    let tagged = |mut command: Document| {
+        if let Some(tag) = job.tag() {
+            exec::tag_command(&mut command, tag);
+        }
+        command
+    };
     let merge = |when_matched: &str, bypass: bool| {
-        doc! {
+        tagged(doc! {
             "aggregate": from,
             "pipeline": [{ "$merge": {
                 "into": to, "on": "_id", "whenMatched": when_matched, "whenNotMatched": "insert",
             } }],
             "cursor": {},
             "bypassDocumentValidation": bypass,
-        }
+        })
     };
     // Bypassing validation needs more than readWrite, so it is asked for only when the copied
     // validator refuses documents the source already holds.
     let reply = match database.run_command(merge("fail", false)).await {
         // "replace" takes over the documents the first attempt already inserted.
-        Err(e) if super::exec::error_code(&e) == Some(121) => database
+        Err(e) if exec::error_code(&e) == Some(121) => database
             .run_command(merge("replace", true))
             .await
-            .map_err(|e| match super::exec::error_code(&e) {
+            .map_err(|e| match exec::error_code(&e) {
                 Some(13) => AppError::Invalid(format!(
                     "Some documents in {from} do not pass its validator; copying them needs the \
                      bypassDocumentValidation privilege (the dbAdmin role)"
@@ -1037,6 +1052,7 @@ async fn copy_into(database: &Database, from: &str, to: &str) -> Result<Duplicat
         other => other.map_err(AppError::mongo)?,
     };
     check_write_reply(&reply)?;
+    job.check()?;
     let indexes: Vec<Document> = index_specs(database, from)
         .await?
         .into_iter()
@@ -1051,7 +1067,7 @@ async fn copy_into(database: &Database, from: &str, to: &str) -> Result<Duplicat
     if !indexes.is_empty() {
         run(
             database,
-            doc! { "createIndexes": to, "indexes": indexes.clone() },
+            tagged(doc! { "createIndexes": to, "indexes": indexes.clone() }),
         )
         .await?;
     }

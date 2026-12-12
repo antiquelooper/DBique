@@ -6,9 +6,10 @@
 
 use std::io::Write;
 
-use dbique_lib::db::mongo::exec::{Runs, run_script};
+use dbique_lib::db::mongo::exec::{Job, Runs, cancel, run_script};
 use dbique_lib::db::mongo::tools::{
-    ImportFormat, drop_collection, duplicate_collection, import_file,
+    ExportFormat, ImportFormat, drop_collection, duplicate_collection, export_collection,
+    import_file,
 };
 use dbique_lib::db::mysql::exec::{ScriptOptions, ScriptResult, Status};
 use dbique_lib::db::{Session, protect};
@@ -117,6 +118,10 @@ fn error_text(result: &ScriptResult, statement: usize) -> String {
         Some(AppError::Query(message)) => message.clone(),
         other => panic!("statement {statement} should fail with a query error, got {other:?}"),
     }
+}
+
+fn is_cancelled<T>(outcome: &Result<T, AppError>) -> bool {
+    matches!(outcome, Err(AppError::Query(m)) if m == "Cancelled")
 }
 
 #[tokio::test]
@@ -305,7 +310,15 @@ async fn a_csv_with_an_unclosed_quote_stops_at_the_record_cap() {
         file.write_all(b"\n").unwrap();
     }
     drop(file);
-    let imported = import_file(&fx.client, &fx.db, "csv", ImportFormat::Csv, &broken).await;
+    let imported = import_file(
+        &fx.client,
+        &fx.db,
+        "csv",
+        ImportFormat::Csv,
+        &broken,
+        &Job::default(),
+    )
+    .await;
     let _ = std::fs::remove_file(&broken);
     assert!(
         matches!(&imported, Err(AppError::Invalid(m)) if m.contains("A CSV record is too large")),
@@ -320,9 +333,16 @@ async fn a_csv_with_an_unclosed_quote_stops_at_the_record_cap() {
         "name,note\nann,\"two\nlines, \"\"quoted\"\"\"\nbob,plain\n",
     )
     .unwrap();
-    let report = import_file(&fx.client, &fx.db, "csv", ImportFormat::Csv, &fine)
-        .await
-        .unwrap();
+    let report = import_file(
+        &fx.client,
+        &fx.db,
+        "csv",
+        ImportFormat::Csv,
+        &fine,
+        &Job::default(),
+    )
+    .await
+    .unwrap();
     let _ = std::fs::remove_file(&fine);
     assert_eq!(report.inserted, 2);
     let ann = fx
@@ -335,6 +355,73 @@ async fn a_csv_with_an_unclosed_quote_stops_at_the_record_cap() {
         .unwrap();
     assert_eq!(ann.get_str("note").unwrap(), "two\nlines, \"quoted\"");
 
+    fx.finish().await;
+}
+
+#[tokio::test]
+async fn a_cancelled_export_import_or_copy_stops_and_leaves_nothing() {
+    if !enabled() {
+        return;
+    }
+    let fx = fixture("cancel").await;
+    let database = fx.client.database(&fx.db);
+    database
+        .collection::<Document>("src")
+        .insert_many((0..50).map(|i| doc! { "_id": i, "a": i }))
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir();
+    let id = uuid::Uuid::new_v4().simple();
+    let target = dir.join(format!("dbique_audit_mongo_{id}_export.json"));
+    let input = dir.join(format!("dbique_audit_mongo_{id}_input.jsonl"));
+    std::fs::write(&input, "{\"a\": 1}\n{\"a\": 2}\n").unwrap();
+
+    // A job that runs under a request id works as before: the id goes into each command's
+    // `comment`, which the server accepts.
+    let runs = Runs::default();
+    let live = runs.start("it-live", &fx.client);
+    let report = export_collection(
+        &fx.client,
+        &fx.db,
+        "src",
+        ExportFormat::Json,
+        &target,
+        &live,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.documents, 50);
+    let imported = import_file(&fx.client, &fx.db, "dst", ImportFormat::Json, &input, &live)
+        .await
+        .unwrap();
+    assert_eq!(imported.inserted, 2);
+    let copy = duplicate_collection(&fx.client, &fx.db, "src", "src_live", &live)
+        .await
+        .unwrap();
+    assert_eq!(copy.documents, 50);
+    let _ = std::fs::remove_file(&target);
+
+    // Stop pressed: each stops at its next step and leaves no file, no rows, no half-made copy.
+    let job = runs.start("it-cancel", &fx.client);
+    assert!(cancel(&runs, "it-cancel").await.unwrap());
+    let exported =
+        export_collection(&fx.client, &fx.db, "src", ExportFormat::Json, &target, &job).await;
+    assert!(is_cancelled(&exported), "{exported:?}");
+    assert!(!target.exists());
+    let imported = import_file(&fx.client, &fx.db, "dst2", ImportFormat::Json, &input, &job).await;
+    assert!(is_cancelled(&imported), "{imported:?}");
+    assert_eq!(fx.count("dst2").await, 0);
+    let copied = duplicate_collection(&fx.client, &fx.db, "src", "src_cancelled", &job).await;
+    assert!(is_cancelled(&copied), "{copied:?}");
+    let names = database.list_collection_names().await.unwrap();
+    assert!(!names.contains(&"src_cancelled".to_string()), "{names:?}");
+    let leftovers = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains(&id.to_string()))
+        .count();
+    assert_eq!(leftovers, 1, "only the import input remains");
+    let _ = std::fs::remove_file(&input);
     fx.finish().await;
 }
 
@@ -365,13 +452,20 @@ async fn a_duplicate_copies_documents_its_validator_refuses() {
         .unwrap();
 
     // Root may bypass validation: every document arrives once.
-    let copy = duplicate_collection(&fx.client, &fx.db, "strict", "strict_copy")
+    let copy = duplicate_collection(&fx.client, &fx.db, "strict", "strict_copy", &Job::default())
         .await
         .unwrap();
     assert_eq!(copy.documents, 501);
     assert_eq!(fx.count("strict_copy").await, 501);
 
-    let refused = duplicate_collection(&fx.client, &fx.db, "metrics", "metrics_copy").await;
+    let refused = duplicate_collection(
+        &fx.client,
+        &fx.db,
+        "metrics",
+        "metrics_copy",
+        &Job::default(),
+    )
+    .await;
     assert!(
         matches!(&refused, Err(AppError::Invalid(m)) if m.contains("time-series")),
         "{refused:?}"
@@ -391,10 +485,10 @@ async fn a_duplicate_copies_documents_its_validator_refuses() {
     };
     let rw = Session::connect(&conn, Some(PASSWORD)).await.unwrap();
     let rw = rw.mongo().unwrap();
-    duplicate_collection(rw, &fx.db, "plain", "plain_copy")
+    duplicate_collection(rw, &fx.db, "plain", "plain_copy", &Job::default())
         .await
         .unwrap();
-    let refused = duplicate_collection(rw, &fx.db, "strict", "strict_rw").await;
+    let refused = duplicate_collection(rw, &fx.db, "strict", "strict_rw", &Job::default()).await;
     assert!(
         matches!(&refused, Err(AppError::Invalid(m)) if m.contains("dbAdmin")),
         "{refused:?}"

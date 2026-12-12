@@ -656,11 +656,7 @@ async fn stop_kills_the_running_statement() {
     };
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let started = std::time::Instant::now();
-    assert!(
-        mongo_exec::cancel(&fx.client, &runs, "it-stop")
-            .await
-            .unwrap()
-    );
+    assert!(mongo_exec::cancel(&runs, "it-stop").await.unwrap());
     let result = tokio::time::timeout(Duration::from_secs(10), job)
         .await
         .expect("the statement stops")
@@ -673,11 +669,139 @@ async fn stop_kills_the_running_statement() {
     assert_eq!(result.outcomes[0].status, Status::Cancelled);
     assert!(result.outcomes[0].error.is_none());
     // Nothing runs under the id any more.
-    assert!(
-        !mongo_exec::cancel(&fx.client, &runs, "it-stop")
+    assert!(!mongo_exec::cancel(&runs, "it-stop").await.unwrap());
+    fx.finish().await;
+}
+
+/// Starts `statement` (one that scans for about a minute), stops it after a moment and returns
+/// how the script ended.
+async fn stopped(fx: &Fixture, request_id: &str, statement: &str) -> ScriptResult {
+    let runs = Arc::new(Runs::default());
+    let job = {
+        let (client, runs, conn, db) = (
+            fx.client.clone(),
+            runs.clone(),
+            fx.conn.clone(),
+            fx.db.clone(),
+        );
+        let (id, statements) = (request_id.to_string(), vec![statement.to_string()]);
+        tokio::spawn(async move {
+            mongo_exec::run_script(
+                &client,
+                &runs,
+                &conn,
+                &id,
+                Some(&db),
+                &statements,
+                options(0, 100, false),
+            )
             .await
-            .unwrap()
-    );
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(mongo_exec::cancel(&runs, request_id).await.unwrap());
+    tokio::time::timeout(Duration::from_secs(10), job)
+        .await
+        .expect("the statement stops")
+        .unwrap()
+        .unwrap()
+}
+
+const SLOW_FILTER: &str = r#"{$expr: {$function: {body: "function() { sleep(100); return true; }", args: [], lang: "js"}}}"#;
+
+#[tokio::test]
+async fn stop_reaches_an_explain_and_a_command_with_a_comment_of_its_own() {
+    if !enabled() {
+        return;
+    }
+    let fx = fixture("stopexplain").await;
+    let c = fx.client.database(&fx.db).collection::<Document>("slow");
+    c.insert_many((0..500).map(|i| doc! { "_id": i }))
+        .await
+        .unwrap();
+    for (id, statement) in [
+        // `executionStats` runs the query, so it is as slow as the query.
+        (
+            "it-explain",
+            format!(r#"db.slow.find({SLOW_FILTER}).explain("executionStats")"#),
+        ),
+        // The user's comment stays on the command, and the request id beside it.
+        (
+            "it-comment",
+            format!(r#"db.slow.aggregate([{{$match: {SLOW_FILTER}}}], {{comment: "nightly"}})"#),
+        ),
+    ] {
+        let started = std::time::Instant::now();
+        let result = stopped(&fx, id, &statement).await;
+        assert!(started.elapsed() < Duration::from_secs(8), "{statement}");
+        assert!(result.cancelled, "{statement}");
+        assert_eq!(result.outcomes.len(), 1, "{statement}");
+        assert_eq!(result.outcomes[0].status, Status::Cancelled, "{statement}");
+    }
+    fx.finish().await;
+}
+
+#[tokio::test]
+async fn views_and_time_series_page_in_the_servers_order_and_are_counted() {
+    if !enabled() {
+        return;
+    }
+    let fx = fixture("views").await;
+    let db = fx.client.database(&fx.db);
+    db.collection::<Document>("n")
+        .insert_many((0..30).map(|i| doc! { "_id": i, "n": i }))
+        .await
+        .unwrap();
+    db.run_command(doc! {
+        "create": "by_n_desc", "viewOn": "n", "pipeline": [{ "$sort": { "n": -1 } }],
+    })
+    .await
+    .unwrap();
+    // The view's own order, not `_id` order, in `find` and in `aggregate` alike.
+    for statement in [
+        "db.by_n_desc.find()",
+        "db.by_n_desc.aggregate([{$match: {}}])",
+    ] {
+        let first = fx.page(statement, 0, 10).await;
+        assert_eq!(
+            ids(&first),
+            (20..30).rev().collect::<Vec<_>>(),
+            "{statement}"
+        );
+        let second = fx.page(statement, 1, 10).await;
+        assert_eq!(
+            ids(&second),
+            (10..20).rev().collect::<Vec<_>>(),
+            "{statement}"
+        );
+    }
+    // The unfiltered count of a view reads its documents, bounded: it still gives the total.
+    let total = fx
+        .page("db.by_n_desc.find()", 0, 10)
+        .await
+        .paging
+        .unwrap()
+        .total;
+    assert_eq!(total, Some(30));
+
+    // A time-series collection has no `_id` index: it pages without the default sort.
+    db.run_command(doc! { "create": "readings", "timeseries": { "timeField": "t" } })
+        .await
+        .unwrap();
+    let base = mongodb::bson::DateTime::now().timestamp_millis();
+    db.collection::<Document>("readings")
+        .insert_many((0..30).map(|i| {
+            doc! { "t": mongodb::bson::DateTime::from_millis(base + i * 1000), "v": i }
+        }))
+        .await
+        .unwrap();
+    let first = fx.page("db.readings.find()", 0, 10).await;
+    assert_eq!(first.rows.len(), 10);
+    let paging = first.paging.unwrap();
+    assert!(paging.has_more);
+    assert_eq!(paging.total, Some(30));
+    let last = fx.page("db.readings.find()", 2, 10).await;
+    assert_eq!(last.rows.len(), 10);
     fx.finish().await;
 }
 

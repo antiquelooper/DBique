@@ -12,6 +12,7 @@ use mongodb::bson::{Bson, Document};
 use mongodb::{Client, Cursor, Database};
 
 use super::transfer::{CSV_COLUMN_LIMIT, csv_cell, csv_line, extjson};
+use crate::db::mongo::exec::{Job, tag_command};
 use crate::db::mongo::{default_batch_size, parse_command};
 use crate::db::result_export::{Cell, ResultExportReport, ResultFormat, ResultWriter};
 use crate::error::{AppError, Result};
@@ -53,12 +54,14 @@ pub fn read_command(query: &str) -> Result<(Document, String)> {
     Ok((command, collection))
 }
 
-async fn open(database: &Database, command: &Document) -> Result<Cursor<Document>> {
+async fn open(database: &Database, command: &Document, job: &Job) -> Result<Cursor<Document>> {
     let mut command = command.clone();
-    default_batch_size(
-        &command.keys().next().cloned().unwrap_or_default(),
-        &mut command,
-    );
+    let name = command.keys().next().cloned().unwrap_or_default();
+    default_batch_size(&name, &mut command);
+    // The request id lets `cancel` kill the command while the server is still working on it.
+    if let Some(tag) = job.tag() {
+        tag_command(&mut command, tag);
+    }
     database
         .run_cursor_command(command)
         .await
@@ -74,13 +77,14 @@ pub async fn export_query(
     format: ResultFormat,
     path: &Path,
     cap: u64,
+    job: &Job,
 ) -> Result<ResultExportReport> {
     let started = Instant::now();
     let database = client.database(db);
     // The command fails here, before the file exists, when the server refuses it.
-    let first = open(&database, command).await?;
+    let first = job.finish(open(&database, command, job).await)?;
     let mut w = ResultWriter::create(path, format).await?;
-    match stream(&database, command, first, &mut w, cap).await {
+    match job.finish(stream(&database, command, first, &mut w, cap, job).await) {
         Ok(capped) => w.finish(capped, started).await,
         Err(e) => {
             w.discard().await;
@@ -90,11 +94,12 @@ pub async fn export_query(
 }
 
 /// Top-level fields of the first `cap` documents, in first-seen order.
-async fn columns(mut cursor: Cursor<Document>, cap: u64) -> Result<Vec<String>> {
+async fn columns(mut cursor: Cursor<Document>, cap: u64, job: &Job) -> Result<Vec<String>> {
     let mut columns: Vec<String> = Vec::new();
     let mut known: HashSet<String> = HashSet::new();
     let mut seen = 0;
     while cursor.advance().await.map_err(AppError::mongo)? && seen < cap {
+        job.check()?;
         seen += 1;
         for entry in cursor.current() {
             let (key, _) = entry.map_err(AppError::query)?;
@@ -132,13 +137,14 @@ async fn stream(
     mut cursor: Cursor<Document>,
     w: &mut ResultWriter,
     cap: u64,
+    job: &Job,
 ) -> Result<bool> {
     let format = w.format();
     let names = if format == ResultFormat::Json {
         Vec::new()
     } else {
-        let names = columns(cursor, cap).await?;
-        cursor = open(database, command).await?;
+        let names = columns(cursor, cap, job).await?;
+        cursor = open(database, command, job).await?;
         names
     };
     match format {
@@ -150,6 +156,7 @@ async fn stream(
         ResultFormat::Xlsx => w.xlsx_header(&names)?,
     }
     while cursor.advance().await.map_err(AppError::mongo)? {
+        job.check()?;
         if w.rows() == cap {
             return Ok(true);
         }

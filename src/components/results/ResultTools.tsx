@@ -43,7 +43,13 @@ async function exportResult(
     t("results.exportFailed"),
     async () => {
       const r = mongo
-        ? await api.mongoExportQuery(conn.id, db ?? "", query, format)
+        ? await api.mongoExportQuery(
+            conn.id,
+            requestId,
+            db ?? "",
+            query,
+            format,
+          )
         : await api.mysqlExportQuery(
             conn.id,
             requestId,
@@ -63,8 +69,7 @@ async function exportResult(
         ? `${text} ${t("results.exportClipped", { cells: r.clippedCells.toLocaleString(locale()) })}`
         : text;
     },
-    // The MongoDB export has no request id to cancel by.
-    mongo ? undefined : () => api.cancelQuery(conn.id, requestId),
+    () => api.cancelQuery(conn.id, requestId),
   );
 }
 

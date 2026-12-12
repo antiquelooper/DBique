@@ -7,6 +7,7 @@ use std::io::Read;
 use std::path::Path;
 
 use dbique_lib::db::Session;
+use dbique_lib::db::mongo::exec::Job as MongoJob;
 use dbique_lib::db::mongo::tools::query_export as mongo_export;
 use dbique_lib::db::mysql::exec::Job;
 use dbique_lib::db::mysql::tools::query_export as mysql_export;
@@ -572,9 +573,17 @@ async fn mongo_query_export_writes_every_document_in_each_format() {
 
     for (format, ext) in FORMATS {
         let path = dir.path().join(format!("docs.{ext}"));
-        let report = mongo_export::export_query(client, db, &command, format, &path, ROW_CAP)
-            .await
-            .unwrap();
+        let report = mongo_export::export_query(
+            client,
+            db,
+            &command,
+            format,
+            &path,
+            ROW_CAP,
+            &MongoJob::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(report.rows, ROWS, "{ext}");
         assert!(!report.capped, "{ext}");
         assert_eq!(
@@ -675,9 +684,17 @@ async fn mongo_query_export_follows_the_query_not_the_collection() {
     )
     .unwrap();
     let path = dir.path().join("find.json");
-    let report = mongo_export::export_query(client, db, &find, ResultFormat::Json, &path, ROW_CAP)
-        .await
-        .unwrap();
+    let report = mongo_export::export_query(
+        client,
+        db,
+        &find,
+        ResultFormat::Json,
+        &path,
+        ROW_CAP,
+        &MongoJob::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(report.rows, 1000 /* 4001..=5000 */);
     let found = json(&path);
     assert_eq!(found[0].get_i32("n"), Ok(5000));
@@ -689,17 +706,32 @@ async fn mongo_query_export_follows_the_query_not_the_collection() {
     )
     .unwrap();
     let path = dir.path().join("aggregate.json");
-    let report =
-        mongo_export::export_query(client, db, &aggregate, ResultFormat::Json, &path, ROW_CAP)
-            .await
-            .unwrap();
+    let report = mongo_export::export_query(
+        client,
+        db,
+        &aggregate,
+        ResultFormat::Json,
+        &path,
+        ROW_CAP,
+        &MongoJob::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(report.rows, 50);
 
     // The cap, and an empty result.
     let path = dir.path().join("capped.csv");
-    let report = mongo_export::export_query(client, db, &find, ResultFormat::Csv, &path, 10)
-        .await
-        .unwrap();
+    let report = mongo_export::export_query(
+        client,
+        db,
+        &find,
+        ResultFormat::Csv,
+        &path,
+        10,
+        &MongoJob::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!((report.rows, report.capped), (10, true));
     assert_eq!(
         parse_csv(&std::fs::read_to_string(&path).unwrap()).len(),
@@ -707,9 +739,17 @@ async fn mongo_query_export_follows_the_query_not_the_collection() {
     );
     let (none, _) = mongo_export::read_command(r#"{"find": "docs", "filter": {"n": -1}}"#).unwrap();
     let path = dir.path().join("none.json");
-    let report = mongo_export::export_query(client, db, &none, ResultFormat::Json, &path, ROW_CAP)
-        .await
-        .unwrap();
+    let report = mongo_export::export_query(
+        client,
+        db,
+        &none,
+        ResultFormat::Json,
+        &path,
+        ROW_CAP,
+        &MongoJob::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(report.rows, 0);
     assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "[]");
 
@@ -718,9 +758,17 @@ async fn mongo_query_export_follows_the_query_not_the_collection() {
         mongo_export::read_command(r#"{"find": "docs", "filter": {"$nope": 1}}"#).unwrap();
     for (format, ext) in FORMATS {
         let path = dir.path().join(format!("bad.{ext}"));
-        mongo_export::export_query(client, db, &bad, format, &path, ROW_CAP)
-            .await
-            .unwrap_err();
+        mongo_export::export_query(
+            client,
+            db,
+            &bad,
+            format,
+            &path,
+            ROW_CAP,
+            &MongoJob::default(),
+        )
+        .await
+        .unwrap_err();
         assert!(!path.exists(), "{ext}");
         assert_clean(&path);
     }

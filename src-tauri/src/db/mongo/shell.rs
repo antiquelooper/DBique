@@ -32,7 +32,7 @@ pub enum Statement {
 
 /// The one statement `text` holds (a trailing `;` is fine).
 pub fn parse(text: &str) -> Result<Statement> {
-    let mut p = Parser { src: text, i: 0 };
+    let mut p = Parser::new(text);
     p.skip_ws()?;
     if p.at_end() {
         return Err(AppError::Invalid("There is nothing to run".into()));
@@ -57,7 +57,7 @@ pub fn parse(text: &str) -> Result<Statement> {
 /// Every statement of `text`, which may hold several (separated by `;` or just following one
 /// another), and the error that stopped the reading, if any. For classifying a whole script.
 pub fn parse_all(text: &str) -> (Vec<Statement>, Option<AppError>) {
-    let mut p = Parser { src: text, i: 0 };
+    let mut p = Parser::new(text);
     let mut statements = Vec::new();
     loop {
         if let Err(e) = p.skip_ws() {
@@ -103,10 +103,17 @@ dropIndex, getIndexes";
 const UPDATE_ENTRY: [&str; 4] = ["upsert", "arrayFilters", "collation", "hint"];
 const DELETE_ENTRY: [&str; 2] = ["collation", "hint"];
 
+/// Levels of objects, arrays and calls a value may nest. The reader recurses once per level, so
+/// without a limit a pasted `[[[[…` overflows the stack and ends the app. The server refuses
+/// documents nested deeper than 200 as well.
+const MAX_DEPTH: usize = 200;
+
 struct Parser<'a> {
     src: &'a str,
     /// Byte offset of the next unread character.
     i: usize,
+    /// Levels of `value` being read.
+    depth: usize,
 }
 
 fn is_ident_start(c: char) -> bool {
@@ -118,6 +125,14 @@ fn is_ident_part(c: char) -> bool {
 }
 
 impl<'a> Parser<'a> {
+    fn new(src: &'a str) -> Self {
+        Self {
+            src,
+            i: 0,
+            depth: 0,
+        }
+    }
+
     fn peek(&self) -> Option<char> {
         self.src[self.i..].chars().next()
     }
@@ -853,6 +868,20 @@ impl<'a> Parser<'a> {
 
     fn value(&mut self) -> Result<Json> {
         self.skip_ws()?;
+        if self.depth >= MAX_DEPTH {
+            return self.fail(
+                self.i,
+                format!("values are nested more than {MAX_DEPTH} levels deep"),
+            );
+        }
+        self.depth += 1;
+        let value = self.nested_value();
+        self.depth -= 1;
+        value
+    }
+
+    /// One value; every recursion into another goes through `value`, which counts the levels.
+    fn nested_value(&mut self) -> Result<Json> {
         let at = self.i;
         match self.peek() {
             None => self.fail(at, "the text ended where a value was expected"),
@@ -1342,7 +1371,8 @@ fn iso_millis(text: &str) -> Option<i64> {
             if parts == 2 {
                 full.push_str(":00");
             }
-            if zone.len() == 5 && !zone.contains(':') && zone != "Z" {
+            // `is_ascii`: the slice below cuts inside a character otherwise.
+            if zone.len() == 5 && zone.is_ascii() && !zone.contains(':') && zone != "Z" {
                 full.push_str(&format!("{}:{}", &zone[..3], &zone[3..]));
             } else {
                 full.push_str(zone);
@@ -1812,6 +1842,14 @@ mod tests {
         assert!(matches!(only("ISODate()"), Bson::DateTime(_)));
         assert!(error("db.c.find({v: ISODate('yesterday')})").contains("not an ISO 8601 date"));
         assert!(error("db.c.find({v: ISODate('2024-13-45')})").contains("not an ISO 8601 date"));
+        // A zone whose third byte falls inside a multi-byte character is an error, not a panic.
+        for zone in ["+한0", "-0한", "+9한0"] {
+            assert_eq!(
+                iso_millis(&format!("2024-01-01T10:00{zone}")),
+                None,
+                "{zone}"
+            );
+        }
     }
 
     #[test]
@@ -1887,6 +1925,30 @@ mod tests {
             let message = error(text);
             assert!(message.contains(needle), "{text}: {message}");
             assert!(message.starts_with("line "), "{text}: {message}");
+        }
+    }
+
+    #[test]
+    fn nesting_is_limited_so_a_pasted_pile_of_brackets_cannot_overflow_the_stack() {
+        let nested = |open: &str, close: &str, n: usize| {
+            format!("db.c.find({{a: {}1{}}})", open.repeat(n), close.repeat(n))
+        };
+        // The filter, 198 arrays and the number make 200 levels.
+        assert!(parse(&nested("[", "]", 198)).is_ok());
+        for text in [
+            nested("[", "]", 199),
+            nested("{a: ", "}", 199),
+            nested("Long(", ")", 199),
+            // Far deeper than any stack holds: stops at the limit, never reads this far.
+            nested("[", "]", 1_000_000),
+            nested("{a: ", "}", 1_000_000),
+            nested("new Date(", ")", 1_000_000),
+        ] {
+            let message = error(&text);
+            assert!(message.contains("nested more than 200 levels"), "{message}");
+            // The statement is classified the same way, without running it.
+            let (statements, failure) = parse_all(&text);
+            assert!(statements.is_empty() && failure.is_some());
         }
     }
 
