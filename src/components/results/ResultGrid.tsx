@@ -475,9 +475,12 @@ export function ResultGrid({
         // Long and JSON values open the value panel instead of the viewer (unless something else claims them).
         allowOverlay: editable || (!opensTest?.(v) && !worthPanel(v)),
         readonly: !editable,
-        // A changed number arrives as text from the editor; it keeps its column's alignment.
+        // BIGINT and DECIMAL arrive as strings and a changed number as editor text, so the column's
+        // kind decides; a number cell of a column without a kind (computed in SQLite) still counts.
         contentAlign:
-          typeof v === "number" || typeof result.rows[row]?.[col] === "number"
+          result.sources?.[col]?.kind === "number" ||
+          typeof v === "number" ||
+          typeof result.rows[row]?.[col] === "number"
             ? "right"
             : "left",
         themeOverride: tint,
