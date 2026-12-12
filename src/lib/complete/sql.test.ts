@@ -333,3 +333,33 @@ test("PostgreSQL tables: public by name, others with their schema", () => {
   assert.equal(pgTableFor(tables, { table: "events" })?.schema, "analytics");
   assert.equal(pgTableFor(tables, { db: "audit", table: "events" }), undefined);
 });
+
+test("the rest of the script does not change what a caret asks for", () => {
+  const filler = "SELECT 'x;y' FROM a; -- note\n/* c */ DELETE FROM b;\n";
+  const shifted = (c: SqlContext, by: number) =>
+    JSON.stringify(c, (key, v) =>
+      key === "from" || key === "to" ? v - by : v,
+    );
+  for (const sample of [
+    "SELECT | FROM users u",
+    "SELECT * FROM users u JOIN |",
+    "SELECT u.| FROM users u",
+    "SELECT 1; |",
+    "SELECT 1 -- note|",
+    "-- c|",
+    "/* open |",
+    "SELECT 'a|",
+  ]) {
+    const [before, after = ""] = sample.split("|");
+    const alone = sqlContext(`${before}${after}\n;`, before.length);
+    const inside = sqlContext(
+      `${filler}${before}${after}\n;\n${filler}`,
+      filler.length + before.length,
+    );
+    assert.equal(shifted(inside, filler.length), shifted(alone, 0), sample);
+  }
+  // A DELIMITER line ahead keeps a procedure body one statement.
+  has("DELIMITER $$\ncreate procedure p() begin select * from |; end$$", {
+    kind: "table",
+  });
+});

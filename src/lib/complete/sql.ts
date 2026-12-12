@@ -5,6 +5,7 @@ import {
   splitSql,
   splitSqlite,
 } from "../run/split.ts";
+import type { Range } from "../run/types.ts";
 
 // What a caret in MySQL, SQLite or PostgreSQL text is asking for. Pure: the Monaco provider turns
 // the answer into suggestions from the cached schema.
@@ -293,7 +294,25 @@ export function sqlContext(
   offset: number,
   dialect: SqlDialect = "mysql",
 ): SqlContext {
-  const { toks: all, comments } = tokenize(text, dialect);
+  // The statement the caret is in: the last one that starts before it, unless a delimiter has
+  // ended it since (after a `;` a new statement starts).
+  let last: Range | undefined;
+  for (const r of SPLIT[dialect](text)) {
+    if (r.start > offset) break;
+    last = r;
+  }
+  // Only that statement and the line the caret is on are read: on a long script, tokenizing
+  // all of it on every keystroke costs far more than the suggestions are worth.
+  const from = last?.start ?? 0;
+  const nl = text.indexOf("\n", offset);
+  const to = last && offset <= last.end ? last.end : nl < 0 ? text.length : nl;
+  const { toks: all, comments } = tokenize(text.slice(from, to), dialect);
+  const shift = (x: { start: number; end: number }) => {
+    x.start += from;
+    x.end += from;
+  };
+  all.forEach(shift);
+  comments.forEach(shift);
   if (
     comments.some(
       (c) =>
@@ -302,11 +321,6 @@ export function sqlContext(
   ) {
     return NONE;
   }
-  // The statement the caret is in: the last one that starts before it, unless a delimiter has
-  // ended it since (after a `;` a new statement starts).
-  const last = SPLIT[dialect](text)
-    .filter((r) => r.start <= offset)
-    .pop();
   const ended =
     last &&
     offset > last.end &&
