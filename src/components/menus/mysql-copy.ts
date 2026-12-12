@@ -33,12 +33,29 @@ export const toTsv = (columns: string[], rows: unknown[][]) =>
 export const toCsv = (columns: string[], rows: unknown[][]) =>
   `${[columns, ...rows].map((r) => r.map(csvField).join(",")).join("\n")}\n`;
 
-export const toJson = (columns: string[], rows: unknown[][]) =>
-  JSON.stringify(
-    rows.map((r) => Object.fromEntries(columns.map((c, i) => [c, r[i]]))),
+/** Column names as object keys: a repeated name (`u.id, o.id`) gets `_2`, `_3`, … so no value is lost. */
+export function uniqueNames(columns: string[]): string[] {
+  const used = new Set(columns);
+  const seen = new Set<string>();
+  return columns.map((c) => {
+    let name = c;
+    // A suffixed name must not take the place of a column that really has that name.
+    for (let n = 2; seen.has(name) || (name !== c && used.has(name)); n++) {
+      name = `${c}_${n}`;
+    }
+    seen.add(name);
+    return name;
+  });
+}
+
+export const toJson = (columns: string[], rows: unknown[][]) => {
+  const keys = uniqueNames(columns);
+  return JSON.stringify(
+    rows.map((r) => Object.fromEntries(keys.map((k, i) => [k, r[i]]))),
     null,
     2,
   );
+};
 
 export const toMarkdown = (columns: string[], rows: unknown[][]) =>
   [
