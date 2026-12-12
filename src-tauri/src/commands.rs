@@ -478,13 +478,17 @@ pub async fn cancel_query(
     request_id: String,
 ) -> Result<bool> {
     let conn = state.connection(&id)?;
-    let session = state.session(&conn).await?;
-    match &session {
-        Session::MySql(_) => mysql_exec::cancel(&state.runs, &request_id).await,
-        Session::Postgres(pg) => postgres_exec::cancel(pg, &state.runs, &request_id).await,
-        Session::Mongo(_) => mongo_exec::cancel(&state.mongo_runs, &request_id).await,
-        Session::Redis(_) => Ok(false),
-        Session::Sqlite(_) => Ok(sqlite_exec::cancel(&state.runs, &request_id)),
+    // MySQL, MongoDB and SQLite jobs hold what they cancel through; only PostgreSQL needs the
+    // current session, so the others stay stoppable after the connection was edited.
+    match conn.kind {
+        Kind::Mysql => mysql_exec::cancel(&state.runs, &request_id).await,
+        Kind::Postgres => {
+            let session = state.session(&conn).await?;
+            postgres_exec::cancel(session.postgres()?, &state.runs, &request_id).await
+        }
+        Kind::Mongodb => mongo_exec::cancel(&state.mongo_runs, &request_id).await,
+        Kind::Redis => Ok(false),
+        Kind::Sqlite => Ok(sqlite_exec::cancel(&state.runs, &request_id)),
     }
 }
 
