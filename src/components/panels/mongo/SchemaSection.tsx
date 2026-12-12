@@ -5,7 +5,7 @@ import { ErrorBox } from "../../Modal";
 import { type Loaded, Section } from "./common";
 
 export const DEFAULT_SAMPLE = 1000;
-export const MAX_SAMPLE = 10000;
+const MAX_SAMPLE = 10000;
 
 /** Nesting depth of a path: each dot and each array marker goes one level down. */
 const depth = (path: string) => (path.match(/\.|\[\]/g) ?? []).length;

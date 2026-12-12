@@ -75,7 +75,7 @@ export function useResultEditing(
 }
 
 /** Editing items for a right-click on cells: `cells` are [row, key] pairs (key null = not editable). */
-export function editMenuEntries(
+function editMenuEntries(
   editing: Editing,
   rows: readonly number[],
   cells: readonly (readonly [number, string | null])[],

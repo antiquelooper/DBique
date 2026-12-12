@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { t, useT } from "../../../lib/i18n";
+import { useT } from "../../../lib/i18n";
 import type { AppError } from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
 import { Icon } from "../../Icon";
@@ -169,16 +169,4 @@ export function Bar({ percent }: { percent: number }) {
       <span style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
     </div>
   );
-}
-
-/** 93784 -> "1d 2h 3m". */
-export function formatUptime(secs: number): string {
-  const d = Math.floor(secs / 86400);
-  const h = Math.floor((secs % 86400) / 3600);
-  const m = Math.floor((secs % 3600) / 60);
-  const u = (unit: "d" | "h" | "m" | "s", n: number) =>
-    t(`panels.unit.${unit}`, { n });
-  if (d > 0) return `${u("d", d)} ${u("h", h)} ${u("m", m)}`;
-  if (h > 0) return `${u("h", h)} ${u("m", m)}`;
-  return m > 0 ? `${u("m", m)} ${u("s", secs % 60)}` : u("s", secs);
 }

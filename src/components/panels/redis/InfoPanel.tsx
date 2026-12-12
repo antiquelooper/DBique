@@ -3,10 +3,10 @@ import { api } from "../../../lib/api";
 import type { PanelProps } from "../../../lib/host";
 import { locale, t, useT } from "../../../lib/i18n";
 import type { AppError, InfoSection } from "../../../lib/types";
-import { toAppError } from "../../../lib/util";
+import { formatSeconds, toAppError } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
 import { AutoRefreshControl, useAutoRefresh } from "../autoRefresh";
-import { formatDuration, PanelRoot, usePoll } from "./common";
+import { PanelRoot, usePoll } from "./common";
 
 /** `keys=318,expires=2,avg_ttl=0` as "318 keys, 2 expiring". */
 function keyspaceText(stats: string): string {
@@ -61,7 +61,7 @@ export function InfoPanel({ conn, active, font }: PanelProps) {
         [t("panels.info.mode"), get("Server", "redis_mode")],
         [
           t("panels.info.uptime"),
-          uptime === undefined ? undefined : formatDuration(Number(uptime)),
+          uptime === undefined ? undefined : formatSeconds(Number(uptime)),
         ],
         [t("panels.info.port"), get("Server", "tcp_port")],
         ["OS", get("Server", "os")],

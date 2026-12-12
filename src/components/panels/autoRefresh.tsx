@@ -7,7 +7,7 @@ import "./autoRefresh.css";
  * so the choices stay the same everywhere: 10 s at the shortest, so a panel never hammers a
  * server. Polling itself stays in each panel's hook, which already stops while its tab is hidden.
  */
-export const REFRESH_SECONDS = [10, 30, 60];
+const REFRESH_SECONDS = [10, 30, 60];
 
 export interface AutoRefresh {
   on: boolean;

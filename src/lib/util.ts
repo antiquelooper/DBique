@@ -1,4 +1,5 @@
 import { collectionRef } from "../components/menus/mongoQuery";
+import { t } from "./i18n";
 import type { AppError, Connection, Folder, Kind, ObjectNode } from "./types";
 
 /** Normalizes a rejected invoke() (AppError) or any thrown value into an AppError. */
@@ -129,8 +130,9 @@ export const connAddress = (
     ? (c.file ?? "").replace(/^.*[\\/]/, "")
     : `${c.host}:${c.port}`;
 
-/** 1536 -> "1.5 KB". */
-export function formatBytes(n: number): string {
+/** 1536 -> "1.5 KB"; a missing size is "–". */
+export function formatBytes(n: number | null | undefined): string {
+  if (n === null || n === undefined) return "–";
   const units = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
   let v = n;
@@ -141,6 +143,22 @@ export function formatBytes(n: number): string {
   return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`;
 }
 
-/** 850 -> "850 ms", 2340 -> "2.3 s". */
-export const formatMs = (ms: number) =>
-  ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+/** 12 -> "12 ms", 1250 -> "1.3 s", 42000 -> "42 s", 184000 -> "3 min 4 s". */
+export function formatMs(ms: number): string {
+  if (ms < 1000) return `${ms} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+  const secs = Math.round(ms / 1000);
+  return `${Math.floor(secs / 60)} min ${secs % 60} s`;
+}
+
+/** 93784 -> "1d 2h 3m", 3725 -> "1h 2m", 125 -> "2m 5s". */
+export function formatSeconds(secs: number): string {
+  const d = Math.floor(secs / 86400);
+  const h = Math.floor((secs % 86400) / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const u = (unit: "d" | "h" | "m" | "s", n: number) =>
+    t(`panels.unit.${unit}`, { n });
+  if (d > 0) return `${u("d", d)} ${u("h", h)} ${u("m", m)}`;
+  if (h > 0) return `${u("h", h)} ${u("m", m)}`;
+  return m > 0 ? `${u("m", m)} ${u("s", secs % 60)}` : u("s", secs);
+}

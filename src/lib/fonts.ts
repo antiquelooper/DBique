@@ -17,7 +17,7 @@ export interface Fonts {
   sizes: Record<Panel, number>;
 }
 
-export const DEFAULT_SIZE = 13;
+const DEFAULT_SIZE = 13;
 export const MIN_SIZE = 9;
 export const MAX_SIZE = 32;
 
@@ -64,7 +64,7 @@ const validSize = (size: unknown): size is number =>
  * Reads a stored value; anything invalid falls back to the default. Older versions kept a family
  * and size per panel (`{ ui: { family, size }, … }`): the Interface family becomes the single one.
  */
-export function parseFonts(raw: unknown): Fonts {
+function parseFonts(raw: unknown): Fonts {
   const legacy = isObj(field(raw, "ui"));
   const family = legacy
     ? field(field(raw, "ui"), "family")

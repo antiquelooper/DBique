@@ -124,10 +124,6 @@ function fmt(
 export const formatReply = (reply: Reply, limit?: number) =>
   fmt(reply, 0, limit);
 
-/** The text of lines, for copying. */
-export const lineText = (lines: Line[]) =>
-  lines.map((l) => l.map((s) => s.text).join("")).join("\n");
-
 /** Top-level elements of a reply: the rows "Load more" counts. */
 export const countItems = (r: Reply) =>
   r.t === "array" || r.t === "set" || r.t === "map" ? r.v.length : 1;

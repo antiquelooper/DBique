@@ -21,8 +21,15 @@ export function panelStyle(font: PanelFont): CSSProperties {
   } as CSSProperties;
 }
 
-/** Runs `load` on mount and whenever it changes; `reload` runs it again. A slow older call never overwrites a newer one. */
-export function useLoad<T>(load: () => Promise<T>) {
+/**
+ * Runs `load` on mount and whenever it changes; `reload` runs it again. A slow older call never
+ * overwrites a newer one. `poll`, for a monitoring panel: also reloads when its tab is shown again,
+ * and every `ms` while it is shown (`null`: not), never two loads at once.
+ */
+export function useLoad<T>(
+  load: () => Promise<T>,
+  poll?: { active: boolean; ms: number | null },
+) {
   const [state, setState] = useState<{
     data: T | null;
     error: AppError | null;
@@ -50,38 +57,28 @@ export function useLoad<T>(load: () => Promise<T>) {
     };
   }, [reload]);
   useRegisterRefresh(reload);
-  return { ...state, reload };
-}
-
-/** Calls `tick` every `ms` while `on`, never two at once. */
-export function usePoll(tick: () => Promise<void>, ms: number, on: boolean) {
-  const latest = useRef(tick);
+  const active = poll?.active ?? false;
+  const ms = active ? (poll?.ms ?? null) : null;
+  const wasActive = useRef(active);
   useEffect(() => {
-    latest.current = tick;
-  });
+    if (active && !wasActive.current) void reload();
+    wasActive.current = active;
+  }, [active, reload]);
   useEffect(() => {
-    if (!on) return;
+    if (ms === null) return;
     let busy = false;
     const timer = setInterval(async () => {
       if (busy) return;
       busy = true;
       try {
-        await latest.current();
+        await reload();
       } finally {
         busy = false;
       }
     }, ms);
     return () => clearInterval(timer);
-  }, [on, ms]);
-}
-
-/** Calls `fn` when the tab is shown again (not on the first render). */
-export function useOnShow(active: boolean, fn: () => void) {
-  const was = useRef(active);
-  useEffect(() => {
-    if (active && !was.current) fn();
-    was.current = active;
-  }, [active, fn]);
+  }, [ms, reload]);
+  return { ...state, reload };
 }
 
 /** A labelled value in a card grid. */

@@ -52,7 +52,7 @@ export const TYPE_GROUPS: [TextKey, Record<string, string>][] = [
 ];
 
 /** Every listed type with its starting arguments. */
-export const TYPE_ARGS: Record<string, string> = Object.assign(
+const TYPE_ARGS: Record<string, string> = Object.assign(
   {},
   ...TYPE_GROUPS.map(([, types]) => types),
 );

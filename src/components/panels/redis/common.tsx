@@ -1,6 +1,5 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef } from "react";
 import { familyList, type PanelFont } from "../../../lib/fonts";
-import { t } from "../../../lib/i18n";
 import { useRegisterRefresh } from "../refresh";
 import "./redis-panels.css";
 
@@ -71,18 +70,6 @@ export function useFollow<T extends HTMLElement>(changed: unknown) {
       stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
   };
   return { ref, onScroll };
-}
-
-/** 3725 -> "1h 2m". */
-export function formatDuration(secs: number): string {
-  const u = (key: "d" | "h" | "m" | "s", n: number) =>
-    t(`panels.unit.${key}`, { n });
-  if (secs < 60) return u("s", secs);
-  const m = Math.floor(secs / 60);
-  if (m < 60) return `${u("m", m)} ${u("s", secs % 60)}`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${u("h", h)} ${u("m", m % 60)}`;
-  return `${u("d", Math.floor(h / 24))} ${u("h", h % 24)}`;
 }
 
 /** 15 -> "15 µs", 2500 -> "2.5 ms". */

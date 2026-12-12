@@ -12,7 +12,8 @@ import type { MenuEntry } from "../ContextMenu";
 import { clearRow } from "../editing/mongo";
 import type { GridMenuAt } from "../results/ResultGrid";
 import { joinGroups } from ".";
-import { attempt, editDocumentJson } from "./mongoActions";
+import { attempt } from "./attempt";
+import { editDocumentJson } from "./mongoActions";
 import * as q from "./mongoQuery";
 
 // Right-click items of the MongoDB result views (document cards, JSON view, table view). Copying

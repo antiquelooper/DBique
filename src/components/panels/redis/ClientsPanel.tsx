@@ -4,10 +4,10 @@ import type { PanelProps } from "../../../lib/host";
 import { useT } from "../../../lib/i18n";
 import { confirmAction } from "../../../lib/protect";
 import type { AppError, ClientInfo, ClientsPage } from "../../../lib/types";
-import { toAppError } from "../../../lib/util";
+import { formatSeconds, toAppError } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
 import { AutoRefreshControl, useAutoRefresh } from "../autoRefresh";
-import { formatDuration, PanelRoot, usePoll } from "./common";
+import { PanelRoot, usePoll } from "./common";
 
 /** CLIENT LIST with CLIENT KILL. */
 export function ClientsPanel({ conn, active, host, font }: PanelProps) {
@@ -100,8 +100,8 @@ export function ClientsPanel({ conn, active, host, font }: PanelProps) {
                 </td>
                 <td className="mono">{c.name}</td>
                 <td className="mono">{c.user}</td>
-                <td className="num">{formatDuration(c.ageSecs)}</td>
-                <td className="num">{formatDuration(c.idleSecs)}</td>
+                <td className="num">{formatSeconds(c.ageSecs)}</td>
+                <td className="num">{formatSeconds(c.idleSecs)}</td>
                 <td className="num">{c.db}</td>
                 <td className="mono">{c.cmd}</td>
                 <td>

@@ -6,11 +6,13 @@ import {
   appendReply,
   escapeText,
   formatReply,
-  lineText,
+  type Line,
   replyToResult,
   tableReply,
 } from "./reply.ts";
 
+const lineText = (lines: Line[]) =>
+  lines.map((l) => l.map((s) => s.text).join("")).join("\n");
 const bulk = (v: string): Reply => ({ t: "bulk", v, bin: false });
 const int = (v: number): Reply => ({ t: "int", v: String(v) });
 const text = (r: Reply, limit?: number) =>

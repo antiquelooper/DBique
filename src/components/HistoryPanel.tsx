@@ -4,7 +4,6 @@ import {
   clearHistory,
   databasesOf,
   filterEntries,
-  formatDuration,
   groupByDay,
   oneLine,
   onHistoryRecorded,
@@ -13,7 +12,7 @@ import {
 import type { Host } from "../lib/host";
 import { locale, useT } from "../lib/i18n";
 import type { Connection, HistoryEntry } from "../lib/types";
-import { toAppError } from "../lib/util";
+import { formatMs, toAppError } from "../lib/util";
 import { Icon, IconButton } from "./Icon";
 import { rowsText } from "./results/RunResults";
 import { type SplitSize, Splitter } from "./Splitter";
@@ -248,9 +247,7 @@ export function HistoryPanel({
                           <span className="muted history-db">{e.db}</span>
                         )}
                         <span className="spacer" />
-                        <span className="muted">
-                          {formatDuration(e.durationMs)}
-                        </span>
+                        <span className="muted">{formatMs(e.durationMs)}</span>
                       </span>
                       <code className="history-sql">
                         {oneLine(e.statement)}
@@ -279,7 +276,7 @@ export function HistoryPanel({
                       t("run.affected", {
                         n: picked.affected.toLocaleString(locale()),
                       }),
-                    formatDuration(picked.durationMs),
+                    formatMs(picked.durationMs),
                   ]
                     .filter(Boolean)
                     .join(" · ")

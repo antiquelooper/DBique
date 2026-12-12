@@ -9,7 +9,7 @@ import type { KeyItem } from "../../lib/types";
  * characters, else in double quotes with `\" \\ \n \r \t \xHH` escapes. Mirrors `quote_arg` in
  * db/redis_tools.rs, which also covers binary bytes.
  */
-export function quoteArg(arg: string): string {
+function quoteArg(arg: string): string {
   if (/^[A-Za-z0-9_.:/@%+=,$-]+$/.test(arg)) return arg;
   let body = "";
   for (const c of arg) {

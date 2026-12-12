@@ -4,7 +4,6 @@ import { test } from "node:test";
 import {
   databasesOf,
   filterEntries,
-  formatDuration,
   groupByDay,
   historyEntries,
   oneLine,
@@ -200,15 +199,11 @@ test("entries are grouped by local day: today, yesterday, then dates", () => {
   assert.deepEqual(days, [0, 1]);
 });
 
-test("statements show on one line, and durations read naturally", () => {
+test("statements show on one line", () => {
   assert.equal(
     oneLine("SELECT *\n  FROM\ta  WHERE 1 "),
     "SELECT * FROM a WHERE 1",
   );
-  assert.equal(formatDuration(12), "12 ms");
-  assert.equal(formatDuration(1250), "1.3 s");
-  assert.equal(formatDuration(42_000), "42 s");
-  assert.equal(formatDuration(184_000), "3 min 4 s");
 });
 
 test("history is on by default, never for Production, and the choice wins elsewhere", () => {

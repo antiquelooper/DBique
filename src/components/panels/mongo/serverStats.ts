@@ -10,7 +10,7 @@ export interface Sample {
 }
 
 /** Samples kept for the operations sparkline. */
-export const HISTORY = 6;
+const HISTORY = 6;
 
 /** Share of connections in use above which the card warns, and the share where it is critical. */
 const CONNECTIONS_WARN = 80;
@@ -54,7 +54,7 @@ export function perSecond(
 }
 
 /** Operations per second summed over every counter that has a rate; null if none has. */
-export function totalOps(prev: Sample | null, now: Sample): number | null {
+function totalOps(prev: Sample | null, now: Sample): number | null {
   const rates = now.status.opcounters.map(([name]) =>
     perSecond((s) => pair(s.opcounters, name), prev, now),
   );

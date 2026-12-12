@@ -63,7 +63,7 @@ const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** Links to other pages (`03-query.md#…`) or headings (`#…`); the screen handles them. */
-export const INTERNAL_LINK = /^(?:[\w-]+\.md)?(?:#.*)?$/;
+const INTERNAL_LINK = /^(?:[\w-]+\.md)?(?:#.*)?$/;
 
 class ManualRenderer extends Renderer {
   link(href: string | null, title: string | null, text: string): string {

@@ -8,12 +8,12 @@ import type {
   ObjectNode,
   SqlTemplate,
 } from "../../lib/types";
+import { formatBytes } from "../../lib/util";
 import type { MenuEntry } from "../ContextMenu";
-import { fmtBytes } from "../panels/mysql/format";
 import { type EngineMenus, joinGroups } from ".";
+import { attempt } from "./attempt";
 import { mysqlGridMenu } from "./mysql-grid";
 import { importCsv } from "./mysql-import";
-import { attempt } from "./mysql-util";
 
 /** The server's own schemas; tables cannot be created in them. */
 const SYSTEM_SCHEMAS = [
@@ -35,10 +35,11 @@ export const mysqlMenus: EngineMenus = {
       [
         {
           label: t("menus.createDb"),
-          onSelect: () =>
-            attempt(host, t("menus.createDbFailed"), () =>
-              createDatabase(conn, host),
-            ),
+          onSelect: attempt(
+            host,
+            () => createDatabase(conn, host),
+            t("menus.createDbFailed"),
+          ),
         },
       ],
     ),
@@ -77,10 +78,11 @@ export const mysqlMenus: EngineMenus = {
         {
           label: t("menus.dropDb"),
           danger: true,
-          onSelect: () =>
-            attempt(host, t("menus.dropDbFailed"), () =>
-              dropDatabase(conn, db, host),
-            ),
+          onSelect: attempt(
+            host,
+            () => dropDatabase(conn, db, host),
+            t("menus.dropDbFailed"),
+          ),
         },
       ],
     ),
@@ -171,13 +173,15 @@ function objectMenu(
       what === "create" ? `CREATE ${noun.toUpperCase()}` : what.toUpperCase();
     return {
       label,
-      onSelect: () =>
-        attempt(host, t("menus.generateFailed"), async () =>
+      onSelect: attempt(
+        host,
+        async () =>
           host.copy(
             await api.mysqlGenerate(conn.id, db, table, what),
             t("menus.generated", { what: label, name: `${db}.${table}` }),
           ),
-        ),
+        t("menus.generateFailed"),
+      ),
     };
   };
   const exportAs = (format: ExportFormat, label: string): MenuEntry => ({
@@ -199,7 +203,7 @@ function objectMenu(
             r &&
             t("menus.exportedTable", {
               n: r.rows.toLocaleString(locale()),
-              size: fmtBytes(r.bytes),
+              size: formatBytes(r.bytes),
               path: r.path,
             })
           );
@@ -253,20 +257,22 @@ function objectMenu(
         : [
             {
               label: t("menus.importCsv"),
-              onSelect: () =>
-                attempt(host, t("menus.importFailed"), () =>
-                  importCsv(conn, db, table, host),
-                ),
+              onSelect: attempt(
+                host,
+                () => importCsv(conn, db, table, host),
+                t("menus.importFailed"),
+              ),
             },
           ]),
     ],
     [
       {
         label: t("menus.renameNoun", { noun: nounText }),
-        onSelect: () =>
-          attempt(host, t("menus.renameFailed"), () =>
-            renameTable(conn, db, table, nounText, host),
-          ),
+        onSelect: attempt(
+          host,
+          () => renameTable(conn, db, table, nounText, host),
+          t("menus.renameFailed"),
+        ),
       },
       ...(view
         ? []
@@ -274,8 +280,9 @@ function objectMenu(
             {
               label: t("menus.truncate"),
               danger: true,
-              onSelect: () =>
-                attempt(host, t("menus.truncateFailed"), async () => {
+              onSelect: attempt(
+                host,
+                async () => {
                   const ok = await confirmAction(host, conn, {
                     title: t("menus.truncateTitle"),
                     message: t("menus.truncateText", {
@@ -287,14 +294,17 @@ function objectMenu(
                   if (!ok) return;
                   await api.mysqlTruncateTable(conn.id, db, table);
                   host.notify(t("menus.truncated", { name: `${db}.${table}` }));
-                }),
+                },
+                t("menus.truncateFailed"),
+              ),
             },
           ]),
       {
         label: t("menus.dropNoun", { noun: nounText }),
         danger: true,
-        onSelect: () =>
-          attempt(host, t("menus.dropFailed"), async () => {
+        onSelect: attempt(
+          host,
+          async () => {
             const ok = await confirmAction(host, conn, {
               title: t("menus.dropNounTitle", { noun: nounText }),
               message: t(view ? "menus.dropViewText" : "menus.dropTableText", {
@@ -312,7 +322,9 @@ function objectMenu(
               }),
             );
             host.refresh(conn.id, db);
-          }),
+          },
+          t("menus.dropFailed"),
+        ),
       },
     ],
   );

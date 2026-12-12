@@ -4,6 +4,7 @@ import { t } from "../../lib/i18n";
 import type { Connection } from "../../lib/types";
 import type { MenuEntry } from "../ContextMenu";
 import type { EngineMenus } from ".";
+import { attempt } from "./attempt";
 import * as act from "./mongoActions";
 import { type TemplateKind, templateQuery } from "./mongoQuery";
 
@@ -36,14 +37,14 @@ export const mongoMenus: EngineMenus = {
     "separator",
     {
       label: t("mongo.menu.createDatabase"),
-      onSelect: act.attempt(host, () => act.createDatabase(conn, host)),
+      onSelect: attempt(host, () => act.createDatabase(conn, host)),
     },
   ],
 
   database: (conn, db, host) => [
     {
       label: t("mongo.menu.createCollection"),
-      onSelect: act.attempt(host, () => act.createCollection(conn, db, host)),
+      onSelect: attempt(host, () => act.createCollection(conn, db, host)),
     },
     {
       label: t("mongo.menu.dbStats"),
@@ -52,18 +53,18 @@ export const mongoMenus: EngineMenus = {
     "separator",
     {
       label: t("mongo.menu.exportDb"),
-      onSelect: act.attempt(host, () => act.exportDatabase(conn, db, host)),
+      onSelect: attempt(host, () => act.exportDatabase(conn, db, host)),
     },
     {
       label: t("mongo.menu.importJson"),
-      onSelect: act.attempt(host, () => act.importIntoDatabase(conn, db, host)),
+      onSelect: attempt(host, () => act.importIntoDatabase(conn, db, host)),
     },
     "separator",
     {
       label: t("mongo.menu.dropDb"),
       danger: true,
-      disabled: SYSTEM_DATABASES.includes(db),
-      onSelect: act.attempt(host, () => act.dropDatabase(conn, db, host)),
+      disabled: conn.readOnly || SYSTEM_DATABASES.includes(db),
+      onSelect: attempt(host, () => act.dropDatabase(conn, db, host)),
     },
   ],
 
@@ -120,13 +121,13 @@ function collectionMenu(
       items: [
         {
           label: t("mongo.menu.importJsonFile"),
-          onSelect: act.attempt(host, () =>
+          onSelect: attempt(host, () =>
             act.importIntoCollection(conn, db, name, "json", host),
           ),
         },
         {
           label: t("mongo.menu.importCsv"),
-          onSelect: act.attempt(host, () =>
+          onSelect: attempt(host, () =>
             act.importIntoCollection(conn, db, name, "csv", host),
           ),
         },
@@ -134,13 +135,11 @@ function collectionMenu(
     },
     {
       label: t("mongo.menu.rename"),
-      onSelect: act.attempt(host, () =>
-        act.renameCollection(conn, db, name, host),
-      ),
+      onSelect: attempt(host, () => act.renameCollection(conn, db, name, host)),
     },
     {
       label: t("mongo.menu.duplicate"),
-      onSelect: act.attempt(host, () =>
+      onSelect: attempt(host, () =>
         act.duplicateCollection(conn, db, name, host),
       ),
     },
@@ -148,16 +147,12 @@ function collectionMenu(
     {
       label: t("mongo.menu.empty"),
       danger: true,
-      onSelect: act.attempt(host, () =>
-        act.emptyCollection(conn, db, name, host),
-      ),
+      onSelect: attempt(host, () => act.emptyCollection(conn, db, name, host)),
     },
     {
       label: t("mongo.menu.drop"),
       danger: true,
-      onSelect: act.attempt(host, () =>
-        act.dropCollection(conn, db, name, host),
-      ),
+      onSelect: attempt(host, () => act.dropCollection(conn, db, name, host)),
     },
   ];
 }

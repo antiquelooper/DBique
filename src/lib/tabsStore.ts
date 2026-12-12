@@ -37,7 +37,7 @@ export function closeSet(
 }
 
 /** Pinned tabs sit left: a newly pinned one goes after the others, an unpinned one before the unpinned. */
-export function setPinned<T extends { id: string; pinned?: boolean }>(
+function setPinned<T extends { id: string; pinned?: boolean }>(
   tabs: T[],
   id: string,
   pinned: boolean,
@@ -369,7 +369,7 @@ export function parseSaved(raw: unknown): SavedTabs | null {
 }
 
 /** Cuts editor texts to the per-tab and overall caps, so a saved set always fits. */
-export function capText(saved: SavedTabs): SavedTabs {
+function capText(saved: SavedTabs): SavedTabs {
   let budget = MAX_TOTAL_TEXT;
   return {
     ...saved,

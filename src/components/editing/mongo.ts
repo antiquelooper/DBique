@@ -195,7 +195,7 @@ const double = (n: number) =>
  * JSON. A number keeps its width and a date its precision (milliseconds); nothing is guessed:
  * text that is not of that type throws an Error that says why.
  */
-export function parseLike(original: unknown, text: string): unknown {
+function parseLike(original: unknown, text: string): unknown {
   const kind = scalarKind(original);
   if (!kind) throw new Error(tr("edit.inJson"));
   if (kind === "string") return text;

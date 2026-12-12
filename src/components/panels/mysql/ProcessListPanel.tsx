@@ -7,18 +7,19 @@ import type { Process } from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
 import { AutoRefreshControl, useAutoRefresh } from "../autoRefresh";
-import { panelStyle, Toggle, useLoad, useOnShow, usePoll } from "./common";
+import { panelStyle, Toggle, useLoad } from "./common";
 import { fmtNumber } from "./format";
 
 /** Process list: SHOW FULL PROCESSLIST with refresh, filter and KILL. */
 export function ProcessListPanel({ conn, active, host, font }: PanelProps) {
   const t = useT();
   const load = useCallback(() => api.mysqlProcesslist(conn.id), [conn.id]);
-  const { data, error, loading, reload } = useLoad(load);
   const auto = useAutoRefresh(false);
+  const { data, error, loading, reload } = useLoad(load, {
+    active,
+    ms: auto.ms,
+  });
   const [hideSleeping, setHideSleeping] = useState(false);
-  usePoll(reload, auto.secs * 1000, active && auto.on);
-  useOnShow(active, reload);
 
   const rows = (data?.rows ?? []).filter(
     (p) => !hideSleeping || p.command !== "Sleep",

@@ -17,7 +17,6 @@ export const en = {
   "run.discardMessage":
     "This tab has changes that were not applied. They will be lost.",
   "run.discardRun": "Discard and run",
-  "run.discardClose": "Discard and close",
   "run.discardPage": "Discard and continue",
   "run.discardSwitch": "Discard and switch",
 
@@ -89,7 +88,6 @@ export const ko: Record<keyof typeof en, string> = {
   "run.discardMessage":
     "이 탭에 적용하지 않은 변경 사항이 있습니다. 계속하면 변경 사항이 사라집니다.",
   "run.discardRun": "버리고 실행",
-  "run.discardClose": "버리고 닫기",
   "run.discardPage": "버리고 계속",
   "run.discardSwitch": "버리고 이동",
 

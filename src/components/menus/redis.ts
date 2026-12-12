@@ -14,17 +14,13 @@ import type {
   RedisExportReport,
   RedisImportReport,
 } from "../../lib/types";
-import { formatBytes, toAppError } from "../../lib/util";
+import { formatBytes } from "../../lib/util";
 import type { MenuEntry } from "../ContextMenu";
 import type { EngineMenus } from ".";
+import { attempt } from "./attempt";
 import { prefixGlob, readCommand } from "./redisText";
 
 /** Redis right-click items. */
-
-/** Runs a menu action; a failure becomes an error notice instead of an unhandled rejection. */
-const attempt = (host: Host, work: () => Promise<void>) => () => {
-  work().catch((e) => host.notify(toAppError(e).message, "error"));
-};
 
 const count = (n: number) =>
   translate(n === 1 ? "rdmenu.keyOne" : "rdmenu.keyMany", {

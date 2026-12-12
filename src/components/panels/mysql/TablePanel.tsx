@@ -16,7 +16,7 @@ import type {
   Referrer,
   TableDetails,
 } from "../../../lib/types";
-import { toAppError } from "../../../lib/util";
+import { formatBytes, toAppError } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
 import {
   buildDesired,
@@ -26,7 +26,7 @@ import {
   startEdit,
 } from "./alter";
 import { panelStyle, useLoad } from "./common";
-import { fmtBytes, fmtNumber } from "./format";
+import { fmtNumber } from "./format";
 import { ColumnsEditor, IndexesEditor, OptionsEditor } from "./TableEditor";
 
 const rule = (onUpdate: string, onDelete: string) =>
@@ -429,9 +429,9 @@ function Summary({
         {fmtNumber(data.rowsEstimate)} {count}
       </dd>
       <dt>{t("panels.table.dataSize")}</dt>
-      <dd>{fmtBytes(data.dataBytes)}</dd>
+      <dd>{formatBytes(data.dataBytes)}</dd>
       <dt>{t("panels.table.indexSize")}</dt>
-      <dd>{fmtBytes(data.indexBytes)}</dd>
+      <dd>{formatBytes(data.indexBytes)}</dd>
       {edit ? (
         <OptionsEditor
           options={edit.state.options}

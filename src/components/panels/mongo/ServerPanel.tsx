@@ -3,10 +3,10 @@ import { api } from "../../../lib/api";
 import type { PanelProps } from "../../../lib/host";
 import { locale, useT } from "../../../lib/i18n";
 import type { MongoHostInfo, MongoServerStatus } from "../../../lib/types";
-import { formatBytes } from "../../../lib/util";
+import { formatBytes, formatSeconds } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
 import { AutoRefreshControl, useAutoRefresh } from "../autoRefresh";
-import { Bar, Card, formatUptime, PanelBar, useLoad } from "./common";
+import { Bar, Card, PanelBar, useLoad } from "./common";
 import {
   activeTotal,
   cache,
@@ -184,7 +184,7 @@ function Headline({
     status.version,
     status.process,
     status.storageEngine,
-    t("mongo.server.up", { time: formatUptime(status.uptimeSecs) }),
+    t("mongo.server.up", { time: formatSeconds(status.uptimeSecs) }),
     machine ? `${status.host} (${machine})` : status.host,
   ]
     .filter(Boolean)

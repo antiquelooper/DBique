@@ -11,7 +11,7 @@ import type {
   KeyItem,
   KeyPage,
 } from "../../../lib/types";
-import { starterQuery, toAppError } from "../../../lib/util";
+import { formatBytes, starterQuery, toAppError } from "../../../lib/util";
 import { ContextMenu, type MenuEntry } from "../../ContextMenu";
 import { Icon, IconButton, KeyType } from "../../Icon";
 import { ConfirmDialog, ErrorBox } from "../../Modal";
@@ -61,12 +61,6 @@ const rowId = (row: KeyItem) => row.key ?? row.value;
 /** The table shows the start of long values; the view dialog shows them whole. */
 const clip = (s: string) => (s.length > 300 ? `${s.slice(0, 300)}…` : s);
 const ttlText = (ms: number) => (ms < 0 ? "-1" : String(Math.ceil(ms / 1000)));
-const formatSize = (bytes: number) =>
-  bytes < 1024
-    ? `${bytes} B`
-    : bytes < 1 << 20
-      ? `${(bytes / 1024).toFixed(1)} KiB`
-      : `${(bytes / (1 << 20)).toFixed(1)} MiB`;
 
 function removeOp(type: string, row: KeyItem): KeyEdit {
   switch (type) {
@@ -698,7 +692,7 @@ function ValueEditor({
           </>
         )}
         <span className="chip">
-          {formatSize(bytes)}
+          {formatBytes(bytes)}
           {pretty !== null && !json && " · JSON"}
         </span>
         {locked && <span className="warn">{locked}</span>}

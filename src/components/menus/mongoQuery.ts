@@ -5,7 +5,7 @@
 // NumberLong("…"), ISODate("…")) so the parser reads it back type for type.
 
 /** Rows a generated find returns, like the tree's starter query. */
-export const FIND_LIMIT = 100;
+const FIND_LIMIT = 100;
 
 type Doc = Record<string, unknown>;
 

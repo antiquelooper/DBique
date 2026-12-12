@@ -2,17 +2,11 @@ import { useCallback, useMemo, useState } from "react";
 import { api } from "../../../lib/api";
 import type { PanelProps } from "../../../lib/host";
 import { useT } from "../../../lib/i18n";
+import { formatBytes, formatSeconds } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
 import { AutoRefreshControl, useAutoRefresh } from "../autoRefresh";
-import {
-  Card,
-  panelStyle,
-  SearchBox,
-  useLoad,
-  useOnShow,
-  usePoll,
-} from "./common";
-import { fmtBytes, fmtDuration, fmtNumber } from "./format";
+import { Card, panelStyle, SearchBox, useLoad } from "./common";
+import { fmtNumber } from "./format";
 
 type Scope = "status" | "variables";
 
@@ -20,11 +14,12 @@ type Scope = "status" | "variables";
 export function ServerPanel({ conn, active, font }: PanelProps) {
   const t = useT();
   const load = useCallback(() => api.mysqlServerInfo(conn.id), [conn.id]);
-  const { data, error, loading, reload } = useLoad(load);
   // Server status polls by default.
   const auto = useAutoRefresh(true);
-  usePoll(reload, auto.secs * 1000, active && auto.on);
-  useOnShow(active, reload);
+  const { data, error, loading, reload } = useLoad(load, {
+    active,
+    ms: auto.ms,
+  });
   const [scope, setScope] = useState<Scope>("status");
   const [filter, setFilter] = useState("");
 
@@ -78,7 +73,7 @@ export function ServerPanel({ conn, active, font }: PanelProps) {
               {data.version}
             </Card>
             <Card label={t("panels.server.uptime")}>
-              {uptime === null ? "–" : fmtDuration(uptime)}
+              {uptime === null ? "–" : formatSeconds(uptime)}
             </Card>
             <Card label={t("panels.server.threads")}>
               {fmtNumber(num("Threads_connected"))} /{" "}
@@ -94,7 +89,8 @@ export function ServerPanel({ conn, active, font }: PanelProps) {
               {fmtNumber(num("Connections"))}
             </Card>
             <Card label={t("panels.server.traffic")}>
-              {fmtBytes(num("Bytes_received"))} / {fmtBytes(num("Bytes_sent"))}
+              {formatBytes(num("Bytes_received"))} /{" "}
+              {formatBytes(num("Bytes_sent"))}
             </Card>
             <Card
               label={t("panels.server.pool")}

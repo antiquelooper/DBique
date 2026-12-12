@@ -105,11 +105,7 @@ function streamFields(text: string): [string, string][] {
 }
 
 /** The edit that saves `draft`: adds an element, or replaces `row` when editing one. */
-export function toEdit(
-  type: string,
-  draft: Draft,
-  row: KeyItem | null,
-): KeyEdit {
+function toEdit(type: string, draft: Draft, row: KeyItem | null): KeyEdit {
   switch (type) {
     case "hash":
       return {

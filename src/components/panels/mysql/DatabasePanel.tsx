@@ -3,10 +3,10 @@ import { api } from "../../../lib/api";
 import type { PanelProps } from "../../../lib/host";
 import { type TextKey, t, useT } from "../../../lib/i18n";
 import type { DatabaseInfo, MysqlDbTable } from "../../../lib/types";
-import { starterQuery } from "../../../lib/util";
+import { formatBytes, starterQuery } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
 import { Card, panelStyle, SearchBox, useLoad } from "./common";
-import { fmtBytes, fmtNumber } from "./format";
+import { fmtNumber } from "./format";
 
 type SortKey = keyof MysqlDbTable;
 
@@ -48,9 +48,9 @@ function summaryText(i: DatabaseInfo): string {
     name: i.name,
     tables: count(i.tables, "panels.db.tablesOne", "panels.db.tablesMany"),
     views: count(i.views, "panels.db.viewsOne", "panels.db.viewsMany"),
-    size: fmtBytes(i.dataBytes + i.indexBytes),
-    data: fmtBytes(i.dataBytes),
-    index: fmtBytes(i.indexBytes),
+    size: formatBytes(i.dataBytes + i.indexBytes),
+    data: formatBytes(i.dataBytes),
+    index: formatBytes(i.indexBytes),
     rows: fmtNumber(i.rows),
     charset: i.charset,
     collation: i.collation,
@@ -136,11 +136,11 @@ export function DatabasePanel({ conn, db, host, font }: PanelProps) {
             <Card
               label={t("panels.db.cardSize")}
               sub={t("panels.db.cardSizeSub", {
-                data: fmtBytes(data.dataBytes),
-                index: fmtBytes(data.indexBytes),
+                data: formatBytes(data.dataBytes),
+                index: formatBytes(data.indexBytes),
               })}
             >
-              {fmtBytes(data.dataBytes + data.indexBytes)}
+              {formatBytes(data.dataBytes + data.indexBytes)}
             </Card>
             <Card label={t("panels.table.rowsEstimate")}>
               {fmtNumber(data.rows)}
@@ -207,8 +207,8 @@ export function DatabasePanel({ conn, db, host, font }: PanelProps) {
                     <td className="mono">{row.name}</td>
                     <td>{row.engine ?? "–"}</td>
                     <td className="num">{fmtNumber(row.rows)}</td>
-                    <td className="num">{fmtBytes(row.dataBytes)}</td>
-                    <td className="num">{fmtBytes(row.indexBytes)}</td>
+                    <td className="num">{formatBytes(row.dataBytes)}</td>
+                    <td className="num">{formatBytes(row.indexBytes)}</td>
                     <td>{row.collation ?? "–"}</td>
                     <td>{row.updated ?? "–"}</td>
                     <td>{row.comment}</td>

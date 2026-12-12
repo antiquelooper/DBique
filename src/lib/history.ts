@@ -105,13 +105,6 @@ export const recordsHistory = (choice: boolean | null, production: boolean) =>
 export const oneLine = (statement: string) =>
   statement.replace(/\s+/g, " ").trim();
 
-/** `12 ms`, `1.2 s`, `3 min 4 s`. */
-export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
-  return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
-}
-
 /** Entries whose statement contains `query` (any case), in database `db` (null: any). */
 export function filterEntries(
   entries: HistoryEntry[],

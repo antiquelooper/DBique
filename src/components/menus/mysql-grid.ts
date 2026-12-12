@@ -9,6 +9,7 @@ import type {
   TableKeys,
 } from "../../lib/types";
 import type { MenuEntry } from "../ContextMenu";
+import { attempt } from "./attempt";
 import {
   cellText,
   toCsv,
@@ -17,7 +18,6 @@ import {
   toTsv,
   tsvRows,
 } from "./mysql-copy";
-import { attempt } from "./mysql-util";
 
 /** Rows a filter or key lookup opens with. */
 const LOOKUP_LIMIT = 100;
@@ -248,8 +248,9 @@ function copyFormats(
     host.copy(text, t("menus.copyAs", { what, form }));
   const sql = (statement: RowStatement): MenuEntry => ({
     label: `SQL ${statement.toUpperCase()}`,
-    onSelect: () =>
-      attempt(host, t("menus.copyFailed"), async () =>
+    onSelect: attempt(
+      host,
+      async () =>
         copy(
           await api.mysqlRowSql(
             ctx.conn.id,
@@ -261,7 +262,8 @@ function copyFormats(
           ),
           `SQL ${statement.toUpperCase()}`,
         ),
-      ),
+      t("menus.copyFailed"),
+    ),
   });
   return [
     { label: "TSV", onSelect: () => copy(toTsv(names, rows), "TSV") },
@@ -361,22 +363,26 @@ export function mysqlGridMenu(ctx: GridMenuContext): MenuEntry[] {
   const rowActions: MenuEntry[] = [];
   if (here && !header) {
     const filter = (negate: boolean) =>
-      attempt(host, t("menus.filterFailed"), async () => {
-        const value = result.rows[row][col];
-        const shown = cellText(value);
-        await open(
-          ctx,
-          here.db,
-          here.table,
-          [{ column: here.column, kind: here.kind, value, negate }],
-          `${here.table} · ${here.column} ${negate ? "≠" : "="} ${shown.length > 24 ? `${shown.slice(0, 24)}…` : shown}`,
-        );
-      });
+      attempt(
+        host,
+        async () => {
+          const value = result.rows[row][col];
+          const shown = cellText(value);
+          await open(
+            ctx,
+            here.db,
+            here.table,
+            [{ column: here.column, kind: here.kind, value, negate }],
+            `${here.table} · ${here.column} ${negate ? "≠" : "="} ${shown.length > 24 ? `${shown.slice(0, 24)}…` : shown}`,
+          );
+        },
+        t("menus.filterFailed"),
+      );
     rowActions.push({
       label: t("menus.filter"),
       items: [
-        { label: t("menus.filterEq"), onSelect: () => filter(false) },
-        { label: t("menus.filterNe"), onSelect: () => filter(true) },
+        { label: t("menus.filterEq"), onSelect: filter(false) },
+        { label: t("menus.filterNe"), onSelect: filter(true) },
       ],
     });
     if (
@@ -387,17 +393,21 @@ export function mysqlGridMenu(ctx: GridMenuContext): MenuEntry[] {
     ) {
       rowActions.push({
         label: t("menus.followTitle"),
-        onSelect: () =>
-          attempt(host, t("menus.followFailed"), () => follow(ctx, here)),
+        onSelect: attempt(
+          host,
+          () => follow(ctx, here),
+          t("menus.followFailed"),
+        ),
       });
     }
     if (!known) {
       rowActions.push({
         label: t("menus.referencingMore"),
-        onSelect: () =>
-          attempt(host, t("menus.referencingFailed"), () =>
-            referencing(ctx, here),
-          ),
+        onSelect: attempt(
+          host,
+          () => referencing(ctx, here),
+          t("menus.referencingFailed"),
+        ),
       });
     } else {
       // Only tables whose referenced columns are in the result can be looked up from here.
@@ -409,10 +419,11 @@ export function mysqlGridMenu(ctx: GridMenuContext): MenuEntry[] {
           label: t("menus.referencingTitle"),
           items: usable.map((k) => ({
             label: `${k.schema}.${k.table} (${k.columns.join(", ")})`,
-            onSelect: () =>
-              attempt(host, t("menus.referencingFailed"), () =>
-                referencing(ctx, here, k),
-              ),
+            onSelect: attempt(
+              host,
+              () => referencing(ctx, here, k),
+              t("menus.referencingFailed"),
+            ),
           })),
         });
       }

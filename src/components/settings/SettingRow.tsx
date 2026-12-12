@@ -48,7 +48,7 @@ export const useFilter = () => useContext(FilterContext);
 const GroupContext = createContext("");
 
 /** `text` with the search words marked. */
-export function Marked({ text }: { text: string }) {
+function Marked({ text }: { text: string }) {
   const { re } = useFilter();
   if (!re) return text;
   return text.split(re).map((part, i) =>

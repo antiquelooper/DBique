@@ -48,7 +48,7 @@ export function setLang(next: Lang) {
   for (const notify of listeners) notify();
 }
 
-export const currentLang = () => lang;
+const currentLang = () => lang;
 
 /** BCP 47 tag for `Intl` (dates, numbers). */
 export const locale = () => (lang === "ko" ? "ko-KR" : "en-US");

@@ -8,9 +8,9 @@ import type {
   RedisMemPoll,
   RedisMemReport,
 } from "../../../lib/types";
-import { formatBytes, toAppError } from "../../../lib/util";
+import { formatBytes, formatSeconds, toAppError } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
-import { formatDuration, PanelRoot } from "./common";
+import { PanelRoot } from "./common";
 
 /** Sample sizes offered; the backend allows up to the last one. */
 const SAMPLES = [1000, 10_000, 50_000, 100_000];
@@ -284,7 +284,7 @@ export function MemoryPanel({ conn, db, host, font }: PanelProps) {
                       <td className="num">
                         {k.ttlMs === null
                           ? t("redismem.noTtl")
-                          : formatDuration(Math.ceil(k.ttlMs / 1000))}
+                          : formatSeconds(Math.ceil(k.ttlMs / 1000))}
                       </td>
                     </tr>
                   ))}

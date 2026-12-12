@@ -13,16 +13,10 @@ import { formatBytes, formatMs, toAppError } from "../../lib/util";
 import { effective, keepTypes, sameJson, setDocument } from "../editing/mongo";
 import { idOf, relaxed } from "./mongoQuery";
 
-// The prompt/confirm/run flows behind the MongoDB menus. Each reports its own failures through
-// `attempt`; destructive ones ask first, and the ones that drop or empty something make the user
-// type the name.
+// The prompt/confirm/run flows behind the MongoDB menus. Destructive ones ask first, and the ones
+// that drop or empty something make the user type the name.
 
 const MB = 1024 * 1024;
-
-/** A menu handler that shows a failure as a notice instead of leaving a rejected promise. */
-export const attempt = (host: Host, work: () => Promise<void>) => () => {
-  work().catch((e) => host.notify(toAppError(e).message, "error"));
-};
 
 /** A positive number from a prompt field; null when left blank. */
 function positive(text: string, bad: TextKey): number | null {
