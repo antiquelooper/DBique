@@ -13,6 +13,7 @@ import {
   registerCompletion,
 } from "./lib/complete/provider";
 import { familyList } from "./lib/fonts";
+import { terminator } from "./lib/run";
 import type { Kind } from "./lib/types";
 
 // The CSP forbids the CDN that @monaco-editor/react loads from by default, so bundle Monaco and its workers.
@@ -204,12 +205,13 @@ export function insertQueryText(tabId: string, kind: Kind, text: string) {
     monaco.editor.createModel("", LANGUAGE[kind], uri);
   const end = model.getFullModelRange().getEndPosition();
   const body = model.getValue().trimEnd();
-  const lead =
-    body === ""
-      ? ""
-      : `${kind !== "mongodb" && kind !== "redis" && !body.endsWith(";") ? ";" : ""}\n\n`;
+  // SQL: the `;` that ends the last statement goes right after it, not after a comment that may follow.
+  const term =
+    kind === "mongodb" || kind === "redis" ? null : terminator(kind, body);
   // From the end of the last text, so trailing blank lines collapse to the one separator.
-  const start = body.length;
+  const start = term?.at ?? body.length;
+  const lead =
+    (term ? term.text + body.slice(term.at) : "") + (body === "" ? "" : "\n\n");
   model.pushStackElement();
   model.pushEditOperations(
     [],
