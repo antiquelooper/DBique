@@ -7,6 +7,7 @@ import { useDark } from "../../lib/theme";
 import { editorFamily, editorTheme } from "../../monaco";
 import { IconButton } from "../Icon";
 import { Splitter } from "../Splitter";
+import { keepsNumbers } from "./jsonNumbers";
 
 /** The panel's width limits; the app stores the chosen width. */
 export const VALUE_PANEL = { initial: 340, min: 180, max: 1000 };
@@ -28,7 +29,7 @@ export interface Shown {
 }
 
 /** Classic hex dump (offset, 16 bytes, ASCII) of `0x…` text. */
-export function hexDump(hex: string, limit = DUMP_BYTES): string {
+function hexDump(hex: string, limit = DUMP_BYTES): string {
   const digits = hex.slice(2);
   const bytes = Math.min(digits.length >> 1, limit);
   const lines: string[] = [];
@@ -59,7 +60,11 @@ export function jsonObject(text: string): object | undefined {
   }
 }
 
-/** Objects, arrays and text that holds a JSON object or array are pretty-printed; null has no view. */
+/**
+ * Objects, arrays and text that holds a JSON object or array are pretty-printed; null has no view.
+ * JSON text keeps its original form when pretty-printing would change a number, and Copy always
+ * gives the cell's own text.
+ */
 export function describe(value: unknown, binary: boolean): Shown | null {
   if (value === null || value === undefined) return null;
   if (
@@ -88,7 +93,11 @@ export function describe(value: unknown, binary: boolean): Shown | null {
       : typeof value === "string"
         ? jsonObject(value)
         : undefined;
-  const text = json ? JSON.stringify(json, null, 2) : String(value);
+  const pretty = json ? JSON.stringify(json, null, 2) : String(value);
+  const text =
+    typeof value === "string" && json && !keepsNumbers(value, pretty)
+      ? value
+      : pretty;
   return {
     text,
     language: json ? "json" : "plaintext",
@@ -96,7 +105,7 @@ export function describe(value: unknown, binary: boolean): Shown | null {
     note: t("results.valueChars", {
       n: text.length.toLocaleString(locale()),
     }),
-    copy: text,
+    copy: typeof value === "string" ? value : text,
   };
 }
 
