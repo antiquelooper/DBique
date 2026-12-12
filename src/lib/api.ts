@@ -201,6 +201,9 @@ export const api = {
   /** Does the query write? Read from its text. */
   classifyWrite: (kind: Kind, query: string) =>
     invoke<boolean>("classify_write", { kind, query }),
+  /** `classifyWrite` for every statement of a script in one call, answers in order. */
+  classifyWrites: (kind: Kind, statements: string[]) =>
+    invoke<boolean[]>("classify_writes", { kind, statements }),
 
   /** Sessions open lazily on first use; this opens one now. */
   connectSession: (id: string) => invoke<void>("connect_session", { id }),

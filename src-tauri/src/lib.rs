@@ -402,6 +402,7 @@ pub fn run() {
             commands::import_connections_pick,
             commands::import_connections,
             commands::classify_write,
+            commands::classify_writes,
             commands::execute_script,
             commands::cancel_query,
             commands::mysql_count_result,

@@ -382,6 +382,15 @@ pub fn classify_write(kind: Kind, query: String) -> bool {
     db::protect::is_write(kind, &query)
 }
 
+/// `classify_write` for a whole script in one call, one answer per statement in order.
+#[tauri::command]
+pub fn classify_writes(kind: Kind, statements: Vec<String>) -> Vec<bool> {
+    statements
+        .iter()
+        .map(|s| db::protect::is_write(kind, s))
+        .collect()
+}
+
 #[tauri::command]
 pub async fn list_objects(
     state: State<'_, AppState>,

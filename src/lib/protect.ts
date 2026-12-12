@@ -27,12 +27,10 @@ export async function confirmWrite(
   statements: string[],
 ): Promise<boolean> {
   if (!conn.production) return true;
-  // A statement that cannot be classified counts as a write: ask.
-  const classify = (text: string) =>
-    api.classifyWrite(conn.kind, text).catch(() => true);
-  // One call for the whole script; only a script that writes is classified statement by statement.
-  if (!(await classify(statements.join(";\n")))) return true;
-  const flags = await Promise.all(statements.map(classify));
+  // One call for the whole script. Statements that cannot be classified count as writes: ask.
+  const flags = await api
+    .classifyWrites(conn.kind, statements)
+    .catch(() => statements.map(() => true));
   const writes = statements.filter((_, i) => flags[i]);
   if (writes.length === 0) return true;
   const more = writes.length - SHOWN;

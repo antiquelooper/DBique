@@ -180,6 +180,9 @@ export function Pager({
   );
 }
 
+/** Log rows drawn at first, and added by each "Show more": a script of tens of thousands of statements would freeze the tab. */
+const LOG_ROWS = 500;
+
 /** The Log tab: every statement of the run with what it did. */
 export function RunLog({
   run,
@@ -189,6 +192,7 @@ export function RunLog({
   onShow: (index: number) => void;
 }) {
   const t = useT();
+  const [rows, setRows] = useState(LOG_ROWS);
   const outcome = (e: LogEntry) => {
     if (e.status === "error")
       return <span className="danger">{t("run.failed")}</span>;
@@ -222,7 +226,7 @@ export function RunLog({
           </tr>
         </thead>
         <tbody>
-          {run.log.map((e, i) => (
+          {run.log.slice(0, rows).map((e, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: the log is fixed once a run ends.
             <tr key={i} className={e.status}>
               <td>{i + 1}</td>
@@ -242,6 +246,15 @@ export function RunLog({
           ))}
         </tbody>
       </table>
+      {run.log.length > rows && (
+        <button
+          type="button"
+          className="btn compact"
+          onClick={() => setRows(rows + LOG_ROWS)}
+        >
+          {t("run.logMore", { n: run.log.length - rows })}
+        </button>
+      )}
       {run.rolledBack && (
         <p className="run-log-note warn">{t("run.rolledBackNote")}</p>
       )}

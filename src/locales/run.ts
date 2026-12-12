@@ -56,6 +56,7 @@ export const en = {
   "run.logStatement": "Statement",
   "run.logResult": "Result",
   "run.logTime": "Time",
+  "run.logMore": "Show more ({n} left)",
 
   "run.prevPage": "Previous page",
   "run.nextPage": "Next page",
@@ -128,6 +129,7 @@ export const ko: Record<keyof typeof en, string> = {
   "run.logStatement": "문장",
   "run.logResult": "결과",
   "run.logTime": "시간",
+  "run.logMore": "더 보기 ({n}개 남음)",
 
   "run.prevPage": "이전 페이지",
   "run.nextPage": "다음 페이지",

@@ -14,12 +14,15 @@ const conn = (production: boolean) =>
 function setup(classify?: (text: string) => Promise<boolean>) {
   const calls: string[] = [];
   const asked: string[] = [];
-  api.classifyWrite = (_kind, text) => {
-    calls.push(text);
-    return classify
-      ? classify(text)
-      : Promise.resolve(/(^|;\s*)(drop|delete)/i.test(text));
-  };
+  api.classifyWrites = (_kind, texts) =>
+    Promise.all(
+      texts.map((text) => {
+        calls.push(text);
+        return classify
+          ? classify(text)
+          : Promise.resolve(/(^|;\s*)(drop|delete)/i.test(text));
+      }),
+    );
   const host = {
     confirm: (o: { message: string }) => {
       asked.push(o.message);
