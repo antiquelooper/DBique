@@ -8,7 +8,7 @@ import {
 import { api } from "../../../lib/api";
 import type { Host, PanelProps } from "../../../lib/host";
 import { useT } from "../../../lib/i18n";
-import { pressed, tip, useKeymap } from "../../../lib/keymap";
+import { pressed, shortcutFree, tip, useKeymap } from "../../../lib/keymap";
 import { confirmProduction } from "../../../lib/protect";
 import type {
   ForeignKeyRef,
@@ -175,7 +175,7 @@ export function TablePanel({
   useEffect(() => {
     if (!active || !editing || !dirty) return;
     const onKey = (e: KeyboardEvent) => {
-      if (pressed(e, "common.applyEdits", "mysql")) {
+      if (shortcutFree(e) && pressed(e, "common.applyEdits", "mysql")) {
         e.preventDefault();
         void reviewRef.current();
       }

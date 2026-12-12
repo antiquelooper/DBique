@@ -421,6 +421,15 @@ export function tip(text: string, id: ActionId): string {
 }
 
 /**
+ * Whether a window-level shortcut may act on `e`: a key an editor or input already took
+ * (`defaultPrevented`) is theirs, and not while a dialog is open or Settings/Help hide the
+ * workspace (App's `.shell`).
+ */
+export const shortcutFree = (e: KeyboardEvent) =>
+  !e.defaultPrevented &&
+  !document.querySelector("dialog[open], .shell[hidden]");
+
+/**
  * Whether a key press is the action `id` in a tab of `engine` (none: outside any engine's tab).
  * An engine's own action claims its chord first, so a Common action does not fire on it.
  */

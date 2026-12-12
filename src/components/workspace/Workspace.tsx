@@ -23,6 +23,7 @@ import {
   actionOf,
   editorAction,
   keysOf,
+  shortcutFree,
   tip,
   useKeymap,
 } from "../../lib/keymap";
@@ -1089,18 +1090,9 @@ export function Workspace({
       },
     };
   });
-  const root = useRef<HTMLElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // Not while Settings or Help cover the workspace, or a dialog is open. A key an editor or
-      // the CLI input already took (defaultPrevented) is theirs.
-      if (
-        e.defaultPrevented ||
-        root.current?.closest("[hidden]") ||
-        document.querySelector("dialog[open]")
-      ) {
-        return;
-      }
+      if (!shortcutFree(e)) return;
       // The tab's engine decides: its own action on these keys comes first, and is not ours.
       const id = actionOf(e, shortcut.current.engine);
       const run = id && shortcut.current.actions[id];
@@ -1274,7 +1266,7 @@ export function Workspace({
   const menuTab = tabMenu ? find(state, tabMenu.id) : undefined;
 
   return (
-    <section className="workspace" ref={root}>
+    <section className="workspace">
       <div className="workspace-main">
         <header className="toolbar">
           <div

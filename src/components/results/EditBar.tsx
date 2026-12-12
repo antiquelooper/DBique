@@ -13,7 +13,7 @@ import {
 } from "../../lib/editing";
 import type { Host } from "../../lib/host";
 import { locale, t, useLang } from "../../lib/i18n";
-import { pressed, tip, useKeymap } from "../../lib/keymap";
+import { pressed, shortcutFree, tip, useKeymap } from "../../lib/keymap";
 import { confirmProduction } from "../../lib/protect";
 import type { Connection } from "../../lib/types";
 import { toAppError } from "../../lib/util";
@@ -197,7 +197,7 @@ export function EditBar({
   useEffect(() => {
     if (!active || !dirty) return;
     const onKey = (e: KeyboardEvent) => {
-      if (pressed(e, "common.applyEdits", kind)) {
+      if (shortcutFree(e) && pressed(e, "common.applyEdits", kind)) {
         e.preventDefault();
         reviewRef.current();
       }
