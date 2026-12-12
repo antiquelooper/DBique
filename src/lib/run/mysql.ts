@@ -1,4 +1,5 @@
 import { api } from "../api";
+import { dependsOnSession } from "./session";
 import { delimiterAt, splitSql, statementAt, usedDb } from "./split";
 import type { EngineRunner } from "./types";
 
@@ -24,6 +25,7 @@ export const mysqlRunner: EngineRunner = {
   statementAt,
   split: splitSql,
   delimiterAt,
+  sessionBound: dependsOnSession,
   explain,
   selects: usedDb,
   run: ({ connId, db }, requestId, statements, options) =>

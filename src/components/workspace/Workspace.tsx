@@ -1742,8 +1742,9 @@ const QueryPane = memo(function QueryPane({
     [conn.kind, editorOptions],
   );
   // Read-only while a run or page load is out: its result replaces the grid and would drop edits.
+  // Nor when it depends on its script's session: the reload after applying would not reproduce it.
   const { support, editing } = useResultEditing(
-    set && !run.error && !run.running
+    set && !run.error && !run.running && !set.sessionBound
       ? { conn, ...originOf(set, db), result: set.result, host }
       : null,
     tabDirty,
@@ -1795,16 +1796,24 @@ const QueryPane = memo(function QueryPane({
             onPage={(page) => onPage(tab.id, page)}
             onSize={(size) => onSize(tab.id, size)}
           />
-          {set?.result.paging && !set.result.documents && !run.error && (
-            <Pager
-              set={set}
-              busy={run.running}
-              onPage={(page) => onPage(tab.id, page)}
-              onSize={(size) => onSize(tab.id, size)}
-              onCount={
-                RUNNERS[conn.kind].count ? () => onCount(tab.id) : undefined
-              }
-            />
+          {set?.sessionBound && !run.error ? (
+            <div className="result-bar">
+              <span className="muted">{tr("run.sessionBound")}</span>
+            </div>
+          ) : (
+            set?.result.paging &&
+            !set.result.documents &&
+            !run.error && (
+              <Pager
+                set={set}
+                busy={run.running}
+                onPage={(page) => onPage(tab.id, page)}
+                onSize={(size) => onSize(tab.id, size)}
+                onCount={
+                  RUNNERS[conn.kind].count ? () => onCount(tab.id) : undefined
+                }
+              />
+            )
           )}
         </div>
         <StatusBar
@@ -1930,7 +1939,7 @@ function ResultArea({
       font={font}
       rowOffset={paging ? paging.page * paging.pageSize : 0}
       onWheelPage={
-        paging && !run.running
+        paging && !run.running && !set.sessionBound
           ? (by) => {
               if (by > 0 ? paging.hasMore : paging.page > 0)
                 onPage(paging.page + by);
@@ -1946,7 +1955,7 @@ function ResultArea({
       }
       // Export reruns the statement through MySQL's or MongoDB's exporter; SQLite and PostgreSQL have none.
       source={
-        conn.kind === "sqlite" || conn.kind === "postgres"
+        conn.kind === "sqlite" || conn.kind === "postgres" || set.sessionBound
           ? undefined
           : { conn, db: origin.db, query, host }
       }

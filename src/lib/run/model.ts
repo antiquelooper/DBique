@@ -35,6 +35,8 @@ export interface ResultSet {
   totalKind?: Paging["totalKind"];
   /** The database it ran in, for its next page and Count: the script may have moved on with `use`. */
   db?: string | null;
+  /** It needs the session of the script that made it: no other page, Count or Export can reproduce it. */
+  sessionBound?: boolean;
 }
 
 /** What a query tab shows: the outcome of its last run. */

@@ -135,7 +135,11 @@ export function useQueryRuns({
         invalidateSchema(c.id);
       }
       run = buildRun(statements, res);
-      run.sets = run.sets.map((set) => ({ ...set, db: dbs[set.statement] }));
+      run.sets = run.sets.map((set) => ({
+        ...set,
+        db: dbs[set.statement],
+        sessionBound: runner.sessionBound?.(statements, set.statement),
+      }));
       const last = dbs[dbs.length - 1];
       if (last && last !== dbs[0]) moved = last;
     } catch (e) {

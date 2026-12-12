@@ -36,6 +36,8 @@ export interface EngineRunner {
   split(text: string, delimiter?: string): Range[];
   /** The statement delimiter in force at `offset` (MySQL's `DELIMITER` lines), so a selection splits as it would in the whole text. Absent: the engine has none. */
   delimiterAt?: (text: string, offset: number) => string;
+  /** Whether the result of `statements[index]` needs the session its script ran in (variables, temporary tables), so another page, Count and Export could not reproduce it. Absent: never. */
+  sessionBound?: (statements: string[], index: number) => boolean;
   /** The text that explains `statement`, or `null` when it cannot be explained. Absent: no explain. */
   explain?: (statement: string) => string | null;
   /**

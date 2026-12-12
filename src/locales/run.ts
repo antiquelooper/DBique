@@ -68,6 +68,8 @@ export const en = {
   "run.counting": "Counting…",
   "run.pageSize": "Rows per page",
   "run.resizeResults": "Resize results",
+  "run.sessionBound":
+    "Paging, Count and Export are off: this result needs the script's own session (variables, temporary tables, prepared statements), which a new request would not have.",
 } as const;
 
 export const ko: Record<keyof typeof en, string> = {
@@ -140,4 +142,6 @@ export const ko: Record<keyof typeof en, string> = {
   "run.counting": "세는 중…",
   "run.pageSize": "페이지당 행 수",
   "run.resizeResults": "결과 영역 높이 조절",
+  "run.sessionBound":
+    "이 결과는 스크립트 자체의 세션(변수, 임시 테이블, 준비된 문장)이 필요해서 페이지 이동, 개수 세기, 내보내기를 쓸 수 없습니다.",
 };
