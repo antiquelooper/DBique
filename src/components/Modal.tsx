@@ -67,6 +67,43 @@ export function Modal({
   );
 }
 
+/** The row that asks for `name` to be typed before a destructive button works. */
+export function TypeToConfirm({
+  name,
+  value,
+  onChange,
+  focus = false,
+}: {
+  name: string;
+  value: string;
+  onChange: (text: string) => void;
+  /** Takes the keyboard: for a dialog whose only field this is. */
+  focus?: boolean;
+}) {
+  const t = useT();
+  return (
+    // Its own full-width row: the name to type reads as an instruction, not a field label.
+    <label className="field stack">
+      <span>
+        {t("common.typeToConfirm")
+          .split("{name}")
+          .flatMap((part, i) =>
+            i === 0 ? [part] : [<code key="name">{name}</code>, part],
+          )}
+      </span>
+      <input
+        type="text"
+        value={value}
+        // biome-ignore lint/a11y/noAutofocus: the field that was just asked for.
+        autoFocus={focus}
+        spellCheck={false}
+        autoComplete="off"
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </label>
+  );
+}
+
 export function ConfirmDialog({
   title,
   message,
@@ -124,25 +161,7 @@ export function ConfirmDialog({
     >
       <div className="modal-text">{message}</div>
       {typed !== undefined && (
-        // Its own full-width row: the name to type reads as an instruction, not a field label.
-        <label className="field stack">
-          <span>
-            {t("common.typeToConfirm")
-              .split("{name}")
-              .flatMap((part, i) =>
-                i === 0 ? [part] : [<code key="name">{typed}</code>, part],
-              )}
-          </span>
-          <input
-            type="text"
-            value={text}
-            // biome-ignore lint/a11y/noAutofocus: the only field of a dialog that just opened.
-            autoFocus
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => setText(e.target.value)}
-          />
-        </label>
+        <TypeToConfirm name={typed} value={text} onChange={setText} focus />
       )}
       {error && <ErrorBox error={error} />}
     </Modal>

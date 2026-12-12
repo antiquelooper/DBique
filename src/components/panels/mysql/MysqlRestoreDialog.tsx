@@ -10,7 +10,7 @@ import type {
   RestoreReport,
 } from "../../../lib/types";
 import { formatBytes, formatMs } from "../../../lib/util";
-import { Modal } from "../../Modal";
+import { Modal, TypeToConfirm } from "../../Modal";
 import { restorePreview } from "./restorePreview";
 
 const num = (n: number) => n.toLocaleString(locale());
@@ -94,6 +94,7 @@ export function MysqlRestoreDialog({
   const [ignore, setIgnore] = useState(true);
   const [carryOn, setCarryOn] = useState(false);
   const [existing, setExisting] = useState<string[]>([]);
+  const [typed, setTyped] = useState("");
 
   useEffect(() => {
     let live = true;
@@ -109,9 +110,19 @@ export function MysqlRestoreDialog({
 
   const newName = name.trim();
   const clash = target === "new" && existing.includes(newName.toLowerCase());
-  const blocked =
-    pick.statements === 0 || (target === "new" && (newName === "" || clash));
   const preview = restorePreview(pick, target === "new", ignore);
+  // A production restore that drops tables asks for the name, like Drop table does: the database
+  // it restores into, or for a new database (which reaches other ones) the connection.
+  const confirmName =
+    conn.production && preview.dangerous
+      ? target === "new"
+        ? conn.name
+        : db
+      : undefined;
+  const blocked =
+    pick.statements === 0 ||
+    (target === "new" && (newName === "" || clash)) ||
+    (confirmName !== undefined && typed !== confirmName);
 
   return (
     <Modal
@@ -215,6 +226,9 @@ export function MysqlRestoreDialog({
         {tr("restore.carryOn")}
       </label>
       <p className="hint">{tr("restore.carryOnHint")}</p>
+      {confirmName !== undefined && (
+        <TypeToConfirm name={confirmName} value={typed} onChange={setTyped} />
+      )}
     </Modal>
   );
 }
