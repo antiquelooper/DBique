@@ -4,14 +4,15 @@
 
 use std::time::{Duration, Instant};
 
+use rusqlite::types::ValueRef;
 use rusqlite::{ErrorCode, Rows};
 use serde_json::Value;
 
 use super::{Db, query_error, sources, value};
-use crate::db::mysql::exec::{
-    Job, MAX_RESULT_SETS, Runs, ScriptOptions, ScriptResult, StatementOutcome, Status,
+use crate::db::mysql::exec::{Job, Runs, ScriptOptions, ScriptResult, StatementOutcome, Status};
+use crate::db::{
+    Paging, QueryResult, RESULT_BYTE_LIMIT, ROW_LIMIT, TotalKind, elapsed_ms, protect,
 };
-use crate::db::{Paging, QueryResult, ROW_LIMIT, TotalKind, elapsed_ms, protect};
 use crate::error::{AppError, Result};
 use crate::store::{Connection, Kind};
 
@@ -87,26 +88,7 @@ pub fn run_statements(
         let ran = run_statement(c, sql, Some((options.page, size)));
         let elapsed_ms = elapsed_ms(started);
         let (outcome, go_on) = match ran {
-            Ok(mut result) => {
-                result.elapsed_ms = elapsed_ms;
-                let rows = result.rows.len();
-                let dropped = !result.columns.is_empty() && kept >= MAX_RESULT_SETS;
-                if dropped {
-                    result.rows.clear();
-                    result.sources = None;
-                } else if !result.columns.is_empty() {
-                    kept += 1;
-                }
-                let outcome = StatementOutcome {
-                    status: Status::Ok,
-                    elapsed_ms,
-                    result: Some(result),
-                    rows,
-                    dropped,
-                    error: None,
-                };
-                (outcome, true)
-            }
+            Ok(result) => (StatementOutcome::ok(result, elapsed_ms, &mut kept), true),
             Err(Failure { error, interrupted }) => {
                 // Some failures (an interrupted write among them) take the whole transaction
                 // they happen in back with them.
@@ -191,13 +173,14 @@ pub(crate) fn run_statement(
     let mut rows = stmt.raw_query();
     match paging {
         None => {
-            let (rows, more) = read_rows(&mut rows, 0, ROW_LIMIT, width)?;
+            let (rows, more, _) = read_rows(&mut rows, 0, ROW_LIMIT, width)?;
             result.rows = rows;
             result.truncated = more;
         }
         Some((page, size)) => {
             let before = page.saturating_mul(size);
-            let (rows, has_more) = read_rows(&mut rows, before, size, width)?;
+            let (rows, has_more, over_budget) = read_rows(&mut rows, before, size, width)?;
+            result.truncated = over_budget;
             // The last page knows the total (an empty page far past the end does not).
             let total = (!has_more && (page == 0 || !rows.is_empty()))
                 .then(|| (before + rows.len()) as u64);
@@ -205,7 +188,7 @@ pub(crate) fn run_statement(
             result.paging = Some(Paging {
                 page,
                 page_size: size,
-                has_more,
+                has_more: has_more && !over_budget,
                 total,
                 total_kind: TotalKind::Exact,
             });
@@ -214,30 +197,37 @@ pub(crate) fn run_statement(
     Ok(result)
 }
 
-/// Steps past `skip` rows, then reads up to `take`; whether another row came after them.
+/// Steps past `skip` rows, then reads up to `take`, or until the text and blobs taken pass
+/// `RESULT_BYTE_LIMIT` (a row is taken whole). Whether another row came after them, and whether
+/// the byte budget is what stopped it.
 fn read_rows(
     rows: &mut Rows<'_>,
     skip: usize,
     take: usize,
     width: usize,
-) -> rusqlite::Result<(Vec<Vec<Value>>, bool)> {
+) -> rusqlite::Result<(Vec<Vec<Value>>, bool, bool)> {
     for _ in 0..skip {
         if rows.next()?.is_none() {
-            return Ok((Vec::new(), false));
+            return Ok((Vec::new(), false, false));
         }
     }
     let mut out = Vec::new();
+    let mut bytes = 0;
     while let Some(row) = rows.next()? {
-        if out.len() == take {
-            return Ok((out, true));
+        if out.len() == take || bytes >= RESULT_BYTE_LIMIT {
+            return Ok((out, true, bytes >= RESULT_BYTE_LIMIT));
         }
-        out.push(
-            (0..width)
-                .map(|i| row.get_ref(i).map(value))
-                .collect::<rusqlite::Result<_>>()?,
-        );
+        let mut cells = Vec::with_capacity(width);
+        for i in 0..width {
+            let cell = row.get_ref(i)?;
+            if let ValueRef::Text(b) | ValueRef::Blob(b) = cell {
+                bytes += b.len();
+            }
+            cells.push(value(cell));
+        }
+        out.push(cells);
     }
-    Ok((out, false))
+    Ok((out, false, false))
 }
 
 /// Stops the run `request_id`: interrupts its statement, and no further one starts. `false`:
