@@ -180,12 +180,12 @@ const queryLabel = (t: QueryTab, c: Connection) =>
   t.title ?? (t.seq > 1 ? `${c.name} ${t.seq}` : c.name);
 
 /** The database a query tab runs in, as the tab strip and the editor bar name it (SQLite: its file). */
-const queryDbName = (t: QueryTab, c: Connection) =>
+const queryDbName = (tab: QueryTab, c: Connection) =>
   c.kind === "redis"
-    ? `db${redisDb(c, t.db)}`
+    ? `db${redisDb(c, tab.db)}`
     : c.kind === "sqlite"
       ? connAddress(c)
-      : (t.db ?? homeDb(c) ?? "default");
+      : (tab.db ?? homeDb(c) ?? t("run.defaultDb"));
 
 const RESULTS: SplitSize = { initial: 300, min: 60, max: 2000 };
 const AI_PANEL: SplitSize = { initial: 360, min: 260, max: 900 };
