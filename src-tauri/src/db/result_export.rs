@@ -74,14 +74,6 @@ impl ResultFormat {
         }
     }
 
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Csv => "Export result as CSV",
-            Self::Json => "Export result as JSON",
-            Self::Xlsx => "Export result as Excel",
-        }
-    }
-
     /// `<stem>.<ext>` for the save dialog.
     pub fn file_name(self, stem: &str) -> String {
         format!("{}.{}", file_safe(stem), self.filter().1[0])

@@ -282,20 +282,17 @@ pub async fn mongo_export_collection(
     db: String,
     collection: String,
     format: ExportFormat,
+    title: String,
 ) -> Result<Option<TransferReport>> {
     collection_target(&db, &collection)?;
     let client = client(&state, &id).await?;
-    let (title, filter, extension): (_, (&str, &[&str]), _) = match format {
-        ExportFormat::Json => ("Export as JSON", ("JSON", &["json"]), "json"),
-        ExportFormat::Jsonl => (
-            "Export as JSON lines",
-            ("JSON Lines", &["jsonl", "ndjson"]),
-            "jsonl",
-        ),
-        ExportFormat::Csv => ("Export as CSV", ("CSV", &["csv"]), "csv"),
+    let (filter, extension): ((&str, &[&str]), _) = match format {
+        ExportFormat::Json => (("JSON", &["json"]), "json"),
+        ExportFormat::Jsonl => (("JSON Lines", &["jsonl", "ndjson"]), "jsonl"),
+        ExportFormat::Csv => (("CSV", &["csv"]), "csv"),
     };
     let name = format!("{collection}.{extension}");
-    let Some(path) = pick_path(&window, title, filter, Some(name)).await? else {
+    let Some(path) = pick_path(&window, &title, filter, Some(name)).await? else {
         return Ok(None);
     };
     mongo_tools::export_collection(&client, &db, &collection, format, &path)
@@ -313,13 +310,14 @@ pub async fn mongo_export_query(
     db: String,
     query: String,
     format: ResultFormat,
+    title: String,
 ) -> Result<Option<ResultExportReport>> {
     required(&db, "Database")?;
     // Before the dialog: a query that cannot be exported should not ask for a file.
     let (command, collection) = query_export::read_command(&query)?;
     let client = client(&state, &id).await?;
     let name = format.file_name(&collection);
-    let Some(path) = pick_path(&window, format.title(), format.filter(), Some(name)).await? else {
+    let Some(path) = pick_path(&window, &title, format.filter(), Some(name)).await? else {
         return Ok(None);
     };
     query_export::export_query(&client, &db, &command, format, &path, ROW_CAP)
@@ -334,12 +332,13 @@ pub async fn mongo_export_database(
     state: State<'_, AppState>,
     id: String,
     db: String,
+    title: String,
 ) -> Result<Option<TransferReport>> {
     required(&db, "Database")?;
     let client = client(&state, &id).await?;
     let Some(path) = pick_path(
         &window,
-        "Export database",
+        &title,
         ("JSON", &["json"]),
         Some(format!("{db}.json")),
     )
@@ -362,18 +361,16 @@ pub async fn mongo_import(
     db: String,
     collection: String,
     format: ImportFormat,
+    title: String,
 ) -> Result<Option<ImportReport>> {
     state.writable(&id)?;
     collection_target(&db, &collection)?;
     let client = client(&state, &id).await?;
-    let (title, filter): (_, (&str, &[&str])) = match format {
-        ImportFormat::Json => (
-            "Import JSON or JSON lines",
-            ("JSON", &["json", "jsonl", "ndjson"]),
-        ),
-        ImportFormat::Csv => ("Import CSV", ("CSV", &["csv"])),
+    let filter: (&str, &[&str]) = match format {
+        ImportFormat::Json => ("JSON", &["json", "jsonl", "ndjson"]),
+        ImportFormat::Csv => ("CSV", &["csv"]),
     };
-    let Some(path) = pick_path(&window, title, filter, None).await? else {
+    let Some(path) = pick_path(&window, &title, filter, None).await? else {
         return Ok(None);
     };
     mongo_tools::import_file(&client, &db, &collection, format, &path)

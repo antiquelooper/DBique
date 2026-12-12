@@ -142,11 +142,12 @@ pub async fn redis_export(
     id: String,
     db: String,
     prefix: Option<String>,
+    title: String,
 ) -> Result<Option<ExportReport>> {
     let manager = manager(&state, &id).await?;
     let prefix = prefix.unwrap_or_default();
     let name = redis_tools::transfer::export_file_name(&db, &prefix);
-    let Some(path) = pick_path(&window, "Export keys", JSON_LINES, Some(name)).await? else {
+    let Some(path) = pick_path(&window, &title, JSON_LINES, Some(name)).await? else {
         return Ok(None);
     };
     redis_tools::transfer::export_keys(&manager, &db, &prefix, &path)
@@ -163,10 +164,11 @@ pub async fn redis_import(
     id: String,
     db: String,
     overwrite: bool,
+    title: String,
 ) -> Result<Option<ImportReport>> {
     state.writable(&id)?;
     let manager = manager(&state, &id).await?;
-    let Some(path) = pick_path(&window, "Choose an export file", JSON_LINES, None).await? else {
+    let Some(path) = pick_path(&window, &title, JSON_LINES, None).await? else {
         return Ok(None);
     };
     redis_tools::transfer::import_keys(&manager, &db, &path, overwrite)

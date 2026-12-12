@@ -259,15 +259,15 @@ pub async fn connection_secrets(
 /// Native open dialog for an SSH private key (any file name). The path goes into the
 /// connection; the key itself is read only when the tunnel opens.
 #[tauri::command]
-pub async fn pick_ssh_key(window: WebviewWindow) -> Result<Option<String>> {
-    pick_any_file(&window, "SSH private key").await
+pub async fn pick_ssh_key(window: WebviewWindow, title: String) -> Result<Option<String>> {
+    pick_any_file(&window, &title).await
 }
 
 /// Native open dialog for a TLS CA certificate (PEM, any file name). Only the path is stored;
 /// the file is read and checked when the connection opens.
 #[tauri::command]
-pub async fn pick_tls_ca(window: WebviewWindow) -> Result<Option<String>> {
-    pick_any_file(&window, "CA certificate (PEM)").await
+pub async fn pick_tls_ca(window: WebviewWindow, title: String) -> Result<Option<String>> {
+    pick_any_file(&window, &title).await
 }
 
 /// Open dialog without a file type filter: keys and certificates come with any extension.
@@ -315,12 +315,13 @@ pub async fn export_connections(
     window: WebviewWindow,
     state: State<'_, AppState>,
     passphrase: String,
+    title: String,
 ) -> Result<Option<ConnectionsExport>> {
     // Before the dialog, so a weak passphrase does not cost the user a picked file name.
     bundle_crypto::check_passphrase(&passphrase)?;
     let Some(path) = pick_path(
         &window,
-        "Export connections",
+        &title,
         JSON_FILES,
         Some("dbique-connections.json".into()),
     )
@@ -347,8 +348,9 @@ pub async fn export_connections(
 pub async fn import_connections_pick(
     window: WebviewWindow,
     state: State<'_, AppState>,
+    title: String,
 ) -> Result<Option<store::ImportPreview>> {
-    let Some(path) = pick_path(&window, "Import connections", JSON_FILES, None).await? else {
+    let Some(path) = pick_path(&window, &title, JSON_FILES, None).await? else {
         return Ok(None);
     };
     let bundle = store::read_bundle(&path)?;
@@ -538,23 +540,25 @@ const SQLITE_FILES: (&str, &[&str]) = ("SQLite database", &["db", "sqlite", "sql
 /// A file already at the picked place is kept as it is, never truncated, even when the dialog
 /// asked to replace it. `None` if the user cancels.
 #[tauri::command]
-pub async fn pick_sqlite_file(window: WebviewWindow, create: bool) -> Result<Option<String>> {
+pub async fn pick_sqlite_file(
+    window: WebviewWindow,
+    create: bool,
+    title: String,
+) -> Result<Option<String>> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let dialog = window
         .dialog()
         .file()
         .set_parent(&window)
+        .set_title(title)
         .add_filter(SQLITE_FILES.0, SQLITE_FILES.1)
         .add_filter("All files", &["*"]);
     if create {
         dialog
-            .set_title("New SQLite database")
             .set_file_name("database.db")
             .save_file(move |path| drop(tx.send(path)));
     } else {
-        dialog
-            .set_title("Open SQLite database")
-            .pick_file(move |path| drop(tx.send(path)));
+        dialog.pick_file(move |path| drop(tx.send(path)));
     }
     let Some(picked) = rx.await.map_err(AppError::internal)? else {
         return Ok(None);
@@ -633,6 +637,7 @@ pub async fn mysql_dump(
     request_id: String,
     database: String,
     options: DumpOptions,
+    title: String,
 ) -> Result<Option<DumpReport>> {
     required(&request_id, "Request id")?;
     required(&database, "Database")?;
@@ -643,7 +648,7 @@ pub async fn mysql_dump(
     // Before the dialog: the busy notice offers Cancel from the start.
     let job = state.runs.start(&request_id);
     let name = mysql_dump::dump_file_name(&database);
-    let Some(path) = pick_path(&window, "Save dump", SQL_FILES, Some(name)).await? else {
+    let Some(path) = pick_path(&window, &title, SQL_FILES, Some(name)).await? else {
         return Ok(None);
     };
     mysql_dump::dump_with(pool, &database, &path, &options, &job)
@@ -658,9 +663,10 @@ pub async fn mysql_dump(
 pub async fn mysql_restore_pick(
     window: WebviewWindow,
     database: String,
+    title: String,
 ) -> Result<Option<RestorePick>> {
     required(&database, "Database")?;
-    let Some(path) = pick_path(&window, "Choose a .sql file", SQL_FILES, None).await? else {
+    let Some(path) = pick_path(&window, &title, SQL_FILES, None).await? else {
         return Ok(None);
     };
     restore::pick(path, &database).await.map(Some)

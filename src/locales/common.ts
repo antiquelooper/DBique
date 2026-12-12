@@ -28,6 +28,23 @@ export const en = {
   "common.err.invalid": "Invalid input",
   "common.err.ai": "AI error",
   "common.err.internal": "Error",
+
+  // Titles of the native file dialogs, which the backend shows but cannot translate.
+  "common.dialog.sshKey": "SSH private key",
+  "common.dialog.tlsCa": "CA certificate (PEM)",
+  "common.dialog.sqliteNew": "New SQLite database",
+  "common.dialog.sqliteOpen": "Open SQLite database",
+  "common.dialog.saveDump": "Save dump",
+  "common.dialog.chooseSql": "Choose a .sql file",
+  "common.dialog.exportTable": "Export table",
+  "common.dialog.exportResult": "Export result as {format}",
+  "common.dialog.exportAs": "Export as {format}",
+  "common.dialog.chooseCsv": "Choose a CSV file",
+  "common.dialog.exportDatabase": "Export database",
+  "common.dialog.importJson": "Import JSON or JSON lines",
+  "common.dialog.importCsv": "Import CSV",
+  "common.dialog.exportKeys": "Export keys",
+  "common.dialog.chooseExport": "Choose an export file",
 } as const;
 
 export const ko: Record<keyof typeof en, string> = {
@@ -58,4 +75,20 @@ export const ko: Record<keyof typeof en, string> = {
   "common.err.invalid": "잘못된 입력",
   "common.err.ai": "AI 오류",
   "common.err.internal": "오류",
+
+  "common.dialog.sshKey": "SSH 개인 키",
+  "common.dialog.tlsCa": "CA 인증서 (PEM)",
+  "common.dialog.sqliteNew": "새 SQLite 데이터베이스",
+  "common.dialog.sqliteOpen": "SQLite 데이터베이스 열기",
+  "common.dialog.saveDump": "덤프 저장",
+  "common.dialog.chooseSql": ".sql 파일 선택",
+  "common.dialog.exportTable": "테이블 내보내기",
+  "common.dialog.exportResult": "결과 내보내기: {format}",
+  "common.dialog.exportAs": "내보내기: {format}",
+  "common.dialog.chooseCsv": "CSV 파일 선택",
+  "common.dialog.exportDatabase": "데이터베이스 내보내기",
+  "common.dialog.importJson": "JSON 또는 JSON Lines 가져오기",
+  "common.dialog.importCsv": "CSV 가져오기",
+  "common.dialog.exportKeys": "키 내보내기",
+  "common.dialog.chooseExport": "내보내기 파일 선택",
 };

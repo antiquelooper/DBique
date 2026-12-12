@@ -1,5 +1,6 @@
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { t } from "./i18n";
 import type {
   AboutLink,
   AcpModelChoice,
@@ -122,6 +123,14 @@ async function invoke<T>(
   }
 }
 
+/** Format names in the titles of the native save dialogs. */
+const FORMAT_NAME = {
+  csv: "CSV",
+  json: "JSON",
+  jsonl: "JSON lines",
+  xlsx: "Excel",
+} as const;
+
 // The only module that calls invoke(). Rust command params are snake_case; Tauri maps them to camelCase keys.
 
 export const api = {
@@ -162,20 +171,30 @@ export const api = {
   connectionSecrets: (id: string) =>
     invoke<ConnectionSecrets>("connection_secrets", { id }),
   /** Native file dialog for an SSH private key; the path, or null when the user cancels. */
-  pickSshKey: () => invoke<string | null>("pick_ssh_key"),
+  pickSshKey: () =>
+    invoke<string | null>("pick_ssh_key", { title: t("common.dialog.sshKey") }),
   /** Native file dialog for a TLS CA certificate (PEM); the path, or null when the user cancels. */
-  pickTlsCa: () => invoke<string | null>("pick_tls_ca"),
+  pickTlsCa: () =>
+    invoke<string | null>("pick_tls_ca", { title: t("common.dialog.tlsCa") }),
   /** Native open dialog (create: save dialog, then an empty file is created unless one exists) for a SQLite database file; the path, or null when the user cancels. */
   pickSqliteFile: (create: boolean) =>
-    invoke<string | null>("pick_sqlite_file", { create }),
+    invoke<string | null>("pick_sqlite_file", {
+      create,
+      title: t(create ? "common.dialog.sqliteNew" : "common.dialog.sqliteOpen"),
+    }),
   /** The SSH server's host key fingerprint (SHA256:…), for the trust question. Nothing is trusted or logged in. */
   sshHostKey: (ssh: SshTunnel) => invoke<string>("ssh_host_key", { ssh }),
   /** Passphrase first (at least 8 characters), then a native save dialog and every folder and connection as JSON; the saved passwords go in encrypted with it. null when the user cancels. */
   exportConnections: (passphrase: string) =>
-    invoke<ConnectionsExport | null>("export_connections", { passphrase }),
+    invoke<ConnectionsExport | null>("export_connections", {
+      passphrase,
+      title: t("conn.export.title"),
+    }),
   /** Native open dialog; the checked file as a preview (nothing is added), null when the user cancels. */
   importConnectionsPick: () =>
-    invoke<ImportPreview | null>("import_connections_pick"),
+    invoke<ImportPreview | null>("import_connections_pick", {
+      title: t("conn.import.title"),
+    }),
   /** Adds what the preview showed; duplicates are skipped. With the file's passphrase the saved passwords go to the keyring too (a wrong one fails and adds nothing); null imports without passwords. */
   importConnections: (bundle: ConnectionBundle, passphrase: string | null) =>
     invoke<ImportReport>("import_connections", { bundle, passphrase }),
@@ -254,10 +273,14 @@ export const api = {
       requestId,
       database,
       options,
+      title: t("common.dialog.saveDump"),
     }),
   /** Opens a native file dialog and scans the chosen .sql file as a restore into `database` would see it (nothing runs); null when the user cancels. */
   mysqlRestorePick: (database: string) =>
-    invoke<RestorePick | null>("mysql_restore_pick", { database }),
+    invoke<RestorePick | null>("mysql_restore_pick", {
+      database,
+      title: t("common.dialog.chooseSql"),
+    }),
   /** Runs the picked file (by `token`) in `database`, or in a new database created first. Confirm with the user first. `cancelQuery(id, requestId)` stops it; the error then says at which statement. */
   mysqlRestoreRun: (
     id: string,
@@ -444,6 +467,7 @@ export const api = {
       database,
       table,
       format,
+      title: t("common.dialog.exportTable"),
     }),
   /** Runs the statement of a result again and streams all its rows to a native save dialog's file; null when the user cancels. `cancelQuery(id, requestId)` stops it. */
   mysqlExportQuery: (
@@ -459,10 +483,16 @@ export const api = {
       database,
       query,
       format,
+      title: t("common.dialog.exportResult", { format: FORMAT_NAME[format] }),
     }),
   /** Opens a native file dialog; null when the user cancels. Step one of a CSV import. */
   mysqlImportPick: (id: string, database: string, table: string) =>
-    invoke<ImportPick | null>("mysql_import_pick", { id, database, table }),
+    invoke<ImportPick | null>("mysql_import_pick", {
+      id,
+      database,
+      table,
+      title: t("common.dialog.chooseCsv"),
+    }),
   /** Step two: inserts the picked file (by token) in one transaction. Confirm with the user first. `cancelQuery(id, requestId)` stops it and rolls it back. */
   mysqlImportRun: (
     id: string,
@@ -631,6 +661,7 @@ export const api = {
       db,
       collection,
       format,
+      title: t("common.dialog.exportAs", { format: FORMAT_NAME[format] }),
     }),
   /** Runs the find/aggregate of a result again and streams all its documents to a native save dialog's file; null when the user cancels. */
   mongoExportQuery: (
@@ -644,10 +675,15 @@ export const api = {
       db,
       query,
       format,
+      title: t("common.dialog.exportResult", { format: FORMAT_NAME[format] }),
     }),
   /** Opens a native save dialog and streams every collection into one JSON file; null when the user cancels. */
   mongoExportDatabase: (id: string, db: string) =>
-    invoke<MongoExportReport | null>("mongo_export_database", { id, db }),
+    invoke<MongoExportReport | null>("mongo_export_database", {
+      id,
+      db,
+      title: t("common.dialog.exportDatabase"),
+    }),
   /** Opens a native file dialog and inserts its documents into `collection`; null when the user cancels. */
   mongoImport: (
     id: string,
@@ -660,6 +696,11 @@ export const api = {
       db,
       collection,
       format,
+      title: t(
+        format === "json"
+          ? "common.dialog.importJson"
+          : "common.dialog.importCsv",
+      ),
     }),
   /**
    * Applies edits of a find result one document at a time, by `_id`. Nothing changes when an `_id`
@@ -755,10 +796,20 @@ export const api = {
     invoke<void>("redis_flush_db", { id, db }),
   /** Opens a native save dialog and writes the keys under `prefix` (all when null) there; null when the user cancels. */
   redisExport: (id: string, db: string, prefix: string | null) =>
-    invoke<RedisExportReport | null>("redis_export", { id, db, prefix }),
+    invoke<RedisExportReport | null>("redis_export", {
+      id,
+      db,
+      prefix,
+      title: t("common.dialog.exportKeys"),
+    }),
   /** Opens a native file dialog and loads the chosen export; null when the user cancels. */
   redisImport: (id: string, db: string, overwrite: boolean) =>
-    invoke<RedisImportReport | null>("redis_import", { id, db, overwrite }),
+    invoke<RedisImportReport | null>("redis_import", {
+      id,
+      db,
+      overwrite,
+      title: t("common.dialog.chooseExport"),
+    }),
   /** `prefix` ends with ":" (a folder); "" counts the whole database. */
   redisCountKeys: (id: string, db: string, prefix: string) =>
     invoke<KeyCount>("redis_count_keys", { id, db, prefix }),

@@ -393,6 +393,7 @@ pub async fn mysql_rename_table(
 /// Writes the table to a file the user picks. `None` if they cancel. `request_id` names the
 /// export for `cancel_query`.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mysql_export_table(
     window: WebviewWindow,
     state: State<'_, AppState>,
@@ -401,6 +402,7 @@ pub async fn mysql_export_table(
     database: String,
     table: String,
     format: ExportFormat,
+    title: String,
 ) -> Result<Option<ExportReport>> {
     required(&request_id, "Request id")?;
     required(&database, "Database")?;
@@ -409,7 +411,7 @@ pub async fn mysql_export_table(
     // Before the dialog: the busy notice offers Cancel from the start.
     let job = state.runs.start(&request_id);
     let name = export_file_name(&table, format);
-    let Some(path) = pick_path(&window, "Export table", format.filter(), Some(name)).await? else {
+    let Some(path) = pick_path(&window, &title, format.filter(), Some(name)).await? else {
         return Ok(None);
     };
     mysql_tools::transfer::export_table(&pool, &database, &table, format, &path, &job)
@@ -421,6 +423,7 @@ pub async fn mysql_export_table(
 /// holds) to a file the user picks. `None` if they cancel. `request_id` names the export for
 /// `cancel_query`.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mysql_export_query(
     window: WebviewWindow,
     state: State<'_, AppState>,
@@ -429,6 +432,7 @@ pub async fn mysql_export_query(
     database: Option<String>,
     query: String,
     format: ResultFormat,
+    title: String,
 ) -> Result<Option<ResultExportReport>> {
     required(&request_id, "Request id")?;
     required(&query, "Query")?;
@@ -438,7 +442,7 @@ pub async fn mysql_export_query(
     let pool = state.session(&conn).await?.mysql()?.clone();
     let job = state.runs.start(&request_id);
     let name = format.file_name("result");
-    let Some(path) = pick_path(&window, format.title(), format.filter(), Some(name)).await? else {
+    let Some(path) = pick_path(&window, &title, format.filter(), Some(name)).await? else {
         return Ok(None);
     };
     let db = target_db(&conn, database.as_deref());
@@ -456,11 +460,12 @@ pub async fn mysql_import_pick(
     id: String,
     database: String,
     table: String,
+    title: String,
 ) -> Result<Option<ImportPick>> {
     required(&database, "Database")?;
     required(&table, "Table")?;
     let pool = pool(&state, &id).await?;
-    let Some(path) = pick_path(&window, "Choose a CSV file", CSV_FILES, None).await? else {
+    let Some(path) = pick_path(&window, &title, CSV_FILES, None).await? else {
         return Ok(None);
     };
     mysql_tools::transfer::import_pick(&pool, &database, &table, path)
