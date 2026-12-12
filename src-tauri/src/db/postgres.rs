@@ -12,7 +12,8 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::ops::Deref;
 use std::pin::pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -30,13 +31,19 @@ use super::mysql::{
 };
 use super::{
     CONNECT_TIMEOUT, Capped, FIELD_LIMIT, LIST_LIMIT, ObjectKind, ObjectNode, QueryResult,
-    float_value, int_value,
+    float_value, int_value, lock,
 };
 use crate::error::{AppError, Result};
 use crate::store::Connection;
 
 /// Connections a database's pool lends at most; the next borrower waits for one to come back.
 const POOL_SIZE: usize = 4;
+/// An idle connection unused this long is closed instead of lent: firewalls and servers drop
+/// quiet ones, and a pool per database would otherwise hold its connections until disconnect.
+const IDLE_MAX: Duration = Duration::from_secs(5 * 60);
+/// A quiet connection sends TCP keepalives after this long, so a path that silently dropped it
+/// shows up as closed (the OS default is two hours).
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(30);
 /// What a connection that comes back is reset with: `DISCARD ALL` (after ending a transaction
 /// left open, also one an error aborted), except that it keeps the statements the driver
 /// prepared for itself, which it would go on using. The statements the user's SQL prepared go
@@ -67,7 +74,27 @@ struct Inner {
 
 struct Pool {
     lent: Arc<Semaphore>,
-    idle: Mutex<Vec<Client>>,
+    /// With the time each came back.
+    idle: Mutex<Vec<(Client, Instant)>>,
+}
+
+impl Pool {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            lent: Arc::new(Semaphore::new(POOL_SIZE)),
+            idle: Mutex::default(),
+        })
+    }
+}
+
+/// Closes the idle connections unused for `IDLE_MAX`, and forgets the pools that are left with
+/// none and are not in use (a borrower, or one waiting to be, holds the pool), except `keep`.
+fn sweep(pools: &mut HashMap<String, Arc<Pool>>, keep: &str) {
+    pools.retain(|name, pool| {
+        let mut idle = lock(&pool.idle);
+        idle.retain(|(_, since)| since.elapsed() < IDLE_MAX);
+        name == keep || !idle.is_empty() || Arc::strong_count(pool) > 1
+    });
 }
 
 /// A connection borrowed from a pool. `release` gives it back; dropped instead, it closes.
@@ -85,11 +112,6 @@ impl Deref for Pooled {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    // A pool's lists stay consistent whatever a panicking holder did.
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 fn blank_to_none(s: Option<&str>) -> Option<&str> {
     s.map(str::trim).filter(|s| !s.is_empty())
 }
@@ -105,6 +127,7 @@ impl Db {
             .port(conn.port)
             .user(user)
             .connect_timeout(CONNECT_TIMEOUT)
+            .keepalives_idle(KEEPALIVE_IDLE)
             // Off is plain text, never upgraded behind the user's back; on fails without TLS.
             .ssl_mode(if conn.tls {
                 SslMode::Require
@@ -147,13 +170,8 @@ impl Db {
 
     fn pool(&self, database: &str) -> Arc<Pool> {
         let mut pools = lock(&self.0.pools);
-        let pool = pools.entry(database.to_owned()).or_insert_with(|| {
-            Arc::new(Pool {
-                lent: Arc::new(Semaphore::new(POOL_SIZE)),
-                idle: Mutex::default(),
-            })
-        });
-        Arc::clone(pool)
+        sweep(&mut pools, database);
+        Arc::clone(pools.entry(database.to_owned()).or_insert_with(Pool::new))
     }
 
     async fn take(
@@ -163,9 +181,10 @@ impl Db {
         permit: OwnedSemaphorePermit,
     ) -> Result<Pooled> {
         // One the server or the network dropped while it sat idle is left behind.
-        let idle = std::iter::from_fn(|| lock(&pool.idle).pop()).find(|c| !c.is_closed());
+        let idle = std::iter::from_fn(|| lock(&pool.idle).pop())
+            .find(|(c, since)| !c.is_closed() && since.elapsed() < IDLE_MAX);
         let client = match idle {
-            Some(client) => client,
+            Some((client, _)) => client,
             None => self.open(database).await?,
         };
         Ok(Pooled {
@@ -226,7 +245,7 @@ impl Pooled {
         }
         tokio::spawn(async move {
             if reset(&client).await.is_ok() {
-                lock(&pool.idle).push(client);
+                lock(&pool.idle).push((client, Instant::now()));
             }
             drop(permit);
         });
@@ -706,8 +725,9 @@ pub async fn describe_table(
     .await
 }
 
-/// The plan of one read statement from `EXPLAIN` without ANALYZE, which plans it without running
-/// it.
+/// The plan of one read statement from `EXPLAIN (COSTS OFF)` without ANALYZE, which plans it
+/// without running it. `COSTS OFF` leaves out the cost and row estimates: they come from the
+/// table statistics, and this serves the MCP server, which hands the plan to an AI agent.
 pub async fn explain_plan(db: &Db, database: Option<&str>, query: &str) -> Result<String> {
     if !exec::pageable(query) {
         return Err(AppError::Invalid(
@@ -715,7 +735,7 @@ pub async fn explain_plan(db: &Db, database: Option<&str>, query: &str) -> Resul
                 .into(),
         ));
     }
-    let sql = format!("EXPLAIN {}", exec::body(query));
+    let sql = format!("EXPLAIN (COSTS OFF) {}", exec::body(query));
     let rows = db
         .with(database, async |c| {
             c.query(&sql, &[]).await.map_err(|e| query_error(&e, &sql))
@@ -776,6 +796,23 @@ mod tests {
             "public".into(),
         );
         assert_eq!(cell(Some(&domain), Some("7")), json!(7));
+    }
+
+    #[test]
+    fn pools_nobody_uses_are_forgotten() {
+        let mut pools: HashMap<String, Arc<Pool>> = ["a", "b", "c"]
+            .into_iter()
+            .map(|name| (name.to_owned(), Pool::new()))
+            .collect();
+        // A borrower (or one waiting to be) holds its pool; the wanted one stays either way.
+        let borrowed = Arc::clone(&pools["b"]);
+        sweep(&mut pools, "c");
+        let mut left: Vec<_> = pools.keys().map(String::as_str).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["b", "c"]);
+        drop(borrowed);
+        sweep(&mut pools, "c");
+        assert_eq!(pools.len(), 1);
     }
 
     #[test]

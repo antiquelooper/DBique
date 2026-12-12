@@ -52,7 +52,9 @@ const MYSQL_TOOLS: [Tool; 3] = [
     },
 ];
 
-// EXPLAIN without ANALYZE only plans: the plan holds the query's own literals, never row values.
+// EXPLAIN (COSTS OFF) without ANALYZE only plans: the plan holds the query's own literals, never
+// row values, and COSTS OFF leaves out the planner's cost and row estimates, which come from the
+// table's statistics.
 const POSTGRES_TOOLS: [Tool; 4] = [
     Tool {
         name: "list_databases",
@@ -71,7 +73,7 @@ const POSTGRES_TOOLS: [Tool; 4] = [
     },
     Tool {
         name: "explain",
-        description: "Show how PostgreSQL would run a read statement (SELECT, WITH … SELECT, VALUES, TABLE), from EXPLAIN without ANALYZE, without running it.",
+        description: "Show how PostgreSQL would run a read statement (SELECT, WITH … SELECT, VALUES, TABLE), from EXPLAIN (COSTS OFF) without ANALYZE, without running it. The plan has no cost or row estimates.",
         arg: Some(("query", "One read statement.")),
     },
 ];

@@ -347,6 +347,8 @@ async fn connects_and_lists_databases_schemas_and_tables() {
         .await
         .unwrap();
     assert!(plan.contains("Scan"), "{plan}");
+    // The planner's estimates come from table statistics: not for the agent.
+    assert!(!plan.contains("cost=") && !plan.contains("rows="), "{plan}");
     assert!(
         postgres::explain_plan(pg, Some("shop"), "DELETE FROM orders")
             .await

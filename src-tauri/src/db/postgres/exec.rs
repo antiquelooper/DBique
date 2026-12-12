@@ -11,11 +11,9 @@ use tokio_postgres::types::Type;
 use tokio_postgres::{Client, SimpleQueryMessage};
 
 use super::{Db, cell, error_text, query_error};
-use crate::db::mysql::exec::{
-    Job, MAX_RESULT_SETS, Runs, ScriptOptions, ScriptResult, StatementOutcome, Status,
-};
+use crate::db::mysql::exec::{Job, Runs, ScriptOptions, ScriptResult, StatementOutcome, Status};
 use crate::db::protect::{self, PgTokenKind};
-use crate::db::{Paging, QueryResult, ROW_LIMIT, TotalKind, elapsed_ms};
+use crate::db::{Paging, QueryResult, RESULT_BYTE_LIMIT, ROW_LIMIT, TotalKind, elapsed_ms};
 use crate::error::{AppError, Result};
 use crate::store::{Connection, Kind};
 
@@ -91,25 +89,7 @@ pub async fn run_script(
         let ran = run_statement(&c, &job, sql, Some((options.page, size))).await;
         let elapsed_ms = elapsed_ms(started);
         let (outcome, go_on) = match ran {
-            Ok(mut result) => {
-                result.elapsed_ms = elapsed_ms;
-                let rows = result.rows.len();
-                let dropped = !result.columns.is_empty() && kept >= MAX_RESULT_SETS;
-                if dropped {
-                    result.rows.clear();
-                } else if !result.columns.is_empty() {
-                    kept += 1;
-                }
-                let outcome = StatementOutcome {
-                    status: Status::Ok,
-                    elapsed_ms,
-                    result: Some(result),
-                    rows,
-                    dropped,
-                    error: None,
-                };
-                (outcome, true)
-            }
+            Ok(result) => (StatementOutcome::ok(result, elapsed_ms, &mut kept), true),
             Err(Failure { error, cancelled }) => {
                 let cancelled = cancelled && job.cancelled();
                 let outcome = StatementOutcome {
@@ -227,24 +207,31 @@ pub(crate) async fn run_statement(
     );
     let mut rows = Vec::new();
     let mut more = false;
+    // Cell text taken so far; a row is taken whole, so the budget is checked before the next.
+    let mut bytes = 0;
+    let mut over_budget = false;
     let mut affected = 0;
     while let Some(message) = stream.next().await {
         match message.map_err(|e| Failure::new(&e, text))? {
-            SimpleQueryMessage::Row(_) if rows.len() == take => {
+            SimpleQueryMessage::Row(_) if rows.len() == take || bytes >= RESULT_BYTE_LIMIT => {
                 more = true;
-                // A page asked for one row more than it shows, so nothing else follows.
+                over_budget = bytes >= RESULT_BYTE_LIMIT;
+                // A page asked for one row more than it shows, so nothing else follows. Other
+                // statements are read to the end (an error can come after the rows), keeping no
+                // more rows.
                 if paging.is_some() {
                     break;
                 }
             }
-            SimpleQueryMessage::Row(row) => rows.push(
-                (0..row.len())
-                    .map(|i| {
-                        let value = row.try_get(i).map_err(|e| Failure::new(&e, text))?;
-                        Ok(cell(types.get(i), value))
-                    })
-                    .collect::<std::result::Result<_, Failure>>()?,
-            ),
+            SimpleQueryMessage::Row(row) => {
+                let mut cells = Vec::with_capacity(row.len());
+                for i in 0..row.len() {
+                    let value = row.try_get(i).map_err(|e| Failure::new(&e, text))?;
+                    bytes += value.map_or(0, str::len);
+                    cells.push(cell(types.get(i), value));
+                }
+                rows.push(cells);
+            }
             SimpleQueryMessage::CommandComplete(n) => affected = n,
             _ => {}
         }
@@ -258,8 +245,9 @@ pub(crate) async fn run_statement(
         return Ok(result);
     }
     result.rows = rows;
+    result.truncated = over_budget;
     match paging {
-        None => result.truncated = more,
+        None => result.truncated |= more,
         Some((page, size)) => {
             let before = page.saturating_mul(size);
             // The last page knows the total (an empty page far past the end does not).
@@ -268,7 +256,8 @@ pub(crate) async fn run_statement(
             result.paging = Some(Paging {
                 page,
                 page_size: size,
-                has_more: more,
+                // A page the byte budget cut short has rows no later page reaches.
+                has_more: more && !over_budget,
                 total,
                 total_kind: TotalKind::Exact,
             });
