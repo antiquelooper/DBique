@@ -4,7 +4,7 @@ A SQLite database is not a server but a single file. DBique opens that file as a
 
 ## Creating a SQLite connection
 
-1. Click **New connection** and choose **SQLite** as the engine. The General tab then shows only Name, Folder, Engine, and **Database file**.
+1. Click **New connection** and choose **SQLite** as the engine. The connection fields then show only Name, Folder, and **Database file**.
 2. Choose the file on the **Database file** row:
    - **Open…**: pick an existing file. The dialog lists `*.db`, `*.sqlite`, `*.sqlite3`, and `*.db3` files, and can switch to all files.
    - **New…**: creates an empty database file right away where you choose in the save dialog. If a file is already there, it is not emptied (even if you confirmed overwriting in the dialog): that file is used as it is.
@@ -12,7 +12,7 @@ A SQLite database is not a server but a single file. DBique opens that file as a
 3. If Name is empty, it gets the file's name without its extension.
 4. Click **Test** to open the file and check it, then **Save**.
 
-- The **SSH** tab is dimmed: the database is a file on this computer, so there is no server to tunnel to. The **Options** tab (Production, Read-only, Record query history) works as for the other engines.
+- The **SSH tunnel** section is dimmed and stays `Off`: the database is a file on this computer, so there is no server to tunnel to. The switches below it (Production, Read-only, Record query history) work as for the other engines.
 - Switching the engine to SQLite and back keeps what you typed in Host, Port, and the other fields. When you save a SQLite connection, the fields SQLite does not use are dropped.
 - There is no password, so nothing is stored in the operating system keyring.
 - A connections export file holds the path as it is. Imported on another computer, the connection works once the file is at the same path there. An imported SQLite connection with the same name and file as an existing one is skipped.
@@ -24,7 +24,7 @@ The path is not checked when you save (so a connection imported from another com
 ## Sidebar
 
 - Expanding the connection also expands its database `main`, the only one there is. Its tables and views follow in name order; SQLite's internal tables (`sqlite_…`) are left out.
-- Hovering over the connection shows the file's full path where other connections show `host:port`. The status bar and the bar above the editor show the file's name; hover over it for the full path.
+- Hovering over the connection shows the file's full path where other connections show `host:port`. The connection chip in the editor card header shows the file's name; hover over it for the full path.
 - Double-clicking a table or view opens a query tab with `SELECT * FROM "table" LIMIT 100;` and runs it.
 - The right-click menus have only the items every engine has: **New query tab**, **Edit**, **Duplicate**, **Delete**, and **Refresh** on the connection, **New query tab** and **Refresh** on `main`, **Open in tab** and **Copy name** on tables and views. There are no server tools (server info, process list, users, dump and restore, schema comparison), and no table info, export, import, or result editing: SQLite results are read-only.
 
@@ -52,7 +52,7 @@ DBique opens the database file for each run and closes it when the run ends, so 
 
 - Temporary tables (`CREATE TEMP TABLE`), files attached with `ATTACH`, and `PRAGMA` settings last only for the run that made them.
 - To use them, run them together: select the statements and run the selection, or use **Run all**.
-- A transaction still open when the run ends (a `BEGIN` with no `COMMIT`) is **rolled back**, and its changes are not saved. The Log says so, and the status bar shows `Transaction rolled back`. Run `BEGIN` through `COMMIT` in one run to keep the changes. When a statement inside a transaction fails and the run stops there, or you press **Stop**, the transaction is rolled back too.
+- A transaction still open when the run ends (a `BEGIN` with no `COMMIT`) is **rolled back**, and its changes are not saved. The Log says so, and the right end of the result toolbar shows `Transaction rolled back`. Run `BEGIN` through `COMMIT` in one run to keep the changes. When a statement inside a transaction fails and the run stops there, or you press **Stop**, the transaction is rolled back too.
 - Paging and **Count** also run the statement again on their own, so they cannot see a temporary table made by an earlier statement.
 
 ### Safety of a received file
@@ -62,7 +62,7 @@ A file whose schema holds names that are not valid UTF-8 is refused with an erro
 
 ## Production and Read-only
 
-The options on the connection's **Options** tab work as for the other engines ([Getting started](01-start.md)).
+The switches in the connection dialog (Production, Read-only, Record query history) work as for the other engines ([Getting started](01-start.md)).
 
 - **Production**: a confirmation appears before a statement that writes. Reading statements are `SELECT`, a `WITH` that does not write, `VALUES`, `EXPLAIN`, and `PRAGMA`s that only report (`table_info`, `index_list`, `foreign_key_list`, `integrity_check`, `user_version`, and the like). `PRAGMA name = value`, `PRAGMA name(value)`, `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, and `ANALYZE` count as writes, and so does anything DBique does not recognize. Query history is not recorded.
 - **Read-only**: writing statements are refused before they run, and the file itself is opened read-only, so SQLite refuses any write that would get past the check (files attached with `ATTACH` are read-only too). A database in WAL mode can be opened read-only only when its `-shm` file exists or its folder is writable.

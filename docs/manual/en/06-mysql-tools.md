@@ -100,7 +100,7 @@ Exports one database to a `.sql` file. The resulting file can be loaded again wi
 1. Right-click the database and choose **Dump…**.
 2. The `Dump name` options dialog appears. Decide using the table below, then click **Choose file…**. Clicking **Cancel** does nothing.
 3. A dialog asking where to save (`Save dump`) appears. The default file name is `database-name-date-time.sql` (UTC). Choose the location and name and save. Cancelling here also does nothing.
-4. The notice `Dumping "name"…` appears in a corner of the screen and the work proceeds. A large database can take a while, but you can do other things meanwhile. **Cancel** on the notice stops the dump and deletes the file it was writing; an earlier file of the same name is kept (`Cancelled. The file was not written.`).
+4. The notice `Dumping "name"…` appears in the bottom-right corner of the screen and the work proceeds. A large database can take a while, but you can do other things meanwhile. **Cancel** on the notice stops the dump and deletes the file it was writing; an earlier file of the same name is kept (`Cancelled. The file was not written.`).
 5. When it finishes, the notice changes to something like `Dumped "shop": 6 tables, 1 view, 6,231 rows, 474.7 KB in 1.2 s` and the line below shows the saved path. If triggers, procedures/functions, or events were included, their counts are shown too. The notice stays until you click the close button on its right (**Dismiss**).
 
 ### Options

@@ -16,7 +16,7 @@ DBique connects to a PostgreSQL server: you browse its databases, schemas, and t
 - Supported logins are passwords (SCRAM-SHA-256, MD5) and `trust`, which needs none. Client certificates are not supported, so a server that requires one refuses with its own error (`connection requires a valid client certificate`). If it asks for GSSAPI/Kerberos or SSPI, an error says the login is not supported. Give such users a password login (`scram-sha-256` or `md5`) in the server's `pg_hba.conf`.
 - With **TLS** off, the connection is not encrypted (DBique does not quietly switch to TLS the way psql's `prefer` does). With it on, the connection fails if the server does not offer TLS, and the server certificate is checked against the system's trusted roots or the CA file you chose. **Skip certificate verification** works as for the other engines ([Getting started](01-start.md)).
 - When the server refuses the connection (a wrong password, a database that does not exist, a `pg_hba.conf` rule), you see the server's own error message. The password never appears in errors.
-- The **SSH** and **Options** tabs work as for MySQL. Switching the engine away and back keeps what you typed.
+- The **SSH tunnel** section and the switches below it (Production, Read-only, Record query history) work as for MySQL. Switching the engine away and back keeps what you typed.
 
 ## Sidebar
 
@@ -63,13 +63,13 @@ A PostgreSQL connection cannot move to another database, so DBique keeps separat
 - Each database gets up to 4 connections. When all 4 are busy, the next task waits until one is free. Expanding many databases opens that many more server connections (number of databases × up to 4). A connection unused for more than 5 minutes is closed (checked while you use the app), and a quiet connection sends a TCP keepalive after 30 seconds so a connection a firewall dropped silently is noticed.
 - A run keeps one connection from start to end, so `BEGIN … COMMIT`, temporary tables, and `SET` carry through one run. A long query does not block the sidebar, which uses another connection.
 - When a run ends, its connection is reset (`DISCARD ALL`), so `SET`, temporary tables, and prepared statements (`PREPARE`) do not carry over to the next run. To use them together, select the statements and run the selection, or use **Run all**.
-- A transaction still open when the run ends (a `BEGIN` with no `COMMIT`, or a transaction stopped by an error) is **rolled back**, and its changes are not saved. The Log says so, and the status bar shows `Transaction rolled back`. Run `BEGIN` through `COMMIT` in one run to keep the changes. A run you **Stop** has its transaction rolled back too.
+- A transaction still open when the run ends (a `BEGIN` with no `COMMIT`, or a transaction stopped by an error) is **rolled back**, and its changes are not saved. The Log says so, and the right end of the result toolbar shows `Transaction rolled back`. Run `BEGIN` through `COMMIT` in one run to keep the changes. A run you **Stop** has its transaction rolled back too.
 - Paging and **Count** also run the statement again on their own, so they cannot see a temporary table made by an earlier statement.
 - A connection dropped by a server restart or a network failure is thrown away and replaced the next time it is needed. **Disconnect** closes the connections of every database. There is one SSH tunnel per connection, and all its database connections go through it.
 
 ## Production and Read-only
 
-The options on the connection's **Options** tab work as for the other engines ([Getting started](01-start.md)).
+The switches in the connection dialog (Production, Read-only, Record query history) work as for the other engines ([Getting started](01-start.md)).
 
 - **Production**: a confirmation appears before a statement that writes. Reading statements are `SELECT` (without `INTO`, `FOR UPDATE`, or `FOR SHARE`), a `WITH` that does not write, `VALUES`, `TABLE`, `SHOW`, and `EXPLAIN` (`EXPLAIN ANALYZE` counts as the statement it explains). `SET`, `RESET`, `DO`, `CALL`, `COPY`, `LISTEN`, `NOTIFY`, `VACUUM`, `ANALYZE`, `LOCK`, `PREPARE`, and `EXECUTE` count as writes, and so does anything DBique does not recognize. Query history is not recorded.
 - **Read-only**: writing statements are refused before they run. The connections are opened read-only as well (`default_transaction_read_only=on`), so the server refuses a write that gets past the check (calling a function that changes data from a `SELECT`, for example). This guards against mistakes, not against intent: changing the setting within a run, as in `SELECT set_config('default_transaction_read_only', 'off', false)`, lifts it for the rest of that run (it is back on for the next run). If writes must be impossible, connect as a user that can only read.

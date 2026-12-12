@@ -10,6 +10,7 @@ On the left is the connection tree.
 
 - The `Connections` row at the top has three buttons: **New connection** (`+`), **New folder**, and **Refresh** (refresh everything).
 - Folders and connections appear as a tree. Each connection carries its engine logo (MySQL, PostgreSQL, SQLite, MongoDB, Redis), and hovering over it shows `host:port` (for SQLite, the path of its database file). The dot at the bottom right of a connection's logo shows its state: **green** means connected, **red** means the connection failed (the server stopped or the network dropped), and hovering adds `· Connected` / `· Connection failed`. Connected servers are checked every 30 seconds, and right away when an action fails. Using a red connection again reconnects, and it turns green once that works. DBique connects the first time you expand a connection or run a query on it, so there is no dot before that.
+- A Production connection's row carries a soft red `PROD` tag ("Production protection" in [Getting started](01-start.md)).
 - A connection's context menu connects and disconnects it yourself. With no dot it shows **Connect**, with a red dot **Reconnect**, and with any dot **Disconnect**. Disconnecting clears the dot and the error, collapses the connection, and stops its Redis monitor and subscriptions; a query that is running still finishes. Expanding the connection or running a query connects again.
 - The path of the tab you are looking at (folders, connection, database, schema for PostgreSQL, table) is shown in bold, its deepest row with a gray background, and the other rows are dimmed. A dimmed row turns clear again when you hover over it. When you show another tab, the sidebar expands that tab's path and scrolls to its row. Rows you collapse yourself stay collapsed until you show another tab.
 - Clicking a connection makes it the current connection and expands its database list. Clicking a database expands its list of tables (or collections) and moves the connection's query tab to that database. A tab opened from a table or collection keeps that table's database: while you look at one, the click only expands the tree. From another connection's tab, the click shows that connection's plain query tab, or opens a new one. A connection keeps one database expanded: expanding another one collapses the first, and expanding it again shows the rows you had open below it.
@@ -26,12 +27,12 @@ On the left is the connection tree.
 
 Tabs stack at the top right of the sidebar, like in a browser. Tabs of all connections are in one row, and picking a tab switches to that connection.
 
-| Tab type    | Shows                                                    | Contents                                                                                                                                                                                                                                                                  |
-| ----------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Query tab   | Engine logo, title, current DB                           | The query editor and its results. The title is the connection name; if you open more tabs on the same connection they are numbered `name 2`, `name 3`. A tab opened by double-clicking a table or collection is titled with that name. Redis tabs show the DB like `db3`. |
-| Key tab     | Type badge, `key name \| connection \| dbN`              | Views and edits the value of one Redis key. A preview tab has an italic title.                                                                                                                                                                                            |
-| Compare tab | `left ↔ right`                                           | The result of a MySQL schema comparison. See [MySQL tools](06-mysql-tools.md).                                                                                                                                                                                            |
-| Panel tab   | Engine logo, panel name, DB (or connection name if none) | Screens opened from the right-click menu, such as server status, process list, indexes, and schema analysis. See "Panel tabs" below.                                                                                                                                      |
+| Tab type    | Shows                                                    | Contents                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Query tab   | Engine logo, title, current DB                           | The query editor and its results. A tab with no name is titled `Query` (`쿼리` in a Korean UI); if you open more tabs on the same connection they are numbered `Query 2`, `Query 3`. A tab opened by double-clicking a table or collection is titled with that name. A Production connection's tab gets a small red dot on its engine logo (the tab itself does not turn red). Redis tabs show the DB like `db3`. |
+| Key tab     | Type badge, `key name \| connection \| dbN`              | Views and edits the value of one Redis key. A preview tab has an italic title.                                                                                                                                                                                                                                                                                                                                    |
+| Compare tab | `left ↔ right`                                           | The result of a MySQL schema comparison. See [MySQL tools](06-mysql-tools.md).                                                                                                                                                                                                                                                                                                                                    |
+| Panel tab   | Engine logo, panel name, DB (or connection name if none) | Screens opened from the right-click menu, such as server status, process list, indexes, and schema analysis. See "Panel tabs" below.                                                                                                                                                                                                                                                                              |
 
 - **Closing a tab**: click the tab's `×` button, middle-click the tab, or press `Ctrl+W`. When you close the tab you are viewing, the tab to its right is shown, or the one to the left if there is none on the right. With no tabs at all, an empty screen with `No open tabs.` and a **New query tab** button appears. To close several tabs at once, see "Tab context menu" below.
 - **New query tab**: the `+` button (**New query tab**) at the end of the tab bar opens one more query tab on the current connection. It is disabled when no connection is selected.
@@ -42,12 +43,9 @@ Tabs stack at the top right of the sidebar, like in a browser. Tabs of all conne
 - The DB of a Redis query tab moves independently of the sidebar's DB. A new query tab opens with the sidebar's DB. See "Query tab DB vs. sidebar DB" in [Redis key browser](05-redis.md).
 - When there are many tabs, they shrink in width and then scroll horizontally. You can also scroll the row sideways with the mouse wheel.
 - Deleting a connection also closes its tabs (including panel, key, and compare tabs).
-- A tab shows only its name (the table, collection, or key, or the connection when it has no name). For the query tab you are looking at, the connection and DB appear on the right of the run bar under the tab strip; for other tabs, hover to see them in a tooltip. When several tabs share a name, a dim DB (or connection) is added next to each to tell them apart. The tab list (`⌄`) shows the connection and DB for every entry.
+- A tab shows only its name (the table, collection, or key, or `Query` when it has no name). For the query tab you are looking at, the connection and DB appear in the chips of the editor card header under the tab strip; for other tabs, hover to see them in a tooltip. When several tabs share a name, a dim DB (or connection) is added next to each to tell them apart. The tab list (`⌄`) shows the connection and DB for every entry.
 
-At the end of the tab bar (to the right of `+` and `▾`) there are two buttons.
-
-- **Run**: shown only on query tabs. Runs the query or the selected part (`Ctrl+Enter`).
-- **AI**: opens and closes the AI panel on the right. Its open state is remembered.
+At the end of the tab bar (to the right of `+` and `▾`) is the **AI** button. It opens and closes the AI panel on the right, and its open state is remembered. The Run button is not in the tab bar but in the header of the query editor card (see "Editor" below).
 
 ### Tab context menu
 
@@ -96,24 +94,34 @@ When you close the window, the open tabs can be saved and reopened the next time
 
 The upper part of a query tab is the query editor. You type SQL for MySQL, JSON for MongoDB, and plain text mode for Redis. How to write queries is described in [Running queries](03-query.md).
 
+The editor sits in a rounded card, and one header row on the card holds:
+
+- On the left: the **connection chip** (engine icon and connection name), the **database chip**, and the connection badges (`PROD`, `RO`, `SSH`). Hovering over the connection chip shows the engine and `host:port` (for SQLite, the database file's path).
+- On the right: the icon buttons **Run all**, **Explain**, **Continue on errors**, and **History**, and at the very end the **Run** button (a play icon and the word). Hover over an icon to see its name and shortcut. While a query runs, the **Run** spot becomes a red **Stop**.
+- A Redis tab (CLI) uses the same header but has no **Run** button.
+
 ## Results area
 
 Below the editor is the results area. MySQL and Redis show a table (grid), and MongoDB shows a document view. Before anything runs you see the hint `Press Ctrl+Enter to run the query, or the selected part of it.` How to read results is described in [Viewing results](04-results.md).
 
-## Status bar
+## Run status
 
-The line at the very bottom of a query tab.
+There is no status bar at the bottom of the screen. The run status appears at the right end of the toolbar above the results (for a Redis tab, the CLI toolbar).
 
-| Situation                | Shows                                                         |
-| ------------------------ | ------------------------------------------------------------- |
-| Not run yet              | `Ready`                                                       |
-| Running                  | `Running…`                                                    |
-| Failed                   | `Failed` (details are in the error box in the results area)   |
-| Query succeeded          | `N rows` (or `1 row`), and the elapsed time `N ms`            |
-| Change succeeded         | `N affected`, and the elapsed time                            |
-| Result exceeds 1000 rows | A yellow warning `Truncated: only the first N rows are shown` |
+| Situation                | Shows                                                                |
+| ------------------------ | -------------------------------------------------------------------- |
+| Not run yet              | `Ready` (Redis tabs only)                                            |
+| Running                  | `Running…`                                                           |
+| Failed                   | `Failed` (details are in the error box in the results area)          |
+| Stopped                  | `Cancelled`                                                          |
+| Query succeeded          | `N rows` (or `1 row`), and the elapsed time `N ms`                   |
+| Change succeeded         | `N affected`, and the elapsed time                                   |
+| Transaction undone       | `Transaction rolled back`                                            |
+| Result can be edited     | `Editable` or `Read-only`                                            |
+| Log tab                  | The number of statements, the number that failed, and the total time |
+| Result exceeds 1000 rows | A yellow warning `Truncated: only the first N rows are shown`        |
 
-The engine and `host:port` are shown at the right end (for SQLite, the database file's name; hover over it for the full path).
+The engine and `host:port` are in the tooltip of the connection chip in the editor card header (for SQLite, the database file's path).
 
 ## AI panel
 

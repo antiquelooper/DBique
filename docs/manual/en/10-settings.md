@@ -14,7 +14,7 @@ In the Settings screen you change the look of the screen (Appearance), shortcuts
 You can find a setting by a word, without knowing where it is.
 
 - While the Settings screen is open, `Ctrl+F` takes you to the search box (find in results does not run). You can also click the box.
-- As you type, only the matching settings of all sections remain, gathered under headings such as `Appearance › Font`. The matching text gets a light blue background. You can change a value right there.
+- As you type, only the matching settings of all sections remain, gathered under headings such as `Appearance › Font`. The matching text gets a light gray background. You can change a value right there.
 - The search looks at setting names, descriptions, and group names, ignoring case. With several words separated by spaces, only settings that contain all of them remain (for example `font editor`). Shortcuts are also found by action name and current key (for example `ctrl+w`), and the AI by provider name (for example `claude`). Clicking an AI provider opens the AI section with that provider picked.
 - In the section list, a section with matching settings shows their number next to it, and a section with none is dimmed. Clicking a section clears the search and goes to that section.
 - Turn on **Modified only** to keep only the settings that differ from the defaults. It works without a search word too, so you can see at a glance what you have changed.
@@ -23,7 +23,7 @@ You can find a setting by a word, without knowing where it is.
 
 ## Settings that differ from the default
 
-A setting that differs from its default has a blue bar at the left end of its line. In the Appearance section (language, theme, restore tabs on startup, font family, and each font size), hovering over that line shows **Reset to default**, which returns just that setting to its default. For shortcuts, use the **Reset** on each line.
+A setting that differs from its default has a small amber dot at the left of its line. In the Appearance section (language, theme, restore tabs on startup, font family, and each font size), hovering over that line shows **Reset to default**, which returns just that setting to its default. For shortcuts, use the **Reset** on each line.
 
 ## Appearance section
 
@@ -59,13 +59,13 @@ For what is saved and what to watch out for, see "Saving and restoring tabs" in 
 
 One font name is set for the whole app, and sizes are set separately per area.
 
-| Size item                          | Scope                                                      |
-| ---------------------------------- | ---------------------------------------------------------- |
-| Interface (toolbar, tabs, dialogs) | The basic screen: toolbar, tabs, status bar, dialogs, etc. |
-| Sidebar                            | The connection tree on the left                            |
-| Query editor                       | The query editor                                           |
-| Results and key view               | Result grids, the MongoDB document view, Redis key tabs    |
-| AI panel                           | The AI panel on the right                                  |
+| Size item                          | Scope                                                              |
+| ---------------------------------- | ------------------------------------------------------------------ |
+| Interface (toolbar, tabs, dialogs) | The basic screen: toolbar, tabs, editor card header, dialogs, etc. |
+| Sidebar                            | The connection tree on the left                                    |
+| Query editor                       | The query editor                                                   |
+| Results and key view               | Result grids, the MongoDB document view, Redis key tabs            |
+| AI panel                           | The AI panel on the right                                          |
 
 1. Clicking the **Font family** box shows the list of fonts installed on this computer, and typing filters the list. Monospace (`monospace` marked) fonts come first, then the other fonts. Choose from the list. You can also type a name that is not installed, but that font is not applied and the default font is used instead.
 2. In the lines below it, choose a size (9px ~ 32px) for each area.

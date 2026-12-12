@@ -17,7 +17,7 @@ When you run a query, the result appears in the results area below the editor. M
 - Right-clicking a cell or column header in a result table opens a menu with copy formats, filter by value, follow a foreign key, generate SQL, and so on. These are available on MySQL results. See [MySQL tools](06-mysql-tools.md).
 - Numbers are right-aligned (also numeric columns that arrive as text, such as BIGINT and DECIMAL). Objects and arrays are shown as one-line JSON.
 - A value that is too long (over 500 characters) shows only its beginning in the cell, shortened with `…`. The double-click popup and copy contain the whole value.
-- If a Redis result exceeds 1000 rows, only the first 1000 are shown and a warning appears in the status bar. A MySQL `SELECT` is fetched in pages instead of being cut off at 1000 rows (see "Multiple results and paging" below). Even for a very large result, only the visible part is drawn, so it does not slow down.
+- If a Redis result exceeds 1000 rows, only the first 1000 are shown and a warning appears at the right end of the result toolbar. A MySQL `SELECT` is fetched in pages instead of being cut off at 1000 rows (see "Multiple results and paging" below). Even for a very large result, only the visible part is drawn, so it does not slow down.
 - A change statement (`INSERT`, `UPDATE`, `DELETE`, etc.) shows `Statement executed, N rows affected.` instead of a table.
 
 ### How MySQL values are shown
@@ -48,7 +48,7 @@ When you run two or more statements (`Run all`, or running a selection that cont
 
 - Each statement that returned rows gets its own **Result 1**, **Result 2**… tab. Hovering over a tab shows its statement. A statement with no table, such as `INSERT` or `UPDATE`, has no tab and appears only in the **Log**.
 - The last **Log** tab shows the statements you ran (with very many, the first 500 lines are drawn and a **Show more** button adds 500 at a time), one line each in order: number, statement, result (`50 rows`, `3 affected`, `OK`, `Failed`, `Cancelled`, `Skipped`), and elapsed time. Failed lines are shown in red with the server's error message attached. Clicking `N rows` on a line that returned rows takes you to that result tab.
-- By default it **stops at the first error**. The remaining statements are recorded as `Skipped` in the Log, and the result tabs so far remain. For a run that ended with an error or a stop, the Log tab opens first and a red dot is placed next to the tab. If you turn on **Continue on errors** in the ▾ menu next to **Run**, only the statement that errored is marked as failed and execution continues.
+- By default it **stops at the first error**. The remaining statements are recorded as `Skipped` in the Log, and the result tabs so far remain. For a run that ended with an error or a stop, the Log tab opens first and a red dot is placed next to the tab. If you turn on the **Continue on errors** icon in the editor card header, only the statement that errored is marked as failed and execution continues.
 - At most 20 result tabs are created; for statements after that, only the row count appears in the Log.
 - When you run just one statement, the result appears without tabs, and an error appears in a red box as usual.
 - When you move to another result tab or run again, and the current result has unapplied edits, it first asks whether it is OK to discard them.
@@ -164,7 +164,7 @@ Choose **CSV**, **JSON**, or **Excel (.xlsx)** from `Export ▾` in the tool row
 
 In the MySQL grid and the MongoDB document view you can edit values and delete rows or documents directly. Your edits are **not saved immediately**; they pile up, and after you confirm the statements to run, they are applied all at once.
 
-- If the result can be edited, the status bar shows `Editable`; otherwise `Read-only`. Hovering over `Read-only` shows the reason.
+- If the result can be edited, the right end of the result toolbar shows `Editable`; otherwise `Read-only`. Hovering over `Read-only` shows the reason.
   - MySQL: the result must come from a single table, and all of that table's primary key columns must be in the result. Results with a JOIN, results with only computed columns, and tables or views without a primary key are read-only. A computed column (`COUNT(*)`, etc.) cannot be edited by itself.
   - MongoDB: the result must be from a `find` whose collection is known (without projection) or an aggregate that outputs documents as they are, and each document must have an `_id`.
 - **Editing**: double-click a cell, select a cell and press Enter, or just start typing. Enter confirms and Esc cancels. An edited cell turns yellow, and the mark disappears if you restore the original value.
@@ -182,7 +182,7 @@ In the MySQL grid and the MongoDB document view you can edit values and delete r
 
 ## Error display
 
-When a query fails, a red box appears in the results area and the status bar shows `Failed`. The bold title of the box is the kind of error, and below it is the message the server gave.
+When a query fails, a red box appears in the results area and the right end of the result toolbar shows `Failed`. The bold title of the box is the kind of error, and below it is the message the server gave.
 
 | Title            | Meaning                                                                                            |
 | ---------------- | -------------------------------------------------------------------------------------------------- |

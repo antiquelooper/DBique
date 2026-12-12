@@ -6,16 +6,18 @@ Type a query in the editor of a query tab and run it. The query format differs b
 
 The shortcuts in the table are the defaults and can be changed in **Settings → Keyboard** ([Settings](10-settings.md)). When you change one, the keys shown in button tooltips and menus change too.
 
-| Action                     | How                                                                               |
-| -------------------------- | --------------------------------------------------------------------------------- |
-| Run                        | `Ctrl+Enter` or the **Run** button in the toolbar                                 |
-| Run only the selected part | Drag to select the part in the editor, then run                                   |
-| Run all statements         | `Ctrl+Shift+Enter` or **Run all** in the **▾** menu next to **Run**               |
-| Show the execution plan    | `Ctrl+Shift+E` or **Explain current** in the **▾** menu                           |
-| Keep going after errors    | Turn on **Continue on errors** in the **▾** menu. The setting is remembered       |
-| Stop a running query       | The **■ Stop** button that appears in place of **Run** while running, or `Ctrl+.` |
-| Format the query           | `Alt+Shift+F` or **Format query** in the editor's right-click menu                |
-| Open/close history         | The **History** button in the toolbar or `Ctrl+H` (see "Query history" below)     |
+| Action                     | How                                                                                                     |
+| -------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Run                        | `Ctrl+Enter` or the **Run** button at the right end of the editor card header                           |
+| Run only the selected part | Drag to select the part in the editor, then run                                                         |
+| Run all statements         | `Ctrl+Shift+Enter` or the **Run all** icon in the header                                                |
+| Show the execution plan    | `Ctrl+Shift+E` or the **Explain** icon in the header (puts `EXPLAIN` in front of the current statement) |
+| Keep going after errors    | Turn on the **Continue on errors** icon in the header. The setting is remembered                        |
+| Stop a running query       | The red **■ Stop** button that appears in place of **Run** while running, or `Ctrl+.`                   |
+| Format the query           | `Alt+Shift+F` or **Format query** in the editor's right-click menu                                      |
+| Open/close history         | The **History** icon in the header or `Ctrl+H` (see "Query history" below)                              |
+
+The icons in the header have no text; hover over one to see its name and shortcut.
 
 - **MySQL** runs the editor text one statement at a time, split on `;`. A `;` inside strings (`'…'`, `"…"`), backticks, and comments (`-- `, `#`, `/* */`) does not split statements, and you can change the delimiter with a line such as `DELIMITER $$`, so you can paste procedures as they are.
   - `Ctrl+Enter` runs **only the statement under the cursor**. The statement that will run is lightly highlighted in the editor so you know in advance. With the cursor on a blank line or comment between statements, it is the statement just above; before the first statement, it is the first statement.
@@ -29,9 +31,9 @@ The shortcuts in the table are the defaults and can be changed in **Settings →
 - **SQLite** runs like MySQL, statement by statement on one connection, with SQLite's own rules (no `#` comments, no `DELIMITER`; a `CREATE TRIGGER … BEGIN … END;` is one statement). **Explain current** shows `EXPLAIN QUERY PLAN`. Each run opens the database file anew, so see [SQLite](12-sqlite.md) for what does and does not carry over between runs.
 - **PostgreSQL** runs like MySQL, statement by statement on one connection, with PostgreSQL's own rules (a `;` inside a dollar quote such as `$$…$$` does not split, so function bodies can be pasted as they are). It connects to each database separately and resets the connection after each run, so see [PostgreSQL](13-postgres.md) for what carries over between runs.
 - **Redis** has no editor. The query tab is a command line (CLI) and there is no Run button. See the "Redis" section below.
-- While running, the status bar shows `Running…` and the **Run** button turns into **Stop**.
-- Queries run in the current DB. The current DB is shown in small text next to the tab title, and changes when you click a database in the sidebar. A tab opened from a table or collection is tied to that database: a click does not move it, only MySQL `USE` or MongoDB `use` does (for Redis it is set per tab; see [Redis key browser](05-redis.md)). If nothing has been chosen, the connection's default Database is used.
-- MySQL results are fetched from the server one page at a time (100 rows by default) and paged through ([Viewing results](04-results.md)). MongoDB `find` and `aggregate` are also fetched one page at a time (100 documents by default). Statements that cannot be paged (MySQL `SHOW`, `EXPLAIN`, `CALL`, etc.; other MongoDB commands such as `count`) and Redis fetch at most 1000 rows (1000 documents for MongoDB), and if there are more, the status bar shows `Truncated: only the first N rows are shown`. Use `LIMIT` or conditions to fetch only what you need.
+- While running, `Running…` appears at the right end of the result toolbar and the **Run** button turns into a red **Stop**. The Run all, Explain, and Continue on errors icons are disabled; the History icon stays usable.
+- Queries run in the current DB. The current DB is shown in the database chip of the editor card header, and changes when you click a database in the sidebar. A tab opened from a table or collection is tied to that database: a click does not move it, only MySQL `USE` or MongoDB `use` does (for Redis it is set per tab; see [Redis key browser](05-redis.md)). If nothing has been chosen, the connection's default Database is used.
+- MySQL results are fetched from the server one page at a time (100 rows by default) and paged through ([Viewing results](04-results.md)). MongoDB `find` and `aggregate` are also fetched one page at a time (100 documents by default). Statements that cannot be paged (MySQL `SHOW`, `EXPLAIN`, `CALL`, etc.; other MongoDB commands such as `count`) and Redis fetch at most 1000 rows (1000 documents for MongoDB), and if there are more, the right end of the result toolbar shows `Truncated: only the first N rows are shown`. Use `LIMIT` or conditions to fetch only what you need.
 
 ## Double-clicking tables and collections
 
@@ -59,7 +61,7 @@ LIMIT 50;
 ```
 
 - You can write several statements at once and run them one at a time or all together using the methods above. With two or more statements, each gets its own result tab.
-- **`USE <db>` changes this tab's database.** When it succeeds, the database name next to the tab title changes, and later statements in the same script and later runs use that database. The name may be in backticks (`` `my db` ``). A result remembers the database it ran in, so paging and Count use that database even if a `USE` came later.
+- **`USE <db>` changes this tab's database.** When it succeeds, the name in the database chip changes, and later statements in the same script and later runs use that database. The name may be in backticks (`` `my db` ``). A result remembers the database it ran in, so paging and Count use that database even if a `USE` came later.
 - If a statement such as `SELECT` produces a result table, it is shown as a grid; statements such as `INSERT`, `UPDATE`, and `DELETE` show `Statement executed, N rows affected.`
 - Statements that change data run immediately without confirmation. Always check the condition (`WHERE`) before running.
 - How values are displayed is described in [Viewing results](04-results.md).
@@ -128,7 +130,7 @@ db.users.deleteMany({ minor: true });
 
 The second argument of `updateOne`/`updateMany` must contain an operator such as `$set` (or an aggregation pipeline array). Writing `{ age: 32 }` without an operator would replace the whole document, so you get an error telling you to use `replaceOne`. Conversely, the new document of `replaceOne` must not contain operators. `deleteOne`/`deleteMany` require a filter (`{}` counts).
 
-The number of affected documents appears in the status bar as `N affected`.
+The number of affected documents appears at the right end of the result toolbar as `N affected`.
 
 ### Indexes and other commands
 
@@ -145,7 +147,7 @@ use shop
 
 - If you give no name, `createIndex` names the index like the shell does, in the form `email_1` or `a_1_b_-1`.
 - With `db.runCommand({ … })` you can send any other database command the server understands (a single string such as `db.runCommand("ping")` works too).
-- **`use <db>` changes this tab's database.** The database name next to the tab title changes, and later statements in the same script also run in that database. A result remembers the database it ran in, so even if another `use` came later, paging fetches from the same database.
+- **`use <db>` changes this tab's database.** The name in the database chip changes, and later statements in the same script also run in that database. A result remembers the database it ran in, so even if another `use` came later, paging fetches from the same database.
 - `show dbs` shows the list of databases, and `show collections` the collections of the current database, as documents.
 
 ### Writing values
@@ -182,7 +184,7 @@ A statement starting with `{` is read as one command document. **The first key i
 { "insert": "users", "documents": [{ "name": "Kim", "age": 31 }] }
 ```
 
-The `insert`, `update`, and `delete` commands show the affected count in the status bar. Other commands, such as `{ "create": "equipment" }` to create a collection, can be sent too. A response that is not a document (such as `{"ok": 1}`) is shown as a single document.
+The `insert`, `update`, and `delete` commands show the affected count at the right end of the result toolbar. Other commands, such as `{ "create": "equipment" }` to create a collection, can be sent too. A response that is not a document (such as `{"ok": 1}`) is shown as a single document.
 
 ### Paging and the total document count
 
@@ -303,7 +305,7 @@ The editor suggests names from the schema. A list appears as you type, and what 
 | Inside `INSERT INTO t (`                                          | `t`'s columns                                                                                                                            |
 | `SELECT`, `WHERE`, `ON`, `ORDER BY`, `GROUP BY`, `HAVING`, `SET`  | Columns of the tables in that statement's `FROM` clause, keywords, and functions (inserted in lowercase if you are writing in lowercase) |
 
-- The current DB is the database shown next to the tab title. To pick tables from another DB, write `db.` in front.
+- The current DB is the database shown in the database chip. To pick tables from another DB, write `db.` in front.
 - Names with spaces or special characters, or reserved words, are inserted wrapped in backticks (`` ` ``).
 - No suggestions appear inside strings (`'…'`) or comments.
 
@@ -335,7 +337,7 @@ For MySQL, at most 2000 tables and 50,000 columns per database are fetched. Beyo
 
 ## Query history
 
-Statements run in query tabs are recorded per connection. Open and close the history panel to the right of the editor with the **History** button in the toolbar or `Ctrl+H` (it also works inside the editor). Drag the border to adjust its width.
+Statements run in query tabs are recorded per connection. Open and close the history panel to the right of the editor with the **History** icon in the editor card header or `Ctrl+H` (it also works inside the editor). Drag the border to adjust its width.
 
 ![Query history panel: a list by date and a preview of the chosen statement](../images/query-history.png)
 
