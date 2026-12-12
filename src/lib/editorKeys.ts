@@ -56,7 +56,7 @@ export function bindEditorKeys(
           id: `dbique.${id}`,
           label: t(ACTIONS[id].label),
           keybindings: keybinding === null ? [] : [keybinding],
-          // Format is in the right-click menu, beside Monaco's Cut/Copy/Paste; the rest are on the editor bar.
+          // Format is in the right-click menu, beside Monaco's Cut/Copy/Paste; the rest are in the editor card's header.
           ...(id.endsWith(".format") && {
             contextMenuGroupId: "1_modification",
           }),

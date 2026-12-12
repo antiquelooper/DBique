@@ -5,6 +5,7 @@ export const en = {
   "run.runAll": "Run all",
   "run.explain": "Explain current",
   "run.continueOnError": "Continue on errors",
+  "run.stop": "Stop",
   "run.stopTip": "Stop the running query",
   "run.explainOne": "Select a single statement to explain.",
   "run.explainNo":
@@ -79,6 +80,7 @@ export const ko: Record<keyof typeof en, string> = {
   "run.runAll": "모두 실행",
   "run.explain": "현재 문장 EXPLAIN",
   "run.continueOnError": "오류가 나도 계속",
+  "run.stop": "중지",
   "run.stopTip": "실행 중인 쿼리를 중지합니다",
   "run.explainOne": "EXPLAIN할 문장 하나만 선택하세요.",
   "run.explainNo":

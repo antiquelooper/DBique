@@ -44,7 +44,7 @@ export interface Connection {
   tlsSkipVerify?: boolean;
   /** MongoDB only: use mongodb+srv://. */
   srv: boolean;
-  /** Writes ask first, tabs and the status bar turn red, MONITOR is refused. Panels refresh at most every 10 s. */
+  /** Writes ask first, a PROD tag marks it and a red dot its tabs, MONITOR is refused. Panels refresh at most every 10 s. */
   production: boolean;
   /** The backend refuses writes. */
   readOnly: boolean;

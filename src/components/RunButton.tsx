@@ -1,13 +1,15 @@
+import type { ReactNode } from "react";
 import { useT } from "../lib/i18n";
 import { editorAction, tip, useKeymap } from "../lib/keymap";
 import type { EngineRunner } from "../lib/run";
 import type { Kind } from "../lib/types";
-import { IconButton } from "./Icon";
+import { Icon, IconButton } from "./Icon";
 
 /**
- * The editor bar's run controls: Run (the statement under the caret
- * or the selection), Run all, Explain and the Continue on errors toggle, one icon each. While
- * something runs and the engine can stop it, Run is a Stop button.
+ * The editor header's run controls: Run all, Explain and the Continue on errors toggle as icons,
+ * then `children` (the History toggle), then the one primary button: Run (the statement under
+ * the caret or the selection). While something runs and the engine can stop it, Run is a red
+ * Stop button of the same width.
  */
 export function RunButton({
   kind,
@@ -19,6 +21,7 @@ export function RunButton({
   onExplain,
   onStop,
   onToggleContinue,
+  children,
 }: {
   kind: Kind;
   runner: EngineRunner;
@@ -29,25 +32,12 @@ export function RunButton({
   onExplain: () => void;
   onStop: () => void;
   onToggleContinue: () => void;
+  children?: ReactNode;
 }) {
   const t = useT();
   useKeymap();
   return (
     <>
-      {running && runner.cancel ? (
-        <IconButton
-          icon="stop"
-          label={tip(t("run.stopTip"), editorAction(kind, "stop"))}
-          onClick={onStop}
-        />
-      ) : (
-        <IconButton
-          icon="play"
-          label={tip(t("run.runTip"), editorAction(kind, "run"))}
-          disabled={running}
-          onClick={onRun}
-        />
-      )}
       {runner.scripts && (
         <>
           <IconButton
@@ -64,7 +54,6 @@ export function RunButton({
               onClick={onExplain}
             />
           )}
-          <span className="bar-sep" />
           <IconButton
             icon="skipErrors"
             label={t("run.continueOnError")}
@@ -73,6 +62,30 @@ export function RunButton({
             onClick={onToggleContinue}
           />
         </>
+      )}
+      {children}
+      <span className="bar-sep" />
+      {running && runner.cancel ? (
+        <button
+          type="button"
+          className="btn danger"
+          title={tip(t("run.stopTip"), editorAction(kind, "stop"))}
+          onClick={onStop}
+        >
+          <Icon name="stop" />
+          <span className="run-label">{t("run.stop")}</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="btn primary"
+          title={tip(t("run.runTip"), editorAction(kind, "run"))}
+          disabled={running}
+          onClick={onRun}
+        >
+          <Icon name="play" />
+          <span className="run-label">{t("run.run")}</span>
+        </button>
       )}
     </>
   );

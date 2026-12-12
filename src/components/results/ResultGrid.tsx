@@ -20,6 +20,7 @@ import "@glideapps/glide-data-grid/dist/index.css";
 import {
   type ChangeEvent,
   type KeyboardEvent,
+  type ReactNode,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -169,35 +170,60 @@ function guessWidth(result: QueryResult, col: number, size: number): number {
   );
 }
 
+/**
+ * A color token as the canvas needs it. The translucent tokens (--hover, --sel, --find, ...)
+ * would paint straight onto the canvas's empty background, so they are mixed over the page
+ * ground (--bg) into the opaque color the eye sees; opaque tokens pass through.
+ */
+function solidColor(css: CSSStyleDeclaration, name: string): string {
+  const value = css.getPropertyValue(name).trim();
+  const c = value.match(/^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/);
+  const g = css
+    .getPropertyValue("--bg")
+    .trim()
+    .match(/^#(..)(..)(..)$/);
+  if (!c || !g) return value;
+  const alpha = Number(c[4]);
+  const mix = (i: number) =>
+    Math.round(Number(c[i]) * alpha + Number.parseInt(g[i], 16) * (1 - alpha))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${mix(1)}${mix(2)}${mix(3)}`;
+}
+
 /** The canvas cannot use CSS variables, so resolve them per color scheme and font. */
 function readTheme({ family, size }: PanelFont): Partial<Theme> {
   const css = getComputedStyle(document.documentElement);
   const v = (name: string) => css.getPropertyValue(name).trim();
+  const solid = (name: string) => solidColor(css, name);
+  const bg = v("--bg");
   const list = familyList(family);
   return {
-    accentColor: v("--accent-fill"),
-    accentFg: "#ffffff",
-    accentLight: v("--accent-soft"),
+    // Selection is neutral: a strong ring (and the selected header's fill) with a soft fill inside.
+    accentColor: v("--text-strong"),
+    accentFg: bg,
+    accentLight: solid("--sel"),
     textDark: v("--text"),
     textMedium: v("--muted"),
     textLight: v("--faint"),
     textBubble: v("--text"),
     textHeader: v("--muted"),
-    textHeaderSelected: "#ffffff",
+    textHeaderSelected: bg,
     bgIconHeader: v("--muted"),
-    fgIconHeader: v("--bg"),
-    bgCell: v("--bg"),
+    fgIconHeader: bg,
+    bgCell: bg,
     bgCellMedium: v("--bg-alt"),
-    bgHeader: v("--panel"),
-    bgHeaderHasFocus: v("--hover"),
-    bgHeaderHovered: v("--hover"),
+    bgHeader: bg,
+    bgHeaderHasFocus: solid("--hover"),
+    bgHeaderHovered: solid("--hover"),
     bgBubble: v("--bg-alt"),
-    bgBubbleSelected: v("--bg"),
-    bgSearchResult: v("--accent-soft"),
+    bgBubbleSelected: bg,
+    bgSearchResult: solid("--find"),
     borderColor: v("--border"),
     horizontalBorderColor: v("--border"),
     drilldownBorder: v("--border"),
-    linkColor: v("--accent"),
+    // Links are text with no hue.
+    linkColor: v("--text"),
     fontFamily: list ? `${list}, ${v("--font-ui-base")}` : v("--font-ui-base"),
     baseFontStyle: `${size}px`,
     headerFontStyle: `600 ${Math.round((size * 12) / 13)}px`,
@@ -247,6 +273,7 @@ export function ResultGrid({
   rowOffset = 0,
   onWheelPage,
   source,
+  status,
 }: {
   result: QueryResult;
   font: PanelFont;
@@ -268,6 +295,8 @@ export function ResultGrid({
   opens?: { test: (value: unknown) => boolean; open: (value: unknown) => void };
   /** Present when the statement can run again to export the whole result (not Redis). */
   source?: ExportSource;
+  /** The run's state and the result's facts, at the right end of the toolbar. */
+  status?: ReactNode;
 }) {
   const t = useT();
   useKeymap();
@@ -293,10 +322,10 @@ export function ResultGrid({
     const css = getComputedStyle(document.documentElement);
     const v = (name: string) => css.getPropertyValue(name).trim();
     return {
-      edited: v("--edited"),
-      deleted: v("--deleted-row"),
-      find: v("--find"),
-      findCurrent: v("--find-current"),
+      edited: solidColor(css, "--edited"),
+      deleted: solidColor(css, "--deleted-row"),
+      find: solidColor(css, "--find"),
+      findCurrent: solidColor(css, "--find-current"),
       danger: v("--danger"),
       warn: v("--warn"),
     };
@@ -688,21 +717,37 @@ export function ResultGrid({
       }}
     >
       <div className="result-bar">
+        {find ? (
+          // The open find field takes the place of the search button.
+          <FindBar
+            query={find.query}
+            onQuery={(query) => setFind({ ...find, query, at: 0 })}
+            matches={matches.length}
+            current={current}
+            onStep={(by) =>
+              setFind({
+                ...find,
+                at: stepIndex(current, by, matches.length),
+              })
+            }
+            onClose={closeFind}
+            placeholder={t("results.findRows")}
+            focusTick={find.tick}
+          />
+        ) : (
+          <button
+            type="button"
+            className="btn compact ghost square"
+            title={tip(t("results.find"), "common.findResults")}
+            aria-label={t("results.find")}
+            onClick={() => setFind({ query: "", at: 0, tick: 0 })}
+          >
+            <Icon name="search" />
+          </button>
+        )}
         <button
           type="button"
-          className="btn compact toggle"
-          aria-pressed={find !== null}
-          title={tip(t("results.find"), "common.findResults")}
-          aria-label={t("results.find")}
-          onClick={() =>
-            find ? closeFind() : setFind({ query: "", at: 0, tick: 0 })
-          }
-        >
-          <Icon name="search" />
-        </button>
-        <button
-          type="button"
-          className="btn compact toggle"
+          className="btn compact ghost toggle"
           aria-pressed={valueOpen}
           title={t("results.valueTitle")}
           onClick={() => setValueOpen(!valueOpen)}
@@ -711,7 +756,7 @@ export function ResultGrid({
         </button>
         <button
           type="button"
-          className="btn compact toggle"
+          className="btn compact ghost toggle"
           aria-pressed={tRow !== null}
           disabled={!canTranspose}
           title={t("results.transposeTitle")}
@@ -721,26 +766,10 @@ export function ResultGrid({
         </button>
         <span className="spacer" />
         {source && <ExportButton source={source} />}
+        {status}
       </div>
       <div className="result-body">
         <div className="grid-wrap" ref={wrap} onWheel={wheelPage}>
-          {find && (
-            <FindBar
-              query={find.query}
-              onQuery={(query) => setFind({ ...find, query, at: 0 })}
-              matches={matches.length}
-              current={current}
-              onStep={(by) =>
-                setFind({
-                  ...find,
-                  at: stepIndex(current, by, matches.length),
-                })
-              }
-              onClose={closeFind}
-              placeholder={t("results.findRows")}
-              focusTick={find.tick}
-            />
-          )}
           <DataEditor
             ref={grid}
             columns={tRow === null ? columns : tColumns}

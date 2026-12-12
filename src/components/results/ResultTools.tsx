@@ -86,7 +86,7 @@ export function ExportButton({ source }: { source: ExportSource }) {
     <>
       <button
         type="button"
-        className="btn compact"
+        className="btn compact ghost"
         title={t("results.exportTitle")}
         aria-haspopup="menu"
         aria-expanded={at !== null}
@@ -146,6 +146,7 @@ export function FindBar({
   };
   return (
     <search className="find-bar">
+      <Icon name="search" />
       <input
         ref={input}
         type="text"

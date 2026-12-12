@@ -21,6 +21,7 @@ import { LANGUAGE } from "../../monaco";
 import { CodePreview } from "../CodePreview";
 import type { MenuEntry } from "../ContextMenu";
 import { ENGINE_EDITING } from "../editing";
+import { Icon } from "../Icon";
 import type { GridEdit, GridMenuAt } from "./ResultGrid";
 
 /**
@@ -136,7 +137,7 @@ function editMenuEntries(
   return items;
 }
 
-/** "3 cells changed · 1 row to delete [Discard] [Review & apply…]", above an edited result. */
+/** "3 cells changed · 1 row to delete [Discard] [Review & apply…]", under an edited result. */
 export function EditBar({
   editing,
   conn,
@@ -230,19 +231,21 @@ export function EditBar({
       <span className="spacer" />
       <button
         type="button"
-        className="btn compact"
+        className="btn"
         disabled={busy}
         onClick={() => setPending(NO_CHANGES)}
       >
+        <Icon name="undo" />
         {t("common.discard")}
       </button>
       <button
         type="button"
-        className="btn compact primary"
+        className="btn primary"
         disabled={busy}
         title={tip(t("keymap.tipReview"), "common.applyEdits")}
         onClick={review}
       >
+        <Icon name="check" />
         {t("edit.review")}
       </button>
     </div>

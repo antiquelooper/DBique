@@ -122,7 +122,7 @@ export const KIND_LABEL: Record<Kind, string> = {
   redis: "Redis",
 };
 
-/** Where a connection points, as the tree and the status bar show it: `host:port`, or a SQLite file's name (`file` is the full path, for a tooltip). */
+/** Where a connection points, as the tree and the editor header show it: `host:port`, or a SQLite file's name (`file` is the full path, for a tooltip). */
 export const connAddress = (
   c: Pick<Connection, "kind" | "host" | "port" | "file">,
 ) =>

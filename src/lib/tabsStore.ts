@@ -63,11 +63,11 @@ export interface QueryTab {
   connId: string;
   /** Current database; unset follows the connection's default. */
   db?: string;
-  /** Tabs opened from a table/collection are named after it; the others after their connection. */
+  /** Tabs opened from a table/collection are named after it; the others are "Query". */
   title: string | null;
   /** Which object `title` came from, so opening it again shows this tab. */
   object: string | null;
-  /** Numbers a connection's unnamed tabs ("orders 2"). */
+  /** Numbers a connection's unnamed tabs ("Query 2"). */
   seq: number;
   run: Run;
 }

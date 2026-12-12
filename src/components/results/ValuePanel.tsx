@@ -5,7 +5,7 @@ import type { PanelFont } from "../../lib/fonts";
 import { locale, t, useT } from "../../lib/i18n";
 import { useDark } from "../../lib/theme";
 import { editorFamily, editorTheme } from "../../monaco";
-import { IconButton } from "../Icon";
+import { Icon, IconButton } from "../Icon";
 import { Splitter } from "../Splitter";
 import { keepsNumbers } from "./jsonNumbers";
 
@@ -197,6 +197,7 @@ export function ValuePanel({
               setCopied(true);
             }}
           >
+            <Icon name={copied ? "check" : "copy"} />
             {copied ? t("results.valueCopied") : t("common.copy")}
           </button>
           <IconButton
@@ -207,7 +208,6 @@ export function ValuePanel({
         </header>
         {shown ? (
           <>
-            <div className="value-note">{shown.note}</div>
             <div className="value-body">
               <Editor
                 value={shown.text}
@@ -217,6 +217,7 @@ export function ValuePanel({
                 loading={null}
               />
             </div>
+            <div className="value-note">{shown.note}</div>
           </>
         ) : (
           <p className="placeholder value-empty">

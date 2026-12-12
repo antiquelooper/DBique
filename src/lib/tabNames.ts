@@ -3,7 +3,7 @@
 
 export interface Named {
   id: string;
-  /** What the tab is named after, without the number of a second unnamed tab ("dev 2"). */
+  /** What the tab is named after, without the number of a second unnamed tab ("Query 2"). */
   name: string;
   conn?: string;
   db?: string;

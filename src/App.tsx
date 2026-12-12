@@ -802,27 +802,34 @@ export default function App() {
             host={host}
           />
           <footer className="sidebar-footer">
-            <IconButton
-              icon="gear"
-              label={t("shell.settings")}
+            <button
+              type="button"
+              className="nav-item"
               onClick={() => setSettings("appearance")}
-            />
-            <IconButton
-              icon="help"
-              label={tip(t("keymap.tipHelp"), "common.help")}
+            >
+              <Icon name="gear" />
+              <span className="nav-label">{t("shell.settings")}</span>
+            </button>
+            <button
+              type="button"
+              className="nav-item"
+              title={tip(t("keymap.tipHelp"), "common.help")}
               onClick={() => setHelp("")}
-            />
+            >
+              <Icon name="help" />
+              <span className="nav-label">{t("shell.help")}</span>
+            </button>
             {updateReady && (
               <button
                 type="button"
-                className="icon-btn update-ready"
-                aria-label={t("shell.updateRestartTitle", {
-                  version: updateReady,
-                })}
+                className="nav-item update-ready"
                 title={t("shell.updateRestartTitle", { version: updateReady })}
                 onClick={() => installUpdate(updateReady)}
               >
                 <Icon name="update" />
+                <span className="nav-label">
+                  {t("shell.updateRestartTitle", { version: updateReady })}
+                </span>
               </button>
             )}
           </footer>
@@ -844,7 +851,6 @@ export default function App() {
           editorFont={editorFont}
           resultsFont={resultsFont}
           aiSettings={aiSettings}
-          onNewConnection={() => actions.newConnection(null)}
           onOpenSettings={() => setSettings("ai")}
           onActivate={onActivate}
           onKeysChanged={keysChanged}

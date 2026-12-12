@@ -452,6 +452,7 @@ export function DocumentView({
   host,
   editing,
   paging,
+  status,
 }: {
   result: QueryResult;
   /** For the Table view's grid canvas. */
@@ -466,6 +467,8 @@ export function DocumentView({
   editing: Editing | null;
   /** Present when `result` is one page of a longer result. */
   paging?: DocPaging;
+  /** The run's state and the result's facts, at the right end of the toolbar. */
+  status?: ReactNode;
 }) {
   const docs = result.documents ?? [];
   const pending = editing?.pending ?? NO_CHANGES;
@@ -733,20 +736,32 @@ export function DocumentView({
       }}
     >
       <div className="docs-bar">
-        {view !== "table" && (
-          <button
-            type="button"
-            className="btn compact toggle"
-            aria-pressed={find !== null}
-            title={tip(t("results.find"), "common.findResults")}
-            aria-label={t("results.find")}
-            onClick={() =>
-              find ? closeFind() : setFind({ query: "", at: 0, tick: 0 })
-            }
-          >
-            <Icon name="search" />
-          </button>
-        )}
+        {view !== "table" &&
+          (find ? (
+            // The open find field takes the place of the search button.
+            <FindBar
+              query={find.query}
+              onQuery={(query) => setFind({ ...find, query, at: 0 })}
+              matches={matches.length}
+              current={current}
+              onStep={(by) =>
+                setFind({ ...find, at: stepIndex(current, by, matches.length) })
+              }
+              onClose={closeFind}
+              placeholder={t("results.findDocs")}
+              focusTick={find.tick}
+            />
+          ) : (
+            <button
+              type="button"
+              className="btn compact ghost square"
+              title={tip(t("results.find"), "common.findResults")}
+              aria-label={t("results.find")}
+              onClick={() => setFind({ query: "", at: 0, tick: 0 })}
+            >
+              <Icon name="search" />
+            </button>
+          ))}
         <span className="spacer" />
         {paging ? (
           <>
@@ -803,21 +818,8 @@ export function DocumentView({
             </button>
           ))}
         </fieldset>
+        {status}
       </div>
-      {find && view !== "table" && (
-        <FindBar
-          query={find.query}
-          onQuery={(query) => setFind({ ...find, query, at: 0 })}
-          matches={matches.length}
-          current={current}
-          onStep={(by) =>
-            setFind({ ...find, at: stepIndex(current, by, matches.length) })
-          }
-          onClose={closeFind}
-          placeholder={t("results.findDocs")}
-          focusTick={find.tick}
-        />
-      )}
       {body}
       {menu && (
         <ContextMenu

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { locale, t, useT } from "../../lib/i18n";
 import {
   LOG,
@@ -13,6 +13,81 @@ export const PAGE_SIZES = [50, 100, 200];
 
 export const rowsText = (n: number) =>
   t(n === 1 ? "run.row1" : "run.rows", { n: n.toLocaleString(locale()) });
+
+/**
+ * How the run stands and what the shown result is, for the right end of the result toolbar:
+ * running, failed, cancelled, rolled back, the Log's totals, and a result's rows, affected rows,
+ * time, truncation and whether it can be edited.
+ */
+export function ResultStatus({
+  run,
+  readOnly,
+  editable,
+  omitRows = false,
+}: {
+  run: Run;
+  /** Why the shown result cannot be edited. */
+  readOnly?: string;
+  editable: boolean;
+  /** The view already counts what it shows (a document list): the row count would say it twice. */
+  omitRows?: boolean;
+}) {
+  const t = useT();
+  const set = run.sets[run.shown];
+  let state: ReactNode = t("run.ready");
+  if (run.running) state = t("run.running");
+  else if (run.error) state = <span className="danger">{t("run.failed")}</span>;
+  else if (run.shown === LOG) {
+    const ran = run.log.filter((e) => e.status !== "skipped");
+    const failed = ran.filter((e) => e.status === "error").length;
+    state = (
+      <>
+        <span>{t("run.statements", { n: ran.length })}</span>
+        {failed > 0 && (
+          <span className="danger">{t("run.failedN", { n: failed })}</span>
+        )}
+        <span>
+          {t("run.ms", { n: ran.reduce((sum, e) => sum + e.elapsedMs, 0) })}
+        </span>
+      </>
+    );
+  } else if (set) {
+    const { result } = set;
+    const n = result.rows.length;
+    state = (
+      <>
+        {!omitRows && result.columns.length > 0 && <span>{rowsText(n)}</span>}
+        {result.affected != null && (
+          <span>{t("run.affected", { n: result.affected })}</span>
+        )}
+        <span>{t("run.ms", { n: result.elapsedMs })}</span>
+        {result.truncated && (
+          <span className="warn">{t("run.truncated", { n })}</span>
+        )}
+        {editable && (
+          <span title={t("run.editableTip")}>{t("run.editable")}</span>
+        )}
+        {readOnly && (
+          <span className="muted" title={readOnly}>
+            {t("run.readOnly")}
+          </span>
+        )}
+      </>
+    );
+  } else if (run.cancelled) {
+    state = <span className="warn">{t("run.cancelled")}</span>;
+  }
+  return (
+    <span className="result-status" role="status">
+      {state}
+      {run.rolledBack && !run.running && (
+        <span className="warn" title={t("run.rolledBackNote")}>
+          {t("run.rolledBack")}
+        </span>
+      )}
+    </span>
+  );
+}
 
 /** Tabs above the results of a script: one per result set, then the log. */
 export function ResultTabs({
@@ -97,10 +172,10 @@ export function Pager({
     }
   };
   return (
-    <div className="result-bar">
+    <div className="result-bar pager">
       <button
         type="button"
-        className="btn compact"
+        className="btn compact ghost square"
         title={t("run.prevPage")}
         aria-label={t("run.prevPage")}
         disabled={busy || page === 0}
@@ -125,7 +200,7 @@ export function Pager({
       </label>
       <button
         type="button"
-        className="btn compact"
+        className="btn compact ghost square"
         title={t("run.nextPage")}
         aria-label={t("run.nextPage")}
         disabled={busy || !hasMore}

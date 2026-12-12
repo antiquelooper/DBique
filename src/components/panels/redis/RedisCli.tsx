@@ -59,8 +59,8 @@ import {
   pushEntry,
 } from "../../../lib/redisCli/transcript";
 import type { CommandInfo, Connection } from "../../../lib/types";
-import { KIND_LABEL, redisArg, toAppError } from "../../../lib/util";
-import { ConnBadges } from "../../connections/ConnBadges";
+import { redisArg, toAppError } from "../../../lib/util";
+import { EditorHeader, HistoryToggle } from "../../EditorHeader";
 import { ResultGrid } from "../../results/ResultGrid";
 
 /** Stands in a hint for an action that has no shortcut. */
@@ -80,6 +80,8 @@ export const RedisCli = memo(function RedisCli({
   onShowDb,
   onRan,
   host,
+  historyOpen,
+  onToggleHistory,
   history,
 }: {
   tabId: string;
@@ -95,6 +97,9 @@ export const RedisCli = memo(function RedisCli({
   /** A command ran in `at`: what it did to keys and to the tab's database (`SELECT`). */
   onRan: (tabId: string, at: string, info: CommandInfo) => void;
   host: Host;
+  /** Whether the history panel is open: the header's History toggle is pressed. */
+  historyOpen: boolean;
+  onToggleHistory: () => void;
   /** The query history panel beside the CLI, when it is open. */
   history?: ReactNode;
 }) {
@@ -445,157 +450,156 @@ export const RedisCli = memo(function RedisCli({
   const rows = Math.min(8, text.split("\n").length);
   return (
     <div className="query-pane" hidden={hidden}>
-      <div className="query-main redis-cli">
-        <div className="cli-bar">
-          <span className="cli-title">{tr("rediscli.title")}</span>
-          <span className="spacer" />
-          <button
-            type="button"
-            className="btn compact"
-            title={tip(tr("rediscli.clearTip"), "redis.clear")}
-            onClick={() => setEntries([])}
-          >
-            {tr("rediscli.clear")}
-          </button>
-        </div>
-        {sidebarDb !== undefined && db !== sidebarDb && (
-          <div className="db-hint" role="status">
-            <span>
-              {tr("rediscli.thisTab")} <strong>db{db}</strong> ·{" "}
-              {tr("rediscli.sidebar")} <strong>db{sidebarDb}</strong>
-            </span>
-            <button
-              type="button"
-              className="btn compact"
-              onClick={() => onShowDb(conn.id, db)}
-            >
-              {tr("rediscli.showInSidebar", { db: `db${db}` })}
-            </button>
-          </div>
-        )}
-        {/* biome-ignore lint/a11y/noStaticElementInteractions: a click hands the keyboard to the input, which keyboard users already have. */}
-        <div
-          className="cli-transcript"
-          ref={scroller}
-          onMouseUp={() => {
-            if (window.getSelection()?.isCollapsed) input.current?.focus();
-          }}
-        >
-          {entries.length === 0 && (
-            <p className="cli-hint">
-              {tr("rediscli.keys", {
-                prev: keysOf("redis.historyPrev") || DASH,
-                next: keysOf("redis.historyNext") || DASH,
-                search: keysOf("redis.searchHistory") || DASH,
-                complete: keysOf("redis.complete") || DASH,
-                clear: keysOf("redis.clear") || DASH,
-              })}
-            </p>
-          )}
-          {entries.map((e) => (
-            <CliEntry
-              key={e.id}
-              entry={e}
-              font={font}
-              onMore={loadMore}
-              onChange={change}
-              onKey={openKey}
-            />
-          ))}
-        </div>
-        {menu && (
-          <ul className="cli-menu" aria-label={tr("rediscli.completions")}>
-            {menu.items.map((item, i) => (
-              <li
-                key={item}
-                className={i === menu.index ? "current" : undefined}
+      <div className="query-main">
+        <div className="editor-card">
+          <EditorHeader conn={conn} db={`db${db}`}>
+            <HistoryToggle open={historyOpen} onToggle={onToggleHistory} />
+          </EditorHeader>
+          <div className="redis-cli">
+            <div className="cli-bar">
+              <span className="cli-title">{tr("rediscli.title")}</span>
+              <span className="spacer" />
+              <button
+                type="button"
+                className="btn compact ghost"
+                title={tip(tr("rediscli.clearTip"), "redis.clear")}
+                onClick={() => setEntries([])}
               >
-                {item}
-              </li>
-            ))}
-          </ul>
-        )}
-        {reverse && (
-          <div className="cli-search">
-            <span className="cli-dim">({tr("rediscli.search")})</span>
-            <input
-              className="cli-search-input"
-              // biome-ignore lint/a11y/noAutofocus: the search opens on Ctrl+R and takes the keyboard.
-              autoFocus
-              value={reverse.query}
-              placeholder={tr("rediscli.searchPlaceholder")}
-              onChange={(e) =>
-                setReverse({
-                  query: e.target.value,
-                  at: search(hist.list, e.target.value, hist.list.length),
-                })
-              }
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  closeReverse();
-                } else if (e.key === "Enter") {
-                  e.preventDefault();
-                  if (found !== null) setText(found);
-                  closeReverse();
-                } else if (pressed(e, "redis.searchHistory", "redis")) {
-                  e.preventDefault();
-                  const at = search(hist.list, reverse.query, reverse.at);
-                  if (at >= 0) setReverse({ ...reverse, at });
-                }
+                {tr("rediscli.clear")}
+              </button>
+              <span className="result-status" role="status">
+                {busy ? tr("rediscli.running") : tr("rediscli.ready")}
+              </span>
+            </div>
+            {sidebarDb !== undefined && db !== sidebarDb && (
+              <div className="db-hint" role="status">
+                <span>
+                  {tr("rediscli.thisTab")} <strong>db{db}</strong> ·{" "}
+                  {tr("rediscli.sidebar")} <strong>db{sidebarDb}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="btn compact"
+                  onClick={() => onShowDb(conn.id, db)}
+                >
+                  {tr("rediscli.showInSidebar", { db: `db${db}` })}
+                </button>
+              </div>
+            )}
+            {/* biome-ignore lint/a11y/noStaticElementInteractions: a click hands the keyboard to the input, which keyboard users already have. */}
+            <div
+              className="cli-transcript"
+              ref={scroller}
+              onMouseUp={() => {
+                if (window.getSelection()?.isCollapsed) input.current?.focus();
               }}
-            />
-            <code className="cli-found">
-              {found ?? (reverse.query ? tr("rediscli.noMatch") : "")}
-            </code>
+            >
+              {entries.length === 0 && (
+                <p className="cli-hint">
+                  {tr("rediscli.keys", {
+                    prev: keysOf("redis.historyPrev") || DASH,
+                    next: keysOf("redis.historyNext") || DASH,
+                    search: keysOf("redis.searchHistory") || DASH,
+                    complete: keysOf("redis.complete") || DASH,
+                    clear: keysOf("redis.clear") || DASH,
+                  })}
+                </p>
+              )}
+              {entries.map((e) => (
+                <CliEntry
+                  key={e.id}
+                  entry={e}
+                  font={font}
+                  onMore={loadMore}
+                  onChange={change}
+                  onKey={openKey}
+                />
+              ))}
+            </div>
+            {menu && (
+              <ul className="cli-menu" aria-label={tr("rediscli.completions")}>
+                {menu.items.map((item, i) => (
+                  <li
+                    key={item}
+                    className={i === menu.index ? "current" : undefined}
+                  >
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {reverse && (
+              <div className="cli-search">
+                <span className="cli-dim">({tr("rediscli.search")})</span>
+                <input
+                  className="cli-search-input"
+                  // biome-ignore lint/a11y/noAutofocus: the search opens on Ctrl+R and takes the keyboard.
+                  autoFocus
+                  value={reverse.query}
+                  placeholder={tr("rediscli.searchPlaceholder")}
+                  onChange={(e) =>
+                    setReverse({
+                      query: e.target.value,
+                      at: search(hist.list, e.target.value, hist.list.length),
+                    })
+                  }
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      closeReverse();
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      if (found !== null) setText(found);
+                      closeReverse();
+                    } else if (pressed(e, "redis.searchHistory", "redis")) {
+                      e.preventDefault();
+                      const at = search(hist.list, reverse.query, reverse.at);
+                      if (at >= 0) setReverse({ ...reverse, at });
+                    }
+                  }}
+                />
+                <code className="cli-found">
+                  {found ?? (reverse.query ? tr("rediscli.noMatch") : "")}
+                </code>
+              </div>
+            )}
+            <div className="cli-input">
+              <span className="cli-prompt">db{db}&gt;</span>
+              <textarea
+                className="cli-textarea"
+                ref={input}
+                value={text}
+                rows={rows}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+                placeholder={tr("rediscli.placeholder", {
+                  run: keysOf("redis.run") || DASH,
+                  newline: keysOf("redis.newline") || DASH,
+                })}
+                aria-label={tr("rediscli.title")}
+                onChange={(e) => {
+                  setMenu(null);
+                  setCliInput(tabId, e.target.value);
+                }}
+                onKeyDown={onKeyDown}
+                onPaste={(e) => {
+                  // Several commands pasted at once run one by one, as in a terminal.
+                  const pasted = e.clipboardData.getData("text");
+                  if (commandsOf(pasted).length < 2) return;
+                  e.preventDefault();
+                  const el = e.currentTarget;
+                  void submit(
+                    el.value.slice(0, el.selectionStart) +
+                      pasted +
+                      el.value.slice(el.selectionEnd),
+                  );
+                }}
+              />
+            </div>
           </div>
-        )}
-        <div className="cli-input">
-          <span className="cli-prompt">db{db}&gt;</span>
-          <textarea
-            className="cli-textarea"
-            ref={input}
-            value={text}
-            rows={rows}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            placeholder={tr("rediscli.placeholder", {
-              run: keysOf("redis.run") || DASH,
-              newline: keysOf("redis.newline") || DASH,
-            })}
-            aria-label={tr("rediscli.title")}
-            onChange={(e) => {
-              setMenu(null);
-              setCliInput(tabId, e.target.value);
-            }}
-            onKeyDown={onKeyDown}
-            onPaste={(e) => {
-              // Several commands pasted at once run one by one, as in a terminal.
-              const pasted = e.clipboardData.getData("text");
-              if (commandsOf(pasted).length < 2) return;
-              e.preventDefault();
-              const el = e.currentTarget;
-              void submit(
-                el.value.slice(0, el.selectionStart) +
-                  pasted +
-                  el.value.slice(el.selectionEnd),
-              );
-            }}
-          />
         </div>
-        <footer
-          className={conn.production ? "statusbar prod" : "statusbar"}
-          role="status"
-        >
-          <span>{busy ? tr("rediscli.running") : tr("rediscli.ready")}</span>
-          <span className="spacer" />
-          <ConnBadges conn={conn} />
-          <span>
-            {KIND_LABEL[conn.kind]} · {conn.host}:{conn.port}
-          </span>
-        </footer>
       </div>
       {history}
     </div>

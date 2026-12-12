@@ -68,7 +68,6 @@ import {
   connAddress,
   databaseOf,
   homeDb,
-  KIND_LABEL,
   redisDb,
   starterQuery,
 } from "../../lib/util";
@@ -83,7 +82,7 @@ import {
 } from "../../monaco";
 import { AiPanel } from "../ai/AiPanel";
 import { ContextMenu, type MenuEntry } from "../ContextMenu";
-import { ConnBadges } from "../connections/ConnBadges";
+import { EditorHeader, HistoryToggle } from "../EditorHeader";
 import { HISTORY_PANEL, HistorySide } from "../HistoryPanel";
 import { EngineIcon, Icon, IconButton, KeyType } from "../Icon";
 import { ErrorBox } from "../Modal";
@@ -102,7 +101,7 @@ import {
   useResultEditing,
 } from "../results/EditBar";
 import { ResultGrid } from "../results/ResultGrid";
-import { Pager, ResultTabs, RunLog, rowsText } from "../results/RunResults";
+import { Pager, ResultStatus, ResultTabs, RunLog } from "../results/RunResults";
 import { type SplitSize, Splitter, useStored } from "../Splitter";
 import { trackStatement } from "../statementHighlight";
 import { TabList } from "../TabList";
@@ -175,11 +174,12 @@ const keyTabId = (connId: string, db: string, key: string) =>
 const diffTabId = (left: DiffSide, right: DiffSide) =>
   `diff\0${left.connId}\0${left.db}\0${left.table ?? ""}\0${right.connId}\0${right.db}\0${right.table ?? ""}`;
 
-/** A query tab's name in the strip: its title, else its connection (numbered when there are several). */
-const queryLabel = (t: QueryTab, c: Connection) =>
-  t.title ?? (t.seq > 1 ? `${c.name} ${t.seq}` : c.name);
+/** A query tab's name in the strip: its title, else "Query" (numbered when there are several). */
+const queryLabel = (tab: QueryTab) =>
+  tab.title ??
+  (tab.seq > 1 ? `${t("tabs.queryName")} ${tab.seq}` : t("tabs.queryName"));
 
-/** The database a query tab runs in, as the tab strip and the editor bar name it (SQLite: its file). */
+/** The database a query tab runs in, as the tab strip and the editor header name it (SQLite: its file). */
 const queryDbName = (tab: QueryTab, c: Connection) =>
   c.kind === "redis"
     ? `db${redisDb(c, tab.db)}`
@@ -187,7 +187,8 @@ const queryDbName = (tab: QueryTab, c: Connection) =>
       ? connAddress(c)
       : (tab.db ?? homeDb(c) ?? t("run.defaultDb"));
 
-const RESULTS: SplitSize = { initial: 300, min: 60, max: 2000 };
+// The results pane also holds its toolbar, pager and edit bar; 380px leaves room for about ten rows.
+const RESULTS: SplitSize = { initial: 380, min: 60, max: 2000 };
 const AI_PANEL: SplitSize = { initial: 360, min: 260, max: 900 };
 /** Rows per page of a result when the user has not picked another size. */
 const DEFAULT_PAGE_SIZE = 100;
@@ -221,7 +222,6 @@ export function Workspace({
   aiSettings,
   editorFont,
   resultsFont,
-  onNewConnection,
   onOpenSettings,
   onActivate,
   onKeysChanged,
@@ -239,7 +239,6 @@ export function Workspace({
   editorFont: PanelFont;
   resultsFont: PanelFont;
   aiSettings: AiSettings | null;
-  onNewConnection: () => void;
   onOpenSettings: () => void;
   /** A tab of `connId` was shown, in `db`: the tree follows (unless `keepDb`: Redis, whose sidebar database only the sidebar changes). `object` is the table or collection a query tab came from; `tabId` tells another tab from a change to the same one. Must be stable. */
   onActivate: (
@@ -593,7 +592,10 @@ export function Workspace({
   };
 
   // Monaco keeps the actions registered at mount; route them to the latest closures.
-  const toggleHistory = () => setHistoryOpen((open) => !open);
+  const toggleHistory = useCallback(
+    () => setHistoryOpen((open) => !open),
+    [setHistoryOpen],
+  );
   const commands = useRef({
     execute,
     executeAll,
@@ -664,6 +666,26 @@ export function Workspace({
   const closeHistory = useCallback(
     () => setHistoryOpen(false),
     [setHistoryOpen],
+  );
+  const onToggleContinue = useCallback(
+    () => setContinueOnError((on) => !on),
+    [setContinueOnError],
+  );
+  const onRun = useCallback(
+    (tabId: string) => commands.current.execute(tabId),
+    [],
+  );
+  const onRunAll = useCallback(
+    (tabId: string) => commands.current.executeAll(tabId),
+    [],
+  );
+  const onExplain = useCallback(
+    (tabId: string) => commands.current.explain(tabId),
+    [],
+  );
+  const onStop = useCallback(
+    (tabId: string) => commands.current.stop(tabId),
+    [],
   );
   /** History's double-click: the text goes in at the caret (over a selection), and nothing runs. */
   const insertAtCaret = useCallback((tabId: string, text: string) => {
@@ -1003,7 +1025,7 @@ export function Workspace({
     );
   };
 
-  const renameTab = async (tab: QueryTab, c: Connection) => {
+  const renameTab = async (tab: QueryTab) => {
     const values = await host.prompt({
       title: tr("tabs.renameTitle"),
       message: tr("tabs.renameHint"),
@@ -1011,7 +1033,7 @@ export function Workspace({
         {
           name: "title",
           label: tr("tabs.renameLabel"),
-          value: queryLabel(tab, c),
+          value: queryLabel(tab),
         },
       ],
     });
@@ -1150,7 +1172,7 @@ export function Workspace({
     if (tab.kind === "query" && c) {
       const text = textOf(id, c.kind);
       own.push(
-        { label: tr("tabs.rename"), onSelect: () => renameTab(tab, c) },
+        { label: tr("tabs.rename"), onSelect: () => renameTab(tab) },
         { label: tr("tabs.duplicate"), onSelect: () => duplicateTab(tab, c) },
         {
           label: tr("tabs.copyQuery"),
@@ -1258,15 +1280,15 @@ export function Workspace({
         db: t.db,
       };
     }
-    const label = queryLabel(t, c);
+    const label = queryLabel(t);
     const db = queryDbName(t, c);
     return {
       name: label,
       title: `${label}\n${c.name} · ${c.file ?? db}`,
       icon: <EngineIcon kind={c.kind} />,
       label: <span className="tab-label">{label}</span>,
-      // Unnamed tabs of one connection ("dev", "dev 2") are told apart by their database.
-      base: t.title ?? c.name,
+      // Unnamed tabs ("Query", "Query 2") are told apart by their database or connection.
+      base: t.title ?? tr("tabs.queryName"),
       conn: c.name,
       db,
     };
@@ -1365,43 +1387,6 @@ export function Workspace({
             AI
           </button>
         </header>
-        {activeTab?.kind === "query" && tabConn && (
-          <div className="editor-bar">
-            {tabConn.kind !== "redis" && (
-              <>
-                <RunButton
-                  kind={tabConn.kind}
-                  runner={RUNNERS[tabConn.kind]}
-                  running={activeTab.run.running}
-                  continueOnError={continueOnError}
-                  onRun={() => execute(activeTab.id)}
-                  onRunAll={() => executeAll(activeTab.id)}
-                  onExplain={() => explain(activeTab.id)}
-                  onStop={() => stop(activeTab.id)}
-                  onToggleContinue={() => setContinueOnError(!continueOnError)}
-                />
-                <span className="bar-sep" />
-              </>
-            )}
-            <IconButton
-              icon="history"
-              label={tip(tr("history.tip"), "common.history")}
-              pressed={historyOpen}
-              onClick={toggleHistory}
-            />
-            <span className="spacer" />
-            <span className="editor-bar-conn">
-              <EngineIcon kind={tabConn.kind} />
-              <span
-                className="editor-bar-conn-name"
-                title={tabConn.file ?? undefined}
-              >
-                {tabConn.name} · {queryDbName(activeTab, tabConn)}
-              </span>
-            </span>
-          </div>
-        )}
-
         {/* Every tab stays mounted, hidden, so editors, results and key views survive switching. */}
         {state.tabs.map((t) => {
           const hidden = t.id !== state.active;
@@ -1486,6 +1471,8 @@ export function Workspace({
                 sidebarDb={c.id === conn?.id ? redisDb(c, db) : undefined}
                 onShowDb={showDb}
                 onRan={onCliRan}
+                historyOpen={historyOpen}
+                onToggleHistory={toggleHistory}
                 host={host}
                 history={
                   historyOpen && !hidden ? (
@@ -1519,7 +1506,14 @@ export function Workspace({
               historyWidth={historyWidth}
               onHistoryWidth={setHistoryWidth}
               onHistoryClose={closeHistory}
+              onToggleHistory={toggleHistory}
               onInsert={insertAtCaret}
+              continueOnError={continueOnError}
+              onToggleContinue={onToggleContinue}
+              onRun={onRun}
+              onRunAll={onRunAll}
+              onExplain={onExplain}
+              onStop={onStop}
               onDirty={onDirty}
               onRerun={onRerun}
               onShow={onShow}
@@ -1546,17 +1540,7 @@ export function Workspace({
                 </button>
               </>
             ) : (
-              <>
-                <p>{tr("tabs.noneConn")}</p>
-                <button
-                  type="button"
-                  className="btn primary"
-                  onClick={onNewConnection}
-                >
-                  <Icon name="plus" />
-                  {tr("shell.newConnection")}
-                </button>
-              </>
+              <p>{tr("tabs.noneConn")}</p>
             )}
           </div>
         )}
@@ -1614,7 +1598,7 @@ function StripTab({
   selected: boolean;
   pinned: boolean;
   name: string;
-  /** The connection is marked Production: a red tab. */
+  /** The connection is marked Production: a red dot on the icon. */
   prod: boolean;
   title: string;
   icon: ReactNode;
@@ -1636,7 +1620,7 @@ function StripTab({
     // biome-ignore lint/a11y/noStaticElementInteractions: contextmenu bubbles up from the focused tab button, so the menu key and Shift+F10 work too.
     <div
       ref={ref}
-      className={`tab${selected ? " selected" : ""}${pinned ? " pinned" : ""}${prod ? " prod" : ""}`}
+      className={`tab${selected ? " selected" : ""}${pinned ? " pinned" : ""}`}
       onContextMenu={(e) => {
         e.preventDefault();
         onMenu(e.clientX, e.clientY);
@@ -1657,7 +1641,17 @@ function StripTab({
           if (e.button === 1) onClose();
         }}
       >
-        {icon}
+        <span className="tab-icon">
+          {icon}
+          {prod && (
+            <span
+              className="tab-prod"
+              role="img"
+              aria-label={t("conn.badge.prod")}
+              title={t("conn.badge.prodTitle")}
+            />
+          )}
+        </span>
         {!pinned && children}
       </button>
       {/* A pinned tab shows its icon only; Ctrl+W, the menu and a middle click still close it. */}
@@ -1692,7 +1686,14 @@ const QueryPane = memo(function QueryPane({
   historyWidth,
   onHistoryWidth,
   onHistoryClose,
+  onToggleHistory,
   onInsert,
+  continueOnError,
+  onToggleContinue,
+  onRun,
+  onRunAll,
+  onExplain,
+  onStop,
   host,
 }: {
   tab: QueryTab;
@@ -1722,8 +1723,16 @@ const QueryPane = memo(function QueryPane({
   historyWidth: number;
   onHistoryWidth: (width: number) => void;
   onHistoryClose: () => void;
+  onToggleHistory: () => void;
   /** Puts text at the editor's caret without running it. */
   onInsert: (tabId: string, text: string) => void;
+  /** Header controls: the run commands take the tab's id. */
+  continueOnError: boolean;
+  onToggleContinue: () => void;
+  onRun: (tabId: string) => void;
+  onRunAll: (tabId: string) => void;
+  onExplain: (tabId: string) => void;
+  onStop: (tabId: string) => void;
   host: Host;
 }) {
   const db = tab.db ?? homeDb(conn) ?? undefined;
@@ -1765,17 +1774,34 @@ const QueryPane = memo(function QueryPane({
   return (
     <div className="query-pane" hidden={hidden}>
       <div className="query-main">
-        <div className="editor">
-          <Editor
-            // With fixedOverflowWidgets, Monaco puts the right-click menu beside .monaco-editor, out of
-            // reach of its theme colors; on the container it inherits them (monaco-editor#5511).
-            className="monaco-component"
-            path={tab.id}
-            language={LANGUAGE[conn.kind]}
-            theme={editorTheme(dark)}
-            options={options}
-            onMount={(ed, monaco) => onMount(tab.id, ed, monaco, conn.kind)}
-          />
+        <div className="editor-card">
+          <EditorHeader conn={conn} db={queryDbName(tab, conn)}>
+            <RunButton
+              kind={conn.kind}
+              runner={RUNNERS[conn.kind]}
+              running={run.running}
+              continueOnError={continueOnError}
+              onRun={() => onRun(tab.id)}
+              onRunAll={() => onRunAll(tab.id)}
+              onExplain={() => onExplain(tab.id)}
+              onStop={() => onStop(tab.id)}
+              onToggleContinue={onToggleContinue}
+            >
+              <HistoryToggle open={historyOpen} onToggle={onToggleHistory} />
+            </RunButton>
+          </EditorHeader>
+          <div className="editor">
+            <Editor
+              // With fixedOverflowWidgets, Monaco puts the right-click menu beside .monaco-editor, out of
+              // reach of its theme colors; on the container it inherits them (monaco-editor#5511).
+              className="monaco-component"
+              path={tab.id}
+              language={LANGUAGE[conn.kind]}
+              theme={editorTheme(dark)}
+              options={options}
+              onMount={(ed, monaco) => onMount(tab.id, ed, monaco, conn.kind)}
+            />
+          </div>
         </div>
         <Splitter
           label={tr("run.resizeResults")}
@@ -1789,15 +1815,6 @@ const QueryPane = memo(function QueryPane({
           {run.multi && (
             <ResultTabs run={run} onShow={(i) => onShow(tab.id, i)} />
           )}
-          {editing && (
-            <EditBar
-              editing={editing}
-              conn={conn}
-              host={host}
-              active={!hidden}
-              onApplied={() => onRerun(tab.id)}
-            />
-          )}
           <ResultArea
             run={run}
             font={font}
@@ -1805,12 +1822,15 @@ const QueryPane = memo(function QueryPane({
             db={db}
             host={host}
             editing={editing}
+            readOnly={
+              support && "readOnly" in support ? support.readOnly : undefined
+            }
             onShow={(i) => onShow(tab.id, i)}
             onPage={(page) => onPage(tab.id, page)}
             onSize={(size) => onSize(tab.id, size)}
           />
           {set?.sessionBound && !run.error ? (
-            <div className="result-bar">
+            <div className="result-bar pager">
               <span className="muted">{tr("run.sessionBound")}</span>
             </div>
           ) : (
@@ -1828,15 +1848,16 @@ const QueryPane = memo(function QueryPane({
               />
             )
           )}
+          {editing && (
+            <EditBar
+              editing={editing}
+              conn={conn}
+              host={host}
+              active={!hidden}
+              onApplied={() => onRerun(tab.id)}
+            />
+          )}
         </div>
-        <StatusBar
-          run={run}
-          conn={conn}
-          readOnly={
-            support && "readOnly" in support ? support.readOnly : undefined
-          }
-          editable={editing !== null}
-        />
       </div>
       {historyOpen && !hidden && (
         <HistorySide
@@ -1872,6 +1893,7 @@ function ResultArea({
   db,
   host,
   editing,
+  readOnly,
   onShow,
   onPage,
   onSize,
@@ -1883,6 +1905,8 @@ function ResultArea({
   host: Host;
   /** Present when the result can be edited in place. */
   editing: Editing | null;
+  /** Why the shown result cannot be edited. */
+  readOnly?: string;
   onShow: (index: number) => void;
   /** Page controls of a paged MongoDB result. */
   onPage: (page: number) => void;
@@ -1890,20 +1914,52 @@ function ResultArea({
 }) {
   const t = useT();
   useKeymap();
-  if (run.error) return <ErrorBox error={run.error} />;
-  if (run.shown === LOG) return <RunLog run={run} onShow={onShow} />;
+  const status = (omitRows = false) => (
+    <ResultStatus
+      run={run}
+      readOnly={readOnly}
+      editable={editing !== null}
+      omitRows={omitRows}
+    />
+  );
+  // The grid and the document list carry the status at the right end of their own toolbar; the
+  // other views get a bar that holds only it.
+  const bar = (
+    <div className="result-bar">
+      <span className="spacer" />
+      {status()}
+    </div>
+  );
+  if (run.error) {
+    return (
+      <>
+        {bar}
+        <ErrorBox error={run.error} />
+      </>
+    );
+  }
+  if (run.shown === LOG) {
+    return (
+      <>
+        {bar}
+        <RunLog run={run} onShow={onShow} />
+      </>
+    );
+  }
   const set = run.sets[run.shown];
   if (!set) {
+    // Running and cancelled are in the bar already; before the first run it would only say "Ready".
     return (
-      <p className="placeholder">
-        {run.running
-          ? t("run.running")
-          : run.cancelled
-            ? t("run.cancelled")
-            : keysOf(editorAction(conn.kind, "run"))
+      <>
+        {(run.running || run.cancelled || run.rolledBack) && bar}
+        {!run.running && !run.cancelled && (
+          <p className="placeholder">
+            {keysOf(editorAction(conn.kind, "run"))
               ? t("run.hint", { keys: keysOf(editorAction(conn.kind, "run")) })
               : t("run.hintButton")}
-      </p>
+          </p>
+        )}
+      </>
     );
   }
   const { result, sql: query } = set;
@@ -1918,6 +1974,7 @@ function ResultArea({
         query={origin.query}
         host={host}
         editing={editing}
+        status={status(true)}
         paging={
           result.paging
             ? {
@@ -1935,11 +1992,14 @@ function ResultArea({
   }
   if (result.columns.length === 0) {
     return (
-      <p className="placeholder">
-        {result.affected != null
-          ? t("run.executedAffected", { n: result.affected })
-          : t("run.executed")}
-      </p>
+      <>
+        {bar}
+        <p className="placeholder">
+          {result.affected != null
+            ? t("run.executedAffected", { n: result.affected })
+            : t("run.executed")}
+        </p>
+      </>
     );
   }
   // Same columns of the same statement keep their resized widths across re-runs and pages.
@@ -1950,6 +2010,7 @@ function ResultArea({
       key={`${set.statement}\0${result.columns.join("\0")}`}
       result={result}
       font={font}
+      status={status()}
       rowOffset={paging ? paging.page * paging.pageSize : 0}
       onWheelPage={
         paging && !run.running && !set.sessionBound
@@ -1973,82 +2034,5 @@ function ResultArea({
           : { conn, db: origin.db, query, host }
       }
     />
-  );
-}
-
-function StatusBar({
-  run,
-  conn,
-  readOnly,
-  editable,
-}: {
-  run: Run;
-  conn: Connection;
-  /** Why the shown result cannot be edited. */
-  readOnly?: string;
-  editable: boolean;
-}) {
-  const t = useT();
-  const set = run.sets[run.shown];
-  let state: ReactNode = t("run.ready");
-  if (run.running) state = t("run.running");
-  else if (run.error) state = <span className="danger">{t("run.failed")}</span>;
-  else if (run.shown === LOG) {
-    const ran = run.log.filter((e) => e.status !== "skipped");
-    const failed = ran.filter((e) => e.status === "error").length;
-    state = (
-      <>
-        <span>{t("run.statements", { n: ran.length })}</span>
-        {failed > 0 && (
-          <span className="danger">{t("run.failedN", { n: failed })}</span>
-        )}
-        <span>
-          {t("run.ms", { n: ran.reduce((sum, e) => sum + e.elapsedMs, 0) })}
-        </span>
-      </>
-    );
-  } else if (set) {
-    const { result } = set;
-    const n = result.rows.length;
-    state = (
-      <>
-        {result.columns.length > 0 && <span>{rowsText(n)}</span>}
-        {result.affected != null && (
-          <span>{t("run.affected", { n: result.affected })}</span>
-        )}
-        <span>{t("run.ms", { n: result.elapsedMs })}</span>
-        {result.truncated && (
-          <span className="warn">{t("run.truncated", { n })}</span>
-        )}
-        {editable && (
-          <span title={t("run.editableTip")}>{t("run.editable")}</span>
-        )}
-        {readOnly && (
-          <span className="muted" title={readOnly}>
-            {t("run.readOnly")}
-          </span>
-        )}
-      </>
-    );
-  } else if (run.cancelled) {
-    state = <span className="warn">{t("run.cancelled")}</span>;
-  }
-  return (
-    <footer
-      className={conn.production ? "statusbar prod" : "statusbar"}
-      role="status"
-    >
-      {state}
-      {run.rolledBack && !run.running && (
-        <span className="warn" title={t("run.rolledBackNote")}>
-          {t("run.rolledBack")}
-        </span>
-      )}
-      <span className="spacer" />
-      <ConnBadges conn={conn} />
-      <span title={conn.file ?? undefined}>
-        {KIND_LABEL[conn.kind]} · {connAddress(conn)}
-      </span>
-    </footer>
   );
 }
