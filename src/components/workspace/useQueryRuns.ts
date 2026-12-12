@@ -70,14 +70,16 @@ export function useQueryRuns({
     });
 
   /** Stops what a tab runs, if it runs and the engine can stop it. */
-  const stop = (tabId: string) => {
+  const stop = async (tabId: string) => {
     const tab = find(live.current, tabId);
     const c = tab?.kind === "query" ? connById(tab.connId) : undefined;
     const requestId = tab?.kind === "query" ? tab.run.requestId : undefined;
     if (!c || !requestId) return;
-    RUNNERS[c.kind]
-      .cancel?.(c.id, requestId)
-      .catch((e) => host.notify(toAppError(e).message, "error"));
+    try {
+      await RUNNERS[c.kind].cancel?.(c.id, requestId);
+    } catch (e) {
+      host.notify(toAppError(e).message, "error");
+    }
   };
 
   /** The tab's connection and its engine's runner. */

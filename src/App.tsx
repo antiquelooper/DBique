@@ -655,6 +655,8 @@ export default function App() {
         title: t("shell.deleteConnTitle"),
         message: t("shell.deleteConnMessage", { name: conn.name }),
         run: async () => {
+          // Stopped first: once the connection is gone the server no longer finds it to cancel.
+          await workspace.current?.stopConnection(conn.id);
           await api.deleteConnection(conn.id);
           forgetChat(conn.id);
           setActiveId((id) => (id === conn.id ? null : id));

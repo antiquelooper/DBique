@@ -113,6 +113,8 @@ export interface WorkspaceHandle {
   focusConnection: (connId: string, newDb?: string) => void;
   /** Picks `db` in the tree. The shown query tab of the connection stays shown and moves to `db`, unless it was opened from a table or collection (it keeps its database). From another connection's tab: its most recent plain query tab moves to `db` and is shown, else a new one opens in `db`. */
   setDb: (connId: string, db: string) => void;
+  /** Stops what the tabs of a connection run. Resolves once the stops are sent, so the connection can be deleted after. */
+  stopConnection: (connId: string) => Promise<void>;
   /** Always opens a new query tab. */
   newQuery: (connId: string, db?: string) => void;
   /** Opens (or shows) the query tab of a table/collection and runs its starter query. */
@@ -378,16 +380,6 @@ export function Workspace({
     }
   }, [shownKeyId]);
 
-  // Tabs of a deleted connection go with it.
-  useEffect(() => {
-    const ids = new Set(connections.map((c) => c.id));
-    for (const t of live.current.tabs) {
-      if (!tabConnIds(t).every((id) => ids.has(id))) {
-        update((s) => remove(s, [t.id]));
-      }
-    }
-  }, [connections, update]);
-
   useEffect(() => {
     const id = wantFocus.current;
     if (id !== null && id === state.active && editors.current.has(id)) {
@@ -502,13 +494,7 @@ export function Workspace({
             }
           : { tab };
       closed.current = [kept, ...closed.current].slice(0, MAX_CLOSED);
-      // A query left running in a closed tab would only hold its connection.
-      stop(tab.id);
-      forgetCli(tab.id);
-      dirty.current.delete(tab.id);
-      running.current.delete(tab.id);
-      refreshers.current.delete(tab.id);
-      registers.current.delete(tab.id);
+      forgetTab(tab.id);
     }
     update((s) =>
       remove(
@@ -518,6 +504,34 @@ export function Workspace({
     );
   };
   const closeTab = (id: string) => closeTabs([id]);
+
+  /** Drops what the workspace keeps for a tab that goes away. A query left running in it would only hold its connection. */
+  const forgetTab = (id: string) => {
+    stop(id);
+    forgetCli(id);
+    dirty.current.delete(id);
+    running.current.delete(id);
+    refreshers.current.delete(id);
+    registers.current.delete(id);
+  };
+
+  // Tabs of a deleted connection go with it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a changed connection list matters.
+  useEffect(() => {
+    const ids = new Set(connections.map((c) => c.id));
+    const gone = live.current.tabs.filter(
+      (t) => !tabConnIds(t).every((id) => ids.has(id)),
+    );
+    for (const t of gone) forgetTab(t.id);
+    if (gone.length > 0) {
+      update((s) =>
+        remove(
+          s,
+          gone.map((t) => t.id),
+        ),
+      );
+    }
+  }, [connections]);
 
   /** The register function a panel tab's panel gets; one per tab so its identity is stable. */
   const registerFor = (id: string) => {
@@ -745,6 +759,13 @@ export function Workspace({
       if (plain)
         update((s) => show(patchQuery(s, plain.id, { db: name }), plain.id));
       else openQuery(connId, name);
+    },
+    stopConnection: async (connId) => {
+      await Promise.all(
+        live.current.tabs
+          .filter((t) => t.kind === "query" && t.connId === connId)
+          .map((t) => stop(t.id)),
+      );
     },
     newQuery: (connId, newDb) => {
       openQuery(connId, newDb);
