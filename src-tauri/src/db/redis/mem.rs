@@ -8,9 +8,8 @@
 //! keys only; `estimated_bytes` extrapolates them to `db_size`.
 
 use std::collections::{HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use redis::Value;
@@ -18,7 +17,8 @@ use redis::aio::ConnectionManager;
 use serde::Serialize;
 
 use super::tools::parse_info;
-use super::{SCAN_COUNT, db_index, on_db, optional, query};
+use super::{SCAN_COUNT, db_index, key_hash, on_db, optional, query};
+use crate::db::lock;
 use crate::error::{AppError, Result};
 
 /// Largest sample a run may ask for.
@@ -38,11 +38,6 @@ const IDLE: Duration = Duration::from_secs(15);
 /// A finished job stays readable this long after it ended, then the next start drops it.
 const STALE: Duration = Duration::from_secs(60);
 const MAX_JOBS: usize = 4;
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    // A panicked holder cannot leave these plain values inconsistent.
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 // --- Aggregation (pure) ---
 
@@ -230,12 +225,6 @@ pub struct MemReport {
     /// Index 0 is depth 1.
     pub prefixes: Vec<Vec<Group>>,
     pub prefixes_truncated: bool,
-}
-
-fn key_hash(key: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    key.hash(&mut hasher);
-    hasher.finish()
 }
 
 /// The command that counts a key's entries, by `TYPE` name.

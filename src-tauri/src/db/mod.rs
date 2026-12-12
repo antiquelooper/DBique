@@ -7,6 +7,7 @@ pub mod result_export;
 pub mod sqlite;
 
 use std::fmt::Write;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -22,6 +23,12 @@ pub const ROW_LIMIT: usize = 1000;
 /// blobs or long texts: collection stops once a row has taken it past this, and marks the result
 /// truncated. Whole rows only, a cell is never cut.
 pub const RESULT_BYTE_LIMIT: usize = 64 * 1024 * 1024;
+
+/// Locks `mutex`; the plain collections kept behind these are consistent whatever a panicking
+/// holder did.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 

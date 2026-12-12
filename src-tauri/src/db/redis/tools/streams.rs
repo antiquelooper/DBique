@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt;
@@ -11,15 +11,10 @@ use redis::{ProtocolVersion, RedisError, Value};
 use serde::Serialize;
 
 use super::{bytes, lossy, truncate_text};
-use crate::db::CONNECT_TIMEOUT;
 use crate::db::redis::client;
+use crate::db::{CONNECT_TIMEOUT, lock};
 use crate::error::{AppError, Result};
 use crate::store::Connection;
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    // A panicked holder cannot leave these plain collections inconsistent.
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -77,6 +72,23 @@ pub struct StreamStart {
     pub max_seconds: u64,
 }
 
+/// Why a stream ended. A code, not text: the panel words it in the reader's language.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum StopReason {
+    /// Asked to stop, or its connection was closed.
+    Stopped,
+    TimeLimit {
+        seconds: u64,
+    },
+    LineLimit {
+        lines: u64,
+    },
+    /// Nobody was polling it: the panel closed.
+    Idle,
+    ServerClosed,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamPoll {
@@ -86,7 +98,7 @@ pub struct StreamPoll {
     /// Lines between `since` and the oldest kept one, lost to the buffer cap.
     pub dropped: u64,
     /// Why the stream ended, once it has; every line is in this or an earlier poll.
-    pub stopped: Option<String>,
+    pub stopped: Option<StopReason>,
 }
 
 #[derive(Clone, Copy)]
@@ -99,7 +111,7 @@ struct Limits {
 struct Buf {
     lines: VecDeque<StreamLine>,
     next_seq: u64,
-    stopped: Option<String>,
+    stopped: Option<StopReason>,
     last_poll: Instant,
 }
 
@@ -175,18 +187,17 @@ fn register(conn_id: &str) -> Result<(String, Arc<Shared>)> {
 }
 
 /// The reason to end the stream now, if any.
-fn should_stop(shared: &Shared, started: Instant, limits: &Limits) -> Option<String> {
+fn should_stop(shared: &Shared, started: Instant, limits: &Limits) -> Option<StopReason> {
     if shared.stop.load(Ordering::Relaxed) {
-        return Some("Stopped".into());
+        return Some(StopReason::Stopped);
     }
     if started.elapsed() >= limits.max_time {
-        return Some(format!(
-            "Time limit of {} s reached",
-            limits.max_time.as_secs()
-        ));
+        return Some(StopReason::TimeLimit {
+            seconds: limits.max_time.as_secs(),
+        });
     }
     if lock(&shared.buf).last_poll.elapsed() > STREAM_IDLE {
-        return Some("Stopped because nothing was reading it (the panel closed)".into());
+        return Some(StopReason::Idle);
     }
     None
 }
@@ -198,7 +209,7 @@ fn push_line(
     channel: Option<String>,
     pattern: Option<String>,
     text: String,
-) -> Option<String> {
+) -> Option<StopReason> {
     let mut buf = lock(&shared.buf);
     buf.push(
         limits.keep,
@@ -213,10 +224,10 @@ fn push_line(
     limits
         .max_lines
         .filter(|max| buf.next_seq >= *max)
-        .map(|max| format!("Line limit of {max} reached"))
+        .map(|lines| StopReason::LineLimit { lines })
 }
 
-fn finish(shared: &Shared, reason: String) {
+fn finish(shared: &Shared, reason: StopReason) {
     let mut buf = lock(&shared.buf);
     if buf.stopped.is_none() {
         buf.stopped = Some(reason);
@@ -232,7 +243,7 @@ async fn run_monitor(shared: Arc<Shared>, limits: Limits, mut monitor: redis::ai
         }
         match tokio::time::timeout(TICK, stream.next()).await {
             Err(_) => {}
-            Ok(None) => break "The server closed the connection".to_string(),
+            Ok(None) => break StopReason::ServerClosed,
             Ok(Some(value)) => {
                 let text = lossy(&bytes(value));
                 if let Some(reason) = push_line(&shared, &limits, None, None, text) {
@@ -253,7 +264,7 @@ async fn run_subscribe(shared: Arc<Shared>, limits: Limits, mut pubsub: redis::a
         }
         match tokio::time::timeout(TICK, stream.next()).await {
             Err(_) => {}
-            Ok(None) => break "The server closed the connection".to_string(),
+            Ok(None) => break StopReason::ServerClosed,
             Ok(Some(msg)) => {
                 let pattern = msg.get_pattern::<Option<String>>().ok().flatten();
                 let channel = msg.get_channel_name().to_string();
@@ -429,26 +440,27 @@ mod tests {
         assert_eq!(should_stop(&shared, now, &limits), None);
         assert_eq!(push_line(&shared, &limits, None, None, "a".into()), None);
         assert_eq!(
-            push_line(&shared, &limits, None, None, "b".into()).as_deref(),
-            Some("Line limit of 2 reached")
+            push_line(&shared, &limits, None, None, "b".into()),
+            Some(StopReason::LineLimit { lines: 2 })
         );
         // The time cap and the stop request.
         let long_ago = now.checked_sub(Duration::from_secs(31)).unwrap_or(now);
         if long_ago < now {
-            let why = should_stop(&shared, long_ago, &limits).unwrap();
-            assert!(why.starts_with("Time limit of 30 s"), "{why}");
+            assert_eq!(
+                should_stop(&shared, long_ago, &limits),
+                Some(StopReason::TimeLimit { seconds: 30 })
+            );
         }
         shared.stop.store(true, Ordering::Relaxed);
         assert_eq!(
-            should_stop(&shared, now, &limits).as_deref(),
-            Some("Stopped")
+            should_stop(&shared, now, &limits),
+            Some(StopReason::Stopped)
         );
         // Nothing read it for too long: the panel is gone.
         shared.stop.store(false, Ordering::Relaxed);
         lock(&shared.buf).last_poll = now.checked_sub(STREAM_IDLE + TICK).unwrap_or(now);
         if lock(&shared.buf).last_poll < now {
-            let why = should_stop(&shared, now, &limits).unwrap();
-            assert!(why.contains("nothing was reading"), "{why}");
+            assert_eq!(should_stop(&shared, now, &limits), Some(StopReason::Idle));
         }
         // A long payload is cut.
         let big = "x".repeat(LINE_BYTES * 2);

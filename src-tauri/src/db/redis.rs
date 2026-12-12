@@ -3,6 +3,7 @@ pub mod mem;
 pub mod tools;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
@@ -173,6 +174,8 @@ pub struct KeyList {
     pub keys: Vec<ObjectNode>,
     /// `None`: every key that matches is listed.
     pub truncated: Option<Truncation>,
+    /// The cap `Truncation::Limit` refers to, so the UI need not keep its own copy.
+    pub limit: usize,
 }
 
 /// The keys of database `db` that match `filter`, with their types, via SCAN (never KEYS): at
@@ -232,6 +235,7 @@ pub async fn list_keys(
         return Ok(KeyList {
             keys: Vec::new(),
             truncated,
+            limit: KEY_LIMIT,
         });
     }
     let mut types = on_db(db);
@@ -254,7 +258,18 @@ pub async fn list_keys(
             }
         })
         .collect();
-    Ok(KeyList { keys, truncated })
+    Ok(KeyList {
+        keys,
+        truncated,
+        limit: KEY_LIMIT,
+    })
+}
+
+/// Tells repeated keys apart in 8 bytes each; used where SCAN may return one twice.
+pub(super) fn key_hash(key: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// A key's name for display: the text when it is UTF-8, else `redis-cli`'s escaped form
@@ -619,10 +634,6 @@ pub enum KeyEdit {
         ttl_ms: i64,
     },
     Persist,
-    /// Refused when the new name exists.
-    Rename {
-        to: String,
-    },
     Delete,
 }
 
@@ -677,7 +688,7 @@ pub async fn key_page(
     match kind.as_str() {
         "none" => Err(missing(key)),
         "hash" => {
-            let (values, next) = scan(m, db, "HSCAN", key, cursor, count * 2, pattern).await?;
+            let (values, next) = scan(m, db, "HSCAN", key, cursor, count, pattern).await?;
             let items = pairs(values)
                 .into_iter()
                 .map(|(f, v)| item(Some(f), v, None));
@@ -689,7 +700,7 @@ pub async fn key_page(
             Ok(scanned(items.collect(), next))
         }
         "zset" if pattern.is_some() => {
-            let (values, next) = scan(m, db, "ZSCAN", key, cursor, count * 2, pattern).await?;
+            let (values, next) = scan(m, db, "ZSCAN", key, cursor, count, pattern).await?;
             let items = pairs(values)
                 .into_iter()
                 .map(|(v, s)| item(None, v, Some(s)));
@@ -939,30 +950,35 @@ pub async fn edit_key(
         } => {
             // A bad score fails ZADD only at EXEC, after ZREM already dropped the old member.
             check_score(&score)?;
-            let (present, taken): (Option<Value>, Option<Value>) = query(
+            if member == old {
+                let (present,): (Option<Value>,) =
+                    query(m, on_db(db).cmd("ZSCORE").arg(key).arg(&old)).await?;
+                if present.is_none() {
+                    return Err(gone(&old));
+                }
+                let mut pipe = on_db(db);
+                pipe.cmd("ZADD").arg(key).arg("XX").arg(&score).arg(&member);
+                return query(m, pipe.ignore()).await;
+            }
+            // One script, so a member another client adds meanwhile is neither overwritten nor
+            // left with the old one already removed (the shared connection cannot WATCH).
+            let (status,): (i64,) = query(
                 m,
                 on_db(db)
-                    .cmd("ZSCORE")
+                    .cmd("EVAL")
+                    .arg(RENAME_MEMBER)
+                    .arg(1)
                     .arg(key)
                     .arg(&old)
-                    .cmd("ZSCORE")
-                    .arg(key)
-                    .arg(&member),
+                    .arg(&member)
+                    .arg(&score),
             )
             .await?;
-            if present.is_none() {
-                return Err(gone(&old));
+            match status {
+                1 => Err(gone(&old)),
+                2 => Err(exists(&member)),
+                _ => Ok(()),
             }
-            let mut pipe = on_db(db);
-            if member == old {
-                pipe.cmd("ZADD").arg(key).arg("XX");
-            } else if taken.is_some() {
-                return Err(exists(&member));
-            } else {
-                pipe.atomic().cmd("ZREM").arg(key).arg(&old).ignore();
-                pipe.cmd("ZADD").arg(key);
-            }
-            query(m, pipe.arg(&score).arg(&member).ignore()).await
         }
         KeyEdit::ZsetRem { member } => removed(
             query(m, on_db(db).cmd("ZREM").arg(key).arg(&member)).await?,
@@ -1034,19 +1050,6 @@ pub async fn edit_key(
                 query(m, on_db(db).cmd("EXISTS").arg(key).cmd("PERSIST").arg(key)).await?;
             if exists { Ok(()) } else { Err(missing(key)) }
         }
-        KeyEdit::Rename { to } => {
-            if to.is_empty() {
-                return Err(AppError::Invalid("The new key name is empty".into()));
-            }
-            let (renamed,): (bool,) = query(m, on_db(db).cmd("RENAMENX").arg(key).arg(&to)).await?;
-            if renamed {
-                Ok(())
-            } else {
-                Err(AppError::Invalid(format!(
-                    "A key named {to:?} already exists"
-                )))
-            }
-        }
         KeyEdit::Delete => {
             let (count,): (u64,) = query(m, on_db(db).cmd("UNLINK").arg(key)).await?;
             if count == 0 {
@@ -1056,18 +1059,6 @@ pub async fn edit_key(
             }
         }
     }
-}
-
-/// Creates `key` with its first value (an adding edit, or a whole string/JSON value) and an
-/// optional TTL. Refuses names that exist.
-pub async fn create_key(
-    manager: &ConnectionManager,
-    db: &str,
-    key: &str,
-    value: &KeyEdit,
-    ttl_ms: Option<i64>,
-) -> Result<()> {
-    create_key_items(manager, db, key, std::slice::from_ref(value), ttl_ms).await
 }
 
 /// A TTL above this is refused: the server rejects huge expiries only after the value was
@@ -1235,18 +1226,21 @@ fn xadd_args<'a>(
     Ok(args)
 }
 
-/// Calls the SCAN-family `command` until `values` reply elements arrived, the scan ended or
-/// `LIST_BUDGET` ran out: with MATCH, a call can return few or none, and a rare pattern in a huge
-/// collection takes very many calls. Returns the next cursor, 0 when done.
+/// Calls the SCAN-family `command` until `count` entries arrived, the scan ended or `LIST_BUDGET`
+/// ran out: with MATCH, a call can return few or none, and a rare pattern in a huge collection
+/// takes very many calls. Returns the reply's elements (a field and its value, or a member and
+/// its score, are two) and the next cursor, 0 when done.
 async fn scan(
     m: &mut ConnectionManager,
     db: u32,
     command: &str,
     key: &str,
     cursor: &str,
-    values: usize,
+    count: usize,
     pattern: Option<&str>,
 ) -> Result<(Vec<Value>, u64)> {
+    // COUNT counts entries, but HSCAN and ZSCAN reply with two elements for each.
+    let wanted = if command == "SSCAN" { count } else { count * 2 };
     let mut cursor: u64 = parse_cursor(cursor)?;
     let deadline = Instant::now() + LIST_BUDGET;
     let mut out = Vec::new();
@@ -1256,12 +1250,12 @@ async fn scan(
         if let Some(pattern) = pattern {
             pipe.arg("MATCH").arg(pattern);
         }
-        pipe.arg("COUNT").arg(values);
+        pipe.arg("COUNT").arg(count);
         let ((next, batch),): ((u64, Vec<Value>),) = query(m, &pipe).await?;
         out.extend(batch);
         cursor = next;
         // Out of time, the cursor lets Load more go on from here.
-        if cursor == 0 || out.len() >= values || Instant::now() >= deadline {
+        if cursor == 0 || out.len() >= wanted || Instant::now() >= deadline {
             return Ok((out, cursor));
         }
     }
@@ -1372,7 +1366,7 @@ fn text(value: Value) -> (String, bool) {
         Value::SimpleString(s) => (s, false),
         // Redis-style "1500" rather than JSON's "1500.0".
         Value::Double(f) => (f.to_string(), false),
-        other => (to_json(other).to_string(), false),
+        other => (to_json(other, &mut false).to_string(), false),
     }
 }
 
@@ -1456,6 +1450,15 @@ pub(super) fn missing(key: &str) -> AppError {
     AppError::NotFound(format!("Key {key:?} does not exist"))
 }
 
+/// Renames a sorted-set member with its score: 1 when the old member is gone, 2 when the new
+/// one exists, 0 when renamed.
+const RENAME_MEMBER: &str = "\
+if not redis.call('ZSCORE', KEYS[1], ARGV[1]) then return 1 end \
+if redis.call('ZSCORE', KEYS[1], ARGV[2]) then return 2 end \
+redis.call('ZREM', KEYS[1], ARGV[1]) \
+redis.call('ZADD', KEYS[1], ARGV[3], ARGV[2]) \
+return 0";
+
 fn gone(name: &str) -> AppError {
     AppError::NotFound(format!(
         "{name:?} no longer exists; refresh to see the current value"
@@ -1466,8 +1469,19 @@ fn exists(name: &str) -> AppError {
     AppError::Invalid(format!("{name:?} already exists"))
 }
 
+/// Rust parses more than the server takes. Redis (`strtod` plus a range check) refuses NaN, text
+/// that overflows to infinity (`1e999`; the words `inf` and `-inf` are fine) and text that
+/// underflows to zero (`1e-999`). ZADD fails on these only when it runs, after a rename's ZREM did.
 fn check_score(score: &str) -> Result<()> {
-    if score.parse::<f64>().is_ok_and(|s| !s.is_nan()) {
+    let accepted = score.parse::<f64>().is_ok_and(|s| {
+        let word = score.trim_start_matches(['+', '-']).starts_with(['i', 'I']);
+        let nonzero = score
+            .split(['e', 'E'])
+            .next()
+            .is_some_and(|mantissa| mantissa.contains(|c: char| matches!(c, '1'..='9')));
+        !s.is_nan() && (!s.is_infinite() || word) && (s != 0.0 || !nonzero)
+    });
+    if accepted {
         Ok(())
     } else {
         Err(AppError::Invalid(format!("{score:?} is not a valid score")))
@@ -1665,6 +1679,7 @@ fn key_position(name: &str) -> Option<(usize, Option<&'static str>)> {
 /// Scalars become one `value` cell; arrays and sets one row per element; maps key/value rows.
 /// Only the rows kept are converted.
 fn to_result(reply: Value) -> QueryResult {
+    let mut cut = false;
     let (columns, truncated, rows): (Vec<&str>, bool, Vec<Vec<Json>>) = match reply {
         Value::Attribute { data, .. } => return to_result(*data),
         Value::Map(pairs) => (
@@ -1673,7 +1688,7 @@ fn to_result(reply: Value) -> QueryResult {
             pairs
                 .into_iter()
                 .take(ROW_LIMIT)
-                .map(|(k, v)| vec![to_json(k), to_json(v)])
+                .map(|(k, v)| vec![to_json(k, &mut cut), to_json(v, &mut cut)])
                 .collect(),
         ),
         Value::Array(items) | Value::Set(items) | Value::Push { data: items, .. } => (
@@ -1682,15 +1697,15 @@ fn to_result(reply: Value) -> QueryResult {
             items
                 .into_iter()
                 .take(ROW_LIMIT)
-                .map(|v| vec![to_json(v)])
+                .map(|v| vec![to_json(v, &mut cut)])
                 .collect(),
         ),
-        scalar => (vec!["value"], false, vec![vec![to_json(scalar)]]),
+        scalar => (vec!["value"], false, vec![vec![to_json(scalar, &mut cut)]]),
     };
     QueryResult {
         columns: columns.into_iter().map(String::from).collect(),
         rows,
-        truncated,
+        truncated: truncated || cut,
         ..QueryResult::default()
     }
 }
@@ -1720,7 +1735,8 @@ fn cell(bytes: &[u8]) -> Json {
     }
 }
 
-fn to_json(value: Value) -> Json {
+/// `value` as JSON. A collection, at any depth, is cut at `ROW_LIMIT` elements (`cut`).
+fn to_json(value: Value, cut: &mut bool) -> Json {
     match value {
         Value::Nil => Json::Null,
         Value::Int(i) => int_value(i.into()),
@@ -1733,21 +1749,32 @@ fn to_json(value: Value) -> Json {
         // Without the num-bigint feature the driver hands over the decimal digits as bytes.
         Value::BigNumber(digits) => bytes_value(&digits),
         Value::Array(items) | Value::Set(items) | Value::Push { data: items, .. } => {
-            Json::Array(items.into_iter().map(to_json).collect())
+            *cut |= items.len() > ROW_LIMIT;
+            Json::Array(
+                items
+                    .into_iter()
+                    .take(ROW_LIMIT)
+                    .map(|v| to_json(v, cut))
+                    .collect(),
+            )
         }
-        Value::Map(pairs) => Json::Object(
-            pairs
-                .into_iter()
-                .map(|(k, v)| {
-                    let key = match to_json(k) {
-                        Json::String(s) => s,
-                        other => other.to_string(),
-                    };
-                    (key, to_json(v))
-                })
-                .collect(),
-        ),
-        Value::Attribute { data, .. } => to_json(*data),
+        Value::Map(pairs) => {
+            *cut |= pairs.len() > ROW_LIMIT;
+            Json::Object(
+                pairs
+                    .into_iter()
+                    .take(ROW_LIMIT)
+                    .map(|(k, v)| {
+                        let key = match to_json(k, cut) {
+                            Json::String(s) => s,
+                            other => other.to_string(),
+                        };
+                        (key, to_json(v, cut))
+                    })
+                    .collect(),
+            )
+        }
+        Value::Attribute { data, .. } => to_json(*data, cut),
         Value::ServerError(e) => Json::String(e.to_string()),
         // `Value` is non-exhaustive; show future reply types rather than failing.
         other => Json::String(format!("{other:?}")),
@@ -2188,10 +2215,15 @@ mod tests {
 
     #[test]
     fn checks_scores() {
-        for ok in ["1", "-2.5", "inf", "+inf", "-inf"] {
+        for ok in [
+            "1", "-2.5", "inf", "+inf", "-inf", "0", "0e999", "1e308", "4.9e-324",
+        ] {
             assert!(check_score(ok).is_ok(), "{ok}");
         }
-        for bad in ["1,5", "abc", "nan", ""] {
+        // Rust parses the last four as infinity or zero; the server refuses them.
+        for bad in [
+            "1,5", "abc", "nan", "", "1e999", "-1e999", "1e-999", "1e-324",
+        ] {
             assert!(check_score(bad).is_err(), "{bad}");
         }
     }

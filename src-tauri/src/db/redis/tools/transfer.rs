@@ -10,7 +10,7 @@ use serde_json::{Value as Json, json};
 use tokio::fs::File;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, BufWriter};
 
-use super::{Chunk, Fields, KeyScan, Reader, lossy};
+use super::{Chunk, Fields, KeyScan, Reader, STRING_HEAD, bytes, int, lossy};
 use crate::db::redis::{db_index, on_db, query};
 use crate::db::result_export::{WRITE_BUFFER, part_path, settle_part};
 use crate::error::{AppError, Result};
@@ -223,9 +223,19 @@ async fn write_export(
         }
         let types: Vec<String> = query(m, &types).await?;
         let ttls: Vec<i64> = query(m, &ttls).await?;
+        let mut heads = string_heads(m, db, &batch, &types).await?.into_iter();
         for ((key, type_name), ttl) in batch.iter().zip(types).zip(ttls) {
-            let ttl = (ttl >= 0).then_some(ttl);
-            match export_key(m, db, key, &type_name, ttl, &mut w, &mut report.bytes).await {
+            let found = Found {
+                key,
+                ttl_ms: (ttl >= 0).then_some(ttl),
+                head: if type_name == "string" {
+                    heads.next().flatten()
+                } else {
+                    None
+                },
+                type_name: &type_name,
+            };
+            match export_key(m, db, found, &mut w, &mut report.bytes).await {
                 Ok(written) => report.keys += u64::from(written),
                 Err(KeyFailure {
                     error,
@@ -257,24 +267,87 @@ struct KeyFailure {
     committed: bool,
 }
 
+/// A key of a SCAN page, and what the page's pipelines already read about it.
+struct Found<'a> {
+    key: &'a [u8],
+    type_name: &'a str,
+    ttl_ms: Option<i64>,
+    /// A string's length, whether it exists and its first bytes.
+    head: Option<(usize, bool, Vec<u8>)>,
+}
+
+/// The first bytes of every string of a page in one round trip, in the order of `batch`'s
+/// strings: a key costs a round trip of its own to read, and most keys are small strings. `None`
+/// for a key that stopped being a string since its `TYPE` (the per-key read reports it). Not
+/// asked for when the page has no string.
+async fn string_heads(
+    m: &mut ConnectionManager,
+    db: u32,
+    batch: &[Vec<u8>],
+    types: &[String],
+) -> Result<Vec<Option<(usize, bool, Vec<u8>)>>> {
+    let strings: Vec<&Vec<u8>> = batch
+        .iter()
+        .zip(types)
+        .filter(|(_, t)| *t == "string")
+        .map(|(k, _)| k)
+        .collect();
+    if strings.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut probe = on_db(db);
+    for key in &strings {
+        probe
+            .cmd("STRLEN")
+            .arg(key.as_slice())
+            .cmd("EXISTS")
+            .arg(key.as_slice())
+            .cmd("GETRANGE")
+            .arg(key.as_slice())
+            .arg(0)
+            .arg(STRING_HEAD - 1);
+    }
+    // One key of another type fails the whole pipeline (WRONGTYPE): then every string is read
+    // on its own, which reports that key alone.
+    let Ok(replies) = query::<Vec<Value>>(m, &probe).await else {
+        return Ok(vec![None; strings.len()]);
+    };
+    let mut replies = replies.into_iter();
+    let mut heads = Vec::with_capacity(strings.len());
+    while let (Some(len), Some(exists), Some(head)) =
+        (replies.next(), replies.next(), replies.next())
+    {
+        let len = usize::try_from(int(&len)).unwrap_or(0);
+        heads.push(Some((len, int(&exists) == 1, bytes(head))));
+    }
+    Ok(heads)
+}
+
 /// Writes one key's lines and says whether the key was there to write (volatile keys expire
 /// between the SCAN and the read). The lines are buffered until the key is whole, so a key
 /// that fails to read leaves nothing behind unless it is bigger than `COMMIT_BYTES`.
 async fn export_key(
     m: &mut ConnectionManager,
     db: u32,
-    key: &[u8],
-    type_name: &str,
-    ttl_ms: Option<i64>,
+    found: Found<'_>,
     w: &mut BufWriter<File>,
     written: &mut u64,
 ) -> std::result::Result<bool, KeyFailure> {
+    let Found {
+        key,
+        type_name,
+        ttl_ms,
+        head,
+    } = found;
     if type_name == "none" {
         return Ok(false);
     }
     let mut committed = false;
     let fail = |error: AppError, committed: bool| KeyFailure { error, committed };
     let mut reader = Reader::new(type_name, key).map_err(|e| fail(e, false))?;
+    if let Some((len, exists, head)) = head {
+        reader.prime(len, exists, head);
+    }
     let mut out: Vec<u8> = Vec::new();
     let mut first = true;
     while let Some(chunk) = reader.next(m, db).await.map_err(|e| fail(e, committed))? {

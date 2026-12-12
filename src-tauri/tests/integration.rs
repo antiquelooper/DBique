@@ -2,7 +2,7 @@
 
 use dbique_lib::db::mysql::dump as mysql_dump;
 use dbique_lib::db::redis::{
-    KEY_LIMIT, KeyItem, VALUE_CAP, create_key, edit_key, key_info, key_page,
+    KEY_LIMIT, KeyItem, VALUE_CAP, create_key_items, edit_key, key_info, key_page,
 };
 use dbique_lib::db::{ObjectKind, QueryResult, ROW_LIMIT, Session};
 use dbique_lib::error::AppError;
@@ -694,9 +694,15 @@ async fn edit(session: &Session, key: &str, edit: Value) -> Result<(), AppError>
 
 async fn create(session: &Session, key: &str, value: Value, ttl_ms: Option<i64>) {
     let value = serde_json::from_value(value).unwrap();
-    create_key(session.redis().unwrap(), "2", key, &value, ttl_ms)
-        .await
-        .unwrap();
+    create_key_items(
+        session.redis().unwrap(),
+        "2",
+        key,
+        std::slice::from_ref(&value),
+        ttl_ms,
+    )
+    .await
+    .unwrap();
 }
 
 /// Every page of a key, `count` at a time; also returns how many pages it took.
@@ -747,7 +753,7 @@ async fn redis_key_editing() {
     .await;
     let again = serde_json::from_value(json!({ "op": "hashSet", "field": "x", "value": "y" }));
     assert!(invalid(
-        create_key(m, "2", "it:h", &again.unwrap(), None).await
+        create_key_items(m, "2", "it:h", &[again.unwrap()], None).await
     ));
     let info = key_info(m, "2", "it:h").await.unwrap();
     assert_eq!(
@@ -986,6 +992,35 @@ async fn redis_key_editing() {
     )
     .await
     .unwrap();
+    // Renaming onto a member that exists, or from one that is gone, changes nothing.
+    assert!(invalid(
+        edit(
+            &session,
+            "it:z",
+            json!({ "op": "zsetAdd", "member": "a", "score": "7", "oldMember": "c" }),
+        )
+        .await
+    ));
+    assert!(gone(
+        edit(
+            &session,
+            "it:z",
+            json!({ "op": "zsetAdd", "member": "x", "score": "7", "oldMember": "nope" }),
+        )
+        .await
+    ));
+    // The server refuses these scores only when the rename runs, after it removed the old
+    // member: they are refused before it starts, and `c` stays.
+    for score in ["1e999", "1e-999"] {
+        assert!(invalid(
+            edit(
+                &session,
+                "it:z",
+                json!({ "op": "zsetAdd", "member": "d", "score": score, "oldMember": "c" }),
+            )
+            .await
+        ));
+    }
     let (zset, _) = pages(&session, "it:z", 1, None).await;
     let scored: Vec<(&str, Option<&str>)> = zset
         .iter()
@@ -1133,16 +1168,10 @@ async fn redis_key_editing() {
     );
 
     // Rename refuses an existing name; delete, then the key is gone.
-    assert!(invalid(
-        edit(&session, "it:str", json!({ "op": "rename", "to": "it:h" })).await
-    ));
-    edit(
-        &session,
-        "it:str",
-        json!({ "op": "rename", "to": "it:str2" }),
-    )
-    .await
-    .unwrap();
+    let rename =
+        |to: &'static str| dbique_lib::db::redis::tools::rename_key(m, "2", "it:str", to, false);
+    assert!(invalid(rename("it:h").await));
+    rename("it:str2").await.unwrap();
     assert!(matches!(
         key_info(m, "2", "it:str").await,
         Err(AppError::NotFound(_))
@@ -2604,14 +2633,17 @@ async fn none_flagged(m: &ConnectionManager, flag: char) {
 /// Polls until `done` accepts the lines gathered so far (up to 10 s).
 async fn collect(
     stream: &str,
-    done: impl Fn(&[tools::streams::StreamLine], Option<&str>) -> bool,
-) -> (Vec<tools::streams::StreamLine>, Option<String>) {
+    done: impl Fn(&[tools::streams::StreamLine], Option<&tools::streams::StopReason>) -> bool,
+) -> (
+    Vec<tools::streams::StreamLine>,
+    Option<tools::streams::StopReason>,
+) {
     let (mut lines, mut since) = (Vec::new(), 0);
     for _ in 0..100 {
         let poll = tools::streams::poll_stream(stream, since).unwrap();
         since = poll.next;
         lines.extend(poll.lines);
-        if done(&lines, poll.stopped.as_deref()) {
+        if done(&lines, poll.stopped.as_ref()) {
             return (lines, poll.stopped);
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -2819,11 +2851,9 @@ async fn redis_tools_pubsub_and_monitor() {
     );
     run_all(m, 14, vec![command(&[b"PING"]); 5200]).await;
     let (lines, stopped) = collect(&start.stream, |_, s| s.is_some()).await;
-    assert!(
-        stopped
-            .as_deref()
-            .is_some_and(|s| s.contains("Line limit of 5000")),
-        "{stopped:?}"
+    assert_eq!(
+        stopped,
+        Some(tools::streams::StopReason::LineLimit { lines: 5000 })
     );
     assert!(lines.len() <= 5000);
     tools::streams::stop_stream(&start.stream).await;
@@ -2849,10 +2879,7 @@ async fn redis_tools_stream_stops_when_unread() {
     tokio::time::sleep(std::time::Duration::from_secs(17)).await;
     none_flagged(m, 'P').await;
     let poll = tools::streams::poll_stream(&start.stream, 0).unwrap();
-    assert!(
-        poll.stopped
-            .is_some_and(|s| s.contains("nothing was reading"))
-    );
+    assert_eq!(poll.stopped, Some(tools::streams::StopReason::Idle));
     tools::streams::stop_stream(&start.stream).await;
 }
 

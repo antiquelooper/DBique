@@ -210,7 +210,7 @@ export function RedisKeyView({
     act(async () => {
       const what = tr("conn.write.renameKey", { from: keyName, to });
       if (!(await confirmProduction(host, conn, what))) return;
-      await api.redisKeyEdit(conn.id, db, keyName, { op: "rename", to });
+      await api.redisKeyRename(conn.id, db, keyName, to, false);
       onRenamed(to);
     });
   };

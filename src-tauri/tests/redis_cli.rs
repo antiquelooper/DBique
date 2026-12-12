@@ -596,3 +596,79 @@ async fn huge_replies_are_cut_at_the_row_limit() {
     assert!(!small.truncated);
     clean(&session).await;
 }
+
+/// Commands that have no pages are sent with a bound, and the server accepts what is sent.
+#[tokio::test]
+async fn unpaged_reads_are_bounded_before_they_run() {
+    if !enabled() {
+        return;
+    }
+    let _serial = SERIAL.lock().await;
+    let session = fresh().await;
+    for i in 1..=1100 {
+        exec(&session, &format!("XADD it_redis_cli:n 1-{i} f v")).await;
+    }
+    let read = cli(&session, "XREAD STREAMS it_redis_cli:n 0", None).await;
+    assert_eq!(
+        read.executed.as_deref(),
+        Some("XREAD COUNT 1001 STREAMS it_redis_cli:n 0")
+    );
+    // The entries sit one level down; they are cut there too.
+    let entries = match &read.reply {
+        Reply::Map { v } => &v[0].1,
+        Reply::Array { v } => &items(&v[0])[1],
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(items(entries).len(), 1000);
+    assert!(read.truncated);
+
+    let numbers: Vec<String> = (1..=1200).map(|i| i.to_string()).collect();
+    exec(
+        &session,
+        &format!("RPUSH it_redis_cli:l {}", numbers.join(" ")),
+    )
+    .await;
+    let sorted = cli(&session, "SORT it_redis_cli:l", None).await;
+    assert_eq!(
+        sorted.executed.as_deref(),
+        Some("SORT it_redis_cli:l LIMIT 0 1001")
+    );
+    assert_eq!(items(&sorted.reply).len(), 1000);
+    assert!(sorted.truncated);
+
+    // A negative count repeats members, so a one-member set still fills the reply.
+    exec(&session, "SADD it_redis_cli:s only").await;
+    let random = cli(&session, "SRANDMEMBER it_redis_cli:s -100000", None).await;
+    assert_eq!(
+        random.executed.as_deref(),
+        Some("SRANDMEMBER it_redis_cli:s -1001")
+    );
+    assert!(random.truncated);
+
+    // A plain set is a valid input of ZUNION: the size probe falls back to SCARD.
+    exec(&session, "ZADD it_redis_cli:z 1 x").await;
+    exec(&session, "SADD it_redis_cli:small a b").await;
+    let union = cli(&session, "ZUNION 2 it_redis_cli:z it_redis_cli:small", None).await;
+    assert_eq!(items(&union.reply).len(), 3);
+
+    exec(
+        &session,
+        "GEOADD it_redis_cli:big 13.361389 38.115556 Palermo 15.087269 37.502669 Catania",
+    )
+    .await;
+    let near = cli(
+        &session,
+        "GEOSEARCH it_redis_cli:big FROMLONLAT 15 37 BYRADIUS 200 km ASC",
+        None,
+    )
+    .await;
+    assert_eq!(
+        near.executed.as_deref(),
+        Some("GEOSEARCH it_redis_cli:big FROMLONLAT 15 37 BYRADIUS 200 km ASC COUNT 1001")
+    );
+    assert_eq!(items(&near.reply).len(), 2);
+
+    let scan = cli(&session, "SCAN 0 COUNT 100000000", None).await;
+    assert_eq!(scan.executed.as_deref(), Some("SCAN 0 COUNT 100000"));
+    clean(&session).await;
+}

@@ -281,28 +281,36 @@ impl Fold {
 enum Bound {
     /// As typed.
     None,
-    /// With a `LIMIT` / `COUNT` of at most `ROW_LIMIT + 1`: the extra element is what makes
+    /// With its `LIMIT` / `COUNT` (or a `*RANDMEMBER` count, or a `SCAN` `COUNT`) cut down; a
+    /// clause that returns elements is set to `ROW_LIMIT + 1`, the extra element is what makes
     /// the reply count as cut.
     Sent(Vec<Vec<u8>>),
-    /// The reply holds as many elements as these keys' `len` command counts, `fold`ed.
-    Sized { len: &'static str, fold: Fold },
+    /// The reply holds as many elements as the keys at `keys` (indexes into the tokens) have by
+    /// `len`, `fold`ed.
+    Sized {
+        len: &'static str,
+        fold: Fold,
+        keys: std::ops::Range<usize>,
+    },
 }
 
-/// `tokens` with the `word` clause from `tokens[4..]` capped (`at`: tokens from the keyword to its
-/// count), or added when it is missing. A count already within `ROW_LIMIT` stays as typed.
-fn capped(tokens: &[Vec<u8>], word: &str, at: usize) -> Bound {
+/// `tokens` with the `word` clause, looked for from `tokens[from..]`, capped (`at`: tokens from
+/// the keyword to its count), or added at the end when it is missing. A count from `min` to
+/// `ROW_LIMIT` stays as typed; `min` is 1 where 0 means "all".
+fn capped(tokens: &[Vec<u8>], word: &str, at: usize, from: usize, min: i64) -> Bound {
     let limit = (ROW_LIMIT + 1).to_string().into_bytes();
     let mut sent = tokens.to_vec();
-    match tokens[4..]
+    match tokens
         .iter()
+        .skip(from)
         .position(|t| t.eq_ignore_ascii_case(word.as_bytes()))
     {
         Some(p) => {
             // A missing count is the server's to reject.
-            let Some(count) = sent.get_mut(4 + p + at) else {
+            let Some(count) = sent.get_mut(from + p + at) else {
                 return Bound::None;
             };
-            if int(count).is_some_and(|c| (0..=ROW_LIMIT as i64).contains(&c)) {
+            if int(count).is_some_and(|c| (min..=ROW_LIMIT as i64).contains(&c)) {
                 return Bound::None;
             }
             *count = limit;
@@ -318,6 +326,63 @@ fn capped(tokens: &[Vec<u8>], word: &str, at: usize) -> Bound {
     Bound::Sent(sent)
 }
 
+/// `XREAD` / `XREADGROUP`: `COUNT` is an option before `STREAMS`, and applies per stream. 0 means
+/// no limit there.
+fn stream_read(tokens: &[Vec<u8>], from: usize) -> Bound {
+    let Some(streams) = tokens
+        .iter()
+        .skip(from)
+        .position(|t| t.eq_ignore_ascii_case(b"STREAMS"))
+        .map(|p| from + p)
+    else {
+        return Bound::None;
+    };
+    match capped(&tokens[..streams], "COUNT", 1, from, 1) {
+        Bound::Sent(mut sent) => {
+            sent.extend_from_slice(&tokens[streams..]);
+            Bound::Sent(sent)
+        }
+        other => other,
+    }
+}
+
+/// `SRANDMEMBER`, `ZRANDMEMBER`, `HRANDFIELD key count`: a negative count repeats elements, so
+/// even a tiny key returns that many; a positive one returns the whole key when it is smaller.
+fn random_count(tokens: &[Vec<u8>]) -> Bound {
+    let limit = ROW_LIMIT as i64;
+    match int(&tokens[2]) {
+        Some(count) if count.unsigned_abs() > limit as u64 => {
+            let mut sent = tokens.to_vec();
+            sent[2] = (limit + 1)
+                .saturating_mul(count.signum())
+                .to_string()
+                .into();
+            Bound::Sent(sent)
+        }
+        _ => Bound::None,
+    }
+}
+
+/// A `SCAN`-family `COUNT` is how much the server examines in one call, and with `MATCH *` how
+/// much it returns: past `WHOLE_READ_CAP` it is cut down. `from`: where the options start.
+fn scan_count(tokens: &[Vec<u8>], from: usize) -> Bound {
+    let Some(p) = tokens
+        .iter()
+        .skip(from)
+        .position(|t| t.eq_ignore_ascii_case(b"COUNT"))
+    else {
+        return Bound::None;
+    };
+    match tokens.get(from + p + 1) {
+        Some(count) if int(count).is_some_and(|c| c > WHOLE_READ_CAP) => {
+            let mut sent = tokens.to_vec();
+            sent[from + p + 1] = WHOLE_READ_CAP.to_string().into();
+            Bound::Sent(sent)
+        }
+        _ => Bound::None,
+    }
+}
+
 /// Bounds the commands that can return a whole collection when they run as typed: those `plan`
 /// leaves as typed in the CLI, and every command of `execute`, which has no pages (`HGETALL`, a
 /// wide `LRANGE`). `KEYS` is refused: the CLI pages it as `SCAN`, anywhere else it would block
@@ -330,7 +395,15 @@ fn restrict(tokens: &[Vec<u8>]) -> Result<Bound> {
     let args = &tokens[1..];
     let by_score_or_lex =
         |t: &Vec<u8>| t.eq_ignore_ascii_case(b"BYSCORE") || t.eq_ignore_ascii_case(b"BYLEX");
-    let sized = |len, fold| Ok(Bound::Sized { len, fold });
+    let sized = |len, fold, keys| Ok(Bound::Sized { len, fold, keys });
+    let has = |word: &str| args.iter().any(|a| a.eq_ignore_ascii_case(word.as_bytes()));
+    // `ZUNION numkeys key [key …] …`: the keys it names, when the count is sound.
+    let combined = |fold| {
+        let n = int(&args[0]).and_then(|n| usize::try_from(n).ok())?;
+        (1..args.len())
+            .contains(&n)
+            .then(|| sized("ZCARD", fold, 2..2 + n))
+    };
     // A rank range whose typed bounds do not cap the reply: counted from both ends, or longer
     // than the cap itself. The CLI windows rank ranges before this (`plan`).
     let wide = || {
@@ -344,19 +417,39 @@ fn restrict(tokens: &[Vec<u8>]) -> Result<Bound> {
              COUNT 100 instead"
                 .into(),
         )),
-        ("HKEYS" | "HVALS" | "HGETALL", 1) => sized("HLEN", Fold::First),
-        ("SMEMBERS", 1) => sized("SCARD", Fold::First),
-        ("SUNION", n) if n >= 1 => sized("SCARD", Fold::Sum),
-        ("SINTER", n) if n >= 1 => sized("SCARD", Fold::Min),
-        ("SDIFF", n) if n >= 1 => sized("SCARD", Fold::First),
+        ("HKEYS" | "HVALS" | "HGETALL", 1) => sized("HLEN", Fold::First, 1..2),
+        ("SMEMBERS", 1) => sized("SCARD", Fold::First, 1..2),
+        ("SUNION", n) if n >= 1 => sized("SCARD", Fold::Sum, 1..tokens.len()),
+        ("SINTER", n) if n >= 1 => sized("SCARD", Fold::Min, 1..tokens.len()),
+        ("SDIFF", n) if n >= 1 => sized("SCARD", Fold::First, 1..2),
+        ("ZUNION", 2..) => combined(Fold::Sum).unwrap_or(Ok(Bound::None)),
+        ("ZINTER", 2..) => combined(Fold::Min).unwrap_or(Ok(Bound::None)),
+        ("ZDIFF", 2..) => combined(Fold::First).unwrap_or(Ok(Bound::None)),
         ("ZRANGEBYSCORE" | "ZREVRANGEBYSCORE" | "ZRANGEBYLEX" | "ZREVRANGEBYLEX", 3..) => {
-            Ok(capped(tokens, "LIMIT", 2))
+            Ok(capped(tokens, "LIMIT", 2, 4, 0))
         }
         // Rank ranges are windowed by `plan`; only these have no rank to window by.
-        ("ZRANGE", 4..) if args[3..].iter().any(by_score_or_lex) => Ok(capped(tokens, "LIMIT", 2)),
-        ("LRANGE", 3) if wide() => sized("LLEN", Fold::First),
-        ("ZRANGE" | "ZREVRANGE", 3..) if wide() => sized("ZCARD", Fold::First),
-        ("XRANGE" | "XREVRANGE", 3..) => Ok(capped(tokens, "COUNT", 1)),
+        ("ZRANGE", 4..) if args[3..].iter().any(by_score_or_lex) => {
+            Ok(capped(tokens, "LIMIT", 2, 4, 0))
+        }
+        ("LRANGE", 3) if wide() => sized("LLEN", Fold::First, 1..2),
+        ("ZRANGE" | "ZREVRANGE", 3..) if wide() => sized("ZCARD", Fold::First, 1..2),
+        ("XRANGE" | "XREVRANGE", 3..) => Ok(capped(tokens, "COUNT", 1, 4, 0)),
+        ("XREAD", 3..) => Ok(stream_read(tokens, 1)),
+        ("XREADGROUP", 6..) => Ok(stream_read(tokens, 4)),
+        // With STORE the reply is a count.
+        ("SORT" | "SORT_RO", 1..) if !has("STORE") => Ok(capped(tokens, "LIMIT", 2, 2, 0)),
+        ("SRANDMEMBER" | "ZRANDMEMBER" | "HRANDFIELD", 2..) => Ok(random_count(tokens)),
+        (
+            "GEOSEARCH"
+            | "GEORADIUS"
+            | "GEORADIUS_RO"
+            | "GEORADIUSBYMEMBER"
+            | "GEORADIUSBYMEMBER_RO",
+            4..,
+        ) if !has("STORE") && !has("STOREDIST") => Ok(capped(tokens, "COUNT", 1, 2, 0)),
+        ("SCAN", 1..) => Ok(scan_count(tokens, 2)),
+        ("HSCAN" | "SSCAN" | "ZSCAN", 2..) => Ok(scan_count(tokens, 3)),
         _ => Ok(Bound::None),
     }
 }
@@ -382,17 +475,17 @@ pub(super) async fn bounded(
     match restrict(tokens)? {
         Bound::None => Ok(None),
         Bound::Sent(sent) => Ok(Some(sent)),
-        Bound::Sized { len, fold } => {
-            // `First` needs only the first key, and the other arguments may not be keys at all
-            // (`LRANGE key 0 -1`).
-            let keys = if fold == Fold::First {
-                &tokens[1..2]
-            } else {
-                &tokens[1..]
-            };
+        Bound::Sized { len, fold, keys } => {
             let mut sizes = Vec::with_capacity(keys.len());
-            for key in keys {
-                sizes.push(ask::<i64>(m, db, cmd(len, &[key.as_slice()])).await?);
+            for key in &tokens[keys] {
+                let size = match ask::<i64>(m, db, cmd(len, &[key.as_slice()])).await {
+                    // `ZUNION` and its kin take plain sets too.
+                    Err(AppError::Query(e)) if len == "ZCARD" && e.starts_with("WRONGTYPE") => {
+                        ask(m, db, cmd("SCARD", &[key.as_slice()])).await?
+                    }
+                    other => other?,
+                };
+                sizes.push(size);
             }
             check_size(fold.apply(&sizes))?;
             Ok(None)
@@ -464,19 +557,19 @@ fn bulk(bytes: &[u8]) -> Reply {
     }
 }
 
-/// The elements of a collection, the top-level one cut at `ROW_LIMIT`.
-fn elements(items: Vec<Value>, top: bool, truncated: &mut bool) -> Vec<Reply> {
-    let cut = top && items.len() > ROW_LIMIT;
+/// The elements of a collection, cut at `ROW_LIMIT`.
+fn elements(items: Vec<Value>, truncated: &mut bool) -> Vec<Reply> {
+    let cut = items.len() > ROW_LIMIT;
     *truncated |= cut;
     items
         .into_iter()
-        .take(if cut { ROW_LIMIT } else { usize::MAX })
-        .map(|item| reply(item, false, truncated))
+        .take(ROW_LIMIT)
+        .map(|item| reply(item, truncated))
         .collect()
 }
 
-/// `value` as a reply. A collection at the top is cut at `ROW_LIMIT` elements (`truncated`).
-fn reply(value: Value, top: bool, truncated: &mut bool) -> Reply {
+/// `value` as a reply. A collection, at any depth, is cut at `ROW_LIMIT` elements (`truncated`).
+fn reply(value: Value, truncated: &mut bool) -> Reply {
     match value {
         Value::Nil => Reply::Nil,
         Value::Int(i) => Reply::Int { v: i.to_string() },
@@ -490,22 +583,20 @@ fn reply(value: Value, top: bool, truncated: &mut bool) -> Reply {
             v: String::from_utf8_lossy(&digits).into_owned(),
         },
         Value::Array(items) | Value::Push { data: items, .. } => Reply::Array {
-            v: elements(items, top, truncated),
+            v: elements(items, truncated),
         },
         Value::Set(items) => Reply::Set {
-            v: elements(items, top, truncated),
+            v: elements(items, truncated),
         },
         Value::Map(entries) => {
-            let cut = top && entries.len() > ROW_LIMIT;
-            *truncated |= cut;
-            let keep = if cut { ROW_LIMIT } else { entries.len() };
-            let mut out = Vec::with_capacity(keep);
-            for (k, v) in entries.into_iter().take(keep) {
-                out.push((reply(k, false, truncated), reply(v, false, truncated)));
+            *truncated |= entries.len() > ROW_LIMIT;
+            let mut out = Vec::with_capacity(entries.len().min(ROW_LIMIT));
+            for (k, v) in entries.into_iter().take(ROW_LIMIT) {
+                out.push((reply(k, truncated), reply(v, truncated)));
             }
             Reply::Map { v: out }
         }
-        Value::Attribute { data, .. } => reply(*data, top, truncated),
+        Value::Attribute { data, .. } => reply(*data, truncated),
         Value::ServerError(e) => Reply::Error {
             v: server_error(&e),
         },
@@ -556,7 +647,7 @@ async fn plain(m: &mut ConnectionManager, db: u32, tokens: &[Vec<u8>]) -> Result
     }
     let value: Value = ask(m, db, command).await?;
     let mut truncated = false;
-    let reply = reply(value, true, &mut truncated);
+    let reply = reply(value, &mut truncated);
     Ok(CliOutput {
         executed: sent.as_deref().map(line_text),
         truncated,
@@ -585,10 +676,17 @@ async fn scan_as_typed(
     at: usize,
     cursor: Option<&str>,
 ) -> Result<CliOutput> {
-    let executed = cursor.map(|c| {
+    if let Some(c) = cursor {
         tokens[at] = c.as_bytes().to_vec();
-        line_text(&tokens)
-    });
+    }
+    let clamped = match restrict(&tokens)? {
+        Bound::Sent(sent) => {
+            tokens = sent;
+            true
+        }
+        _ => false,
+    };
+    let executed = (cursor.is_some() || clamped).then(|| line_text(&tokens));
     let mut command = Cmd::new();
     for token in &tokens {
         command.arg(token.as_slice());
@@ -608,14 +706,11 @@ async fn scan_as_typed(
         // [cursor, items]: the items are the page, so they are what gets cut.
         Value::Array(parts) => match <[Value; 2]>::try_from(parts) {
             Ok([cursor, items]) => Reply::Array {
-                v: vec![
-                    reply(cursor, false, &mut truncated),
-                    reply(items, true, &mut truncated),
-                ],
+                v: vec![reply(cursor, &mut truncated), reply(items, &mut truncated)],
             },
-            Err(parts) => reply(Value::Array(parts), true, &mut truncated),
+            Err(parts) => reply(Value::Array(parts), &mut truncated),
         },
-        other => reply(other, true, &mut truncated),
+        other => reply(other, &mut truncated),
     };
     Ok(CliOutput {
         executed,
@@ -679,8 +774,8 @@ async fn members(
                 .into_iter()
                 .map(|(f, v)| {
                     (
-                        reply(f, false, &mut truncated),
-                        reply(v.unwrap_or(Value::Nil), false, &mut truncated),
+                        reply(f, &mut truncated),
+                        reply(v.unwrap_or(Value::Nil), &mut truncated),
                     )
                 })
                 .collect(),
@@ -689,7 +784,7 @@ async fn members(
         Reply::Set {
             v: found
                 .into_iter()
-                .map(|(m, _)| reply(m, false, &mut truncated))
+                .map(|(m, _)| reply(m, &mut truncated))
                 .collect(),
         }
     };
@@ -805,7 +900,7 @@ async fn range(
         executed: Some(line_text(&sent)),
         more: (to < last).then(|| (to + 1).to_string()),
         join: Join::Append,
-        ..output(reply(value, true, &mut truncated))
+        ..output(reply(value, &mut truncated))
     })
 }
 
@@ -1000,7 +1095,7 @@ mod tests {
     #[test]
     fn replies_keep_their_resp_type() {
         let mut cut = false;
-        let mut r = |v| reply(v, true, &mut cut);
+        let mut r = |v| reply(v, &mut cut);
         assert_eq!(r(Value::Nil), Reply::Nil);
         assert_eq!(r(Value::Int(-3)), Reply::Int { v: "-3".into() });
         assert_eq!(r(Value::Okay), Reply::Status { v: "OK".into() });
@@ -1041,22 +1136,22 @@ mod tests {
     fn long_replies_are_cut_and_say_so() {
         let mut truncated = false;
         let items = (0..ROW_LIMIT as i64 + 5).map(Value::Int).collect();
-        match reply(Value::Array(items), true, &mut truncated) {
+        match reply(Value::Array(items), &mut truncated) {
             Reply::Array { v } => assert_eq!(v.len(), ROW_LIMIT),
             other => panic!("{other:?}"),
         }
         assert!(truncated);
-        // Nested lists are not the page's elements: left whole.
+        // So are nested ones (an `XREAD` reply holds a stream's entries two levels down).
         let mut truncated = false;
         let inner = Value::Array((0..ROW_LIMIT as i64 + 5).map(Value::Int).collect());
-        match reply(Value::Array(vec![inner]), true, &mut truncated) {
+        match reply(Value::Array(vec![inner]), &mut truncated) {
             Reply::Array { v } => match &v[0] {
-                Reply::Array { v } => assert_eq!(v.len(), ROW_LIMIT + 5),
+                Reply::Array { v } => assert_eq!(v.len(), ROW_LIMIT),
                 other => panic!("{other:?}"),
             },
             other => panic!("{other:?}"),
         }
-        assert!(!truncated);
+        assert!(truncated);
         // A huge string is cut on a character boundary and says how long it was.
         let text = "가".repeat(VALUE_CAP);
         match bulk(text.as_bytes()) {
@@ -1164,36 +1259,151 @@ mod tests {
     }
 
     #[test]
+    fn other_unbounded_reads_are_limited() {
+        let more = ROW_LIMIT + 1;
+        // COUNT goes before STREAMS, and 0 is "no limit" there.
+        assert_eq!(
+            sent("XREAD STREAMS s 0"),
+            format!("XREAD COUNT {more} STREAMS s 0")
+        );
+        assert_eq!(
+            sent("xread count 0 streams s 0-0"),
+            format!("xread count {more} streams s 0-0")
+        );
+        assert_eq!(
+            sent("XREAD COUNT 5000 STREAMS a b 0 0"),
+            format!("XREAD COUNT {more} STREAMS a b 0 0")
+        );
+        assert_eq!(
+            restricted("XREAD COUNT 5 STREAMS s 0").unwrap(),
+            Bound::None
+        );
+        // A key named COUNT after STREAMS is not the option.
+        assert_eq!(
+            sent("XREAD STREAMS count 0"),
+            format!("XREAD COUNT {more} STREAMS count 0")
+        );
+        assert_eq!(
+            sent("XREADGROUP GROUP g c STREAMS s >"),
+            format!("XREADGROUP GROUP g c COUNT {more} STREAMS s >")
+        );
+        assert_eq!(
+            sent("XREADGROUP GROUP g c NOACK COUNT 9999 STREAMS s >"),
+            format!("XREADGROUP GROUP g c NOACK COUNT {more} STREAMS s >")
+        );
+        assert_eq!(restricted("XREAD").unwrap(), Bound::None);
+        // SORT: a LIMIT is added or cut; STORE replies with a count.
+        assert_eq!(sent("SORT l"), format!("SORT l LIMIT 0 {more}"));
+        assert_eq!(
+            sent("SORT l BY w* GET # ALPHA"),
+            format!("SORT l BY w* GET # ALPHA LIMIT 0 {more}")
+        );
+        assert_eq!(
+            sent("sort_ro l limit 0 -1"),
+            format!("sort_ro l limit 0 {more}")
+        );
+        assert_eq!(restricted("SORT l LIMIT 0 10").unwrap(), Bound::None);
+        assert_eq!(restricted("SORT l STORE out").unwrap(), Bound::None);
+        // A negative random count repeats elements, so it is bounded by its size, not the key's.
+        assert_eq!(
+            sent("SRANDMEMBER s -1000000"),
+            format!("SRANDMEMBER s -{more}")
+        );
+        assert_eq!(
+            sent("ZRANDMEMBER z 99999 WITHSCORES"),
+            format!("ZRANDMEMBER z {more} WITHSCORES")
+        );
+        assert_eq!(sent("HRANDFIELD h -2000"), format!("HRANDFIELD h -{more}"));
+        assert_eq!(restricted("SRANDMEMBER s -5").unwrap(), Bound::None);
+        assert_eq!(restricted("SRANDMEMBER s").unwrap(), Bound::None);
+        assert_eq!(restricted("SRANDMEMBER s x").unwrap(), Bound::None);
+        // Geo searches get a COUNT unless they store their result.
+        assert_eq!(
+            sent("GEOSEARCH g FROMMEMBER m BYRADIUS 5 km ASC WITHDIST"),
+            format!("GEOSEARCH g FROMMEMBER m BYRADIUS 5 km ASC WITHDIST COUNT {more}")
+        );
+        assert_eq!(
+            sent("GEORADIUS g 1 2 5 km COUNT 99999 ANY"),
+            format!("GEORADIUS g 1 2 5 km COUNT {more} ANY")
+        );
+        assert_eq!(
+            restricted("GEORADIUS g 1 2 5 km STORE out").unwrap(),
+            Bound::None
+        );
+        // A SCAN COUNT past what a whole read may hold is cut; its cursor and pattern stay.
+        assert_eq!(
+            sent("SCAN 7 MATCH a* COUNT 100000000"),
+            format!("SCAN 7 MATCH a* COUNT {WHOLE_READ_CAP}")
+        );
+        assert_eq!(
+            sent("HSCAN h 0 count 99999999999 NOVALUES"),
+            format!("HSCAN h 0 count {WHOLE_READ_CAP} NOVALUES")
+        );
+        assert_eq!(restricted("SCAN 0 COUNT 1000").unwrap(), Bound::None);
+        assert_eq!(restricted("SCAN 0").unwrap(), Bound::None);
+    }
+
+    #[test]
     fn whole_collection_reads_are_sized_first() {
-        let sized = |len, fold| Bound::Sized { len, fold };
-        assert_eq!(restricted("HKEYS h").unwrap(), sized("HLEN", Fold::First));
-        assert_eq!(restricted("hvals h").unwrap(), sized("HLEN", Fold::First));
-        assert_eq!(restricted("SUNION a b").unwrap(), sized("SCARD", Fold::Sum));
-        assert_eq!(restricted("SINTER a b").unwrap(), sized("SCARD", Fold::Min));
+        let sized = |len, fold, keys| Bound::Sized { len, fold, keys };
+        assert_eq!(
+            restricted("HKEYS h").unwrap(),
+            sized("HLEN", Fold::First, 1..2)
+        );
+        assert_eq!(
+            restricted("hvals h").unwrap(),
+            sized("HLEN", Fold::First, 1..2)
+        );
+        assert_eq!(
+            restricted("SUNION a b").unwrap(),
+            sized("SCARD", Fold::Sum, 1..3)
+        );
+        assert_eq!(
+            restricted("SINTER a b").unwrap(),
+            sized("SCARD", Fold::Min, 1..3)
+        );
         assert_eq!(
             restricted("SDIFF a b").unwrap(),
-            sized("SCARD", Fold::First)
+            sized("SCARD", Fold::First, 1..2)
         );
+        // The keys of a combined sorted-set read are the ones `numkeys` names, not its options.
+        assert_eq!(
+            restricted("ZUNION 2 a b WITHSCORES").unwrap(),
+            sized("ZCARD", Fold::Sum, 2..4)
+        );
+        assert_eq!(
+            restricted("ZINTER 2 a b WEIGHTS 1 2").unwrap(),
+            sized("ZCARD", Fold::Min, 2..4)
+        );
+        assert_eq!(
+            restricted("ZDIFF 3 a b c").unwrap(),
+            sized("ZCARD", Fold::First, 2..5)
+        );
+        assert_eq!(restricted("ZUNION 9 a b").unwrap(), Bound::None);
+        assert_eq!(restricted("ZUNION x a").unwrap(), Bound::None);
         // Wrong arity is the server's to reject.
         assert_eq!(restricted("HKEYS").unwrap(), Bound::None);
         assert_eq!(restricted("SUNION").unwrap(), Bound::None);
         // `execute` has no pages: whole reads and wide rank ranges are sized by their one key.
-        assert_eq!(restricted("HGETALL h").unwrap(), sized("HLEN", Fold::First));
+        assert_eq!(
+            restricted("HGETALL h").unwrap(),
+            sized("HLEN", Fold::First, 1..2)
+        );
         assert_eq!(
             restricted("smembers s").unwrap(),
-            sized("SCARD", Fold::First)
+            sized("SCARD", Fold::First, 1..2)
         );
         assert_eq!(
             restricted("LRANGE l 0 -1").unwrap(),
-            sized("LLEN", Fold::First)
+            sized("LLEN", Fold::First, 1..2)
         );
         assert_eq!(
             restricted("ZRANGE z 0 -1 WITHSCORES").unwrap(),
-            sized("ZCARD", Fold::First)
+            sized("ZCARD", Fold::First, 1..2)
         );
         assert_eq!(
             restricted("ZREVRANGE z 0 100000").unwrap(),
-            sized("ZCARD", Fold::First)
+            sized("ZCARD", Fold::First, 1..2)
         );
         assert_eq!(restricted("ZREVRANGE z 0 500").unwrap(), Bound::None);
         assert_eq!(restricted("LRANGE l 0 99").unwrap(), Bound::None);

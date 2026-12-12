@@ -1079,6 +1079,8 @@ export interface MongoEditReport {
 /** `redis_list_keys`: a database's keys for the tree. */
 export interface KeyList {
   keys: ObjectNode[];
+  /** The key cap that `truncated: "limit"` refers to. */
+  limit: number;
   /** Why the list stops short of every matching key: "limit" is the key cap, "time" the scan's time budget. Null when it is complete. */
   truncated: "limit" | "time" | null;
 }
@@ -1130,7 +1132,6 @@ export type KeyEdit =
   | { op: "jsonSet"; value: string }
   | { op: "expire"; ttlMs: number }
   | { op: "persist" }
-  | { op: "rename"; to: string }
   | { op: "delete" };
 
 /** What a Redis command line does to keys and the database (`redis_command_info`). */
@@ -1274,8 +1275,14 @@ export interface StreamPoll {
   /** Lines lost to the buffer cap since `since`. */
   dropped: number;
   /** Why the stream ended; every line has been delivered by then. */
-  stopped: string | null;
+  stopped: StreamStop | null;
 }
+
+/** Why a Redis stream ended, as a code to word in the UI language. */
+export type StreamStop =
+  | { kind: "stopped" | "idle" | "serverClosed" }
+  | { kind: "timeLimit"; seconds: number }
+  | { kind: "lineLimit"; lines: number };
 
 export interface KeyCount {
   count: number;

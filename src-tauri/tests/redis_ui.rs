@@ -342,20 +342,22 @@ async fn refuses_without_writing_anything() {
         assert!(!exists(&session, bad).await, "{values} ttl {ttl:?}");
     }
 
-    // The server itself refuses this score (overflow), after the first row was queued: the
-    // MULTI must leave nothing behind.
-    let e = refused(
-        &session,
-        "it_redis_ui:mixed",
-        json!([
-            { "op": "zsetAdd", "member": "a", "score": "1" },
-            { "op": "zsetAdd", "member": "b", "score": "1e999" },
-        ]),
-        Some(60_000),
-    )
-    .await;
-    assert!(matches!(e, AppError::Query(_)), "{e}");
-    assert!(!exists(&session, "it_redis_ui:mixed").await);
+    // The server refuses these scores (overflow, underflow) only when the MULTI runs, after the
+    // first row was queued: they are refused before anything is sent.
+    for score in ["1e999", "-1e999", "1e-999"] {
+        let e = refused(
+            &session,
+            "it_redis_ui:mixed",
+            json!([
+                { "op": "zsetAdd", "member": "a", "score": "1" },
+                { "op": "zsetAdd", "member": "b", "score": score },
+            ]),
+            Some(60_000),
+        )
+        .await;
+        assert!(invalid(e), "{score}");
+        assert!(!exists(&session, "it_redis_ui:mixed").await);
+    }
     clean(&session).await;
 }
 

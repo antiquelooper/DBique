@@ -371,6 +371,7 @@ export const en = {
   "panels.stream.lineLimit": "Line limit of {n} reached",
   "panels.stream.idle":
     "Stopped because nothing was reading it (the panel closed)",
+  "panels.stream.serverClosed": "The server closed the connection",
   "panels.monitor.hidden":
     "Stopped because the tab was hidden. MONITOR costs the server; start it again when you need it",
   "panels.monitor.warn":
@@ -815,6 +816,7 @@ export const ko: Record<keyof typeof en, string> = {
   "panels.stream.timeLimit": "제한 시간 {n}초가 지났습니다",
   "panels.stream.lineLimit": "최대 {n}줄에 도달했습니다",
   "panels.stream.idle": "패널이 닫혀 더 읽을 곳이 없어 중지했습니다",
+  "panels.stream.serverClosed": "서버가 연결을 닫았습니다",
   "panels.monitor.hidden":
     "탭이 숨겨져 중지했습니다. MONITOR는 서버에 부담을 주므로 필요할 때 다시 시작하세요",
   "panels.monitor.warn":

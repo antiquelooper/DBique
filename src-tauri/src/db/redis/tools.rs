@@ -6,14 +6,13 @@ pub mod streams;
 pub mod transfer;
 
 use std::collections::{HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 
 use redis::Value;
 use redis::aio::ConnectionManager;
 use serde::Serialize;
 
-use super::{SCAN_COUNT, db_index, missing, on_db, optional, pairs, query};
+use super::{SCAN_COUNT, db_index, key_hash, missing, on_db, optional, pairs, query};
 use crate::error::{AppError, Result};
 
 fn lossy(bytes: &[u8]) -> String {
@@ -454,12 +453,6 @@ pub struct KeyCount {
     pub sample: Vec<String>,
 }
 
-fn key_hash(key: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    key.hash(&mut hasher);
-    hasher.finish()
-}
-
 /// Exact number of distinct keys under `prefix` ("" = the whole database).
 pub async fn count_keys(manager: &ConnectionManager, db: &str, prefix: &str) -> Result<KeyCount> {
     let db = db_index(Some(db))?;
@@ -615,6 +608,9 @@ pub async fn memory_keys(
 const CHUNK: usize = 500;
 /// Bytes per read of a string.
 const STRING_CHUNK: usize = 1 << 20;
+/// Bytes of each string an export reads for a whole SCAN page at once (`Reader::prime`): small
+/// enough that a page of 1000 stays a few MiB, and most strings fit.
+const STRING_HEAD: usize = 16 << 10;
 /// `JSON.GET` has no range, so documents above this are refused rather than read whole.
 const JSON_CAP: usize = 32 << 20;
 
@@ -672,6 +668,8 @@ struct Reader {
     offset: usize,
     /// A string's length, once known.
     len: Option<usize>,
+    /// A string's first bytes, read together with its length: the first chunk.
+    head: Option<Vec<u8>>,
     cursor: u64,
     last_id: Option<String>,
     done: bool,
@@ -684,10 +682,22 @@ impl Reader {
             key: key.to_vec(),
             offset: 0,
             len: None,
+            head: None,
             cursor: 0,
             last_id: None,
             done: false,
         })
+    }
+
+    /// Starts a string with the reply of `STRLEN`, `EXISTS` and a `GETRANGE` from 0, which an
+    /// export asks for a whole page of keys in one round trip.
+    fn prime(&mut self, len: usize, exists: bool, head: Vec<u8>) {
+        if exists {
+            self.len = Some(len);
+            self.head = Some(head);
+        } else {
+            self.done = true;
+        }
     }
 
     /// The next non-empty chunk, or `None` at the end (also for a key that does not exist).
@@ -695,36 +705,48 @@ impl Reader {
         if self.done {
             return Ok(None);
         }
+        if self.kind == ValueKind::Str && self.len.is_none() {
+            let key = self.key.as_slice();
+            let (len, exists, head) = query(
+                m,
+                on_db(db)
+                    .cmd("STRLEN")
+                    .arg(key)
+                    .cmd("EXISTS")
+                    .arg(key)
+                    .cmd("GETRANGE")
+                    .arg(key)
+                    .arg(0)
+                    .arg(STRING_CHUNK - 1),
+            )
+            .await?;
+            self.prime(len, exists, head);
+        }
         let key = self.key.as_slice();
         match self.kind {
             ValueKind::Str => {
-                let len = match self.len {
-                    Some(len) => len,
-                    None => {
-                        let (len, exists): (usize, bool) =
-                            query(m, on_db(db).cmd("STRLEN").arg(key).cmd("EXISTS").arg(key))
-                                .await?;
-                        if !exists {
-                            self.done = true;
-                            return Ok(None);
-                        }
-                        self.len = Some(len);
-                        len
-                    }
+                let Some(len) = self.len else {
+                    return Ok(None);
                 };
                 let mut data: Vec<u8> = Vec::new();
                 if len > 0 {
-                    let end = (self.offset + STRING_CHUNK).min(len);
-                    (data,) = query(
-                        m,
-                        on_db(db)
-                            .cmd("GETRANGE")
-                            .arg(key)
-                            .arg(self.offset)
-                            .arg(end - 1),
-                    )
-                    .await?;
-                    data.truncate(utf8_safe_len(&data, end >= len));
+                    data = match self.head.take() {
+                        Some(head) => head,
+                        None => {
+                            let end = (self.offset + STRING_CHUNK).min(len);
+                            query::<(Vec<u8>,)>(
+                                m,
+                                on_db(db)
+                                    .cmd("GETRANGE")
+                                    .arg(key)
+                                    .arg(self.offset)
+                                    .arg(end - 1),
+                            )
+                            .await?
+                            .0
+                        }
+                    };
+                    data.truncate(utf8_safe_len(&data, self.offset + data.len() >= len));
                 }
                 self.offset += data.len();
                 self.done = self.offset >= len || data.is_empty();

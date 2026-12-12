@@ -1,19 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../../lib/api";
 import { t } from "../../../lib/i18n";
-import type { AppError, StreamLine, StreamStart } from "../../../lib/types";
+import type {
+  AppError,
+  StreamLine,
+  StreamStart,
+  StreamStop,
+} from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
 
-/** The backend words its stop reasons in English; show the known ones in the UI language. */
-function reasonText(reason: string): string {
-  const time = /^Time limit of (\d+) s reached$/.exec(reason);
-  if (time) return t("panels.stream.timeLimit", { n: time[1] });
-  const lines = /^Line limit of (\d+) reached$/.exec(reason);
-  if (lines) return t("panels.stream.lineLimit", { n: lines[1] });
-  if (reason === "Stopped") return t("panels.stream.stopped");
-  if (reason.startsWith("Stopped because nothing was reading it"))
-    return t("panels.stream.idle");
-  return reason;
+function reasonText(reason: StreamStop): string {
+  switch (reason.kind) {
+    case "timeLimit":
+      return t("panels.stream.timeLimit", { n: reason.seconds });
+    case "lineLimit":
+      return t("panels.stream.lineLimit", { n: reason.lines });
+    case "idle":
+      return t("panels.stream.idle");
+    case "serverClosed":
+      return t("panels.stream.serverClosed");
+    default:
+      return t("panels.stream.stopped");
+  }
 }
 
 /** How often a running stream is read; the backend stops one that is not read for 15 s. */
@@ -64,7 +72,7 @@ export function useStream(
     current.current = null;
     if (!c) return;
     setRunning(false);
-    setStopped(reasonText(reason));
+    setStopped(reason);
     api.redisStreamStop(c.id).catch(() => {});
   }, []);
 
@@ -105,7 +113,7 @@ export function useStream(
             });
           }
           if (poll.stopped !== null) {
-            halt(poll.stopped);
+            halt(reasonText(poll.stopped));
             return;
           }
         } catch (e) {

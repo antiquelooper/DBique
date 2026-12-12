@@ -1333,6 +1333,8 @@ interface Listing {
   items?: ObjectNode[];
   /** A Redis key listing only: why it stops short of the matching keys. */
   truncated?: KeyList["truncated"];
+  /** The key cap `truncated: "limit"` refers to. */
+  limit?: number;
   error?: string;
 }
 
@@ -1357,7 +1359,11 @@ function useObjects(
     const load: Promise<Listing> = search
       ? api
           .redisListKeys(id, path[0], search.text)
-          .then(({ keys, truncated }) => ({ items: keys, truncated }))
+          .then(({ keys, truncated, limit }) => ({
+            items: keys,
+            truncated,
+            limit,
+          }))
       : api.listObjects(id, path, null).then((items) => ({ items }));
     load.then(
       (loaded) => {
@@ -1387,8 +1393,6 @@ function status(depth: number, { items, error }: Listing, empty: string) {
   return null;
 }
 
-/** The backend's per-database key cap (`db::redis::KEY_LIMIT`). */
-const KEY_LIMIT = 5000;
 const NO_SEARCH: Search = { text: null };
 
 /** Keys that commands created or deleted since the listing was fetched, so the tree stays right without refetching it; a refetch starts over. */
@@ -1590,7 +1594,9 @@ function RedisBrowser({
           {keys.truncated && (
             <Note depth={depth} wrap>
               {keys.truncated === "limit"
-                ? t("tree.keyLimit", { n: KEY_LIMIT.toLocaleString(locale()) })
+                ? t("tree.keyLimit", {
+                    n: (keys.limit ?? 0).toLocaleString(locale()),
+                  })
                 : t("tree.keyBudget")}
             </Note>
           )}
