@@ -594,7 +594,11 @@ export function ResultGrid({
     if (!edit || key == null || cell.kind !== GridCellKind.Text) return;
     const original = result.rows[row]?.[col];
     let next: Pending;
-    if (cell.data === (original == null ? "" : cellText(original))) {
+    // An empty editor on a NULL cell means '' (nothing typed equals NULL); only a missing field reverts to empty.
+    if (
+      original !== null &&
+      cell.data === (original === undefined ? "" : cellText(original))
+    ) {
       // Back to what the server has: no change to apply.
       next = setCell(edit.pending, row, key, REVERT);
     } else {
