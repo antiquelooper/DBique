@@ -591,6 +591,7 @@ export const redisMenus: EngineMenus = {
     },
     {
       label: translate("rdmenu.newKey"),
+      disabled: conn.readOnly,
       onSelect: () => host.newKey(conn.id, db),
     },
     {
@@ -611,12 +612,14 @@ export const redisMenus: EngineMenus = {
     },
     {
       label: translate("rdmenu.importKeys"),
+      disabled: conn.readOnly,
       onSelect: attempt(host, () => importKeys(conn, db, host)),
     },
     "separator",
     {
       label: translate("rdmenu.flush"),
       danger: true,
+      disabled: conn.readOnly,
       onSelect: attempt(host, () => flushDb(conn, db, host)),
     },
   ],
@@ -666,12 +669,14 @@ export const redisMenus: EngineMenus = {
       "separator",
       {
         label: translate("rdmenu.setTtlAllItem"),
+        disabled: conn.readOnly,
         onSelect: attempt(host, () =>
           expireByPattern(conn, db, prefix, false, host),
         ),
       },
       {
         label: translate("rdmenu.removeTtlAllItem"),
+        disabled: conn.readOnly,
         onSelect: attempt(host, () =>
           expireByPattern(conn, db, prefix, true, host),
         ),
@@ -690,6 +695,7 @@ export const redisMenus: EngineMenus = {
       {
         label: translate("rdmenu.deleteByPattern"),
         danger: true,
+        disabled: conn.readOnly,
         onSelect: attempt(host, () => deleteByPattern(conn, db, prefix, host)),
       },
     ];
@@ -712,27 +718,33 @@ export const redisMenus: EngineMenus = {
       "separator",
       {
         label: translate("mgmenu.renameSubmit"),
+        disabled: conn.readOnly,
         onSelect: run(() => renameKey(t, host)),
       },
       {
         label: translate("rdmenu.copyTo"),
+        disabled: conn.readOnly,
         onSelect: run(() => copyKey(t, false, host)),
       },
       {
         label: translate("rdmenu.moveTo"),
+        disabled: conn.readOnly,
         onSelect: run(() => moveKey(t, host)),
       },
       {
         label: translate("mongo.menu.duplicate"),
+        disabled: conn.readOnly,
         onSelect: run(() => copyKey(t, true, host)),
       },
       "separator",
       {
         label: translate("rdmenu.setTtlItem"),
+        disabled: conn.readOnly,
         onSelect: run(() => setTtl(t, host)),
       },
       {
         label: translate("rdmenu.removeTtl"),
+        disabled: conn.readOnly,
         onSelect: run(async () => {
           const what = translate("conn.write.keyTtl", { key: t.key });
           if (!(await confirmProduction(host, conn, what))) return;
@@ -785,6 +797,7 @@ export const redisMenus: EngineMenus = {
       {
         label: translate("menus.delete"),
         danger: true,
+        disabled: conn.readOnly,
         onSelect: run(() => deleteKey(t, host)),
       },
     ] satisfies MenuEntry[];

@@ -35,6 +35,7 @@ export const mysqlMenus: EngineMenus = {
       [
         {
           label: t("menus.createDb"),
+          disabled: conn.readOnly,
           onSelect: attempt(
             host,
             () => createDatabase(conn, host),
@@ -57,11 +58,12 @@ export const mysqlMenus: EngineMenus = {
               key: db,
             }),
         },
-        ...(conn.readOnly || SYSTEM_SCHEMAS.includes(db.toLowerCase())
+        ...(SYSTEM_SCHEMAS.includes(db.toLowerCase())
           ? []
           : [
               {
                 label: t("menus.createTable"),
+                disabled: conn.readOnly,
                 onSelect: () =>
                   // One new-table tab per database: opening it again shows the form being filled in.
                   host.openPanel({
@@ -78,6 +80,7 @@ export const mysqlMenus: EngineMenus = {
         {
           label: t("menus.dropDb"),
           danger: true,
+          disabled: conn.readOnly,
           onSelect: attempt(
             host,
             () => dropDatabase(conn, db, host),
@@ -257,6 +260,7 @@ function objectMenu(
         : [
             {
               label: t("menus.importCsv"),
+              disabled: conn.readOnly,
               onSelect: attempt(
                 host,
                 () => importCsv(conn, db, table, host),
@@ -268,6 +272,7 @@ function objectMenu(
     [
       {
         label: t("menus.renameNoun", { noun: nounText }),
+        disabled: conn.readOnly,
         onSelect: attempt(
           host,
           () => renameTable(conn, db, table, nounText, host),
@@ -280,6 +285,7 @@ function objectMenu(
             {
               label: t("menus.truncate"),
               danger: true,
+              disabled: conn.readOnly,
               onSelect: attempt(
                 host,
                 async () => {
@@ -302,6 +308,7 @@ function objectMenu(
       {
         label: t("menus.dropNoun", { noun: nounText }),
         danger: true,
+        disabled: conn.readOnly,
         onSelect: attempt(
           host,
           async () => {

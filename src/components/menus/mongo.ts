@@ -37,6 +37,7 @@ export const mongoMenus: EngineMenus = {
     "separator",
     {
       label: t("mongo.menu.createDatabase"),
+      disabled: conn.readOnly,
       onSelect: attempt(host, () => act.createDatabase(conn, host)),
     },
   ],
@@ -44,6 +45,7 @@ export const mongoMenus: EngineMenus = {
   database: (conn, db, host) => [
     {
       label: t("mongo.menu.createCollection"),
+      disabled: conn.readOnly,
       onSelect: attempt(host, () => act.createCollection(conn, db, host)),
     },
     {
@@ -57,6 +59,7 @@ export const mongoMenus: EngineMenus = {
     },
     {
       label: t("mongo.menu.importJson"),
+      disabled: conn.readOnly,
       onSelect: attempt(host, () => act.importIntoDatabase(conn, db, host)),
     },
     "separator",
@@ -118,6 +121,7 @@ function collectionMenu(
     },
     {
       label: t("mongo.menu.import"),
+      disabled: conn.readOnly,
       items: [
         {
           label: t("mongo.menu.importJsonFile"),
@@ -135,10 +139,12 @@ function collectionMenu(
     },
     {
       label: t("mongo.menu.rename"),
+      disabled: conn.readOnly,
       onSelect: attempt(host, () => act.renameCollection(conn, db, name, host)),
     },
     {
       label: t("mongo.menu.duplicate"),
+      disabled: conn.readOnly,
       onSelect: attempt(host, () =>
         act.duplicateCollection(conn, db, name, host),
       ),
@@ -147,11 +153,13 @@ function collectionMenu(
     {
       label: t("mongo.menu.empty"),
       danger: true,
+      disabled: conn.readOnly,
       onSelect: attempt(host, () => act.emptyCollection(conn, db, name, host)),
     },
     {
       label: t("mongo.menu.drop"),
       danger: true,
+      disabled: conn.readOnly,
       onSelect: attempt(host, () => act.dropCollection(conn, db, name, host)),
     },
   ];

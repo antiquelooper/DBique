@@ -226,8 +226,10 @@ export function TablePanel({
             <button
               type="button"
               className="btn compact"
-              disabled={busy || !db}
-              title={t("panels.table.editTitle")}
+              disabled={busy || !db || conn.readOnly}
+              title={t(
+                conn.readOnly ? "conn.badge.roTitle" : "panels.table.editTitle",
+              )}
               onClick={() => void startEditing()}
             >
               {t("panels.table.edit")}
