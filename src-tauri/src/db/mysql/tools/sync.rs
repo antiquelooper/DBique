@@ -426,14 +426,6 @@ fn drop_fk_sql(db: &str, table: &str, fk: &ForeignKeyDef) -> String {
     )
 }
 
-fn quoted(names: &[String]) -> String {
-    names
-        .iter()
-        .map(|n| quote_ident(n))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 /// `own` is the table's name on A and on B: a key that points at its own table keeps doing so.
 fn add_fk_sql(db: &str, table: &str, fk: &ForeignKeyDef, own: (&str, &str)) -> Result<String> {
     let rule = |action: &str, what: &str| -> Result<String> {
@@ -460,9 +452,9 @@ fn add_fk_sql(db: &str, table: &str, fk: &ForeignKeyDef, own: (&str, &str)) -> R
         "ALTER TABLE {}\n  ADD CONSTRAINT {} FOREIGN KEY ({}) REFERENCES {} ({}){}{};",
         table_ref(Some(db), table),
         quote_ident(&fk.name),
-        quoted(&fk.columns),
+        alter::quoted_list(&fk.columns),
         table_ref(Some(fk.ref_schema.as_deref().unwrap_or(db)), target),
-        quoted(&fk.ref_columns),
+        alter::quoted_list(&fk.ref_columns),
         rule(&fk.on_delete, "ON DELETE")?,
         rule(&fk.on_update, "ON UPDATE")?,
     ))
@@ -549,9 +541,9 @@ fn describe_fk(fk: &ForeignKeyDef) -> String {
     format!(
         "FOREIGN KEY {} ({}) REFERENCES {} ({})",
         quote_ident(&fk.name),
-        quoted(&fk.columns),
+        alter::quoted_list(&fk.columns),
         quote_ident(&fk.ref_table),
-        quoted(&fk.ref_columns)
+        alter::quoted_list(&fk.ref_columns)
     )
 }
 

@@ -210,17 +210,22 @@ pub async fn scan(path: &Path, db: &str) -> Result<RestoreScan> {
         scan.statements += 1;
         match classify(&statement) {
             Effect::Database(text) => scan.database_statements.push(text),
-            Effect::Reaches { database, text } => {
+            Effect::Reaches(tables) => {
+                // Listed by its farthest table, as `leaves_out` decides it.
+                let (database, text) = tables
+                    .iter()
+                    .find(|(database, _)| database != db)
+                    .unwrap_or(&tables[0]);
                 let list = if database == db {
                     &mut scan.same_database
                 } else {
                     &mut scan.database_statements
                 };
-                if text == last_reach {
+                if *text == last_reach {
                     list.total += 1;
                 } else {
                     list.push(text.clone());
-                    last_reach = text;
+                    last_reach.clone_from(text);
                 }
             }
             Effect::DropTables(tables) => match reach_of(&tables, db) {
@@ -293,7 +298,7 @@ pub async fn restore_with(
     let mut statements = Statements::open(path).await?;
     // One connection for the whole file keeps the USE and the SETs the file makes in effect.
     let mut c = get_conn(pool).await?;
-    job.on(&c);
+    job.on(pool, &c);
     let target = match options.new_database.as_deref() {
         Some(name) => {
             if name.trim().is_empty() {
@@ -370,7 +375,11 @@ struct Refused {
 
 async fn run_statement(c: &mut Conn, statement: Vec<u8>) -> std::result::Result<(), Refused> {
     // Sent as bytes: dumps may hold raw binary or latin1 text, which is not valid UTF-8.
-    c.query_drop(&statement).await.map_err(|e| {
+    c.query_drop(&statement).await.or_else(|e| {
+        // "Query was empty": a kept `/*M!…*/` statement that is only a comment on this server.
+        if matches!(&e, mysql_async::Error::Server(s) if s.code == 1065) {
+            return Ok(());
+        }
         let sql = String::from_utf8_lossy(&statement);
         let preview: String = sql.chars().take(STATEMENT_PREVIEW).collect();
         let more = if sql.chars().nth(STATEMENT_PREVIEW).is_some() {
@@ -378,10 +387,10 @@ async fn run_statement(c: &mut Conn, statement: Vec<u8>) -> std::result::Result<
         } else {
             ""
         };
-        Refused {
+        Err(Refused {
             message: format!("{e}\n{preview}{more}"),
             fatal: !matches!(e, mysql_async::Error::Server(_)),
-        }
+        })
     })
 }
 
@@ -438,13 +447,10 @@ enum Effect {
     CreateTable(Table),
     /// `TRIGGER name`, `PROCEDURE name`, `FUNCTION name` or `EVENT name`.
     CreateRoutine(String),
-    /// `INSERT`, `REPLACE`, `UPDATE`, `DELETE`, `TRUNCATE`, `ALTER TABLE` or `RENAME TABLE` on a
-    /// table named with a database, e.g. `DELETE prod.orders`. Left alone when the name is not
-    /// qualified: that is the database restored into.
-    Reaches {
-        database: String,
-        text: String,
-    },
+    /// `INSERT`, `REPLACE`, `UPDATE`, `DELETE`, `TRUNCATE`, `ALTER TABLE` or `RENAME TABLE` on
+    /// tables named with a database, e.g. `DELETE prod.orders`: (database, text) of each. Left
+    /// alone when no name is qualified: that is the database restored into.
+    Reaches(Vec<(String, String)>),
     Other,
 }
 
@@ -454,7 +460,7 @@ impl Effect {
         let elsewhere = |table: &Table| table.database.as_deref().is_some_and(|d| d != target);
         match self {
             Self::Database(_) => true,
-            Self::Reaches { database, .. } => database != target,
+            Self::Reaches(tables) => tables.iter().any(|(database, _)| database != target),
             Self::DropTables(tables) => tables.iter().any(elsewhere),
             Self::CreateTable(table) => elsewhere(table),
             Self::CreateRoutine(_) | Self::Other => false,
@@ -517,7 +523,8 @@ fn classify(statement: &[u8]) -> Effect {
     }
     if head.eat("rename") {
         if head.eat("table") {
-            return head.reaches("RENAME TABLE", &[]);
+            let tables = head.rename_tables();
+            return reached("RENAME TABLE", tables);
         }
         return head.database("RENAME");
     }
@@ -550,6 +557,23 @@ fn classify(statement: &[u8]) -> Effect {
         }
     }
     Effect::Other
+}
+
+/// `Reaches` for the tables that are named with a database; `Other` when none is.
+fn reached(verb: &str, tables: Vec<Table>) -> Effect {
+    let named: Vec<(String, String)> = tables
+        .into_iter()
+        .filter_map(|table| {
+            let database = table.database?;
+            let text = format!("{verb} {database}.{}", table.name);
+            Some((database, text))
+        })
+        .collect();
+    if named.is_empty() {
+        Effect::Other
+    } else {
+        Effect::Reaches(named)
+    }
 }
 
 /// A word of a statement head: a keyword or bare name, a quoted name or string, or one
@@ -623,9 +647,15 @@ impl Iterator for Words<'_> {
             let &first = rest.first()?;
             match first {
                 _ if first.is_ascii_whitespace() => self.rest = &rest[1..],
-                b'/' if rest.starts_with(b"/*!") => {
-                    let version = rest[3..].iter().take_while(|b| b.is_ascii_digit()).count();
-                    self.rest = &rest[3 + version..];
+                // MariaDB's `/*M! … */` is code too (MySQL reads it as a comment, which a
+                // statement kept whole is still right for).
+                b'/' if rest.starts_with(b"/*!") || rest.starts_with(b"/*M!") => {
+                    let marker = if rest[2] == b'!' { 3 } else { 4 };
+                    let version = rest[marker..]
+                        .iter()
+                        .take_while(|b| b.is_ascii_digit())
+                        .count();
+                    self.rest = &rest[marker + version..];
                 }
                 b'/' if rest.starts_with(b"/*") => {
                     self.rest = rest
@@ -742,20 +772,64 @@ impl<'a> Head<'a> {
         Effect::Other
     }
 
-    /// The table a writing statement names after its `modifiers`. Only a name qualified with a
+    /// The tables a writing statement names after its `modifiers`. Only a name qualified with a
     /// database says where it writes.
     fn reaches(&mut self, verb: &str, modifiers: &[&str]) -> Effect {
         while modifiers.iter().any(|modifier| self.eat(modifier)) {}
-        match self.table() {
-            Some(Table {
-                database: Some(database),
-                name,
-            }) => Effect::Reaches {
-                text: format!("{verb} {database}.{name}"),
-                database,
-            },
-            _ => Effect::Other,
+        let tables = match verb {
+            // These take a list: `UPDATE a, prod.b SET …`, `DELETE a FROM a JOIN prod.b ON …`.
+            "UPDATE" => self.table_list(&["set"]),
+            "DELETE" => self.table_list(&["where", "order", "limit", "returning"]),
+            _ => self.table().into_iter().collect(),
+        };
+        reached(verb, tables)
+    }
+
+    /// `[IF EXISTS] a TO b [, c TO d] …`: both sides of every pair.
+    fn rename_tables(&mut self) -> Vec<Table> {
+        self.if_exists();
+        let mut tables = Vec::new();
+        loop {
+            tables.extend(self.table());
+            self.eat("to");
+            tables.extend(self.table());
+            if !self.eat_punct(b',') {
+                return tables;
+            }
         }
+    }
+
+    /// The tables of a statement head up to a word of `stops`: the names that start the list or
+    /// follow a comma or `FROM`, `JOIN`, `USING` outside parentheses. Aliases, join conditions
+    /// and subqueries hold no table of the statement.
+    fn table_list(&mut self, stops: &[&str]) -> Vec<Table> {
+        let mut tables = Vec::new();
+        let mut depth = 0usize;
+        let mut next = true;
+        while let Some(word) = self.words.peek() {
+            if depth == 0 && stops.iter().any(|stop| word.is(stop)) {
+                break;
+            }
+            if depth == 0 && next && word.is_name() {
+                tables.extend(self.table());
+                next = false;
+                continue;
+            }
+            let Some(word) = self.words.next() else {
+                break;
+            };
+            if word.is_punct(b'(') {
+                depth += 1;
+            } else if word.is_punct(b')') {
+                depth = depth.saturating_sub(1);
+            }
+            next = depth == 0
+                && (word.is_punct(b',')
+                    || ["from", "join", "straight_join", "using"]
+                        .iter()
+                        .any(|keyword| word.is(keyword)));
+        }
+        tables
     }
 
     /// `DATABASE|SCHEMA [IF [NOT] EXISTS] [name]` after `verb`, or `USER`/`ROLE`, which belong to
@@ -945,15 +1019,23 @@ mod tests {
             "RENAME TABLE prod.orders TO prod.old",
             "DROP TABLE IF EXISTS shop.a, prod.b",
             "CREATE TABLE prod.orders (a int)",
+            // Every table of a list counts, not the first one only.
+            "RENAME TABLE a TO prod.b",
+            "RENAME TABLE a TO b, prod.c TO d",
+            "RENAME TABLE a TO b, c TO prod.d",
+            "UPDATE t1, prod.t2 SET t1.a = t2.a",
+            "UPDATE t1 AS x JOIN prod.t2 ON x.id = t2.id SET x.a = 1",
+            "UPDATE t1 LEFT JOIN (SELECT 1) AS s ON 1, prod.t2 SET t1.a = 1",
+            "DELETE t1 FROM t1 JOIN prod.t2 ON t1.id = t2.id WHERE t2.a = 1",
+            "DELETE t1, prod.t2 FROM t1 JOIN t2",
+            "DELETE FROM t1 USING t1, prod.t2 WHERE t1.id = t2.id",
+            "/*M!100100 DELETE FROM prod.orders */",
         ] {
             assert!(left_out(sql), "{sql}");
         }
         assert_eq!(
             classify(b"DELETE FROM `prod`.`orders`"),
-            Effect::Reaches {
-                database: "prod".into(),
-                text: "DELETE prod.orders".into()
-            }
+            Effect::Reaches(vec![("prod".into(), "DELETE prod.orders".into())])
         );
     }
 
@@ -963,6 +1045,12 @@ mod tests {
             "DELETE FROM orders",
             "DELETE FROM `orders` WHERE id = 1",
             "INSERT INTO orders VALUES (1)",
+            "RENAME TABLE a TO b, shop.c TO d",
+            "UPDATE t1, shop.t2 SET t1.a = 1",
+            // Names in a join condition, a subquery or the WHERE clause are not tables written.
+            "UPDATE t1 JOIN t2 ON t1.id = prod.t2.id SET t1.a = 1",
+            "UPDATE t1 SET a = (SELECT 1 FROM prod.x)",
+            "DELETE t1 FROM t1 JOIN t2 ON f(t1.id, prod.t2.id) WHERE t1.a IN (SELECT a FROM prod.x)",
             "DELETE FROM shop.orders",
             "DELETE FROM `shop`.`orders`",
             "CREATE TABLE shop.orders (a int)",

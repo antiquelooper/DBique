@@ -18,6 +18,11 @@ use crate::store::{Connection, Kind};
 
 /// Maximum rows (or keys) returned by one call.
 pub const ROW_LIMIT: usize = 1000;
+/// Cell bytes one result may hold at most. The row cap alone does not bound a result of wide
+/// blobs or long texts: collection stops once a row has taken it past this, and marks the result
+/// truncated. Whole rows only, a cell is never cut.
+pub const RESULT_BYTE_LIMIT: usize = 64 * 1024 * 1024;
+
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The PEM text of the connection's CA file, when the server's certificate is to be verified

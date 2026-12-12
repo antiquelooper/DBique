@@ -885,7 +885,7 @@ async fn restore_stops_when_cancelled_and_says_where() {
         while ctx.scalar("mysql", running).await == json!(0) {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        assert!(exec::cancel(ctx.pool(), &runs, "restore").await.unwrap());
+        assert!(exec::cancel(&runs, "restore").await.unwrap());
     };
     let options = RestoreOptions::default();
     let (restored, ()) = tokio::join!(restore_with(ctx.pool(), dst, &file, &options, &job), stop);

@@ -419,8 +419,7 @@ async fn cancel_stops_a_running_statement_and_the_connection_stays_usable() {
         async {
             // Give the statement time to start, then stop it from outside.
             tokio::time::sleep(Duration::from_millis(500)).await;
-            let pool = ctx.session.mysql().unwrap();
-            cancel(pool, &ctx.runs, "slow").await.unwrap()
+            cancel(&ctx.runs, "slow").await.unwrap()
         }
     );
     assert!(stopped);
@@ -442,8 +441,7 @@ async fn cancel_stops_a_running_statement_and_the_connection_stays_usable() {
     assert!(!after.cancelled);
 
     // Stopping what is not running is not an error; the id is free once the run is over.
-    let pool = ctx.session.mysql().unwrap();
-    assert!(!cancel(pool, &ctx.runs, "slow").await.unwrap());
+    assert!(!cancel(&ctx.runs, "slow").await.unwrap());
 
     // A statement that fails instead of returning 1 when killed (it reads a table) is `Cancelled` too.
     ctx.sql("CREATE TABLE s (id INT)").await;
@@ -457,9 +455,7 @@ async fn cancel_stops_a_running_statement_and_the_connection_stays_usable() {
         ),
         async {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            cancel(ctx.session.mysql().unwrap(), &ctx.runs, "slow2")
-                .await
-                .unwrap()
+            cancel(&ctx.runs, "slow2").await.unwrap()
         }
     );
     assert!(started.elapsed() < Duration::from_secs(5));

@@ -464,7 +464,7 @@ pub async fn cancel_query(
     let conn = state.connection(&id)?;
     let session = state.session(&conn).await?;
     match &session {
-        Session::MySql(pool) => mysql_exec::cancel(pool, &state.runs, &request_id).await,
+        Session::MySql(_) => mysql_exec::cancel(&state.runs, &request_id).await,
         Session::Postgres(pg) => postgres_exec::cancel(pg, &state.runs, &request_id).await,
         Session::Mongo(client) => mongo_exec::cancel(client, &state.mongo_runs, &request_id).await,
         Session::Redis(_) => Ok(false),

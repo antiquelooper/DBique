@@ -17,7 +17,7 @@ impl SyncPlan {
     async fn run(&self, pool: &Pool, selected: &[String], job: &Job) -> Result<SyncReport> {
         let (_, statements) = self.statements(selected);
         let mut c = get_conn(pool).await?;
-        job.on(&c);
+        job.on(pool, &c);
         use_db(&mut c, Some(&self.database)).await?;
         let mut done = 0;
         let mut error = None;

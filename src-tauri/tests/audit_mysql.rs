@@ -14,6 +14,7 @@ use dbique_lib::db::mysql::tools::sync::{self, SchemaDefs, SyncOptions};
 use dbique_lib::db::mysql::tools::transfer::{
     ExportFormat, ImportOptions, export_table, import_csv, import_pick,
 };
+use dbique_lib::db::mysql::tools::{drop_table, rename_table, truncate_table};
 use dbique_lib::db::result_export::{ROW_CAP, ResultFormat, part_path};
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::error::AppError;
@@ -218,6 +219,18 @@ async fn a_read_only_script_cannot_hide_a_write_behind_a_changed_string_syntax()
                 "SET NAMES gbk".to_string(),
                 format!(r"SELECT '中\'; {lift}"),
             ],
+            // The same SETs with the variable quoted, which is no different to the server.
+            vec![
+                "SET SESSION `sql_mode`='NO_BACKSLASH_ESCAPES'".to_string(),
+                format!(r"SELECT '\'; {lift}"),
+            ],
+            vec![
+                "SET @@session.`character_set_client`=gbk".to_string(),
+                format!(r"SELECT '中\'; {lift}"),
+            ],
+            // `--` before a control character is a comment to the server, so the quote after it
+            // is only text there and the `;` after the line break ends the statement.
+            vec![format!("SELECT 1 --\u{1} '\n; {lift}")],
         ];
         for attack in &attacks {
             let statements: Vec<&str> = attack.iter().map(String::as_str).collect();
@@ -250,7 +263,133 @@ async fn a_read_only_script_cannot_hide_a_write_behind_set_statement_on_mariadb(
     ctx.done().await;
 }
 
+/// A quoted variable name is as good as a bare one to the server, so a read-only script cannot
+/// change the connection's mode that way either.
+#[tokio::test]
+async fn a_read_only_script_cannot_lift_the_read_only_mode_with_a_quoted_variable() {
+    for ctx in Ctx::servers("ro_quoted").await {
+        ctx.run("CREATE TABLE t (id INT PRIMARY KEY)").await;
+        ctx.run("INSERT INTO t VALUES (1), (2), (3)").await;
+        let attack = ["SET SESSION `transaction_read_only` = 0", "DELETE FROM t"];
+        assert_refused(script_read_only(&ctx, &attack).await, "quoted SET");
+        assert_eq!(rows_left(&ctx).await, json!(3));
+        ctx.done().await;
+    }
+}
+
 // --- Exports and imports ---
+
+/// A single-table SQL export is loaded with the dump's session settings, so a row whose
+/// AUTO_INCREMENT column holds 0 comes back as 0 and not as a new id.
+#[tokio::test]
+async fn a_table_sql_export_loads_back_an_auto_increment_zero() {
+    for ctx in Ctx::servers("export_zero").await {
+        for db in [&ctx.db, &ctx.other] {
+            ctx.sql(
+                db,
+                "CREATE TABLE t (id INT AUTO_INCREMENT PRIMARY KEY, v VARCHAR(8))",
+            )
+            .await;
+        }
+        ctx.run("INSERT INTO t (v) VALUES ('zero'), ('one')").await;
+        // UPDATE keeps a 0 where INSERT would turn it into the next id.
+        ctx.run("UPDATE t SET id = 0 WHERE v = 'zero'").await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.sql");
+        export_table(
+            ctx.pool(),
+            &ctx.db,
+            "t",
+            ExportFormat::Sql,
+            &path,
+            &Job::default(),
+        )
+        .await
+        .unwrap();
+        let text = read(&path);
+        assert!(text.contains("NO_AUTO_VALUE_ON_ZERO"), "{text}");
+        assert!(text.ends_with("SET SQL_MODE=@OLD_SQL_MODE;\n"), "{text}");
+        restore_with(
+            ctx.pool(),
+            &ctx.other,
+            &path,
+            &RestoreOptions::default(),
+            &Job::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            ctx.sql(&ctx.other, "SELECT id, v FROM t ORDER BY v")
+                .await
+                .rows,
+            [[json!(2), json!("one")], [json!(0), json!("zero")]]
+        );
+        ctx.done().await;
+    }
+}
+
+/// The table tools leave the server's own schemas alone, except that the summary tables of
+/// performance_schema may be truncated.
+#[tokio::test]
+async fn the_table_tools_refuse_the_system_schemas() {
+    let Some(ctx) = Ctx::servers("system_tools").await.into_iter().next() else {
+        return;
+    };
+    let pool = ctx.pool();
+    for (what, result) in [
+        ("truncate", truncate_table(pool, "mysql", "user").await),
+        ("drop", drop_table(pool, "sys", "sys_config").await),
+        (
+            "rename",
+            rename_table(pool, "information_schema", "tables", "x").await,
+        ),
+    ] {
+        assert!(
+            matches!(&result, Err(AppError::Invalid(m)) if m.contains("system schema")),
+            "{what}: {result:?}"
+        );
+    }
+    let options = ImportOptions {
+        delimiter: ",".into(),
+        has_header: true,
+        mapping: vec![Some("User".into())],
+        empty_as_null: true,
+    };
+    let result = import_csv(pool, "mysql", "user", "token", &options, &Job::default()).await;
+    assert!(
+        matches!(&result, Err(AppError::Invalid(m)) if m.contains("system schema")),
+        "import: {result:?}"
+    );
+    truncate_table(
+        pool,
+        "performance_schema",
+        "events_waits_summary_global_by_event_name",
+    )
+    .await
+    .unwrap();
+    ctx.done().await;
+}
+
+/// A result that is wide rather than long stops at a byte budget, with whole rows.
+#[tokio::test]
+async fn a_result_of_wide_rows_is_cut_at_the_byte_budget() {
+    for ctx in Ctx::servers("wide").await {
+        big_table(&ctx).await;
+        // 1 MB per row: the 64 MiB budget is crossed by the 68th, far below the row cap.
+        let result = ctx
+            .run("SELECT REPEAT('a', 1000000) AS s FROM big LIMIT 200")
+            .await;
+        assert!(result.truncated);
+        assert_eq!(result.rows.len(), 68);
+        assert!(
+            result
+                .rows
+                .iter()
+                .all(|row| row[0].as_str().is_some_and(|s| s.len() == 1_000_000))
+        );
+        ctx.done().await;
+    }
+}
 
 /// A pooled connection keeps the schema of its last `USE`; with no database asked for, the
 /// result export must read from the connection's own default, as every other tool does.
@@ -884,7 +1023,7 @@ async fn a_dump_cancelled_while_it_reads_keeps_the_earlier_file() {
         let job = runs.start("dump");
         let stop = async {
             until(&ctx, WAITING_FOR_LOCK, "z_held").await;
-            assert!(cancel(ctx.pool(), &runs, "dump").await.unwrap());
+            assert!(cancel(&runs, "dump").await.unwrap());
         };
         let options = DumpOptions::default();
         let (dumped, ()) =
@@ -931,7 +1070,7 @@ async fn an_import_cancelled_while_a_batch_runs_inserts_nothing() {
         let stop = async {
             // Inside a trigger the process list shows the trigger's statement.
             until(&ctx, "User sleep", "@it_wait").await;
-            assert!(cancel(ctx.pool(), &runs, "import").await.unwrap());
+            assert!(cancel(&runs, "import").await.unwrap());
         };
         let (imported, ()) = tokio::join!(
             import_csv(ctx.pool(), &ctx.db, "slow_in", &pick.token, &options, &job),
@@ -961,7 +1100,7 @@ async fn an_export_cancelled_before_it_starts_writes_nothing() {
         std::fs::write(&path, "earlier").unwrap();
         let runs = Runs::default();
         let job = runs.start("export");
-        assert!(cancel(ctx.pool(), &runs, "export").await.unwrap());
+        assert!(cancel(&runs, "export").await.unwrap());
         let err = export_table(ctx.pool(), &ctx.db, "t", ExportFormat::Csv, &path, &job)
             .await
             .unwrap_err();
@@ -1006,7 +1145,7 @@ async fn a_sync_cancelled_while_a_statement_waits_stops_there() {
         let job = runs.start("sync");
         let stop = async {
             until(&ctx, WAITING_FOR_LOCK, "sync_held").await;
-            assert!(cancel(ctx.pool(), &runs, "sync").await.unwrap());
+            assert!(cancel(&runs, "sync").await.unwrap());
         };
         let (report, ()) = tokio::join!(
             sync::apply::apply(ctx.pool(), &b, &da, &dbb, &options, &ids, &job),

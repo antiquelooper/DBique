@@ -13,15 +13,15 @@ pub mod transfer;
 pub mod users;
 
 use mysql_async::prelude::*;
-use mysql_async::{Conn, Pool, Row};
+use mysql_async::{Conn, Pool};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use self::sql::{RowColumn, Statement, TableColumn, Template, table_ref};
 use super::dump::show_create;
 use super::{
-    SYSTEM_SCHEMAS, cell, exec_row, exec_rows, field, get_conn, is_mariadb, plain_default,
-    query_row, query_rows, quote_ident,
+    SYSTEM_SCHEMAS, exec_row, exec_rows, field, get_conn, is_legacy_mariadb, is_mariadb,
+    plain_default, query_row, query_rows, quote_ident, timed_select,
 };
 use crate::db::{Capped, ROW_LIMIT};
 use crate::error::{AppError, Result};
@@ -36,14 +36,12 @@ const USER_LIMIT: usize = 1000;
 const COLUMN_LIMIT: usize = 1000;
 /// Tables, views, triggers, routines or events a database's info lists, each, at most.
 const OBJECT_LIMIT: usize = 1000;
-/// Foreign keys listed per direction at most.
-const FK_LIMIT: usize = 1000;
-/// Server-side time limit of the row count scan, in milliseconds. A hint MariaDB ignores.
+/// Server-side time limit of the row count scan, in milliseconds.
 const SCAN_LIMIT_MS: u32 = 60_000;
 
 /// MySQL 8 caches table statistics for a day; the panels want the current ones. Servers without
 /// the setting (5.7, MariaDB) do not need it, so its error is ignored.
-async fn fresh_stats(c: &mut Conn) {
+pub(super) async fn fresh_stats(c: &mut Conn) {
     let _ = c
         .query_drop("SET SESSION information_schema_stats_expiry = 0")
         .await;
@@ -746,7 +744,7 @@ async fn foreign_keys(c: &mut Conn, db: &str, table: &str) -> Result<Vec<Foreign
         format!(
             "{FK_COLUMNS}WHERE k.TABLE_SCHEMA = ? AND k.TABLE_NAME = ? \
              AND k.REFERENCED_TABLE_NAME IS NOT NULL \
-             ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION LIMIT {FK_LIMIT}"
+             ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION"
         ),
         (db, table),
     )
@@ -778,8 +776,7 @@ async fn referrers(c: &mut Conn, db: &str, table: &str) -> Result<Vec<Referrer>>
         c,
         format!(
             "{FK_COLUMNS}WHERE k.REFERENCED_TABLE_SCHEMA = ? AND k.REFERENCED_TABLE_NAME = ? \
-             ORDER BY k.TABLE_SCHEMA, k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION \
-             LIMIT {FK_LIMIT}"
+             ORDER BY k.TABLE_SCHEMA, k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION"
         ),
         (db, table),
     )
@@ -1007,34 +1004,24 @@ pub async fn table_details(pool: &Pool, db: &str, table: &str) -> Result<TableDe
 /// Exact `COUNT(*)`; a full scan, so the server stops it after `SCAN_LIMIT_MS`.
 pub async fn count_rows(pool: &Pool, db: &str, table: &str) -> Result<u64> {
     let mut c = get_conn(pool).await?;
-    let row = query_row::<Row>(
+    let legacy = is_legacy_mariadb(&mut c).await?;
+    query_row::<u64>(
         &mut c,
-        format!(
-            "SELECT /*+ MAX_EXECUTION_TIME({SCAN_LIMIT_MS}) */ COUNT(*) FROM {}",
-            table_ref(Some(db), table)
+        timed_select(
+            &format!("COUNT(*) FROM {}", table_ref(Some(db), table)),
+            SCAN_LIMIT_MS,
+            legacy,
         ),
     )
     .await?
-    .ok_or_else(|| AppError::query("COUNT(*) returned no row"))?;
-    Ok(count(&row_json(&row, 0)))
-}
-
-fn row_json(row: &Row, i: usize) -> Value {
-    row.columns_ref()
-        .get(i)
-        .map_or(Value::Null, |col| cell(col, row.as_ref(i)))
-}
-
-/// A count from a cell: a number, or a string when it came from DECIMAL math (`SUM`).
-fn count(value: &Value) -> u64 {
-    match value {
-        Value::Number(n) => n.as_u64().unwrap_or(0),
-        Value::String(s) => s.parse().unwrap_or(0),
-        _ => 0,
-    }
+    .ok_or_else(|| AppError::query("COUNT(*) returned no row"))
 }
 
 pub async fn truncate_table(pool: &Pool, db: &str, table: &str) -> Result<()> {
+    // The summary tables of performance_schema are meant to be truncated; no other system table is.
+    if !db.trim().eq_ignore_ascii_case("performance_schema") {
+        alter::refuse_system(db)?;
+    }
     let mut c = get_conn(pool).await?;
     c.query_drop(format!("TRUNCATE TABLE {}", table_ref(Some(db), table)))
         .await
@@ -1043,6 +1030,7 @@ pub async fn truncate_table(pool: &Pool, db: &str, table: &str) -> Result<()> {
 
 /// `DROP TABLE` or `DROP VIEW`, whichever the object is.
 pub async fn drop_table(pool: &Pool, db: &str, table: &str) -> Result<()> {
+    alter::refuse_system(db)?;
     let mut c = get_conn(pool).await?;
     let kind = table_kind(&mut c, db, table).await?;
     c.query_drop(format!("DROP {kind} {}", table_ref(Some(db), table)))
@@ -1060,6 +1048,7 @@ pub async fn rename_table(pool: &Pool, db: &str, from: &str, to: &str) -> Result
             "The new name is the same as the old one".into(),
         ));
     }
+    alter::refuse_system(db)?;
     let mut c = get_conn(pool).await?;
     c.query_drop(format!(
         "RENAME TABLE {} TO {}",

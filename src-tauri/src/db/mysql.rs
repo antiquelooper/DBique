@@ -15,7 +15,8 @@ use serde_json::Value as Json;
 
 use super::{
     CONNECT_TIMEOUT, Capped, FIELD_LIMIT, LIST_LIMIT, ObjectKind, ObjectNode, QueryResult,
-    ROW_LIMIT, bytes_value, float_value, hex_value, int_value, protect, single_level, tls_ca_pem,
+    RESULT_BYTE_LIMIT, ROW_LIMIT, bytes_value, float_value, hex_value, int_value, protect,
+    single_level, tls_ca_pem,
 };
 use crate::error::{AppError, Result};
 use crate::store::{Connection, Kind};
@@ -185,6 +186,35 @@ where
 pub(super) async fn is_mariadb(c: &mut impl Queryable) -> Result<bool> {
     let version = query_row::<String>(c, "SELECT VERSION()").await?;
     Ok(version.is_some_and(|v| v.contains("MariaDB")))
+}
+
+/// MariaDB before 12, which ignores the `MAX_EXECUTION_TIME` hint.
+pub(super) async fn is_legacy_mariadb(c: &mut impl Queryable) -> Result<bool> {
+    let version = query_row::<String>(c, "SELECT VERSION()").await?;
+    Ok(version.is_some_and(|v| mariadb_before_12(&v)))
+}
+
+fn mariadb_before_12(version: &str) -> bool {
+    // MariaDB can report `5.5.5-10.11.6-MariaDB` to keep old replication clients working.
+    let v = version.strip_prefix("5.5.5-").unwrap_or(version);
+    version.contains("MariaDB")
+        && v.split('.')
+            .next()
+            .and_then(|major| major.parse::<u32>().ok())
+            .is_some_and(|major| major < 12)
+}
+
+/// `SELECT {rest}` that the server stops after `ms` milliseconds. MySQL (and MariaDB 12+) take
+/// the optimizer hint; older MariaDB takes `SET STATEMENT max_statement_time` (seconds) instead.
+pub(super) fn timed_select(rest: &str, ms: u32, legacy_mariadb: bool) -> String {
+    if legacy_mariadb {
+        format!(
+            "SET STATEMENT max_statement_time={} FOR SELECT {rest}",
+            f64::from(ms) / 1000.0
+        )
+    } else {
+        format!("SELECT /*+ MAX_EXECUTION_TIME({ms}) */ {rest}")
+    }
 }
 
 /// A MariaDB `COLUMN_DEFAULT`. MySQL reports the raw value (`x@y`); MariaDB reports SQL text:
@@ -427,13 +457,21 @@ pub(super) async fn run_on(
     }
     let mut rows = Vec::new();
     let mut truncated = false;
+    let mut bytes = 0;
     while let Some(row) = result.next().await? {
-        if rows.len() == limit {
+        // Whole rows only: the budget is checked before a row is taken, so a cell is never cut.
+        if rows.len() == limit || bytes >= RESULT_BYTE_LIMIT {
             // The rest of the result would be read and thrown away otherwise.
             stop_stream(pool, id, query, &mut result).await;
             truncated = true;
             break;
         }
+        bytes += (0..columns.len())
+            .map(|i| match row.as_ref(i) {
+                Some(mysql_async::Value::Bytes(b)) => b.len(),
+                _ => 0,
+            })
+            .sum::<usize>();
         rows.push(
             columns
                 .iter()
@@ -805,6 +843,28 @@ mod tests {
                 .is_some_and(|s| s.starts_with("0x"));
             assert_eq!(hex, expected == ColumnKind::Binary, "{ty:?}/{charset}");
         }
+    }
+
+    #[test]
+    fn a_time_limit_uses_what_the_server_enforces() {
+        for (version, legacy) in [
+            ("8.0.36", false),
+            ("11.4.2-MariaDB", true),
+            ("10.11.6-MariaDB-1:10.11.6+maria~ubu2204", true),
+            ("5.5.5-10.6.16-MariaDB", true),
+            ("12.0.1-MariaDB", false),
+            ("5.5.5-12.1.0-MariaDB", false),
+        ] {
+            assert_eq!(mariadb_before_12(version), legacy, "{version}");
+        }
+        assert_eq!(
+            timed_select("COUNT(*) FROM t", 30_000, false),
+            "SELECT /*+ MAX_EXECUTION_TIME(30000) */ COUNT(*) FROM t"
+        );
+        assert_eq!(
+            timed_select("COUNT(*) FROM t", 1500, true),
+            "SET STATEMENT max_statement_time=1.5 FOR SELECT COUNT(*) FROM t"
+        );
     }
 
     #[test]

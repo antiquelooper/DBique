@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use mysql_async::{Conn, Error as MyError, Pool, prelude::Queryable};
 use serde::{Deserialize, Serialize};
 
-use super::{get_conn, kill_query, run_on, use_db};
+use super::{get_conn, is_legacy_mariadb, kill_query, run_on, timed_select, use_db};
 use crate::db::{Paging, QueryResult, ROW_LIMIT, TotalKind, elapsed_ms, protect};
 use crate::error::{AppError, Result};
 use crate::store::{Connection, Kind as Engine};
@@ -39,6 +39,9 @@ pub struct Job(Arc<Running>);
 struct Running {
     /// Server connection id once the run holds its connection; 0 before.
     conn_id: AtomicU32,
+    /// MySQL: the pool that connection came from. `KILL QUERY` goes through it, not through the
+    /// connection's current session, which a saved edit may have pointed at another server.
+    pool: OnceLock<Pool>,
     /// SQLite: the run's connection once it is open.
     interrupt: OnceLock<rusqlite::InterruptHandle>,
     /// PostgreSQL: what asks the server to cancel the statement on the run's connection.
@@ -49,8 +52,11 @@ struct Running {
 }
 
 impl Job {
-    /// Notes the connection the run's statements go to, for `cancel`'s `KILL QUERY`.
-    pub fn on(&self, c: &Conn) {
+    /// Notes the connection the run's statements go to and the pool it came from, for
+    /// `cancel`'s `KILL QUERY`.
+    pub fn on(&self, pool: &Pool, c: &Conn) {
+        // A job runs on one pool; a second call keeps the first.
+        let _ = self.0.pool.set(pool.clone());
         self.0.conn_id.store(c.id(), Ordering::SeqCst);
     }
 
@@ -187,6 +193,31 @@ pub struct StatementOutcome {
     pub error: Option<AppError>,
 }
 
+impl StatementOutcome {
+    /// A statement that ran. Past `MAX_RESULT_SETS` result sets (counted in `kept`) the rows and
+    /// whatever mirrors them (`sources`, `documents`) are dropped.
+    pub fn ok(mut result: QueryResult, elapsed_ms: u64, kept: &mut usize) -> Self {
+        result.elapsed_ms = elapsed_ms;
+        let rows = result.rows.len();
+        let dropped = !result.columns.is_empty() && *kept >= MAX_RESULT_SETS;
+        if dropped {
+            result.rows.clear();
+            result.sources = None;
+            result.documents = None;
+        } else if !result.columns.is_empty() {
+            *kept += 1;
+        }
+        Self {
+            status: Status::Ok,
+            elapsed_ms,
+            result: Some(result),
+            rows,
+            dropped,
+            error: None,
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptResult {
@@ -222,7 +253,7 @@ pub async fn run_script(
     }
     let job = runs.start(request_id);
     let mut c = get_conn(pool).await?;
-    job.on(&c);
+    job.on(pool, &c);
     use_db(&mut c, db).await?;
     // One extra row tells whether another page exists, and the whole stays within the row cap.
     let size = options.page_size.clamp(1, ROW_LIMIT - 1);
@@ -248,26 +279,7 @@ pub async fn run_script(
                 },
                 false,
             ),
-            Ok(mut result) => {
-                result.elapsed_ms = elapsed_ms;
-                let rows = result.rows.len();
-                let dropped = !result.columns.is_empty() && kept >= MAX_RESULT_SETS;
-                if dropped {
-                    result.rows.clear();
-                    result.sources = None;
-                } else if !result.columns.is_empty() {
-                    kept += 1;
-                }
-                let outcome = StatementOutcome {
-                    status: Status::Ok,
-                    elapsed_ms,
-                    result: Some(result),
-                    rows,
-                    dropped,
-                    error: None,
-                };
-                (outcome, true)
-            }
+            Ok(result) => (StatementOutcome::ok(result, elapsed_ms, &mut kept), true),
             Err(e) => {
                 let interrupted =
                     stopping && matches!(&e, MyError::Server(s) if s.code == ER_QUERY_INTERRUPTED);
@@ -324,10 +336,11 @@ async fn run_page(
     let mut result = run_on(pool, c, &paged, size + 1).await?;
     let has_more = result.rows.len() > size;
     result.rows.truncate(size);
-    result.truncated = false;
+    // The query asks for at most `size + 1` rows, so `truncated` is left only by the byte
+    // budget: the page is cut short and its end is not the end of the result.
     let before = page.saturating_mul(size);
     // The last page knows the total (an empty page far past the end does not).
-    let total = (!has_more && (page == 0 || !result.rows.is_empty()))
+    let total = (!has_more && !result.truncated && (page == 0 || !result.rows.is_empty()))
         .then(|| (before + result.rows.len()) as u64);
     result.paging = Some(Paging {
         page,
@@ -344,13 +357,13 @@ async fn run_page(
 /// under that id (it just finished). A `Stop` that lands between two statements only sets the
 /// flag the script checks; one that lands in the instant before a statement starts can miss
 /// it, and pressing `Stop` again works.
-pub async fn cancel(pool: &Pool, runs: &Runs, request_id: &str) -> Result<bool> {
+pub async fn cancel(runs: &Runs, request_id: &str) -> Result<bool> {
     let Some(Job(running)) = runs.map().get(request_id).cloned() else {
         return Ok(false);
     };
     running.cancelled.store(true, Ordering::SeqCst);
     let id = running.conn_id.load(Ordering::SeqCst);
-    if id != 0 {
+    if let (Some(pool), true) = (running.pool.get(), id != 0) {
         kill_query(pool, id).await?;
     }
     Ok(true)
@@ -358,9 +371,9 @@ pub async fn cancel(pool: &Pool, runs: &Runs, request_id: &str) -> Result<bool> 
 
 /// How many rows `sql` returns in all, by `SELECT COUNT(*)` over it, within 30 s.
 pub async fn count_rows(pool: &Pool, db: Option<&str>, sql: &str) -> Result<u64> {
-    let query = count_sql(sql)
-        .ok_or_else(|| AppError::Invalid("Only a plain SELECT statement can be counted".into()))?;
     let mut c = get_conn(pool).await?;
+    let query = count_sql(sql, is_legacy_mariadb(&mut c).await?)
+        .ok_or_else(|| AppError::Invalid("Only a plain SELECT statement can be counted".into()))?;
     use_db(&mut c, db).await?;
     match run_on(pool, &mut c, &query, ROW_LIMIT).await {
         Ok(result) => result
@@ -432,11 +445,12 @@ pub fn page_sql(sql: &str, page: usize, size: usize) -> Option<String> {
 }
 
 /// `SELECT COUNT(*)` over a pageable statement (see `page_sql`), with the server-side timeout.
-pub fn count_sql(sql: &str) -> Option<String> {
+pub fn count_sql(sql: &str, legacy_mariadb: bool) -> Option<String> {
     let a = analyze(sql)?;
-    Some(format!(
-        "SELECT /*+ MAX_EXECUTION_TIME({COUNT_TIMEOUT_MS}) */ COUNT(*) FROM (\n{}\n) AS _q",
-        &sql[..a.body_end]
+    Some(timed_select(
+        &format!("COUNT(*) FROM (\n{}\n) AS _q", &sql[..a.body_end]),
+        COUNT_TIMEOUT_MS,
+        legacy_mariadb,
     ))
 }
 
@@ -746,21 +760,28 @@ mod tests {
             ";",
         ] {
             assert_eq!(page_sql(sql, 0, 100), None, "{sql}");
-            assert_eq!(count_sql(sql), None, "{sql}");
+            assert_eq!(count_sql(sql, false), None, "{sql}");
         }
     }
 
     #[test]
     fn counts_through_a_derived_table() {
         assert_eq!(
-            count_sql("SELECT * FROM t WHERE a = 1; -- done").as_deref(),
+            count_sql("SELECT * FROM t WHERE a = 1; -- done", false).as_deref(),
             Some(
                 "SELECT /*+ MAX_EXECUTION_TIME(30000) */ COUNT(*) FROM (\nSELECT * FROM t WHERE a = 1\n) AS _q"
             )
         );
+        // MariaDB before 12 ignores the hint and gets its own limit.
+        assert_eq!(
+            count_sql("SELECT * FROM t", true).as_deref(),
+            Some(
+                "SET STATEMENT max_statement_time=30 FOR SELECT COUNT(*) FROM (\nSELECT * FROM t\n) AS _q"
+            )
+        );
         // A LIMIT of its own bounds the count, so it stays.
         assert!(
-            count_sql("SELECT * FROM t LIMIT 10")
+            count_sql("SELECT * FROM t LIMIT 10", false)
                 .unwrap()
                 .contains("LIMIT 10\n) AS _q")
         );

@@ -9,7 +9,9 @@ use super::load::load;
 use super::{TableDef, create_statement, diff, invalid, refuse_system, script};
 use crate::db::mysql::tools::sql::table_ref;
 use crate::db::mysql::tools::{SCAN_LIMIT_MS, fresh_stats};
-use crate::db::mysql::{exec_row, get_conn, query_row, quote_ident};
+use crate::db::mysql::{
+    exec_row, get_conn, is_legacy_mariadb, query_row, quote_ident, timed_select,
+};
 use crate::error::{AppError, Result};
 
 /// Estimated rows from which the preview warns that the `ALTER` may take a while.
@@ -70,11 +72,13 @@ pub async fn preview(
             })
             .collect::<Vec<_>>()
             .join(", ");
+        let legacy = is_legacy_mariadb(&mut c).await?;
         let counted = query_row::<Row>(
             &mut c,
-            format!(
-                "SELECT /*+ MAX_EXECUTION_TIME({SCAN_LIMIT_MS}) */ {counts} FROM {}",
-                table_ref(Some(db), table)
+            timed_select(
+                &format!("{counts} FROM {}", table_ref(Some(db), table)),
+                SCAN_LIMIT_MS,
+                legacy,
             ),
         )
         .await;

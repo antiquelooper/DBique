@@ -20,7 +20,10 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 
 use self::routines::Kind;
 use super::exec::Job;
-use super::{BINARY_CHARSET, exec_rows, get_conn, query_row, quote_ident, use_db};
+use super::tools::fresh_stats;
+use super::{
+    ColumnKind, column_kind, exec_rows, get_conn, kill_query, query_row, quote_ident, use_db,
+};
 use crate::db::elapsed_ms;
 use crate::db::result_export::{WRITE_BUFFER, part_path, settle_part};
 use crate::error::{AppError, Result};
@@ -42,9 +45,9 @@ pub(super) const UTC_FOOTER: &str = "/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;\n
 
 /// `NO_AUTO_VALUE_ON_ZERO` keeps a 0 in an AUTO_INCREMENT column as 0, and dropping the strict
 /// modes lets zero dates load; both are what `mysqldump` does.
-const HEADER: &str = "SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\n\
+pub(super) const HEADER: &str = "SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\n\
     SET FOREIGN_KEY_CHECKS=0;\n\n";
-const FOOTER: &str = "SET FOREIGN_KEY_CHECKS=1;\nSET SQL_MODE=@OLD_SQL_MODE;\n";
+pub(super) const FOOTER: &str = "SET FOREIGN_KEY_CHECKS=1;\nSET SQL_MODE=@OLD_SQL_MODE;\n";
 
 /// What a dump holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -167,10 +170,7 @@ pub struct DumpPlan {
 /// `<database>-<YYYYMMDD-HHMMSS>.sql` for the save dialog. The stamp is UTC.
 /// ponytail: UTC because std has no local time; a time-zone crate would fix it.
 pub fn dump_file_name(db: &str) -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    format!("{}-{}.sql", file_safe(db), utc_stamp(secs))
+    format!("{}-{}.sql", file_safe(db), utc_stamp(now_secs()))
 }
 
 /// Database names may hold characters a file name cannot.
@@ -357,11 +357,7 @@ type TableRow = (String, String, Option<u64>, Option<u64>, Option<u64>);
 pub async fn dump_plan(pool: &Pool, db: &str) -> Result<DumpPlan> {
     let mut c = get_conn(pool).await?;
     use_db(&mut c, Some(db)).await?;
-    // MySQL 8 caches table statistics for a day; the list wants the current ones. Servers without
-    // the setting (5.7, MariaDB) do not need it, so its error is ignored.
-    let _ = c
-        .query_drop("SET SESSION information_schema_stats_expiry = 0")
-        .await;
+    fresh_stats(&mut c).await;
     let rows: Vec<TableRow> = exec_rows(
         &mut c,
         "SELECT TABLE_NAME, TABLE_TYPE, TABLE_ROWS, DATA_LENGTH, INDEX_LENGTH \
@@ -400,12 +396,19 @@ pub async fn dump_with(
     options.validate()?;
     let started = Instant::now();
     let mut c = get_conn(pool).await?;
-    job.on(&c);
+    job.on(pool, &c);
     // Before the file exists: a wrong database name must not truncate the user's file. Selecting
     // the database also makes SHOW CREATE VIEW leave out its name, so the dump loads into any
     // database.
     use_db(&mut c, Some(db)).await?;
     let outcome = dump_to(&mut c, db, path, options, job).await;
+    if outcome.is_err() {
+        // A failed write leaves the table's rows unread; the ROLLBACK below would read every one
+        // of them first. Stopping the statement ends that read at once, and the next statement
+        // on `c` only reports how the killed one ended, so a no-op takes that.
+        let _ = kill_query(pool, c.id()).await;
+        let _ = c.query_drop("DO 0").await;
+    }
     // Ends the snapshot even if the pool does not reset the connection; an open transaction
     // would keep metadata locks that block other sessions' DDL.
     let _ = c.query_drop("ROLLBACK").await;
@@ -592,7 +595,7 @@ async fn write_views(
         definitions.push((view.clone(), ddl));
     }
     let uses = if definitions.len() > 1 {
-        view_dependencies(c, db).await
+        view_dependencies(c, db, &definitions).await?
     } else {
         Vec::new()
     };
@@ -724,31 +727,10 @@ fn push_cell(out: &mut Vec<u8>, col: &Column, value: Option<&Value>) {
 
 /// Numbers as they are, binary strings and bits as `X'hex'`, everything else a quoted string.
 fn push_literal(out: &mut Vec<u8>, ty: ColumnType, charset: u16, bytes: &[u8]) {
-    use ColumnType::*;
-    match ty {
-        MYSQL_TYPE_TINY
-        | MYSQL_TYPE_SHORT
-        | MYSQL_TYPE_LONG
-        | MYSQL_TYPE_INT24
-        | MYSQL_TYPE_LONGLONG
-        | MYSQL_TYPE_YEAR
-        | MYSQL_TYPE_FLOAT
-        | MYSQL_TYPE_DOUBLE
-        | MYSQL_TYPE_DECIMAL
-        | MYSQL_TYPE_NEWDECIMAL => out.extend_from_slice(bytes),
-        MYSQL_TYPE_BIT | MYSQL_TYPE_GEOMETRY => push_hex(out, bytes),
-        // These report the binary charset too but are text on the wire.
-        MYSQL_TYPE_DATE
-        | MYSQL_TYPE_NEWDATE
-        | MYSQL_TYPE_TIME
-        | MYSQL_TYPE_TIME2
-        | MYSQL_TYPE_DATETIME
-        | MYSQL_TYPE_DATETIME2
-        | MYSQL_TYPE_TIMESTAMP
-        | MYSQL_TYPE_TIMESTAMP2
-        | MYSQL_TYPE_JSON => push_quoted(out, bytes),
-        _ if charset == BINARY_CHARSET => push_hex(out, bytes),
-        _ => push_quoted(out, bytes),
+    match column_kind(ty, charset) {
+        ColumnKind::Number => out.extend_from_slice(bytes),
+        ColumnKind::Binary => push_hex(out, bytes),
+        ColumnKind::Text => push_quoted(out, bytes),
     }
 }
 
@@ -847,9 +829,22 @@ pub(super) fn strip_auto_increment(ddl: &str) -> String {
 }
 
 /// (view, table or view it selects from) pairs inside `db`. `VIEW_TABLE_USAGE` exists from MySQL
-/// 8.0.13; without it (older servers, MariaDB) there is no dependency info and views keep name
-/// order.
-pub(super) async fn view_dependencies(c: &mut Conn, db: &str) -> Vec<(String, String)> {
+/// 8.0.13; without it (older servers, MariaDB) the pairs are read off the `CREATE VIEW` texts of
+/// `views` (name, statement) instead.
+pub(super) async fn view_dependencies(
+    c: &mut Conn,
+    db: &str,
+    views: &[(String, String)],
+) -> Result<Vec<(String, String)>> {
+    let has_usage: Option<u64> = query_row(
+        c,
+        "SELECT COUNT(*) FROM information_schema.TABLES \
+         WHERE TABLE_SCHEMA = 'information_schema' AND TABLE_NAME = 'VIEW_TABLE_USAGE'",
+    )
+    .await?;
+    if has_usage.unwrap_or(0) == 0 {
+        return Ok(text_dependencies(views));
+    }
     exec_rows(
         c,
         "SELECT VIEW_NAME, TABLE_NAME FROM information_schema.VIEW_TABLE_USAGE \
@@ -857,7 +852,24 @@ pub(super) async fn view_dependencies(c: &mut Conn, db: &str) -> Vec<(String, St
         (db, db),
     )
     .await
-    .unwrap_or_default()
+}
+
+/// The views whose `CREATE VIEW` text names another of `views` as a quoted identifier. A column
+/// that happens to share a view's name adds a pair too, which only moves a view later.
+fn text_dependencies(views: &[(String, String)]) -> Vec<(String, String)> {
+    let mut uses = Vec::new();
+    for (view, ddl) in views {
+        // The statement's own head names the view itself, and nothing else before `AS`.
+        let body = ddl
+            .split_once(" AS ")
+            .map_or(ddl.as_str(), |(_, body)| body);
+        for (other, _) in views.iter().filter(|(other, _)| other != view) {
+            if body.contains(&quote_ident(other)) {
+                uses.push((view.clone(), other.clone()));
+            }
+        }
+    }
+    uses
 }
 
 /// Views in creation order: one that selects from another view comes after it (the server
@@ -944,6 +956,7 @@ fn schema_text(statements: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::BINARY_CHARSET;
     use super::*;
     use ColumnType::*;
 
@@ -1235,6 +1248,17 @@ mod tests {
         // Without dependency info the order stays by name.
         let ordered = order_views(vec![view("a"), view("b")], &[]);
         assert_eq!(names(ordered), ["a", "b"]);
+        // Servers without VIEW_TABLE_USAGE: the pairs come from the statements' text.
+        let on = |name: &str, source: &str| {
+            (
+                name.to_string(),
+                format!("CREATE VIEW `{name}` AS select `{source}`.`x` AS `x` from `{source}`"),
+            )
+        };
+        let definitions = vec![on("a", "z"), on("m", "t"), on("z", "t")];
+        let found = text_dependencies(&definitions);
+        assert_eq!(found, uses(&[("a", "z")]));
+        assert_eq!(names(order_views(definitions, &found)), ["m", "z", "a"]);
         // A cycle (the server cannot produce one) still comes out, whole.
         let ordered = order_views(vec![view("a"), view("b")], &uses(&[("a", "b"), ("b", "a")]));
         assert_eq!(ordered.len(), 2);

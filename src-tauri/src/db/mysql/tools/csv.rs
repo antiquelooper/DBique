@@ -1,7 +1,9 @@
 //! CSV for table export and import (RFC 4180 plus the usual leniency).
 //!
 //! A field is `None` when it is empty and unquoted, `Some("")` when it was written `""`. The
-//! writer and the parser agree on that, so NULL and the empty string survive a round trip.
+//! writer and the parser agree on that, so NULL and the empty string survive a round trip. A row
+//! of one NULL column is a blank line, which the parser reads back only when told the file has
+//! one column.
 
 /// Appends one record and its line break. A value is quoted when it holds the delimiter, a
 /// quote or a line break, and an empty string always is (to tell it from NULL).
@@ -52,9 +54,12 @@ pub type Record = Vec<Option<String>>;
 
 /// Cuts text into records. Fed one physical line at a time (with its line break), because the
 /// state that outlives a line is an open quoted field, which may hold line breaks itself.
-/// Blank lines between records are skipped; a lone `\r` is not a line break.
+/// Blank lines between records are skipped (in a one-column file each is a row of NULL); a lone
+/// `\r` is not a line break.
 pub struct RecordParser {
     delimiter: char,
+    /// A blank line is a record of one empty field.
+    single_column: bool,
     fields: Record,
     field: String,
     /// The current field started with a quote.
@@ -68,12 +73,19 @@ impl RecordParser {
     pub fn new(delimiter: char) -> Self {
         Self {
             delimiter,
+            single_column: false,
             fields: Vec::new(),
             field: String::new(),
             quoted: false,
             in_quotes: false,
             quote_seen: false,
         }
+    }
+
+    /// For a file whose records have exactly one field.
+    pub fn single_column(mut self, single: bool) -> Self {
+        self.single_column = single;
+        self
     }
 
     /// True while a quoted field is open, i.e. the next line continues the same record.
@@ -135,7 +147,7 @@ impl RecordParser {
         if self.in_quotes {
             return None;
         }
-        if self.fields.is_empty() && self.field.is_empty() && !self.quoted {
+        if !self.single_column && self.fields.is_empty() && self.field.is_empty() && !self.quoted {
             return None;
         }
         self.end_field();
@@ -214,6 +226,33 @@ mod tests {
         );
         // A quoted field that ends the file without a line break.
         assert_eq!(parse("1,\"x\"", ','), vec![vec![some("1"), some("x")]]);
+    }
+
+    #[test]
+    fn a_blank_line_is_a_null_row_only_in_a_one_column_file() {
+        let mut text = Vec::new();
+        for r in [Some("a"), None, Some(""), Some("b"), None] {
+            write_record(&mut text, [r], ',');
+        }
+        let text = String::from_utf8(text).unwrap();
+        assert_eq!(text, "a\n\n\"\"\nb\n\n");
+        let mut parser = RecordParser::new(',').single_column(true);
+        let rows: Vec<Record> = text
+            .split_inclusive('\n')
+            .filter_map(|line| parser.push_line(line))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                vec![some("a")],
+                vec![None],
+                vec![some("")],
+                vec![some("b")],
+                vec![None]
+            ]
+        );
+        // Anywhere else a blank line is only spacing.
+        assert_eq!(parse(&text, ',').len(), 3);
     }
 
     #[test]

@@ -12,12 +12,13 @@ use serde_json::{Map, Value as Json};
 use tokio::fs::File;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, BufWriter};
 
+use super::alter::refuse_system;
 use super::csv::{self, Record, RecordParser};
 use super::sql::{literal, quote_str, table_ref};
 use crate::db::elapsed_ms;
 use crate::db::mysql::dump::{
-    NOT_WRITTEN, Picks, UTC_FOOTER, UTC_HEADER, UTC_SESSION, column_lists, dump_rows, file_safe,
-    put, write_error,
+    FOOTER, HEADER, NOT_WRITTEN, Picks, UTC_FOOTER, UTC_HEADER, UTC_SESSION, column_lists,
+    dump_rows, file_safe, put, write_error,
 };
 use crate::db::mysql::exec::Job;
 use crate::db::mysql::{ColumnKind, cell, column_kind, exec_rows, get_conn, quote_ident, use_db};
@@ -90,7 +91,7 @@ pub async fn export_table(
     job.check()?;
     let started = Instant::now();
     let mut c = get_conn(pool).await?;
-    job.on(&c);
+    job.on(pool, &c);
     use_db(&mut c, Some(db)).await?;
     // Before the file exists: a wrong table must not truncate a file the user chose to replace.
     c.query_drop(format!("SELECT 1 FROM {} LIMIT 0", table_ref(None, table)))
@@ -124,9 +125,9 @@ async fn write_export(
     let rows = match format {
         ExportFormat::Sql => {
             c.query_drop(UTC_SESSION).await.map_err(AppError::query)?;
-            put(&mut w, format!("SET NAMES utf8mb4;\n{UTC_HEADER}\n")).await?;
+            put(&mut w, format!("SET NAMES utf8mb4;\n{UTC_HEADER}{HEADER}")).await?;
             let rows = dump_rows(c, db, table, &mut w).await?;
-            put(&mut w, UTC_FOOTER).await?;
+            put(&mut w, format!("{UTC_FOOTER}{FOOTER}")).await?;
             rows
         }
         ExportFormat::Csv | ExportFormat::Json => stream_rows(c, db, table, format, &mut w).await?,
@@ -224,13 +225,14 @@ fn read_error(e: std::io::Error) -> AppError {
 }
 
 impl CsvFile {
-    async fn open(path: &Path, delimiter: char) -> Result<Self> {
+    /// `single_column`: the records have one field, so a blank line is a row of NULL.
+    async fn open(path: &Path, delimiter: char, single_column: bool) -> Result<Self> {
         let file = File::open(path)
             .await
             .map_err(|e| AppError::Internal(format!("Cannot open {}: {e}", path.display())))?;
         Ok(Self {
             reader: BufReader::new(file),
-            parser: RecordParser::new(delimiter),
+            parser: RecordParser::new(delimiter).single_column(single_column),
             line: 0,
             buf: Vec::new(),
         })
@@ -347,7 +349,7 @@ pub async fn import_pick(pool: &Pool, db: &str, table: &str, path: PathBuf) -> R
     let mut c = get_conn(pool).await?;
     let columns = writable_columns(&mut c, db, table).await?;
     let delimiter = detect_delimiter(&path).await?;
-    let mut file = CsvFile::open(&path, delimiter).await?;
+    let mut file = CsvFile::open(&path, delimiter, columns.len() == 1).await?;
     let mut records = Vec::new();
     while records.len() <= SAMPLE_ROWS {
         match file.next_record().await? {
@@ -530,14 +532,15 @@ pub async fn import_csv(
     options: &ImportOptions,
     job: &Job,
 ) -> Result<ImportReport> {
+    refuse_system(db)?;
     let started = Instant::now();
     let delimiter = parse_delimiter(&options.delimiter)?;
     let mut c = get_conn(pool).await?;
-    job.on(&c);
+    job.on(pool, &c);
     let columns = writable_columns(&mut c, db, table).await?;
     let (head, kinds) = insert_head(db, table, &columns, &options.mapping)?;
     let path = PICKS.take(token)?;
-    let mut file = CsvFile::open(&path, delimiter).await?;
+    let mut file = CsvFile::open(&path, delimiter, columns.len() == 1).await?;
     c.query_drop("START TRANSACTION")
         .await
         .map_err(AppError::query)?;

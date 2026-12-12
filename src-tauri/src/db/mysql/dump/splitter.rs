@@ -4,7 +4,8 @@
 /// load too. Fed one line at a time (lines keep their `\n`); the state that has to survive a
 /// line break (open string, open block comment, delimiter) lives here.
 ///
-/// Comments are dropped, except `/*! ... */` and `/*+ ... */`, which the server acts on.
+/// Comments are dropped, except `/*! ... */`, MariaDB's `/*M! ... */` and `/*+ ... */`, which
+/// the server acts on.
 /// Backslash escapes always apply in `'` and `"` strings; `NO_BACKSLASH_ESCAPES` dumps are not
 /// supported. A line that is not complete (huge single-line statement) is held whole in memory.
 pub struct Splitter {
@@ -90,7 +91,10 @@ impl Splitter {
                     b'#' => i += line_length(rest),
                     b'-' if is_dash_comment(rest) => i += line_length(rest),
                     b'/' if rest.starts_with(b"/*") => {
-                        let keep = matches!(rest.get(2), Some(b'!' | b'+'));
+                        // `/*M! … */` is MariaDB's executable comment; MySQL reads it as a
+                        // comment, so keeping it for every server is right for both.
+                        let keep = matches!(rest.get(2), Some(b'!' | b'+'))
+                            || rest[2..].starts_with(b"M!");
                         if keep {
                             self.statement.extend_from_slice(b"/*");
                         } else {
@@ -254,6 +258,12 @@ mod tests {
             split("SELECT /*+ NO_INDEX(t) */ 1;"),
             ["SELECT /*+ NO_INDEX(t) */ 1"]
         );
+        // MariaDB's form is code there and a comment on MySQL, so it is kept for both.
+        assert_eq!(
+            split("/*M!100100 SET a=1; SET b=2 */; SELECT /*M! 1 */ 2;"),
+            ["/*M!100100 SET a=1; SET b=2 */", "SELECT /*M! 1 */ 2"]
+        );
+        assert_eq!(split("/*Mx not code */ SELECT 1;"), ["SELECT 1"]);
     }
 
     #[test]

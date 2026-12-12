@@ -4167,10 +4167,14 @@ mod mysql_tools_it {
         // Loads in the UTC it was read in, then gives the session its zone back.
         assert!(sql.contains("/*!40103 SET TIME_ZONE='+00:00' */;"), "{sql}");
         assert!(
-            sql.trim_end()
-                .ends_with("/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;"),
+            sql.trim_end().ends_with(
+                "/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;\n\
+                 SET FOREIGN_KEY_CHECKS=1;\nSET SQL_MODE=@OLD_SQL_MODE;"
+            ),
             "{sql}"
         );
+        // The dump's session settings come with it, so a 0 in an AUTO_INCREMENT column loads as 0.
+        assert!(sql.contains("SQL_MODE='NO_AUTO_VALUE_ON_ZERO'"), "{sql}");
         run(&session, &conn, &format!("CREATE DATABASE {db}_b")).await;
         run(
             &session,

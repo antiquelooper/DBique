@@ -127,7 +127,7 @@ pub async fn schema_defs(
         definitions.push((name, strip_definer(&ddl)));
     }
     let uses = if definitions.len() > 1 {
-        view_dependencies(&mut c, db).await
+        view_dependencies(&mut c, db, &definitions).await?
     } else {
         Vec::new()
     };

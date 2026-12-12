@@ -52,7 +52,7 @@ pub async fn export_query(
     job.check()?;
     let started = Instant::now();
     let mut c = get_conn(pool).await?;
-    job.on(&c);
+    job.on(pool, &c);
     use_db(&mut c, db).await?;
     let id = c.id();
     // A slow statement can be cancelled before its first row.

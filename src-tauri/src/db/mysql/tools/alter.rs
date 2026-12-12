@@ -615,7 +615,7 @@ fn add_index_sql(i: &IndexDef) -> Result<String> {
     Ok(format!("ADD {}", index_sql(i, "INDEX")?))
 }
 
-fn quoted_list(names: &[String]) -> String {
+pub(super) fn quoted_list(names: &[String]) -> String {
     names
         .iter()
         .map(|n| quote_ident(n))
