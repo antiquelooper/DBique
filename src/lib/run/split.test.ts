@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  delimiterAt,
   postgresStatementAt,
   splitPostgres,
   splitSql,
@@ -298,6 +299,25 @@ test("PostgreSQL: a BEGIN ATOMIC body is one statement, CASE … END inside it t
     "SELECT 1",
     "DELETE FROM t",
   ]);
+});
+
+test("a selection splits with the DELIMITER in force where it starts", () => {
+  const text =
+    "SELECT 0;\nDELIMITER $$\ncreate procedure p() begin select 1; select 2; end$$\nDELIMITER ;\nSELECT 3;";
+  const from = text.indexOf("create");
+  const selected = text.slice(from, text.indexOf("\nDELIMITER ;"));
+  assert.equal(delimiterAt(text, from), "$$");
+  assert.deepEqual(
+    splitSql(selected, delimiterAt(text, from)).map((r) =>
+      selected.slice(r.start, r.end),
+    ),
+    ["create procedure p() begin select 1; select 2; end"],
+  );
+  // Before the DELIMITER line, and after the one that restores `;`.
+  assert.equal(delimiterAt(text, 3), ";");
+  assert.equal(delimiterAt(text, text.indexOf("SELECT 3")), ";");
+  // A DELIMITER line inside a comment sets nothing.
+  assert.equal(delimiterAt("/*\nDELIMITER $$\n*/ SELECT 1", 25), ";");
 });
 
 test("PostgreSQL: a ; inside parentheses does not split", () => {

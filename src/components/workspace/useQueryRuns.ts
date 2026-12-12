@@ -31,8 +31,8 @@ import type { AppError, Connection, QueryResult } from "../../lib/types";
 import { redisDb, toAppError } from "../../lib/util";
 
 /** The text of each statement `runner` finds in `text`. */
-const slices = (text: string, runner: EngineRunner) =>
-  runner.split(text).map((r: Range) => text.slice(r.start, r.end));
+const slices = (text: string, runner: EngineRunner, delimiter?: string) =>
+  runner.split(text, delimiter).map((r: Range) => text.slice(r.start, r.end));
 
 /** The run commands of the workspace's query tabs; `running` holds the tabs with a request out. */
 export function useQueryRuns({
@@ -168,10 +168,16 @@ export function useQueryRuns({
     if (!ed || !model || !target) return [];
     const { runner } = target;
     const selection = ed.getSelection();
-    if (selection && !selection.isEmpty()) {
-      return slices(model.getValueInRange(selection), runner);
-    }
     const text = model.getValue();
+    if (selection && !selection.isEmpty()) {
+      // A DELIMITER line above the selection still applies to it.
+      const from = model.getOffsetAt(selection.getStartPosition());
+      return slices(
+        model.getValueInRange(selection),
+        runner,
+        runner.delimiterAt?.(text, from),
+      );
+    }
     if (all) return slices(text, runner);
     const caret = ed.getPosition();
     const at = runner.statementAt(text, caret ? model.getOffsetAt(caret) : 0);

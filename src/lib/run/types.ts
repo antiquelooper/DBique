@@ -29,8 +29,13 @@ export interface EngineRunner {
    * holds none. The caret in the blank space after a statement still means that statement.
    */
   statementAt(text: string, offset: number): Range | null;
-  /** Every statement of the text, in order (what Run all runs). */
-  split(text: string): Range[];
+  /**
+   * Every statement of the text, in order (what Run all runs). `delimiter`: the statement
+   * delimiter in force at the text's start, for engines that have `delimiterAt`.
+   */
+  split(text: string, delimiter?: string): Range[];
+  /** The statement delimiter in force at `offset` (MySQL's `DELIMITER` lines), so a selection splits as it would in the whole text. Absent: the engine has none. */
+  delimiterAt?: (text: string, offset: number) => string;
   /** The text that explains `statement`, or `null` when it cannot be explained. Absent: no explain. */
   explain?: (statement: string) => string | null;
   /**

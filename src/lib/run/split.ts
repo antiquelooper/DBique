@@ -14,10 +14,17 @@ const DELIMITER_LINE = /[ \t]*delimiter[ \t]+(\S+)[^\n]*/iy;
  * `-- ` and `#` comments, block comments (the executable forms that open with `!` or `+` are
  * code, not comments), and `DELIMITER` lines between statements.
  */
-export function splitSql(text: string): Range[] {
+export const splitSql = (text: string, delimiter = ";") =>
+  scan(text, delimiter).ranges;
+
+/** The delimiter in force at `offset`: what the last `DELIMITER` line before it set, else `;`. */
+export const delimiterAt = (text: string, offset: number) =>
+  scan(text.slice(0, offset), ";").delimiter;
+
+function scan(text: string, initial: string) {
   const out: Range[] = [];
   const n = text.length;
-  let delimiter = ";";
+  let delimiter = initial;
   // The current statement: -1 until its first significant character.
   let start = -1;
   let end = 0;
@@ -84,7 +91,7 @@ export function splitSql(text: string): Range[] {
     }
   }
   finish();
-  return out;
+  return { ranges: out, delimiter };
 }
 
 // The server's lexer takes an ASCII space or control character (DEL included) after `--`, not a
