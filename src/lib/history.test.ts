@@ -111,6 +111,15 @@ test("saved tabs drop text that sets or sends a password", () => {
     persistable("SELECT * FROM t WHERE kind = 'password'", "postgres"),
     "SELECT * FROM t WHERE kind = 'password'",
   );
+  for (const secret of [
+    "ALTER USER u IDENTIFIED\nBY 'x'",
+    "CHANGE MASTER TO MASTER_PASSWORD='x'",
+    "START REPLICA USER='r' PASSWORD='x'",
+    "SELECT * FROM users WHERE password = 'x'",
+    "SELECT PASSWORD ('x')",
+    "SET\n PASSWORD FOR a = 'x'",
+  ])
+    assert.equal(persistable(secret, "mysql"), "", secret);
   assert.equal(persistable("GET a\n  AUTH secret", "redis"), "");
   assert.equal(
     persistable("SELECT password FROM users", "mysql"),

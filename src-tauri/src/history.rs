@@ -83,6 +83,8 @@ fn carries_secret(statement: &str) -> bool {
     ];
     let lower = statement.to_lowercase();
     let first = lower.split_whitespace().next();
+    // The markers are phrases: `IDENTIFIED  BY` and `IDENTIFIED\nBY` are the same clause.
+    let phrases = lower.split_whitespace().collect::<Vec<_>>().join(" ");
     // `PASSWORD='x'`, `SOURCE_PASSWORD = 'x'`, `OPTIONS (PASSWORD 'x')`, `PASSWORD('x')`; a quoted
     // `'password'` is a value, not a clause.
     let password_clause = lower.match_indices("password").any(|(i, m)| {
@@ -92,7 +94,7 @@ fn carries_secret(statement: &str) -> bool {
                 .starts_with(['=', '\'', '"', '('])
     });
     password_clause
-        || MARKERS.iter().any(|m| lower.contains(m))
+        || MARKERS.iter().any(|m| phrases.contains(m))
         || first == Some("auth")
         || (matches!(first, Some("hello" | "migrate"))
             && (lower.contains(" auth ") || lower.contains(" auth2 ")))
@@ -317,6 +319,13 @@ mod tests {
             "migrate h 6379 \"\" 0 5000 AUTH2 user pass KEYS a b",
             "CONFIG SET requirepass x",
             "ACL SETUSER u on >x",
+            "ALTER USER u IDENTIFIED  BY 'x'",
+            "ALTER USER u IDENTIFIED\nBY 'x'",
+            "SET\n PASSWORD FOR a = 'x'",
+            "SELECT 1;\nSET PASSWORD = 'x'",
+            "CREATE ROLE a LOGIN ENCRYPTED PASSWORD 'x'",
+            "SELECT * FROM users WHERE password = 'x'",
+            "SELECT PASSWORD ('x')",
         ] {
             assert!(carries_secret(secret), "{secret}");
         }
