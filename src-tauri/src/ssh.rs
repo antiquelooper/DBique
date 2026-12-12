@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use russh::client::{self, Handle, Handler};
+use russh::client::{self, AuthResult, Handle, Handler};
 use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -134,31 +134,56 @@ async fn read_key(ssh: &Ssh, passphrase: Option<&str>) -> Result<PrivateKey> {
 }
 
 async fn login(handle: &mut Handle<HostKeys>, ssh: &Ssh, secret: Option<&str>) -> Result<()> {
-    let refused = |e: russh::Error| AppError::Connection(format!("SSH login failed: {e}"));
-    let user = ssh.username.clone();
-    let outcome = match ssh.auth {
-        SshAuth::Password => handle
+    login_within(handle, ssh, secret, SSH_TIMEOUT).await
+}
+
+/// The login steps that wait for the server: a password, or a signature with the best hash it
+/// takes (RSA keys sign with SHA-2 only when the server says so).
+async fn authenticate(
+    handle: &mut Handle<HostKeys>,
+    user: String,
+    secret: Option<&str>,
+    key: Option<PrivateKey>,
+) -> Result<AuthResult, russh::Error> {
+    let Some(key) = key else {
+        return handle
             .authenticate_password(user, secret.unwrap_or_default())
-            .await
-            .map_err(refused)?,
-        SshAuth::Key => {
-            let key = read_key(ssh, secret).await?;
-            // RSA keys sign with SHA-2 only when the server says it takes it.
-            let hash = if key.algorithm().is_rsa() {
-                handle
-                    .best_supported_rsa_hash()
-                    .await
-                    .map_err(refused)?
-                    .flatten()
-            } else {
-                None
-            };
-            handle
-                .authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
-                .await
-                .map_err(refused)?
-        }
+            .await;
     };
+    let hash = if key.algorithm().is_rsa() {
+        handle.best_supported_rsa_hash().await?.flatten()
+    } else {
+        None
+    };
+    handle
+        .authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
+        .await
+}
+
+/// `login` with a limit on how long the server may take. The keepalive only runs once a session
+/// is authenticated, so a server that finishes the key exchange and then never answers the
+/// login would otherwise hang every caller.
+async fn login_within(
+    handle: &mut Handle<HostKeys>,
+    ssh: &Ssh,
+    secret: Option<&str>,
+    limit: Duration,
+) -> Result<()> {
+    // Decrypting the key is work on this machine, not the server's: outside the limit.
+    let key = match ssh.auth {
+        SshAuth::Password => None,
+        SshAuth::Key => Some(read_key(ssh, secret).await?),
+    };
+    let user = ssh.username.clone();
+    let outcome = tokio::time::timeout(limit, authenticate(handle, user, secret, key))
+        .await
+        .map_err(|_| {
+            AppError::Connection(format!(
+                "Timed out logging in to the SSH server {}:{}",
+                ssh.host, ssh.port
+            ))
+        })?
+        .map_err(|e| AppError::Connection(format!("SSH login failed: {e}")))?;
     if outcome.success() {
         return Ok(());
     }
@@ -245,4 +270,62 @@ async fn forward(
     };
     let mut remote = channel.into_stream();
     let _ = tokio::io::copy_bidirectional(&mut local, &mut remote).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use russh::keys::ssh_key::private::{Ed25519Keypair, KeypairData};
+    use russh::server::{self, Auth};
+
+    use super::*;
+
+    /// Finishes the key exchange like any server, then never answers a login.
+    struct Stalls;
+
+    impl server::Handler for Stalls {
+        type Error = russh::Error;
+
+        async fn auth_password(&mut self, _: &str, _: &str) -> Result<Auth, Self::Error> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_answers_the_login_times_out() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // A fixed seed: the key only has to exist, nothing trusts it.
+        let key = PrivateKey::new(
+            KeypairData::Ed25519(Ed25519Keypair::from_seed(&[7; 32])),
+            "",
+        )
+        .unwrap();
+        let config = Arc::new(server::Config {
+            keys: vec![key],
+            ..Default::default()
+        });
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            if let Ok(session) = server::run_stream(config, stream, Stalls).await {
+                let _ = session.await;
+            }
+        });
+
+        let ssh = Ssh {
+            host: "127.0.0.1".into(),
+            port,
+            username: "u".into(),
+            auth: SshAuth::Password,
+            key_path: None,
+            verify_host_key: false,
+            host_key: None,
+        };
+        let (mut handle, _) = dial(&ssh, false).await.unwrap();
+        let started = std::time::Instant::now();
+        let err = login_within(&mut handle, &ssh, Some("pw"), Duration::from_millis(300))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Timed out logging in"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
 }
