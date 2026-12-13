@@ -37,7 +37,7 @@ export function restoreSummary(r: RestoreReport) {
 }
 
 /** One line of the scan: what the file does to which names. */
-function Found({
+export function Found({
   list,
   what,
   danger,

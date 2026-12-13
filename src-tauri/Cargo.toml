@@ -34,8 +34,9 @@ mongodb = "3"
 redis = { version = "1", default-features = false, features = ["tokio-comp", "tokio-rustls-comp", "tls-rustls-insecure", "connection-manager"] }
 # Checks a connection's CA file is PEM before connecting; already in the tree through rustls.
 rustls-pki-types = "1"
-# Already in the lockfile through redis; its Stream trait is what MONITOR and SUBSCRIBE read from.
-futures-util = { version = "0.3", default-features = false }
+# Already in the lockfile through redis; its Stream trait is what MONITOR and SUBSCRIBE read from,
+# and its Sink what a PostgreSQL restore sends COPY rows through.
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 fontdb = "0.24.0"
 # Native open/save dialogs for dump and restore, called from Rust only: the plugin's commands get no

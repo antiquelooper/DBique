@@ -92,17 +92,22 @@ function objectMenu(
   }
   return joinGroups(
     [{ label: t("tabs.new"), onSelect: () => on.newQuery(conn, db) }],
-    conn.kind === "mysql"
+    conn.kind === "mysql" || conn.kind === "postgres"
       ? [
           { label: t("tree.dump"), onSelect: () => on.dumpDatabase(conn, db) },
           {
             label: t("tree.restore"),
+            disabled: conn.readOnly,
             onSelect: () => on.restoreDatabase(conn, db),
           },
-          {
-            label: t("tree.compare"),
-            onSelect: () => on.compareSchema(conn, db),
-          },
+          ...(conn.kind === "mysql"
+            ? [
+                {
+                  label: t("tree.compare"),
+                  onSelect: () => on.compareSchema(conn, db),
+                },
+              ]
+            : []),
         ]
       : [],
     engine.database?.(conn, db, host) ?? [],

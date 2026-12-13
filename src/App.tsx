@@ -28,6 +28,12 @@ import {
   restoreSummary,
 } from "./components/panels/mysql/MysqlRestoreDialog";
 import { SchemaCompareDialog } from "./components/panels/mysql/SchemaCompareDialog";
+import { dumpErrorText } from "./components/panels/postgres/dumpErrors";
+import {
+  PgDumpDialog,
+  pgDumpSummary,
+} from "./components/panels/postgres/PgDumpDialog";
+import { PgRestoreDialog } from "./components/panels/postgres/PgRestoreDialog";
 import { SchemaCompareDialog as PgSchemaCompareDialog } from "./components/panels/postgres/SchemaCompareDialog";
 import { NewKeyDialog } from "./components/panels/redis/RedisKeyDialogs";
 import { type SplitSize, Splitter, useStored } from "./components/Splitter";
@@ -66,7 +72,9 @@ import type {
   Folder,
   ImportPreview,
   ObjectNode,
+  PgRestorePick,
   RestorePick,
+  RestoreReport,
   Tree,
 } from "./lib/types";
 import { databaseOf, homeDb, redisDb, toAppError } from "./lib/util";
@@ -103,6 +111,7 @@ type Dialog =
     }
   | { type: "dump"; conn: Connection; db: string }
   | { type: "restore"; conn: Connection; db: string; pick: RestorePick }
+  | { type: "pgRestore"; conn: Connection; db: string; pick: PgRestorePick }
   /** The window is closing with query tabs open: the user's choice about keeping them, null = keep the window open. */
   | {
       type: "keepTabs";
@@ -798,6 +807,11 @@ export default function App() {
         t("shell.restoreReading", { name }),
         t("shell.restoreFailed", { name }),
         async () => {
+          if (conn.kind === "postgres") {
+            const pick = await api.postgresRestorePick();
+            if (pick) setDialog({ type: "pgRestore", conn, db: name, pick });
+            return null;
+          }
           const pick = await api.mysqlRestorePick(name);
           if (pick) setDialog({ type: "restore", conn, db: name, pick });
           return null;
@@ -811,6 +825,41 @@ export default function App() {
       return trusted;
     },
     importConnections: () => importConnections(),
+  };
+
+  /** Rethrows a failed dump or restore with the texts the backend wrote itself in the user's language; the server's words stay. */
+  const inUserLanguage = (e: unknown): never => {
+    const error = toAppError(e);
+    throw { ...error, message: dumpErrorText(error.message, t) };
+  };
+
+  /** Runs a confirmed restore as a background job; the dialog is already closed. */
+  const restoreInBackground = (
+    conn: Connection,
+    name: string,
+    newDatabase: string | null,
+    run: (requestId: string) => Promise<RestoreReport>,
+  ) => {
+    const requestId = crypto.randomUUID();
+    const shown = newDatabase ?? name;
+    // Not awaited: a notice follows the restore, which can take long.
+    background(
+      t("shell.restoreBusy", { name: shown }),
+      t("shell.restoreFailed", { name: shown }),
+      async () => {
+        try {
+          const r = await run(requestId).catch(inUserLanguage);
+          if (r.failed === 0) return restoreSummary(r);
+          // Failures stay on screen until dismissed, like an error.
+          host.notify(restoreSummary(r), "error");
+          return null;
+        } finally {
+          // Statements before a failure or a cancel have already changed the database, and a new one exists.
+          actions.refresh(conn, newDatabase ? undefined : name);
+        }
+      },
+      () => api.cancelQuery(conn.id, requestId),
+    );
   };
 
   return (
@@ -1124,7 +1173,51 @@ export default function App() {
           }}
         />
       )}
-      {dialog?.type === "dump" && (
+      {dialog?.type === "dump" && dialog.conn.kind === "postgres" && (
+        <PgDumpDialog
+          conn={dialog.conn}
+          db={dialog.db}
+          onClose={close}
+          onDump={(options) => {
+            const { conn, db: name } = dialog;
+            const requestId = crypto.randomUUID();
+            close();
+            background(
+              t("shell.dumpBusy", { name }),
+              t("shell.dumpFailed", { name }),
+              async () => {
+                const r = await api
+                  .postgresDump(conn.id, requestId, name, options)
+                  .catch(inUserLanguage);
+                return r && pgDumpSummary(name, r);
+              },
+              () => api.cancelQuery(conn.id, requestId),
+            );
+          }}
+        />
+      )}
+      {dialog?.type === "pgRestore" && (
+        <PgRestoreDialog
+          conn={dialog.conn}
+          db={dialog.db}
+          pick={dialog.pick}
+          onClose={close}
+          onRestore={(options) => {
+            const { conn, db: name, pick } = dialog;
+            close();
+            restoreInBackground(conn, name, options.newDatabase, (requestId) =>
+              api.postgresRestoreRun(
+                conn.id,
+                requestId,
+                name,
+                pick.token,
+                options,
+              ),
+            );
+          }}
+        />
+      )}
+      {dialog?.type === "dump" && dialog.conn.kind !== "postgres" && (
         <MysqlDumpDialog
           conn={dialog.conn}
           db={dialog.db}
@@ -1158,31 +1251,15 @@ export default function App() {
           onClose={close}
           onRestore={(options) => {
             const { conn, db: name, pick } = dialog;
-            const requestId = crypto.randomUUID();
             close();
-            // Not awaited: the dialog is gone and a notice follows the restore, which can take long.
-            background(
-              t("shell.restoreBusy", { name: options.newDatabase ?? name }),
-              t("shell.restoreFailed", { name: options.newDatabase ?? name }),
-              async () => {
-                try {
-                  const r = await api.mysqlRestoreRun(
-                    conn.id,
-                    requestId,
-                    name,
-                    pick.token,
-                    options,
-                  );
-                  if (r.failed === 0) return restoreSummary(r);
-                  // Failures stay on screen until dismissed, like an error.
-                  host.notify(restoreSummary(r), "error");
-                  return null;
-                } finally {
-                  // Statements before a failure or a cancel have already changed the database, and a new one exists.
-                  actions.refresh(conn, options.newDatabase ? undefined : name);
-                }
-              },
-              () => api.cancelQuery(conn.id, requestId),
+            restoreInBackground(conn, name, options.newDatabase, (requestId) =>
+              api.mysqlRestoreRun(
+                conn.id,
+                requestId,
+                name,
+                pick.token,
+                options,
+              ),
             );
           }}
         />

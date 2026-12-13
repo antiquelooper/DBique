@@ -483,6 +483,11 @@ pub fn run() {
             commands::postgres_sync::postgres_sync_plan,
             commands::postgres_sync::postgres_sync_sql,
             commands::postgres_sync::postgres_sync_apply,
+            // PostgreSQL dump and restore
+            commands::postgres_dump::postgres_dump_plan,
+            commands::postgres_dump::postgres_dump,
+            commands::postgres_dump::postgres_restore_pick,
+            commands::postgres_dump::postgres_restore_run,
             // MySQL tools
             commands::mysql_dump_plan,
             commands::mysql_dump,

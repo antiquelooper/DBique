@@ -74,11 +74,16 @@ import type {
   ObjectNode,
   PgActivity,
   PgDatabaseSizes,
+  PgDumpOptions,
+  PgDumpPlan,
+  PgDumpReport,
   PgEditInfo,
   PgExtensions,
   PgNewRole,
   PgNotifyPoll,
   PgOrigin,
+  PgRestoreOptions,
+  PgRestorePick,
   PgRolePrivileges,
   PgRoles,
   PgSchemaDdl,
@@ -623,6 +628,45 @@ export const api = {
       a,
       b,
       selected,
+    }),
+
+  // PostgreSQL dump and restore
+  /** Schemas (with size estimates) of a database, for the dump options dialog. */
+  postgresDumpPlan: (id: string, database: string) =>
+    invoke<PgDumpPlan>("postgres_dump_plan", { id, database }),
+  /** Opens a native save dialog and dumps `database` there as `options` say; null when the user cancels. `cancelQuery(id, requestId)` stops it. */
+  postgresDump: (
+    id: string,
+    requestId: string,
+    database: string,
+    options: PgDumpOptions,
+  ) =>
+    invoke<PgDumpReport | null>("postgres_dump", {
+      id,
+      requestId,
+      database,
+      options,
+      title: t("common.dialog.saveDump"),
+    }),
+  /** Opens a native file dialog and scans the chosen .sql file (nothing runs); null when the user cancels. */
+  postgresRestorePick: () =>
+    invoke<PgRestorePick | null>("postgres_restore_pick", {
+      title: t("common.dialog.chooseSql"),
+    }),
+  /** Runs the picked file (by `token`) in `database`, or in a new database created first. Confirm with the user first. `cancelQuery(id, requestId)` stops it; the error then says at which statement. */
+  postgresRestoreRun: (
+    id: string,
+    requestId: string,
+    database: string,
+    token: string,
+    options: PgRestoreOptions,
+  ) =>
+    invoke<RestoreReport>("postgres_restore_run", {
+      id,
+      requestId,
+      database,
+      token,
+      options,
     }),
 
   // MySQL tools

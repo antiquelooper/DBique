@@ -1900,3 +1900,76 @@ export interface PgSyncReport {
   /** B was no longer what the plan was made from: nothing ran. */
   stale: boolean;
 }
+
+// --- PostgreSQL dump and restore ---
+
+/** What the PostgreSQL Dump dialog sends to `postgresDump`. */
+export interface PgDumpOptions {
+  content: DumpContent;
+  /** Only these schemas; null is every schema of the database. */
+  schemas: string[] | null;
+  /** DROP … IF EXISTS before the objects are created. */
+  dropObjects: boolean;
+  triggers: boolean;
+  /** Functions and procedures. */
+  routines: boolean;
+  /** For rows alone: the file starts with SET session_replication_role = replica, so loading skips triggers and foreign key checks (needs a superuser). */
+  replica: boolean;
+}
+
+/** A schema of the Dump dialog's list; rows and bytes are the server's estimates. */
+export interface PgDumpSchema {
+  name: string;
+  tables: number;
+  views: number;
+  rows: number;
+  bytes: number;
+}
+
+/** What a database holds, for the Dump dialog. */
+export interface PgDumpPlan {
+  schemas: PgDumpSchema[];
+}
+
+/** What `postgresDump` wrote. */
+export interface PgDumpReport {
+  path: string;
+  schemas: number;
+  tables: number;
+  views: number;
+  triggers: number;
+  /** Functions and procedures. */
+  routines: number;
+  rows: number;
+  bytes: number;
+  elapsedMs: number;
+}
+
+/** What a .sql file would do to a PostgreSQL database, found without running it. */
+export interface PgRestoreScan {
+  fileName: string;
+  bytes: number;
+  /** Statements in the file, numbered as the restore numbers them. */
+  statements: number;
+  /** Schemas, tables, views, sequences, types, functions, triggers and extensions it creates, as "TABLE public.orders". */
+  created: NameList;
+  /** What DROP, TRUNCATE and DELETE remove, as "DROP TABLE public.orders". */
+  dropped: NameList;
+  /** Tables INSERT and COPY … FROM STDIN add rows to, once per run of statements. */
+  loaded: NameList;
+  /** Left out: psql commands, database-level and role statements. */
+  outside: NameList;
+}
+
+/** A scanned file; `token` stands for it in `postgresRestoreRun`. */
+export interface PgRestorePick extends PgRestoreScan {
+  token: string;
+}
+
+/** What the PostgreSQL Restore dialog sends to `postgresRestoreRun`. */
+export interface PgRestoreOptions {
+  /** Create this database first and restore into it; null restores into the chosen database. */
+  newDatabase: string | null;
+  /** Record statements the server refuses and carry on, instead of stopping at the first. */
+  continueOnErrors: boolean;
+}
