@@ -12,7 +12,7 @@ A SQLite database is not a server but a single file. DBique opens that file as a
 3. If Name is empty, it gets the file's name without its extension.
 4. Click **Test** to open the file and check it, then **Save**.
 
-- The **SSH tunnel** section is dimmed and stays `Off`: the database is a file on this computer, so there is no server to tunnel to. The switches below it (Production, Read-only, Record query history) work as for the other engines.
+- The **SSH** section is dimmed in the list and cannot be opened: the database is a file on this computer, so there is no server to tunnel to. The switches in the **Options** section (Production, Read-only, Record query history) work as for the other engines.
 - Switching the engine to SQLite and back keeps what you typed in Host, Port, and the other fields. When you save a SQLite connection, the fields SQLite does not use are dropped.
 - There is no password, so nothing is stored in the operating system keyring.
 - A connections export file holds the path as it is. Imported on another computer, the connection works once the file is at the same path there. An imported SQLite connection with the same name and file as an existing one is skipped.

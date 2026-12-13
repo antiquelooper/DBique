@@ -45,9 +45,9 @@ export const en = {
   "conn.testOk": "Connection succeeded.",
 
   // Production and read-only
-  "conn.section.ssh": "SSH tunnel",
-  "conn.ssh.on": "On",
-  "conn.ssh.off": "Off",
+  "conn.tab.general": "General",
+  "conn.tab.ssh": "SSH",
+  "conn.tab.options": "Options",
   "conn.protect.production": "Production",
   "conn.protect.productionHint":
     "Tags the connection PROD and asks before every write. MONITOR is refused.",
@@ -209,9 +209,9 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.saving": "저장 중…",
   "conn.testOk": "접속에 성공했습니다.",
 
-  "conn.section.ssh": "SSH 터널",
-  "conn.ssh.on": "켜짐",
-  "conn.ssh.off": "꺼짐",
+  "conn.tab.general": "일반",
+  "conn.tab.ssh": "SSH",
+  "conn.tab.options": "옵션",
   "conn.protect.production": "운영(Production)",
   "conn.protect.productionHint":
     "커넥션에 PROD 표시를 붙이고, 쓰기 작업은 매번 먼저 확인합니다. MONITOR는 실행할 수 없습니다.",
