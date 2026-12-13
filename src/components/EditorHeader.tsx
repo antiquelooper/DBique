@@ -48,9 +48,6 @@ export function EditorHeader({
         <EngineIcon kind={conn.kind} />
         <span className="editor-chip-name">{conn.name}</span>
       </span>
-      <span className="editor-slash" aria-hidden="true">
-        /
-      </span>
       <DbChip conn={conn} db={db} picker={picker} />
       <ConnBadges conn={conn} />
       <span className="spacer" />
