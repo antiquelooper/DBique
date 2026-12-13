@@ -428,9 +428,8 @@ export function ConnectionTree({
   };
   const collapseAll = () => {
     search("");
-    // Folders are open unless toggled; everything else is closed unless toggled. The shown tab's row stays in view.
-    const closed = new Set(tree.folders.map((f) => `f:${f.id}`));
-    setToggled(activeId ? openTo(closed, tree, activeId, shownPath()) : closed);
+    // Folders are open unless toggled; everything else is closed unless toggled.
+    setToggled(new Set(tree.folders.map((f) => `f:${f.id}`)));
   };
   // The name filter keeps its own open/closed rows, so clearing it brings back the tree as it was.
   const [query, setQuery] = useState("");
