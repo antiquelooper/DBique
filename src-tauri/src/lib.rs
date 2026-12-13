@@ -477,6 +477,12 @@ pub fn run() {
             commands::postgres_session::postgres_run_script,
             commands::postgres_session::postgres_end_session,
             commands::postgres_session::postgres_finish_session,
+            // PostgreSQL schema sync
+            commands::postgres_sync::postgres_schema_ddl,
+            commands::postgres_sync::postgres_schema_model,
+            commands::postgres_sync::postgres_sync_plan,
+            commands::postgres_sync::postgres_sync_sql,
+            commands::postgres_sync::postgres_sync_apply,
             // MySQL tools
             commands::mysql_dump_plan,
             commands::mysql_dump,

@@ -9,17 +9,25 @@ import { toAppError } from "../../../lib/util";
 import { editorTheme } from "../../../monaco";
 import { Icon } from "../../Icon";
 import { ErrorBox } from "../../Modal";
+import { SchemaSyncDialog as PgSchemaSyncDialog } from "../postgres/SchemaSyncDialog";
 import { SchemaSyncDialog } from "./SchemaSyncDialog";
 
-/** One side of a comparison: a database, or one table or view of it. */
+/** One side of a comparison: a database, or one table or view of it; PostgreSQL: a schema of it. */
 export interface Side {
   conn: Connection;
   db: string;
+  /** PostgreSQL only. */
+  schema?: string;
   table?: string;
 }
 
-export const sideLabel = ({ conn, db, table }: Side) =>
-  table === undefined ? `${conn.name}.${db}` : `${conn.name}.${db}.${table}`;
+export const sideLabel = ({ conn, db, schema, table }: Side) =>
+  [conn.name, db, schema, table].filter((p) => p !== undefined).join(".");
+
+const loadDdl = ({ conn, db, schema, table }: Side) =>
+  conn.kind === "postgres"
+    ? api.postgresSchemaDdl(conn.id, db, schema ?? "")
+    : api.mysqlSchemaDdl(conn.id, db, table ?? null);
 
 type Load =
   | { status: "loading" }
@@ -47,6 +55,8 @@ export function SchemaDiff({
   host: Host;
 }) {
   const t = useT();
+  const Sync =
+    left.conn.kind === "postgres" ? PgSchemaSyncDialog : SchemaSyncDialog;
   const [load, setLoad] = useState<Load>({ status: "loading" });
   // Bumped by the Reload button.
   const [reloads, setReloads] = useState(0);
@@ -59,10 +69,7 @@ export function SchemaDiff({
   useEffect(() => {
     let live = true;
     setLoad({ status: "loading" });
-    Promise.all([
-      api.mysqlSchemaDdl(left.conn.id, left.db, left.table ?? null),
-      api.mysqlSchemaDdl(right.conn.id, right.db, right.table ?? null),
-    ]).then(
+    Promise.all([loadDdl(left), loadDdl(right)]).then(
       ([l, r]) => live && setLoad({ status: "ready", left: l, right: r }),
       (e) => live && setLoad({ status: "error", error: toAppError(e) }),
     );
@@ -72,9 +79,11 @@ export function SchemaDiff({
   }, [
     left.conn.id,
     left.db,
+    left.schema,
     left.table,
     right.conn.id,
     right.db,
+    right.schema,
     right.table,
     reloads,
   ]);
@@ -162,13 +171,14 @@ export function SchemaDiff({
               modified={load.right.ddl}
               theme={editorTheme(dark)}
               options={options}
+              language={left.conn.kind === "postgres" ? "pgsql" : "mysql"}
               onSplit={setSplit}
             />
           </div>
         </>
       )}
       {syncing && (
-        <SchemaSyncDialog
+        <Sync
           left={left}
           right={right}
           leftLabel={sideLabel(left)}
@@ -193,12 +203,14 @@ function DiffPane({
   modified,
   theme,
   options,
+  language,
   onSplit,
 }: {
   original: string;
   modified: string;
   theme: string;
   options: editor.IStandaloneEditorConstructionOptions;
+  language: string;
   onSplit: (width: number) => void;
 }) {
   const models = useRef<editor.IDiffEditorModel | null>(null);
@@ -217,7 +229,7 @@ function DiffPane({
     <DiffEditor
       original={original}
       modified={modified}
-      language="mysql"
+      language={language}
       theme={theme}
       keepCurrentOriginalModel
       keepCurrentModifiedModel

@@ -81,7 +81,11 @@ import type {
   PgOrigin,
   PgRolePrivileges,
   PgRoles,
+  PgSchemaDdl,
+  PgSchemaModel,
   PgServerInfo,
+  PgSyncPlan,
+  PgSyncReport,
   PgTableDetails,
   PostgresSetup,
   ProcessList,
@@ -590,6 +594,36 @@ export const api = {
   /** COMMIT or ROLLBACK on the connection the tab keeps; whether a transaction is still open. */
   postgresFinishSession: (id: string, tab: string, commit: boolean) =>
     invoke<boolean>("postgres_finish_session", { id, tab, commit }),
+
+  // PostgreSQL schema sync
+
+  /** A schema's CREATE text (names unqualified) for the comparison tab. */
+  postgresSchemaDdl: (id: string, database: string, schema: string) =>
+    invoke<PgSchemaDdl>("postgres_schema_ddl", { id, database, schema }),
+  /** A schema's tables, views and sequences as the sync reads them. */
+  postgresSchemaModel: (id: string, database: string, schema: string) =>
+    invoke<PgSchemaModel>("postgres_schema_model", { id, database, schema }),
+  /** Every difference between A and B as items to tick. Needs no connection; runs nothing. */
+  postgresSyncPlan: (a: PgSchemaModel, b: PgSchemaModel) =>
+    invoke<PgSyncPlan>("postgres_sync_plan", { a, b }),
+  /** The script that makes B like A for the items with these ids. Put it in an editor tab; never run it from here. */
+  postgresSyncSql: (a: PgSchemaModel, b: PgSchemaModel, selected: string[]) =>
+    invoke<string>("postgres_sync_sql", { a, b, selected }),
+  /** Runs those items on B (id, `b.database`, `b.schema`) in one transaction, after reading B again: refuses when B is no longer what `b` says. Confirm the script with the user first. `cancelQuery(id, requestId)` stops it. */
+  postgresSyncApply: (
+    id: string,
+    requestId: string,
+    a: PgSchemaModel,
+    b: PgSchemaModel,
+    selected: string[],
+  ) =>
+    invoke<PgSyncReport>("postgres_sync_apply", {
+      id,
+      requestId,
+      a,
+      b,
+      selected,
+    }),
 
   // MySQL tools
 

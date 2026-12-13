@@ -76,9 +76,19 @@ function objectMenu(
   const db = node.path[0];
   // A PostgreSQL schema is only a level between a database and its tables, not where a tab runs.
   if (node.kind === "schema") {
-    return joinGroups(engine.schema?.(conn, db, node.name, host) ?? [], [
-      { label: t("common.refresh"), onSelect: () => on.refresh(conn, db) },
-    ]);
+    return joinGroups(
+      engine.schema?.(conn, db, node.name, host) ?? [],
+      // PostgreSQL schema sync
+      conn.kind === "postgres"
+        ? [
+            {
+              label: t("pgsync.compare"),
+              onSelect: () => on.compareSchema(conn, db, node.name),
+            },
+          ]
+        : [],
+      [{ label: t("common.refresh"), onSelect: () => on.refresh(conn, db) }],
+    );
   }
   return joinGroups(
     [{ label: t("tabs.new"), onSelect: () => on.newQuery(conn, db) }],
@@ -131,7 +141,8 @@ export interface TreeActions {
   /** MySQL database tools. */
   dumpDatabase: (conn: Connection, db: string) => void;
   restoreDatabase: (conn: Connection, db: string) => void;
-  compareSchema: (conn: Connection, db: string) => void;
+  /** `schema`: a PostgreSQL schema of `db`; MySQL compares the database. */
+  compareSchema: (conn: Connection, db: string, schema?: string) => void;
   /** The first connection through an SSH tunnel: shows the server's host key and stores it when trusted. True = trusted. */
   trustHostKey: (conn: Connection) => Promise<boolean>;
   /** Connections file: the import preview opens when a file is picked. */

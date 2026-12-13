@@ -15,6 +15,7 @@ import * as pgresults from "./pgresults";
 import * as pgroles from "./pgroles";
 import * as pgserver from "./pgserver";
 import * as pgsession from "./pgsession";
+import * as pgsync from "./pgsync";
 import * as pgtable from "./pgtable";
 import * as pgtransfer from "./pgtransfer";
 import * as rediscli from "./rediscli";
@@ -43,6 +44,7 @@ export const DICTIONARIES = [
   pgroles,
   pgserver,
   pgsession,
+  pgsync,
   pgtable,
   pgtransfer,
   rediscli,

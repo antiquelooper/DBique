@@ -6,5 +6,6 @@ pub mod edit;
 pub mod roles;
 pub mod server;
 pub mod sources;
+pub mod sync;
 pub mod table;
 pub mod transfer;

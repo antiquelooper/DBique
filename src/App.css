@@ -4048,6 +4048,25 @@ code.about-path {
   border-radius: 8px;
 }
 
+/* A column, not the form's grid: in a short window (or with an error box above) the list is
+   what gives way, down to a few rows, and scrolls inside itself. A grid row squeezes it to
+   nothing and the list then draws over the lines around it. */
+.modal.sync .modal-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.modal.sync .modal-body > * {
+  flex: none;
+}
+
+.modal.sync .modal-body > .sync-list {
+  flex: 0 1 auto;
+  min-height: calc(var(--fs) * 9);
+}
+
 .sync-group + .sync-group {
   border-top: 1px solid var(--border);
 }

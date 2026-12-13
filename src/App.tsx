@@ -28,6 +28,7 @@ import {
   restoreSummary,
 } from "./components/panels/mysql/MysqlRestoreDialog";
 import { SchemaCompareDialog } from "./components/panels/mysql/SchemaCompareDialog";
+import { SchemaCompareDialog as PgSchemaCompareDialog } from "./components/panels/postgres/SchemaCompareDialog";
 import { NewKeyDialog } from "./components/panels/redis/RedisKeyDialogs";
 import { type SplitSize, Splitter, useStored } from "./components/Splitter";
 import {
@@ -92,7 +93,14 @@ type Dialog =
       run: () => Promise<void>;
     }
   | { type: "newKey"; conn: Connection; db: string }
-  | { type: "compare"; conn: Connection; db: string; table?: string }
+  | {
+      type: "compare";
+      conn: Connection;
+      db: string;
+      table?: string;
+      /** PostgreSQL: the schema to compare. */
+      schema?: string;
+    }
   | { type: "dump"; conn: Connection; db: string }
   | { type: "restore"; conn: Connection; db: string; pick: RestorePick }
   /** The window is closing with query tabs open: the user's choice about keeping them, null = keep the window open. */
@@ -795,8 +803,8 @@ export default function App() {
           return null;
         },
       ),
-    compareSchema: (conn, name) =>
-      setDialog({ type: "compare", conn, db: name }),
+    compareSchema: (conn, name, schema) =>
+      setDialog({ type: "compare", conn, db: name, schema }),
     trustHostKey: async (conn) => {
       const trusted = await trustHostKey(host, conn);
       if (trusted) reload();
@@ -1063,7 +1071,45 @@ export default function App() {
           }}
         />
       )}
-      {dialog?.type === "compare" && (
+      {dialog?.type === "compare" && dialog.conn.kind === "postgres" && (
+        <PgSchemaCompareDialog
+          source={{
+            conn: dialog.conn,
+            db: dialog.db,
+            schema: dialog.schema,
+          }}
+          connections={tree.connections.filter((c) => c.kind === "postgres")}
+          onClose={close}
+          onCompare={(other) => {
+            const { conn, db: name, schema = "" } = dialog;
+            close();
+            host.openPanel({
+              connId: conn.id,
+              db: name,
+              panel: "postgres.compare",
+              title: {
+                key: "pgsync.tabTitle",
+                params: {
+                  a: `${name}.${schema}`,
+                  b: `${other.db}.${other.schema}`,
+                },
+              },
+              key: [name, schema, other.conn.id, other.db, other.schema].join(
+                "\0",
+              ),
+              props: {
+                schema,
+                other: {
+                  connId: other.conn.id,
+                  db: other.db,
+                  schema: other.schema,
+                },
+              },
+            });
+          }}
+        />
+      )}
+      {dialog?.type === "compare" && dialog.conn.kind !== "postgres" && (
         <SchemaCompareDialog
           source={{ conn: dialog.conn, db: dialog.db, table: dialog.table }}
           connections={tree.connections.filter((c) => c.kind === "mysql")}

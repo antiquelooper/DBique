@@ -1782,3 +1782,121 @@ export interface PostgresSetup {
   /** The tab used its kept session before, so a missing connection is a loss. */
   resumed: boolean;
 }
+
+// --- PostgreSQL schema sync ---
+
+/** The CREATE text `postgres_schema_ddl` read, and how much of the schema it covers. */
+export type PgSchemaDdl = MysqlSchemaDdl;
+
+export interface PgColumn {
+  name: string;
+  type: string;
+  notNull: boolean;
+  default: string | null;
+  identity: "always" | "byDefault" | null;
+  generated: string | null;
+  collation: string | null;
+}
+
+export interface PgConstraint {
+  name: string;
+  kind: "primary" | "unique" | "foreign" | "check" | "exclusion";
+  def: string;
+  refTable: string | null;
+}
+
+export interface PgIndex {
+  name: string;
+  unique: boolean;
+  tail: string;
+}
+
+/** What the sync says about a schema or a change: `code` picks the `pgsync.note.<code>` text, `params` fill it. */
+export interface PgNote {
+  code:
+    | "partition"
+    | "partitioned"
+    | "foreignTable"
+    | "indexUnreadable"
+    | "dropTable"
+    | "dropColumn"
+    | "recreateColumn"
+    | "addNotNull"
+    | "narrowType"
+    | "changeType"
+    | "dropConstraint"
+    | "dropIndex"
+    | "dropSequence"
+    | "dropMatview"
+    | "dropView"
+    | "viewAgain"
+    | "viewsAgain";
+  /** Names and types to put in the text; `side` ("A" or "B") on the notes of a plan. */
+  params: Record<string, string>;
+}
+
+export interface PgSchemaModel {
+  database: string;
+  schema: string;
+  tables: {
+    name: string;
+    columns: PgColumn[];
+    constraints: PgConstraint[];
+    indexes: PgIndex[];
+  }[];
+  views: {
+    name: string;
+    materialized: boolean;
+    populated: boolean;
+    definition: string;
+    /** A plain view's options, e.g. `security_invoker=true`. */
+    options: string[];
+    columns: { name: string; type: string }[];
+    deps: string[];
+    /** The columns of tables it reads; an empty `column` is a whole row. */
+    uses: { table: string; column: string }[];
+    indexes: PgIndex[];
+  }[];
+  sequences: {
+    name: string;
+    type: string;
+    start: string;
+    increment: string;
+    min: string;
+    max: string;
+    cache: string;
+    cycle: boolean;
+    ownedBy: { table: string; column: string } | null;
+  }[];
+  /** What the sync leaves alone and why. */
+  notes: PgNote[];
+}
+
+/** One change of a sync plan: `create` and `drop` make or remove the whole object. */
+export interface PgSyncItem {
+  /** Stable across plans of the same two schemas. */
+  id: string;
+  object: "table" | "view" | "sequence";
+  /** The table, view or sequence it belongs to. */
+  name: string;
+  kind: "create" | "drop" | "alter" | "replace";
+  label: string;
+  sql: string;
+  /** Deletes data or a schema object for good: unchecked until the user asks. */
+  destructive: boolean;
+  warnings: PgNote[];
+}
+
+export interface PgSyncPlan {
+  items: PgSyncItem[];
+  notes: PgNote[];
+}
+
+/** They ran in one transaction: on an `error` nothing was kept, `done` is how far it got. */
+export interface PgSyncReport {
+  statements: string[];
+  done: number;
+  error: string | null;
+  /** B was no longer what the plan was made from: nothing ran. */
+  stale: boolean;
+}
