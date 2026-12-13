@@ -67,6 +67,9 @@ rusqlite = { version = "0.43", default-features = false, features = ["bundled", 
 # PostgreSQL connections: async over tokio like the other drivers; its cancel token sends the
 # server's cancel request, and a statement's columns and their types come from preparing it.
 tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
+# CREATE ROLE sends the password as a SCRAM-SHA-256 verifier made here (psql's \password), so the
+# server and its log never see the password; already in the lockfile through tokio-postgres.
+postgres-protocol = "0.6"
 # TLS for PostgreSQL through tokio-postgres's TLS hooks, with the same rustls + ring stack as the
 # other drivers; already in the lockfile through them, so they add no crate.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

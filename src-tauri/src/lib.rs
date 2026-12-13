@@ -436,6 +436,15 @@ pub fn run() {
             commands::postgres_server::postgres_listen_poll,
             commands::postgres_server::postgres_listen_stop,
             commands::postgres_server::postgres_notify,
+            // PostgreSQL roles and extensions
+            commands::postgres_roles::postgres_roles,
+            commands::postgres_roles::postgres_role_privileges,
+            commands::postgres_roles::postgres_create_role_preview,
+            commands::postgres_roles::postgres_create_role,
+            commands::postgres_roles::postgres_drop_role,
+            commands::postgres_roles::postgres_extensions,
+            commands::postgres_roles::postgres_create_extension,
+            commands::postgres_roles::postgres_drop_extension,
             // MySQL tools
             commands::mysql_dump_plan,
             commands::mysql_dump,

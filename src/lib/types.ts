@@ -1659,3 +1659,72 @@ export interface PgNotifyPoll {
   /** Why the listener ended; every notification has been delivered by then. */
   stopped: StreamStop | null;
 }
+
+// --- PostgreSQL roles and extensions ---
+
+export interface PgRole {
+  name: string;
+  canLogin: boolean;
+  superuser: boolean;
+  createDb: boolean;
+  createRole: boolean;
+  replication: boolean;
+  /** -1: no limit. */
+  connectionLimit: number;
+  /** The server's text, e.g. `2030-01-01 00:00:00+00`; null: never. */
+  validUntil: string | null;
+  memberOf: string[];
+}
+
+export interface PgRoles {
+  items: PgRole[];
+  truncated: boolean;
+}
+
+export interface PgRolePrivileges {
+  /** The database the schemas and tables belong to. */
+  database: string;
+  databases: {
+    name: string;
+    connect: boolean;
+    create: boolean;
+    temp: boolean;
+  }[];
+  schemas: { name: string; usage: boolean; create: boolean }[];
+  /** Only tables and views the role holds a privilege on. */
+  tables: {
+    schema: string;
+    name: string;
+    kind: "table" | "view" | "matview" | "foreign";
+    privileges: string[];
+  }[];
+  /** A list was cut at 1000 rows. */
+  truncated: boolean;
+}
+
+export interface PgNewRole {
+  name: string;
+  login: boolean;
+  /** Empty creates a role without a password. */
+  password: string;
+  superuser: boolean;
+  createDb: boolean;
+  createRole: boolean;
+  replication: boolean;
+  /** Null: no limit. */
+  connectionLimit: number | null;
+  /** A date the server reads; empty: never. */
+  validUntil: string;
+  memberOf: string[];
+}
+
+export interface PgExtensions {
+  installed: { name: string; version: string; schema: string }[];
+  /** Not installed in this database yet. */
+  available: {
+    name: string;
+    defaultVersion: string | null;
+    comment: string | null;
+  }[];
+  truncated: boolean;
+}

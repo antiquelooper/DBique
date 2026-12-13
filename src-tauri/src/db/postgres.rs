@@ -53,12 +53,14 @@ const RESET: &str = "ROLLBACK; CLOSE ALL; SET SESSION AUTHORIZATION DEFAULT; RES
      UNLISTEN *; SELECT pg_advisory_unlock_all(); DISCARD PLANS; DISCARD TEMP; DISCARD SEQUENCES";
 /// The user's schemas: users cannot create `pg_…` ones, which are the server's (`pg_catalog`,
 /// `pg_toast`, the temporary ones).
-const USER_SCHEMAS: &str = "left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema'";
+pub(crate) const USER_SCHEMAS: &str =
+    "left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema'";
 /// Tables, partitioned tables, views, materialized views and foreign tables; a partitioned
 /// table's partitions stay behind their parent.
-const RELATIONS: &str = "c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition";
+pub(crate) const RELATIONS: &str =
+    "c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition";
 /// `public` first, so the caps cut other schemas before it.
-const SCHEMA_ORDER: &str = "n.nspname <> 'public', n.nspname, c.relname";
+pub(crate) const SCHEMA_ORDER: &str = "n.nspname <> 'public', n.nspname, c.relname";
 
 /// The backend process ids of the connections this session has open: what the Activity panel
 /// calls its own. Another DBique on the same machine, or the same user's other tools, are not.

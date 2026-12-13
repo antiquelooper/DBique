@@ -1121,6 +1121,7 @@ dependencies = [
  "keyring",
  "mongodb",
  "mysql_async",
+ "postgres-protocol",
  "redis",
  "reqwest 0.12.28",
  "ring",

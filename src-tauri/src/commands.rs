@@ -5,6 +5,7 @@ pub mod about;
 pub mod editor;
 pub mod mongo_tools;
 pub mod mysql_tools;
+pub mod postgres_roles;
 pub mod postgres_server;
 pub mod postgres_table;
 pub mod redis_cli;

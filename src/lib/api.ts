@@ -74,7 +74,11 @@ import type {
   ObjectNode,
   PgActivity,
   PgDatabaseSizes,
+  PgExtensions,
+  PgNewRole,
   PgNotifyPoll,
+  PgRolePrivileges,
+  PgRoles,
   PgServerInfo,
   PgTableDetails,
   ProcessList,
@@ -378,6 +382,36 @@ export const api = {
     channel: string,
     payload: string,
   ) => invoke<void>("postgres_notify", { id, database, channel, payload }),
+
+  // PostgreSQL roles and extensions
+
+  postgresRoles: (id: string) => invoke<PgRoles>("postgres_roles", { id }),
+  /** What the role may do on the server's databases and in `database` (null: the connection's). */
+  postgresRolePrivileges: (id: string, role: string, database: string | null) =>
+    invoke<PgRolePrivileges>("postgres_role_privileges", {
+      id,
+      role,
+      database,
+    }),
+  /** The CREATE ROLE statement `postgresCreateRole` runs, password masked. Needs no connection. */
+  postgresCreateRolePreview: (spec: PgNewRole) =>
+    invoke<string>("postgres_create_role_preview", { spec }),
+  postgresCreateRole: (id: string, spec: PgNewRole) =>
+    invoke<void>("postgres_create_role", { id, spec }),
+  postgresDropRole: (id: string, name: string) =>
+    invoke<void>("postgres_drop_role", { id, name }),
+  postgresExtensions: (id: string, database: string) =>
+    invoke<PgExtensions>("postgres_extensions", { id, database }),
+  /** `schema` null: the extension's default. */
+  postgresCreateExtension: (
+    id: string,
+    database: string,
+    name: string,
+    schema: string | null,
+  ) =>
+    invoke<void>("postgres_create_extension", { id, database, name, schema }),
+  postgresDropExtension: (id: string, database: string, name: string) =>
+    invoke<void>("postgres_drop_extension", { id, database, name }),
 
   // MySQL tools
 
