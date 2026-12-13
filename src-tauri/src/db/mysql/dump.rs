@@ -214,17 +214,17 @@ type PickList = Vec<(String, PathBuf)>;
 
 /// Files the user picked, by token. The frontend only ever holds the token, so it cannot make
 /// the backend read or run a path of its choosing.
-pub(super) struct Picks(Mutex<PickList>);
+pub(crate) struct Picks(Mutex<PickList>);
 
 impl Picks {
     /// Picks remembered at once; the oldest is forgotten first.
     const MAX: usize = 8;
 
-    pub(super) const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self(Mutex::new(Vec::new()))
     }
 
-    pub(super) fn remember(&self, path: PathBuf) -> Result<String> {
+    pub(crate) fn remember(&self, path: PathBuf) -> Result<String> {
         let token = uuid::Uuid::new_v4().to_string();
         let mut picks = self.lock()?;
         picks.push((token.clone(), path));
@@ -241,7 +241,7 @@ impl Picks {
     }
 
     /// The path behind `token`, forgotten: a token works once.
-    pub(super) fn take(&self, token: &str) -> Result<PathBuf> {
+    pub(crate) fn take(&self, token: &str) -> Result<PathBuf> {
         let mut picks = self.lock()?;
         let at = Self::position(&picks, token)?;
         Ok(picks.remove(at).1)
@@ -420,7 +420,7 @@ pub async fn dump_with(
 }
 
 /// What a cancelled dump or export left: the part file is removed and an earlier file is kept.
-pub(super) const NOT_WRITTEN: &str = "The file was not written.";
+pub(crate) const NOT_WRITTEN: &str = "The file was not written.";
 
 async fn dump_to(
     c: &mut Conn,
@@ -616,11 +616,11 @@ fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-pub(super) fn write_error(e: std::io::Error) -> AppError {
+pub(crate) fn write_error(e: std::io::Error) -> AppError {
     AppError::Internal(format!("Cannot write the file: {e}"))
 }
 
-pub(super) async fn put(w: &mut BufWriter<File>, data: impl AsRef<[u8]>) -> Result<()> {
+pub(crate) async fn put(w: &mut BufWriter<File>, data: impl AsRef<[u8]>) -> Result<()> {
     w.write_all(data.as_ref()).await.map_err(write_error)
 }
 

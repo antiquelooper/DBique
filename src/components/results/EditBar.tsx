@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   changeCount,
   type EditContext,
@@ -137,6 +143,33 @@ function editMenuEntries(
   return items;
 }
 
+/**
+ * Notices sit in the window's bottom-right corner, where the bar's buttons are. While the bar
+ * shows, they stack above it instead (`--notice-lift`, read by `.notices`), so a failed apply's
+ * message never hides Discard or Review.
+ */
+function useNoticeLift(bar: RefObject<HTMLElement | null>, on: boolean) {
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!on || !el) return;
+    const root = document.documentElement.style;
+    const lift = () =>
+      root.setProperty(
+        "--notice-lift",
+        `${Math.max(0, window.innerHeight - el.getBoundingClientRect().top)}px`,
+      );
+    lift();
+    const resized = new ResizeObserver(lift);
+    resized.observe(el);
+    window.addEventListener("resize", lift);
+    return () => {
+      resized.disconnect();
+      window.removeEventListener("resize", lift);
+      root.removeProperty("--notice-lift");
+    };
+  }, [bar, on]);
+}
+
 /** "3 cells changed · 1 row to delete [Discard] [Review & apply…]", under an edited result. */
 export function EditBar({
   editing,
@@ -194,6 +227,8 @@ export function EditBar({
   };
   const reviewRef = useRef(review);
   reviewRef.current = review;
+  const bar = useRef<HTMLDivElement>(null);
+  useNoticeLift(bar, active && dirty);
 
   useEffect(() => {
     if (!active || !dirty) return;
@@ -219,7 +254,7 @@ export function EditBar({
       }),
   ].filter(Boolean);
   return (
-    <div className="edit-bar" role="status">
+    <div className="edit-bar" role="status" ref={bar}>
       {changed.length > 0 && (
         <span className="edit-changed">{changed.join(" · ")}</span>
       )}
@@ -263,6 +298,7 @@ export function gridEdit(
         pending: editing.pending,
         onChange: editing.setPending,
         onReject: (message) => host.notify(message, "error"),
+        onBlocked: (message) => host.notify(message),
       }
     : undefined;
 }

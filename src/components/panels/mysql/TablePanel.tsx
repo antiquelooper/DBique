@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 import { api } from "../../../lib/api";
-import type { Host, PanelProps } from "../../../lib/host";
+import type { PanelProps } from "../../../lib/host";
 import { useT } from "../../../lib/i18n";
 import { pressed, shortcutFree, tip, useKeymap } from "../../../lib/keymap";
 import { confirmProduction } from "../../../lib/protect";
@@ -25,7 +25,7 @@ import {
   isDirty,
   startEdit,
 } from "./alter";
-import { panelStyle, useLoad } from "./common";
+import { ExactCount, panelStyle, useLoad } from "./common";
 import { fmtNumber } from "./format";
 import { ColumnsEditor, IndexesEditor, OptionsEditor } from "./TableEditor";
 
@@ -285,10 +285,10 @@ export function TablePanel({
               update={update}
               count={
                 <ExactCount
-                  conn={conn.id}
-                  db={db}
-                  table={table}
                   data={data}
+                  count={
+                    db ? () => api.mysqlCountRows(conn.id, db, table) : null
+                  }
                   host={host}
                 />
               }
@@ -359,56 +359,6 @@ export function TablePanel({
         </div>
       )}
     </div>
-  );
-}
-
-/** The exact COUNT(*) next to the estimate: a full scan, so only on request. A reload drops it. */
-function ExactCount({
-  conn,
-  db,
-  table,
-  data,
-  host,
-}: {
-  conn: string;
-  db: string | undefined;
-  table: string;
-  data: TableDetails;
-  host: Host;
-}) {
-  const t = useT();
-  const [exact, setExact] = useState<{
-    of: TableDetails;
-    rows: number;
-  } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const run = async () => {
-    if (!db) return;
-    setBusy(true);
-    try {
-      setExact({ of: data, rows: await api.mysqlCountRows(conn, db, table) });
-    } catch (e) {
-      host.notify(
-        t("menus.countFailed", { error: toAppError(e).message }),
-        "error",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <>
-      <button
-        type="button"
-        className="btn compact ghost"
-        title={t("menus.countRowsTitle")}
-        disabled={busy}
-        onClick={run}
-      >
-        {busy ? t("menus.countingRows") : t("menus.countRows")}
-      </button>
-      {exact?.of === data && <strong> {fmtNumber(exact.rows)}</strong>}
-    </>
   );
 }
 

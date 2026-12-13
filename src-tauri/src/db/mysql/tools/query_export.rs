@@ -82,7 +82,7 @@ pub async fn export_query(
 
 /// Column names as JSON keys: a repeated name (`a.id`, `b.id`) gets `_2`, `_3`, … so no value is
 /// overwritten.
-fn unique_keys(names: &[String]) -> Vec<String> {
+pub(crate) fn unique_keys(names: &[String]) -> Vec<String> {
     let mut seen: HashSet<String> = HashSet::new();
     names
         .iter()

@@ -4,7 +4,7 @@
 //! result edits in `edit`.
 
 pub mod alter;
-mod csv;
+pub(crate) mod csv;
 pub mod edit;
 pub mod query_export;
 pub mod sql;

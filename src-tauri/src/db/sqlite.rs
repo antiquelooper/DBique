@@ -293,6 +293,7 @@ pub(crate) fn sources(stmt: &Statement<'_>) -> Vec<ColumnSource> {
             match origin {
                 Some((db, table, column, declared, ..)) => ColumnSource {
                     db: text(db),
+                    schema: None,
                     table: text(table),
                     alias: text(table),
                     column: text(column),
@@ -305,6 +306,7 @@ pub(crate) fn sources(stmt: &Statement<'_>) -> Vec<ColumnSource> {
                 },
                 None => ColumnSource {
                     db: None,
+                    schema: None,
                     table: None,
                     alias: None,
                     column: None,

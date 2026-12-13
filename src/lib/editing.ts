@@ -80,6 +80,8 @@ export function setReplaced(
 export interface EditTarget {
   /** The cell key behind a grid column, or null when the column cannot be edited. */
   gridKey: (col: number) => string | null;
+  /** Why a column `gridKey` rejects cannot be edited, shown when the user tries; absent: no explanation. */
+  why?: (col: number) => string | null;
   /** A grid edit's text as the value to store. Throws an Error whose message says why it is rejected. */
   fromText: (row: number, key: string, text: string) => unknown;
   /** A pending value as the grid shows it. */

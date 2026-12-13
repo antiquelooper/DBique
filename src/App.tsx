@@ -43,7 +43,12 @@ import { invalidateSchema } from "./lib/complete/cache";
 import { fontVars, panelFont, useFonts } from "./lib/fonts";
 import type { ConfirmOptions, Host, PromptOptions } from "./lib/host";
 import { useT } from "./lib/i18n";
-import { cancelFailed, failedOutcome, settleNotice } from "./lib/jobNotice";
+import {
+  cancelFailed,
+  cancelledText,
+  failedOutcome,
+  settleNotice,
+} from "./lib/jobNotice";
 import { IS_MAC, pressed, tip, useKeymap } from "./lib/keymap";
 import { needsHostKey, trustHostKey } from "./lib/ssh";
 import {
@@ -359,9 +364,9 @@ export default function App() {
       },
     };
     setNotices((n) => [...n, { id, tone: "busy", text: busy, action }]);
+    const drop = () => setNotices((n) => n.filter((x) => x.id !== id));
     try {
       const done = await work((text) => settle("busy", text));
-      const drop = () => setNotices((n) => n.filter((x) => x.id !== id));
       if (done === null) drop();
       else {
         settle("ok", done);
@@ -369,7 +374,15 @@ export default function App() {
         setTimeout(drop, NOTICE_MS);
       }
     } catch (e) {
-      settle(...failedOutcome(cancelling, toAppError(e).message, failed));
+      const [tone, text] = failedOutcome(
+        cancelling,
+        toAppError(e).message,
+        failed,
+      );
+      const cancelled = tone === "ok" ? cancelledText(text) : null;
+      settle(tone, cancelled ? t(cancelled.key, cancelled.params) : text);
+      // A cancel the user asked for is an outcome like a success: it leaves on its own.
+      if (tone === "ok") setTimeout(drop, NOTICE_MS);
     }
   };
 
@@ -969,6 +982,7 @@ export default function App() {
           message={dialog.opts.message}
           fields={dialog.opts.fields}
           submitLabel={dialog.opts.submitLabel}
+          validate={dialog.opts.validate}
           onSubmit={(values) => {
             dialog.settle(values);
             closeIf(dialog);

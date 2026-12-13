@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { api } from "../../lib/api.ts";
 import { NO_CHANGES, setCell } from "../../lib/editing.ts";
+import { t } from "../../lib/i18n.ts";
 import type { MysqlRowEdit } from "../../lib/types.ts";
 import { mysqlEditing } from "./mysql.ts";
 
@@ -19,14 +20,23 @@ const source = (
 });
 
 // Stubs the two lookups prepare() makes and records what preview() sends.
-async function prepare(sources: ReturnType<typeof source>[], pk = ["id"]) {
+async function prepare(
+  sources: ReturnType<typeof source>[],
+  pk = ["id"],
+  generated: string[] = [],
+) {
   const sent: MysqlRowEdit[][] = [];
   Object.assign(api, {
     mysqlTableKeys: async () => ({ primaryKey: pk }),
     mysqlTableDetails: async () => ({
       columns: [
-        { name: "note", nullable: true },
-        { name: "id", nullable: false },
+        { name: "note", nullable: true, extra: "" },
+        { name: "id", nullable: false, extra: "auto_increment" },
+        ...generated.map((name) => ({
+          name,
+          nullable: true,
+          extra: "STORED GENERATED",
+        })),
       ],
     }),
     mysqlEditPreview: async (_d: string, _t: string, edits: MysqlRowEdit[]) => {
@@ -97,4 +107,25 @@ test("a deleted row sends only its key; binary cells take only 0x hex", async ()
   assert.equal(target.fromText(0, "2", "0xAB01"), "0xAB01");
   assert.throws(() => target.fromText(0, "2", "AB01"));
   assert.throws(() => target.fromText(0, "2", "0xABC"));
+});
+
+test("a generated column is not editable and says why when the user tries", async () => {
+  const sources = [
+    source("id", "number"),
+    source("note", "text"),
+    { ...source("x", "text"), column: null as never },
+    source("total", "number"),
+    source("note", "text"),
+  ];
+  const { support } = await prepare(sources, ["id"], ["total"]);
+  assert.ok("target" in support);
+  const { target } = support;
+  assert.equal(target.gridKey(1), "1");
+  assert.equal(target.gridKey(3), null);
+  assert.equal(target.why?.(1), null);
+  assert.equal(target.why?.(2), t("edit.computed"));
+  assert.equal(target.why?.(3), t("edit.generated"));
+  assert.equal(target.why?.(4), t("edit.twice"));
+  // It still finds its row when it is the key, but is never set.
+  assert.equal(target.nullable?.("3"), false);
 });

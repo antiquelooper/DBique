@@ -10,10 +10,10 @@ use mysql_async::{Column, Conn, Pool, Value as MyValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use tokio::fs::File;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, BufWriter};
+use tokio::io::{AsyncWriteExt, BufWriter};
 
 use super::alter::refuse_system;
-use super::csv::{self, Record, RecordParser};
+use super::csv::{self, CsvFile, Record};
 use super::sql::{literal, quote_str, table_ref};
 use crate::db::elapsed_ms;
 use crate::db::mysql::dump::{
@@ -29,12 +29,8 @@ use crate::error::{AppError, Result};
 const BATCH_ROWS: usize = 500;
 /// …or about this many bytes, whichever comes first.
 const BATCH_BYTES: usize = 1 << 20;
-/// Longest physical line read at once; a file without line breaks cannot fill the memory.
-const MAX_LINE: u64 = 16 << 20;
-/// Largest record (a quoted field may span lines); a never-closed quote ends up here.
-const MAX_RECORD: usize = 16 << 20;
 /// Data rows the mapping prompt shows next to the header.
-const SAMPLE_ROWS: usize = 3;
+pub(crate) const SAMPLE_ROWS: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -211,97 +207,6 @@ async fn stream_rows(
 /// Files the user picked, by one-time token (`take` forgets it).
 static PICKS: Picks = Picks::new();
 
-/// A CSV file read record by record.
-struct CsvFile {
-    reader: BufReader<File>,
-    parser: RecordParser,
-    /// Physical lines read so far.
-    line: u64,
-    buf: Vec<u8>,
-}
-
-fn read_error(e: std::io::Error) -> AppError {
-    AppError::Internal(format!("Cannot read the file: {e}"))
-}
-
-impl CsvFile {
-    /// `single_column`: the records have one field, so a blank line is a row of NULL.
-    async fn open(path: &Path, delimiter: char, single_column: bool) -> Result<Self> {
-        let file = File::open(path)
-            .await
-            .map_err(|e| AppError::Internal(format!("Cannot open {}: {e}", path.display())))?;
-        Ok(Self {
-            reader: BufReader::new(file),
-            parser: RecordParser::new(delimiter).single_column(single_column),
-            line: 0,
-            buf: Vec::new(),
-        })
-    }
-
-    /// The next record and the number of the line it starts on (1-based).
-    async fn next_record(&mut self) -> Result<Option<(u64, Record)>> {
-        let mut start = self.line + 1;
-        loop {
-            self.buf.clear();
-            let n = (&mut self.reader)
-                .take(MAX_LINE)
-                .read_until(b'\n', &mut self.buf)
-                .await
-                .map_err(read_error)?;
-            if n == 0 {
-                return if self.parser.in_record() {
-                    Err(AppError::Invalid(format!(
-                        "Line {start}: a quoted field is never closed"
-                    )))
-                } else {
-                    Ok(None)
-                };
-            }
-            self.line += 1;
-            if n as u64 == MAX_LINE && !self.buf.ends_with(b"\n") {
-                return Err(AppError::Invalid(format!(
-                    "Line {}: the line is too long",
-                    self.line
-                )));
-            }
-            let text = std::str::from_utf8(&self.buf)
-                .map_err(|_| AppError::Invalid(format!("Line {}: not valid UTF-8", self.line)))?;
-            let text = if self.line == 1 {
-                text.strip_prefix('\u{feff}').unwrap_or(text)
-            } else {
-                text
-            };
-            if !self.parser.in_record() {
-                start = self.line;
-            }
-            if let Some(record) = self.parser.push_line(text) {
-                return Ok(Some((start, record)));
-            }
-            if self.parser.pending_len() > MAX_RECORD {
-                return Err(AppError::Invalid(format!(
-                    "Line {start}: a quoted field is never closed (the record is over {} MB)",
-                    MAX_RECORD >> 20
-                )));
-            }
-        }
-    }
-}
-
-/// The delimiter of a file, from its first line.
-async fn detect_delimiter(path: &Path) -> Result<char> {
-    let file = File::open(path)
-        .await
-        .map_err(|e| AppError::Internal(format!("Cannot open {}: {e}", path.display())))?;
-    let mut first = Vec::new();
-    BufReader::new(file)
-        .take(MAX_LINE)
-        .read_until(b'\n', &mut first)
-        .await
-        .map_err(read_error)?;
-    let text = String::from_utf8_lossy(&first);
-    Ok(csv::detect_delimiter(text.trim_start_matches('\u{feff}')))
-}
-
 /// What the mapping prompt needs to know about a picked file.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -348,7 +253,7 @@ async fn writable_columns(c: &mut Conn, db: &str, table: &str) -> Result<Vec<Imp
 pub async fn import_pick(pool: &Pool, db: &str, table: &str, path: PathBuf) -> Result<ImportPick> {
     let mut c = get_conn(pool).await?;
     let columns = writable_columns(&mut c, db, table).await?;
-    let delimiter = detect_delimiter(&path).await?;
+    let delimiter = csv::file_delimiter(&path).await?;
     let mut file = CsvFile::open(&path, delimiter, columns.len() == 1).await?;
     let mut records = Vec::new();
     while records.len() <= SAMPLE_ROWS {
@@ -390,17 +295,6 @@ pub struct ImportOptions {
 pub struct ImportReport {
     pub rows: u64,
     pub elapsed_ms: u64,
-}
-
-/// The delimiter option: exactly one character.
-fn parse_delimiter(text: &str) -> Result<char> {
-    let mut chars = text.chars();
-    match (chars.next(), chars.next()) {
-        (Some(c), None) if c != '"' && c != '\n' && c != '\r' => Ok(c),
-        _ => Err(AppError::Invalid(
-            "The delimiter must be one character".into(),
-        )),
-    }
 }
 
 /// The kind a table column's cells are written with: what CSV export writes as `0x…` hex (see
@@ -534,7 +428,7 @@ pub async fn import_csv(
 ) -> Result<ImportReport> {
     refuse_system(db)?;
     let started = Instant::now();
-    let delimiter = parse_delimiter(&options.delimiter)?;
+    let delimiter = csv::parse_delimiter(&options.delimiter)?;
     let mut c = get_conn(pool).await?;
     job.on(pool, &c);
     let columns = writable_columns(&mut c, db, table).await?;
@@ -616,15 +510,6 @@ mod tests {
     fn export_file_names_are_safe() {
         assert_eq!(export_file_name("orders", ExportFormat::Csv), "orders.csv");
         assert_eq!(export_file_name("a/b:c", ExportFormat::Sql), "a_b_c.sql");
-    }
-
-    #[test]
-    fn delimiter_is_one_plain_character() {
-        assert_eq!(parse_delimiter(",").unwrap(), ',');
-        assert_eq!(parse_delimiter("\t").unwrap(), '\t');
-        for bad in ["", ",,", "\"", "\n"] {
-            assert!(parse_delimiter(bad).is_err(), "{bad:?}");
-        }
     }
 
     #[test]

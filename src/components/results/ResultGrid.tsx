@@ -247,7 +247,12 @@ export interface GridEdit {
   onChange: (p: Pending) => void;
   /** An edit the engine refused (e.g. text that is not a number for a number field). */
   onReject: (message: string) => void;
+  /** The user tried to edit a column that cannot be edited: `message` says why. */
+  onBlocked: (message: string) => void;
 }
+
+/** A column's "not editable" reason is not repeated for the same cell within this time. */
+const BLOCKED_MS = 4000;
 
 /** Long values and JSON open the value panel on double-click instead of the cell viewer. */
 const LONG_VALUE = 120;
@@ -641,6 +646,25 @@ export function ResultGrid({
     edit.onChange(next);
   };
 
+  // Double-click, Enter or typing on a cell that cannot be edited says why, once per cell for a while
+  // (typing a word is not five notices). A row marked for deletion needs no explanation.
+  const blockedAt = useRef({ cell: "", at: 0 });
+  const explain = (col: number, row: number) => {
+    if (!edit || editableAt(col, row) || edit.pending.deleted.has(row)) return;
+    const why = edit.target.why?.(col);
+    const cell = `${col}\0${row}`;
+    const now = Date.now();
+    if (
+      !why ||
+      (blockedAt.current.cell === cell &&
+        now - blockedAt.current.at < BLOCKED_MS)
+    ) {
+      return;
+    }
+    blockedAt.current = { cell, at: now };
+    edit.onBlocked(why);
+  };
+
   // Delete marks the selected rows (or the focused cell's row) for deletion instead of clearing cells.
   const onDelete = (sel: GridSelection): boolean => {
     if (!edit) return false;
@@ -764,7 +788,19 @@ export function ResultGrid({
               if (opens?.test(v)) opens.open(v);
               else if (worthPanel(v) && !editableAt(col, row))
                 setValueOpen(true);
+              else explain(col, row);
             }}
+            onKeyDown={
+              edit
+                ? (e) => {
+                    const cell = selection.current?.cell;
+                    const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+                    if (cell && plain && e.key.length === 1) {
+                      explain(cell[0], cell[1]);
+                    }
+                  }
+                : undefined
+            }
             onDelete={edit ? onDelete : undefined}
             provideEditor={edit ? provideEditor : undefined}
             onCellContextMenu={(item, e) => {

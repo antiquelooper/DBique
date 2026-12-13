@@ -37,7 +37,7 @@ fn digits(s: &str) -> bool {
 }
 
 /// A plain decimal number as MySQL reads it (`-12`, `3.50`, `.5`, `1e-3`); not `inf` or `NaN`.
-fn is_number(s: &str) -> bool {
+pub(crate) fn is_number(s: &str) -> bool {
     let s = s.strip_prefix(['-', '+']).unwrap_or(s);
     let (mantissa, exponent) = match s.split_once(['e', 'E']) {
         Some((m, e)) => (m, Some(e)),

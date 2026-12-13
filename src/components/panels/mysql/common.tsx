@@ -7,9 +7,12 @@ import {
   useState,
 } from "react";
 import { familyList, type PanelFont } from "../../../lib/fonts";
+import type { Host } from "../../../lib/host";
+import { useT } from "../../../lib/i18n";
 import type { AppError } from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
 import { useRegisterRefresh } from "../refresh";
+import { fmtNumber } from "./format";
 import "./mysql.css";
 
 /** The panel's font settings as CSS: sizes in mysql.css scale with --fs. */
@@ -142,5 +145,51 @@ export function Toggle({
       />
       {children}
     </label>
+  );
+}
+
+/** The exact row count next to the estimate: a full scan, so only on request. A reload of `data` drops it. */
+export function ExactCount({
+  data,
+  count,
+  host,
+}: {
+  data: unknown;
+  /** Null when there is nothing to count yet. */
+  count: (() => Promise<number>) | null;
+  host: Host;
+}) {
+  const t = useT();
+  const [exact, setExact] = useState<{ of: unknown; rows: number } | null>(
+    null,
+  );
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    if (!count) return;
+    setBusy(true);
+    try {
+      setExact({ of: data, rows: await count() });
+    } catch (e) {
+      host.notify(
+        t("menus.countFailed", { error: toAppError(e).message }),
+        "error",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className="btn compact ghost"
+        title={t("menus.countRowsTitle")}
+        disabled={busy}
+        onClick={run}
+      >
+        {busy ? t("menus.countingRows") : t("menus.countRows")}
+      </button>
+      {exact && exact.of === data && <strong> {fmtNumber(exact.rows)}</strong>}
+    </>
   );
 }

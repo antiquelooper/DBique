@@ -26,7 +26,7 @@ use crate::db::result_export::{ROW_CAP, ResultExportReport, ResultFormat};
 use crate::db::target_db;
 use crate::error::Result;
 
-const CSV_FILES: (&str, &[&str]) = ("CSV", &["csv", "tsv", "txt"]);
+pub(super) const CSV_FILES: (&str, &[&str]) = ("CSV", &["csv", "tsv", "txt"]);
 
 /// The connection's MySQL pool (a cheap clone), connecting on first use.
 async fn pool(state: &State<'_, AppState>, id: &str) -> Result<Pool> {

@@ -30,6 +30,11 @@ export const en = {
   "shell.noticesOne": "1 notification",
   "shell.noticesClear": "Clear all",
   "shell.cancelling": "Cancelling…",
+  "shell.cancelled": "Cancelled",
+  "shell.cancelledNotWritten": "Cancelled. The file was not written.",
+  "shell.cancelledNothingImported": "Cancelled. Nothing was imported.",
+  "shell.cancelledAt":
+    "Cancelled at statement {n} of the file. What ran before it stays in the database; it and the statements after it did not run.",
 
   "shell.updateRestartTitle": "Restart DBique to install {version}",
   "shell.updateInstalling": "Installing DBique {version}…",
@@ -122,6 +127,12 @@ export const ko: Record<keyof typeof en, string> = {
   "shell.noticesOne": "알림 1개",
   "shell.noticesClear": "모두 지우기",
   "shell.cancelling": "취소하는 중…",
+  "shell.cancelled": "취소했습니다",
+  "shell.cancelledNotWritten": "취소했습니다. 파일을 쓰지 않았습니다.",
+  "shell.cancelledNothingImported":
+    "취소했습니다. 아무것도 가져오지 않았습니다.",
+  "shell.cancelledAt":
+    "파일의 {n}번째 문장에서 취소했습니다. 그 앞에서 실행한 것은 데이터베이스에 남고, 그 문장과 뒤의 문장은 실행하지 않았습니다.",
 
   "shell.updateRestartTitle": "DBique를 다시 시작해 {version}을(를) 설치합니다",
   "shell.updateInstalling": "DBique {version} 설치 중…",

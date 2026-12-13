@@ -27,9 +27,9 @@ function reasonText(reason: StreamStop): string {
 /** How often a running stream is read; the backend stops one that is not read for 15 s. */
 const POLL_MS = 500;
 
-export interface StreamView {
+export interface StreamView<L = StreamLine> {
   /** The newest `keep` lines. */
-  lines: StreamLine[];
+  lines: L[];
   /** Every line that came in since the start, including the ones dropped from `lines`. */
   total: number;
   running: boolean;
@@ -42,17 +42,41 @@ export interface StreamView {
   stop: () => void;
 }
 
-/**
- * Runs a backend stream (SUBSCRIBE, MONITOR) and reads it every 500 ms. The stream ends when
- * the backend's caps hit, on `stop`, when the tab is hidden (`active` false: no background
- * connections) and when the panel closes.
- */
+/** How a backend stream is read and stopped: Redis's by default, PostgreSQL's LISTEN with its own. */
+export interface StreamIo<L> {
+  poll: (
+    stream: string,
+    since: number,
+  ) => Promise<{ lines: L[]; next: number; stopped: StreamStop | null }>;
+  stop: (stream: string) => Promise<void>;
+}
+
+const REDIS_IO: StreamIo<StreamLine> = {
+  poll: api.redisStreamPoll,
+  stop: api.redisStreamStop,
+};
+
+/** Redis's SUBSCRIBE and MONITOR. */
 export function useStream(
   active: boolean,
   keep: number,
   hiddenReason: string,
 ): StreamView {
-  const [lines, setLines] = useState<StreamLine[]>([]);
+  return useStreamOf(active, keep, hiddenReason, REDIS_IO);
+}
+
+/**
+ * Runs a backend stream (SUBSCRIBE, MONITOR, LISTEN) and reads it every 500 ms. The stream ends
+ * when the backend's caps hit, on `stop`, when the tab is hidden (`active` false: no background
+ * connections) and when the panel closes. `io` must be the same object on every render.
+ */
+export function useStreamOf<L extends { seq: number }>(
+  active: boolean,
+  keep: number,
+  hiddenReason: string,
+  io: StreamIo<L>,
+): StreamView<L> {
+  const [lines, setLines] = useState<L[]>([]);
   const [total, setTotal] = useState(0);
   const [running, setRunning] = useState(false);
   const [stopped, setStopped] = useState<string | null>(null);
@@ -64,17 +88,20 @@ export function useStream(
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   /** Ends the current stream, if any, and tells the backend to close its connection. */
-  const halt = useCallback((reason: string) => {
-    clearTimeout(timer.current);
-    // A start still waiting for the backend sees this and stops what it gets.
-    runs.current++;
-    const c = current.current;
-    current.current = null;
-    if (!c) return;
-    setRunning(false);
-    setStopped(reason);
-    api.redisStreamStop(c.id).catch(() => {});
-  }, []);
+  const halt = useCallback(
+    (reason: string) => {
+      clearTimeout(timer.current);
+      // A start still waiting for the backend sees this and stops what it gets.
+      runs.current++;
+      const c = current.current;
+      current.current = null;
+      if (!c) return;
+      setRunning(false);
+      setStopped(reason);
+      io.stop(c.id).catch(() => {});
+    },
+    [io],
+  );
 
   const start = useCallback(
     async (begin: () => Promise<StreamStart>) => {
@@ -93,7 +120,7 @@ export function useStream(
       }
       // Stopped, hidden, closed or started again while it was opening.
       if (runs.current !== run) {
-        api.redisStreamStop(started.stream).catch(() => {});
+        io.stop(started.stream).catch(() => {});
         return;
       }
       current.current = { id: started.stream, run };
@@ -102,7 +129,7 @@ export function useStream(
       let since = 0;
       const tick = async () => {
         try {
-          const poll = await api.redisStreamPoll(started.stream, since);
+          const poll = await io.poll(started.stream, since);
           if (current.current?.run !== run) return;
           since = poll.next;
           setTotal(poll.next);
@@ -132,7 +159,7 @@ export function useStream(
       };
       tick();
     },
-    [halt, keep],
+    [halt, io, keep],
   );
 
   useEffect(() => {

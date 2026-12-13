@@ -3,6 +3,7 @@ import type { Host, PromptField } from "../../lib/host";
 import { locale, type TextKey, t } from "../../lib/i18n";
 import { confirmAction } from "../../lib/protect";
 import type { Connection } from "../../lib/types";
+import { matchColumn } from "./importMapping";
 
 /** What a delimiter looks like in a sentence. */
 const DELIMITER_NAME: Record<string, TextKey> = {
@@ -25,14 +26,11 @@ export async function importCsv(
   const pick = await api.mysqlImportPick(conn.id, db, table);
   if (!pick) return;
   const names = pick.columns.map((c) => c.name);
-  const byName = new Map(names.map((n) => [n.toLowerCase(), n]));
   // Header names that match table columns map by name; with no match at all, by position.
-  const named = pick.header.some(
-    (h) => h !== null && byName.has(h.toLowerCase()),
-  );
+  const named = pick.header.some((h) => matchColumn(names, h) !== undefined);
   const defaultFor = (i: number) =>
     named
-      ? (byName.get((pick.header[i] ?? "").toLowerCase()) ?? "")
+      ? (matchColumn(names, pick.header[i] ?? null) ?? "")
       : (names[i] ?? "");
 
   const fields: PromptField[] = [
@@ -64,6 +62,8 @@ export async function importCsv(
       }),
     ),
   ];
+  const mappingOf = (v: Record<string, string>) =>
+    pick.header.map((_, i) => v[`col${i}`] || null);
   const sample = pick.sample[0];
   const delimiter = DELIMITER_NAME[pick.delimiter];
   const values = await host.prompt({
@@ -83,18 +83,17 @@ export async function importCsv(
       .join(" "),
     fields,
     submitLabel: t("menus.next"),
+    // Inline, so the mapping can be fixed without picking the file again.
+    validate: (v) => {
+      const targets = mappingOf(v).filter((m) => m !== null);
+      if (targets.length === 0) return t("menus.importMapOne");
+      if (new Set(targets).size !== targets.length)
+        return t("menus.importMapTwice");
+      return null;
+    },
   });
   if (!values) return;
-  const mapping = pick.header.map((_, i) => values[`col${i}`] || null);
-  const targets = mapping.filter((m) => m !== null);
-  if (targets.length === 0) {
-    host.notify(t("menus.importMapOne"), "error");
-    return;
-  }
-  if (new Set(targets).size !== targets.length) {
-    host.notify(t("menus.importMapTwice"), "error");
-    return;
-  }
+  const mapping = mappingOf(values);
 
   const ok = await confirmAction(host, conn, {
     title: t("menus.importConfirmTitle"),

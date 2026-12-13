@@ -37,6 +37,8 @@ export interface PromptOptions {
   fields: PromptField[];
   /** Defaults to "OK". */
   submitLabel?: string;
+  /** Checked on submit: a message keeps the dialog open and shows it, null lets the values through. */
+  validate?: (values: Record<string, string>) => string | null;
 }
 
 /** A workspace tab showing a registered panel (src/components/panels). */

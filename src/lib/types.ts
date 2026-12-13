@@ -366,6 +366,8 @@ export type ColumnKind = "number" | "binary" | "text";
 /** The base table column behind a result column; db/table/column are null for computed columns. */
 export interface ColumnSource {
   db: string | null;
+  /** PostgreSQL only: the schema, with `db` the database. */
+  schema?: string | null;
   table: string | null;
   /** The table's name in the query; tells two uses of one table (a self join) apart. */
   alias: string | null;

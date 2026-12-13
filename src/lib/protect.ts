@@ -47,18 +47,20 @@ export async function confirmWrite(
 
 /**
  * Before an app action that writes without a query text (applying edited cells, a table
- * change, a sync script): a production connection asks first. `what` says what happens.
+ * change, a sync script): a production connection asks first. `what` says what happens;
+ * `confirmLabel` is the button's verb when "Apply" does not fit (sending, publishing).
  */
 export function confirmProduction(
   host: Host,
   conn: Connection,
   what: string,
+  confirmLabel = t("conn.write.apply"),
 ): Promise<boolean> {
   if (!conn.production) return Promise.resolve(true);
   return host.confirm({
     title: t("conn.write.title", { name: conn.name }),
     message: t("conn.write.actionMessage", { name: conn.name, what }),
-    confirmLabel: t("conn.write.apply"),
+    confirmLabel,
   });
 }
 

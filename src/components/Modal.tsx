@@ -220,6 +220,7 @@ export function PromptDialog({
   message,
   fields,
   submitLabel,
+  validate,
   onSubmit,
   onClose,
 }: {
@@ -227,6 +228,7 @@ export function PromptDialog({
   message?: ReactNode;
   fields: PromptField[];
   submitLabel?: string;
+  validate?: (values: Record<string, string>) => string | null;
   onSubmit: (values: Record<string, string>) => void;
   onClose: () => void;
 }) {
@@ -244,15 +246,23 @@ export function PromptDialog({
       ]),
     ),
   );
+  const [problem, setProblem] = useState<string | null>(null);
   const missing = fields.some((f) => f.required && !values[f.name]?.trim());
-  const set = (name: string, value: string) =>
+  const set = (name: string, value: string) => {
+    setProblem(null);
     setValues((v) => ({ ...v, [name]: value }));
+  };
   const baseId = useId();
   return (
     <Modal
       title={title}
       onClose={onClose}
-      onSubmit={() => !missing && onSubmit(values)}
+      onSubmit={() => {
+        if (missing) return;
+        const found = validate?.(values) ?? null;
+        if (found) setProblem(found);
+        else onSubmit(values);
+      }}
       actions={
         <>
           <button type="button" className="btn ghost" onClick={onClose}>
@@ -324,6 +334,7 @@ export function PromptDialog({
           </div>
         );
       })}
+      {problem && <ErrorBox error={{ kind: "invalid", message: problem }} />}
     </Modal>
   );
 }

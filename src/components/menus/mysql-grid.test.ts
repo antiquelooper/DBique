@@ -1,7 +1,7 @@
 // Run with `pnpm test`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lookup, mysqlGridMenu, singleTable } from "./mysql-grid.ts";
+import { lookup, mysqlGrid, mysqlGridMenu, singleTable } from "./mysql-grid.ts";
 
 // SELECT e.id, e.manager_id, m.id, m.manager_id FROM employees e JOIN employees m ON …
 const col = (alias: string, column: string) =>
@@ -19,7 +19,7 @@ const ctx = {
 
 test("a self join's right side follows its own foreign key", () => {
   const here = { ...col("m", "manager_id"), kind: "int" as const };
-  const conditions = lookup(ctx, here, ["manager_id"], ["id"]);
+  const conditions = lookup(ctx, mysqlGrid, here, ["manager_id"], ["id"]);
   assert.deepEqual(conditions, [
     { column: "id", kind: "int", value: 3, negate: false },
   ]);

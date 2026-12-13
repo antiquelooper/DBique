@@ -22,9 +22,55 @@ import {
 /** Rows a filter or key lookup opens with. */
 const LOOKUP_LIMIT = 100;
 
+/** A table as the menu names it: `db` is MySQL's database or PostgreSQL's database, `schema` PostgreSQL's schema. */
+export interface TableRef {
+  db: string;
+  schema?: string | null;
+  table: string;
+}
+
+/** What differs between the engines that share this menu: the backend commands, and how a foreign key names its table. */
+export interface GridEngine {
+  keys: (connId: string, table: TableRef) => Promise<TableKeys>;
+  whereSql: (
+    table: TableRef,
+    conditions: Condition[],
+    limit: number,
+  ) => Promise<string>;
+  rowSql: (
+    connId: string,
+    statement: RowStatement,
+    table: TableRef | null,
+    columns: RowColumn[],
+    rows: unknown[][],
+  ) => Promise<string>;
+  /** The table a key of `from` names: `refSchema` is a MySQL database, a PostgreSQL schema of the same database. */
+  referenced: (from: TableRef, refSchema: string, table: string) => TableRef;
+  /** What makes two column names the same: MySQL's ignore case, PostgreSQL's do not. */
+  fold: (name: string) => string;
+}
+
+export const mysqlGrid: GridEngine = {
+  keys: (connId, t) => api.mysqlTableKeys(connId, t.db, t.table),
+  whereSql: (t, conditions, limit) =>
+    api.mysqlWhereSql(t.db, t.table, conditions, limit),
+  rowSql: (connId, statement, t, columns, rows) =>
+    api.mysqlRowSql(
+      connId,
+      statement,
+      t?.db ?? null,
+      t?.table ?? null,
+      columns,
+      rows,
+    ),
+  referenced: (_from, refSchema, table) => ({ db: refSchema, table }),
+  fold: (name) => name.toLowerCase(),
+};
+
 /** A column that comes straight from a base table column; `alias` tells a self join's sides apart. */
 interface Origin {
   db: string;
+  schema?: string | null;
   table: string;
   alias: string | null;
   column: string;
@@ -35,6 +81,7 @@ const originOf = (s: ColumnSource | undefined): Origin | null =>
   s?.db && s.table && s.column
     ? {
         db: s.db,
+        schema: s.schema ?? null,
         table: s.table,
         alias: s.alias,
         column: s.column,
@@ -44,17 +91,22 @@ const originOf = (s: ColumnSource | undefined): Origin | null =>
 
 /** Whether `s` is a column of the same use of the same table as `here`. */
 const sameUse = (s: ColumnSource, here: Origin) =>
-  s.db === here.db && s.table === here.table && s.alias === here.alias;
+  s.db === here.db &&
+  (s.schema ?? null) === (here.schema ?? null) &&
+  s.table === here.table &&
+  s.alias === here.alias;
 
 /** The one table every result column comes from, or null (computed columns, several tables). */
-export function singleTable(
-  sources: ColumnSource[] | null,
-): { db: string; table: string } | null {
+export function singleTable(sources: ColumnSource[] | null): TableRef | null {
   const first = originOf(sources?.[0]);
   if (!sources || !first || sources.some((s) => !sameUse(s, first))) {
     return null;
   }
-  return { db: first.db, table: first.table };
+  return {
+    db: first.db,
+    ...(first.schema ? { schema: first.schema } : {}),
+    table: first.table,
+  };
 }
 
 // Primary and foreign keys per table, read once and kept for a minute. The menu is built
@@ -68,14 +120,18 @@ interface CachedKeys {
 }
 const keyCache = new Map<string, CachedKeys>();
 
-function keysOf(connId: string, db: string, table: string): CachedKeys {
-  const id = `${connId}\0${db}\0${table}`;
+function keysOf(
+  engine: GridEngine,
+  connId: string,
+  from: TableRef,
+): CachedKeys {
+  const id = `${connId}\0${from.db}\0${from.schema ?? ""}\0${from.table}`;
   const hit = keyCache.get(id);
   if (hit && Date.now() - hit.at < KEYS_TTL_MS) return hit;
   if (keyCache.size > 100) keyCache.clear();
   const entry: CachedKeys = {
     at: Date.now(),
-    promise: api.mysqlTableKeys(connId, db, table),
+    promise: engine.keys(connId, from),
   };
   entry.promise.then(
     (value) => {
@@ -87,13 +143,20 @@ function keysOf(connId: string, db: string, table: string): CachedKeys {
   return entry;
 }
 
-const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const sameName = (engine: GridEngine, a: string, b: string) =>
+  engine.fold(a) === engine.fold(b);
 
 /** Whether the result holds all `columns` of the clicked column's table. */
-const includes = (ctx: GridMenuContext, here: Origin, columns: string[]) =>
+const includes = (
+  ctx: GridMenuContext,
+  engine: GridEngine,
+  here: Origin,
+  columns: string[],
+) =>
   columns.every((c) =>
     ctx.result.sources?.some(
-      (s) => sameUse(s, here) && s.column !== null && sameName(s.column, c),
+      (s) =>
+        sameUse(s, here) && s.column !== null && sameName(engine, s.column, c),
     ),
   );
 
@@ -103,6 +166,7 @@ const includes = (ctx: GridMenuContext, here: Origin, columns: string[]) =>
  */
 export function lookup(
   ctx: GridMenuContext,
+  engine: GridEngine,
   here: Origin,
   source: string[],
   target: string[],
@@ -112,7 +176,9 @@ export function lookup(
   for (const [i, column] of source.entries()) {
     const at = sources.findIndex(
       (s) =>
-        sameUse(s, here) && s.column !== null && sameName(s.column, column),
+        sameUse(s, here) &&
+        s.column !== null &&
+        sameName(engine, s.column, column),
     );
     if (at < 0) return t("menus.gridMissingColumn", { column });
     const value = ctx.result.rows[ctx.row][at];
@@ -131,19 +197,19 @@ export function lookup(
 /** Runs ``SELECT * FROM schema.table WHERE …`` in a new tab. */
 async function open(
   ctx: GridMenuContext,
-  schema: string,
-  table: string,
+  engine: GridEngine,
+  to: TableRef,
   conditions: Condition[],
   title: string,
 ) {
-  const sql = await api.mysqlWhereSql(schema, table, conditions, LOOKUP_LIMIT);
-  ctx.host.runQuery(ctx.conn.id, sql, { db: schema, title });
+  const sql = await engine.whereSql(to, conditions, LOOKUP_LIMIT);
+  ctx.host.runQuery(ctx.conn.id, sql, { db: to.db, title });
 }
 
-async function follow(ctx: GridMenuContext, here: Origin) {
-  const keys = await keysOf(ctx.conn.id, here.db, here.table).promise;
+async function follow(ctx: GridMenuContext, engine: GridEngine, here: Origin) {
+  const keys = await keysOf(engine, ctx.conn.id, here).promise;
   const fks = keys.foreignKeys.filter((k) =>
-    k.columns.some((c) => sameName(c, here.column)),
+    k.columns.some((c) => sameName(engine, c, here.column)),
   );
   if (fks.length === 0) {
     ctx.host.notify(
@@ -171,7 +237,7 @@ async function follow(ctx: GridMenuContext, here: Origin) {
     if (!picked) return;
     fk = fks[Number(picked.key)];
   }
-  const conditions = lookup(ctx, here, fk.columns, fk.refColumns);
+  const conditions = lookup(ctx, engine, here, fk.columns, fk.refColumns);
   if (typeof conditions === "string") {
     ctx.host.notify(
       t("menus.followCannot", { name: fk.name, reason: conditions }),
@@ -179,19 +245,25 @@ async function follow(ctx: GridMenuContext, here: Origin) {
     );
     return;
   }
-  await open(ctx, fk.refSchema, fk.refTable, conditions, fk.refTable);
+  await open(
+    ctx,
+    engine,
+    engine.referenced(here, fk.refSchema, fk.refTable),
+    conditions,
+    fk.refTable,
+  );
 }
 
 /** Rows of other tables whose foreign key points at this row. `chosen`: skip the question. */
 async function referencing(
   ctx: GridMenuContext,
+  engine: GridEngine,
   here: Origin,
   chosen?: TableKeys["referencedBy"][number],
 ) {
   let key = chosen;
   if (!key) {
-    const { referencedBy } = await keysOf(ctx.conn.id, here.db, here.table)
-      .promise;
+    const { referencedBy } = await keysOf(engine, ctx.conn.id, here).promise;
     if (referencedBy.length === 0) {
       ctx.host.notify(t("menus.nothingReferences", { table: here.table }));
       return;
@@ -217,7 +289,7 @@ async function referencing(
       key = referencedBy[Number(picked.key)];
     }
   }
-  const conditions = lookup(ctx, here, key.refColumns, key.columns);
+  const conditions = lookup(ctx, engine, here, key.refColumns, key.columns);
   if (typeof conditions === "string") {
     ctx.host.notify(
       t("menus.referencingCannot", { reason: conditions }),
@@ -225,7 +297,13 @@ async function referencing(
     );
     return;
   }
-  await open(ctx, key.schema, key.table, conditions, key.table);
+  await open(
+    ctx,
+    engine,
+    engine.referenced(here, key.schema, key.table),
+    conditions,
+    key.table,
+  );
 }
 
 const num = (n: number) => n.toLocaleString(locale());
@@ -236,10 +314,11 @@ const num = (n: number) => n.toLocaleString(locale());
  */
 function copyFormats(
   ctx: GridMenuContext,
+  engine: GridEngine,
   what: string,
   rows: unknown[][],
   columns: RowColumn[],
-  table: { db: string; table: string } | null,
+  table: TableRef | null,
   withWrites: boolean,
 ): MenuEntry[] {
   const { host, result } = ctx;
@@ -252,14 +331,7 @@ function copyFormats(
       host,
       async () =>
         copy(
-          await api.mysqlRowSql(
-            ctx.conn.id,
-            statement,
-            table?.db ?? null,
-            table?.table ?? null,
-            columns,
-            rows,
-          ),
+          await engine.rowSql(ctx.conn.id, statement, table, columns, rows),
           `SQL ${statement.toUpperCase()}`,
         ),
       t("menus.copyFailed"),
@@ -278,8 +350,15 @@ function copyFormats(
   ];
 }
 
+/** Right-click on a result cell or header of a MySQL result. */
+export const mysqlGridMenu = (ctx: GridMenuContext): MenuEntry[] =>
+  gridMenu(ctx, mysqlGrid);
+
 /** Right-click on a result cell or header. */
-export function mysqlGridMenu(ctx: GridMenuContext): MenuEntry[] {
+export function gridMenu(
+  ctx: GridMenuContext,
+  engine: GridEngine,
+): MenuEntry[] {
   const { conn, host, result, row, col } = ctx;
   const sources = result.sources;
   const header = row < 0;
@@ -319,7 +398,15 @@ export function mysqlGridMenu(ctx: GridMenuContext): MenuEntry[] {
         },
         {
           label: t("menus.gridResultAs"),
-          items: copyFormats(ctx, rowsWhat, chosenRows, columns, single, false),
+          items: copyFormats(
+            ctx,
+            engine,
+            rowsWhat,
+            chosenRows,
+            columns,
+            single,
+            false,
+          ),
         },
       ]
     : [
@@ -354,11 +441,19 @@ export function mysqlGridMenu(ctx: GridMenuContext): MenuEntry[] {
             rowCount === 1
               ? t("menus.gridRowAs")
               : t("menus.gridRowsAs", { n: num(rowCount) }),
-          items: copyFormats(ctx, rowsWhat, chosenRows, columns, single, true),
+          items: copyFormats(
+            ctx,
+            engine,
+            rowsWhat,
+            chosenRows,
+            columns,
+            single,
+            true,
+          ),
         },
       ];
 
-  const keys = here && keysOf(conn.id, here.db, here.table);
+  const keys = here && keysOf(engine, conn.id, here);
   const known = keys?.value;
   const rowActions: MenuEntry[] = [];
   if (here && !header) {
@@ -370,8 +465,8 @@ export function mysqlGridMenu(ctx: GridMenuContext): MenuEntry[] {
           const shown = cellText(value);
           await open(
             ctx,
-            here.db,
-            here.table,
+            engine,
+            here,
             [{ column: here.column, kind: here.kind, value, negate }],
             `${here.table} · ${here.column} ${negate ? "≠" : "="} ${shown.length > 24 ? `${shown.slice(0, 24)}…` : shown}`,
           );
@@ -388,14 +483,14 @@ export function mysqlGridMenu(ctx: GridMenuContext): MenuEntry[] {
     if (
       !known ||
       known.foreignKeys.some((k) =>
-        k.columns.some((c) => sameName(c, here.column)),
+        k.columns.some((c) => sameName(engine, c, here.column)),
       )
     ) {
       rowActions.push({
         label: t("menus.followTitle"),
         onSelect: attempt(
           host,
-          () => follow(ctx, here),
+          () => follow(ctx, engine, here),
           t("menus.followFailed"),
         ),
       });
@@ -405,14 +500,14 @@ export function mysqlGridMenu(ctx: GridMenuContext): MenuEntry[] {
         label: t("menus.referencingMore"),
         onSelect: attempt(
           host,
-          () => referencing(ctx, here),
+          () => referencing(ctx, engine, here),
           t("menus.referencingFailed"),
         ),
       });
     } else {
       // Only tables whose referenced columns are in the result can be looked up from here.
       const usable = known.referencedBy.filter((k) =>
-        includes(ctx, here, k.refColumns),
+        includes(ctx, engine, here, k.refColumns),
       );
       if (usable.length > 0) {
         rowActions.push({
@@ -421,7 +516,7 @@ export function mysqlGridMenu(ctx: GridMenuContext): MenuEntry[] {
             label: `${k.schema}.${k.table} (${k.columns.join(", ")})`,
             onSelect: attempt(
               host,
-              () => referencing(ctx, here, k),
+              () => referencing(ctx, engine, here, k),
               t("menus.referencingFailed"),
             ),
           })),

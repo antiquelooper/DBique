@@ -344,11 +344,13 @@ pub enum ColumnKind {
 
 /// Where one result column comes from; `None` fields mean a computed column (`COUNT(*)`, an
 /// expression). Names are the base table's, not the aliases of the query; `alias` is the table's
-/// name in the query, which tells two uses of one table (a self join) apart.
+/// name in the query, which tells two uses of one table (a self join) apart. `schema` is
+/// PostgreSQL's, where `db` is the database; the other engines leave it empty.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ColumnSource {
     pub db: Option<String>,
+    pub schema: Option<String>,
     pub table: Option<String>,
     pub alias: Option<String>,
     pub column: Option<String>,
@@ -362,6 +364,7 @@ fn column_source(col: &Column) -> ColumnSource {
     let origin = table.is_some();
     ColumnSource {
         db: origin.then(|| own(col.schema_str())).flatten(),
+        schema: None,
         column: origin.then(|| own(col.org_name_str())).flatten(),
         alias: origin.then(|| own(col.table_str())).flatten(),
         table,

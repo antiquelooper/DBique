@@ -5,6 +5,18 @@
 //! of one NULL column is a blank line, which the parser reads back only when told the file has
 //! one column.
 
+use std::path::Path;
+
+use tokio::fs::File;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+
+use crate::error::{AppError, Result};
+
+/// Longest physical line read at once; a file without line breaks cannot fill the memory.
+const MAX_LINE: u64 = 16 << 20;
+/// Largest record (a quoted field may span lines); a never-closed quote ends up here.
+const MAX_RECORD: usize = 16 << 20;
+
 /// Appends one record and its line break. A value is quoted when it holds the delimiter, a
 /// quote or a line break, and an empty string always is (to tell it from NULL).
 pub fn write_record<'a>(
@@ -155,9 +167,120 @@ impl RecordParser {
     }
 }
 
+/// A CSV file read record by record.
+pub struct CsvFile {
+    reader: BufReader<File>,
+    parser: RecordParser,
+    /// Physical lines read so far.
+    line: u64,
+    buf: Vec<u8>,
+}
+
+fn read_error(e: std::io::Error) -> AppError {
+    AppError::Internal(format!("Cannot read the file: {e}"))
+}
+
+fn open_error(path: &Path, e: std::io::Error) -> AppError {
+    AppError::Internal(format!("Cannot open {}: {e}", path.display()))
+}
+
+impl CsvFile {
+    /// `single_column`: the records have one field, so a blank line is a row of NULL.
+    pub async fn open(path: &Path, delimiter: char, single_column: bool) -> Result<Self> {
+        let file = File::open(path).await.map_err(|e| open_error(path, e))?;
+        Ok(Self {
+            reader: BufReader::new(file),
+            parser: RecordParser::new(delimiter).single_column(single_column),
+            line: 0,
+            buf: Vec::new(),
+        })
+    }
+
+    /// The next record and the number of the line it starts on (1-based).
+    pub async fn next_record(&mut self) -> Result<Option<(u64, Record)>> {
+        let mut start = self.line + 1;
+        loop {
+            self.buf.clear();
+            let n = (&mut self.reader)
+                .take(MAX_LINE)
+                .read_until(b'\n', &mut self.buf)
+                .await
+                .map_err(read_error)?;
+            if n == 0 {
+                return if self.parser.in_record() {
+                    Err(AppError::Invalid(format!(
+                        "Line {start}: a quoted field is never closed"
+                    )))
+                } else {
+                    Ok(None)
+                };
+            }
+            self.line += 1;
+            if n as u64 == MAX_LINE && !self.buf.ends_with(b"\n") {
+                return Err(AppError::Invalid(format!(
+                    "Line {}: the line is too long",
+                    self.line
+                )));
+            }
+            let text = std::str::from_utf8(&self.buf)
+                .map_err(|_| AppError::Invalid(format!("Line {}: not valid UTF-8", self.line)))?;
+            let text = if self.line == 1 {
+                text.strip_prefix('\u{feff}').unwrap_or(text)
+            } else {
+                text
+            };
+            if !self.parser.in_record() {
+                start = self.line;
+            }
+            if let Some(record) = self.parser.push_line(text) {
+                return Ok(Some((start, record)));
+            }
+            if self.parser.pending_len() > MAX_RECORD {
+                return Err(AppError::Invalid(format!(
+                    "Line {start}: a quoted field is never closed (the record is over {} MB)",
+                    MAX_RECORD >> 20
+                )));
+            }
+        }
+    }
+}
+
+/// The delimiter of a file, from its first line.
+pub async fn file_delimiter(path: &Path) -> Result<char> {
+    let file = File::open(path).await.map_err(|e| open_error(path, e))?;
+    let mut first = Vec::new();
+    BufReader::new(file)
+        .take(MAX_LINE)
+        .read_until(b'\n', &mut first)
+        .await
+        .map_err(read_error)?;
+    let text = String::from_utf8_lossy(&first);
+    Ok(detect_delimiter(text.trim_start_matches('\u{feff}')))
+}
+
+/// The delimiter option: exactly one character.
+pub fn parse_delimiter(text: &str) -> Result<char> {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if c != '"' && c != '\n' && c != '\r' => Ok(c),
+        _ => Err(AppError::Invalid(
+            "The delimiter must be one character".into(),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delimiter_is_one_plain_character() {
+        assert_eq!(parse_delimiter(",").unwrap(), ',');
+        assert_eq!(parse_delimiter("\t").unwrap(), '\t');
+        for bad in ["", ",,", "\"", "\n"] {
+            assert!(parse_delimiter(bad).is_err(), "{bad:?}");
+        }
+    }
 
     fn parse(text: &str, delimiter: char) -> Vec<Record> {
         let mut parser = RecordParser::new(delimiter);

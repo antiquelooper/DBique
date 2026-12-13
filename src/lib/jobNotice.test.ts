@@ -2,7 +2,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Notice } from "../components/Notices";
-import { cancelFailed, failedOutcome, settleNotice } from "./jobNotice.ts";
+import {
+  cancelFailed,
+  cancelledText,
+  failedOutcome,
+  settleNotice,
+} from "./jobNotice.ts";
 
 const BUSY = "Dumping shop…";
 const working = (): Notice[] => [
@@ -46,4 +51,19 @@ test("a job the user cancelled ends as a plain notice, not an error", () => {
     "error",
     `Dump failed: ${msg}`,
   ]);
+});
+
+test("the backend's own cancelled messages map to localized texts, others stay", () => {
+  assert.deepEqual(cancelledText("Cancelled"), { key: "shell.cancelled" });
+  assert.deepEqual(cancelledText("Cancelled. The file was not written."), {
+    key: "shell.cancelledNotWritten",
+  });
+  assert.deepEqual(
+    cancelledText(
+      "Cancelled at statement 42 of the file. What ran before it stays in the database; it and the statements after it did not run.",
+    ),
+    { key: "shell.cancelledAt", params: { n: "42" } },
+  );
+  // A text the backend words differently is shown as it came.
+  assert.equal(cancelledText("Cancelled. Something else."), null);
 });
