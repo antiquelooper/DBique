@@ -73,6 +73,8 @@ The card header chip of a PostgreSQL tab has three parts: **connection | databas
 
 ## Keep session
 
+![Card header: the connection | database | schema chip, the open-transaction indicator with Commit, Rollback and Keep session](../images/pg-session.png)
+
 Turning on **Keep session** in the card header gives the tab a connection of its own. A transaction, `SET`, and temporary tables carry over between runs.
 
 - While a transaction is open, the header shows `Transaction open` with **Commit** and **Rollback**.
@@ -102,6 +104,8 @@ The switches work as for the other engines ([Getting started](01-start.md)).
 - An action that waits more than 10 seconds for a lock fails with the server's reason (another transaction holds the table).
 
 ## Table tools
+
+![Table info panel](../images/pg-table-info.png)
 
 - **Table info**: columns (type, NOT NULL, default, identity, generated), indexes, constraints, triggers, partitions, foreign keys that point at the table, estimated rows and size, and the DDL. **Count rows** is an exact `count(*)` (30 s limit).
 - **Generate**: puts a SELECT, INSERT, UPDATE, DELETE, or CREATE statement in the editor, without running it. Values are `?`.
