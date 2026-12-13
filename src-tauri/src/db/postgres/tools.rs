@@ -2,6 +2,8 @@
 //! `quote_ident` (`"…"`), strings with `''`, `bytea` as `'\x…'`.
 
 pub mod ddl;
+pub mod edit;
 pub mod roles;
 pub mod server;
+pub mod sources;
 pub mod table;

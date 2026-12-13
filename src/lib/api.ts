@@ -74,9 +74,11 @@ import type {
   ObjectNode,
   PgActivity,
   PgDatabaseSizes,
+  PgEditInfo,
   PgExtensions,
   PgNewRole,
   PgNotifyPoll,
+  PgOrigin,
   PgRolePrivileges,
   PgRoles,
   PgServerInfo,
@@ -417,6 +419,81 @@ export const api = {
     invoke<void>("postgres_create_extension", { id, database, name, schema }),
   postgresDropExtension: (id: string, database: string, name: string) =>
     invoke<void>("postgres_drop_extension", { id, database, name }),
+
+  // PostgreSQL result tools
+  /** The row key and both directions of foreign keys of a PostgreSQL table, for the grid menu. */
+  postgresTableKeys: (
+    id: string,
+    database: string,
+    schema: string,
+    table: string,
+  ) =>
+    invoke<TableKeys>("postgres_table_keys", {
+      id,
+      database,
+      schema,
+      table,
+    }),
+  /**
+   * INSERT/UPDATE/DELETE statements for result rows, with PostgreSQL literals. `origin` is the
+   * result's one origin table, else null (INSERT then uses a placeholder table name; UPDATE and
+   * DELETE reject).
+   */
+  postgresRowSql: (
+    id: string,
+    statement: RowStatement,
+    origin: PgOrigin | null,
+    columns: RowColumn[],
+    rows: unknown[][],
+  ) =>
+    invoke<string>("postgres_row_sql", {
+      id,
+      statement,
+      origin,
+      columns,
+      rows,
+    }),
+  /** `SELECT * FROM schema.table WHERE … LIMIT n;` for filters and foreign key lookups. */
+  postgresWhereSql: (
+    schema: string,
+    table: string,
+    conditions: Condition[],
+    limit: number,
+  ) =>
+    invoke<string>("postgres_where_sql", { schema, table, conditions, limit }),
+  /** Whether the result of `query` can be edited as `schema.table`, and what its columns allow. */
+  postgresEditInfo: (
+    id: string,
+    database: string,
+    schema: string,
+    table: string,
+    query: string,
+  ) =>
+    invoke<PgEditInfo>("postgres_edit_info", {
+      id,
+      database,
+      schema,
+      table,
+      query,
+    }),
+  /** The UPDATE/DELETE statements `postgresApplyEdits` runs, as text to review. Needs no connection. */
+  postgresEditPreview: (schema: string, table: string, edits: MysqlRowEdit[]) =>
+    invoke<string>("postgres_edit_preview", { schema, table, edits }),
+  /** Applies edits of a result grid in one transaction; rejects, changing nothing, naming the failed row. */
+  postgresApplyEdits: (
+    id: string,
+    database: string,
+    schema: string,
+    table: string,
+    edits: MysqlRowEdit[],
+  ) =>
+    invoke<MysqlEditReport>("postgres_apply_edits", {
+      id,
+      database,
+      schema,
+      table,
+      edits,
+    }),
 
   // PostgreSQL session
   /** Like `executeScript` for a PostgreSQL query tab: `setup` names its default schema and whether it keeps its session. */

@@ -1922,12 +1922,19 @@ const QueryPane = memo(function QueryPane({
   );
   // Read-only while a run or page load is out: its result replaces the grid and would drop edits.
   // Nor when it depends on its script's session: the reload after applying would not reproduce it.
-  const { support, editing } = useResultEditing(
-    set && !run.error && !run.running && !set.sessionBound
+  // Nor while a kept session holds a transaction: Apply runs on another connection, which does
+  // not see what the transaction changed and would wait for the locks it holds.
+  const held = tab.keep === true && tab.txn === true;
+  const found = useResultEditing(
+    set && !run.error && !run.running && !set.sessionBound && !held
       ? { conn, ...originOf(set, db), result: set.result, host }
       : null,
     tabDirty,
   );
+  const support = held
+    ? { readOnly: tr("pgsession.txnReadOnly") }
+    : found.support;
+  const editing = held ? null : found.editing;
   return (
     <div className="query-pane" hidden={hidden}>
       <div className="query-main">

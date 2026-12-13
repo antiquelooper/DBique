@@ -1,4 +1,5 @@
 import { type EngineMenus, joinGroups } from ".";
+import { postgresGridMenu } from "./postgres-grid";
 import { pgRolesMenus } from "./postgres-roles";
 import { pgServerMenus } from "./postgres-server";
 import { pgTableMenus } from "./postgres-table";
@@ -15,4 +16,5 @@ export const postgresMenus: EngineMenus = {
     joinGroups(...AREAS.map((a) => a.schema(conn, db, schema, host))),
   object: (conn, node, host) =>
     joinGroups(...AREAS.map((a) => a.object(conn, node, host))),
+  grid: postgresGridMenu,
 };

@@ -1739,6 +1739,30 @@ export interface PgExtensions {
   truncated: boolean;
 }
 
+// --- PostgreSQL result tools ---
+
+/** Why a PostgreSQL result cannot be edited: not a plain one-table SELECT, the table is gone, or it is a view, materialized view or foreign table. */
+export type PgReadOnly = "query" | "missing" | "view" | "matview" | "foreign";
+
+/** The one table the columns of a PostgreSQL result come from. */
+export interface PgOrigin {
+  database: string;
+  schema: string;
+  table: string;
+}
+
+/** What editing a result as one PostgreSQL table needs from the catalog. */
+export interface PgEditInfo {
+  /** Null: the result can be edited. */
+  readOnly: PgReadOnly | null;
+  /** The columns that find a row again: primary key, else a unique not-null key. */
+  key: string[];
+  /** Columns that accept NULL. */
+  nullable: string[];
+  /** Columns the server does not let a value be written to (generated, `GENERATED ALWAYS`). */
+  locked: string[];
+}
+
 // --- PostgreSQL session ---
 
 /** A message the server sent beside a statement's result (NOTICE, WARNING, INFO …). */

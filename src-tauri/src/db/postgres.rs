@@ -695,8 +695,9 @@ pub async fn schema_summary(db: &Db, database: Option<&str>) -> Result<String> {
 /// One statement, whole up to the row cap, on a connection of its own. The app runs statements
 /// through `exec::run_script`; this serves `Session::execute`.
 pub async fn execute(db: &Db, query: &str, database: Option<&str>) -> Result<QueryResult> {
+    let name = db.database(database);
     db.with(database, async |c| {
-        exec::run_statement(c, &Default::default(), query, None)
+        exec::run_statement(c, name, &Default::default(), query, None)
             .await
             .map_err(|f| f.error)
     })

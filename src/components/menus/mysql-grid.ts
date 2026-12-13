@@ -96,10 +96,30 @@ const sameUse = (s: ColumnSource, here: Origin) =>
   s.table === here.table &&
   s.alias === here.alias;
 
-/** The one table every result column comes from, or null (computed columns, several tables). */
+/**
+ * A column with no alias (PostgreSQL names none) that the result holds twice: the two sides of
+ * a self join look like one use of the table, so no row of the result can be tied to one row.
+ */
+const repeatsUnaliased = (sources: ColumnSource[]) => {
+  const seen = new Set<string>();
+  return sources.some((s) => {
+    if (s.alias !== null || s.column === null) return false;
+    const id = [s.db, s.schema, s.table, s.column].join("\0");
+    if (seen.has(id)) return true;
+    seen.add(id);
+    return false;
+  });
+};
+
+/** The one table every result column comes from, or null (computed columns, several tables, a self join). */
 export function singleTable(sources: ColumnSource[] | null): TableRef | null {
   const first = originOf(sources?.[0]);
-  if (!sources || !first || sources.some((s) => !sameUse(s, first))) {
+  if (
+    !sources ||
+    !first ||
+    sources.some((s) => !sameUse(s, first)) ||
+    repeatsUnaliased(sources)
+  ) {
     return null;
   }
   return {
@@ -162,7 +182,8 @@ const includes = (
 
 /**
  * `target[i] = value of this row's column source[i]` of the clicked column's table; a string
- * says why that cannot be built (the result lacks a column, or a value is NULL).
+ * says why that cannot be built (the result lacks a column, a value is NULL, or the column is
+ * there twice with no alias to say which use of the table each is).
  */
 export function lookup(
   ctx: GridMenuContext,
@@ -174,13 +195,18 @@ export function lookup(
   const sources = ctx.result.sources ?? [];
   const conditions: Condition[] = [];
   for (const [i, column] of source.entries()) {
-    const at = sources.findIndex(
-      (s) =>
-        sameUse(s, here) &&
-        s.column !== null &&
-        sameName(engine, s.column, column),
+    const found = sources.flatMap((s, at) =>
+      sameUse(s, here) &&
+      s.column !== null &&
+      sameName(engine, s.column, column)
+        ? [at]
+        : [],
     );
-    if (at < 0) return t("menus.gridMissingColumn", { column });
+    if (found.length === 0) return t("menus.gridMissingColumn", { column });
+    if (found.length > 1 && here.alias === null) {
+      return t("pgresults.ambiguousColumn", { column });
+    }
+    const at = found[0];
     const value = ctx.result.rows[ctx.row][at];
     if (value === null || value === undefined)
       return t("menus.gridIsNull", { column });

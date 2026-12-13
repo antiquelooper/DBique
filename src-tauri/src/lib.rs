@@ -461,6 +461,13 @@ pub fn run() {
             commands::postgres_roles::postgres_extensions,
             commands::postgres_roles::postgres_create_extension,
             commands::postgres_roles::postgres_drop_extension,
+            // PostgreSQL result tools
+            commands::postgres_edit::postgres_table_keys,
+            commands::postgres_edit::postgres_row_sql,
+            commands::postgres_edit::postgres_where_sql,
+            commands::postgres_edit::postgres_edit_info,
+            commands::postgres_edit::postgres_edit_preview,
+            commands::postgres_edit::postgres_apply_edits,
             // PostgreSQL session
             commands::postgres_session::postgres_run_script,
             commands::postgres_session::postgres_end_session,

@@ -12,6 +12,7 @@ use tokio_postgres::types::Type;
 use tokio_postgres::{Client, SimpleQueryMessage};
 
 use super::session::{LOST, Setup, apply_schema};
+use super::tools::sources::column_sources;
 use super::{Db, Notices, cell, error_text, pg_error, query_error};
 use crate::db::mysql::exec::{Job, Runs, ScriptOptions, ScriptResult, StatementOutcome, Status};
 use crate::db::protect::{self, PgTokenKind};
@@ -124,7 +125,7 @@ pub async fn run_with(
         job.on_postgres(c);
         kept.use_schema(&mut applied, setup.schema.as_deref())
             .await?;
-        let (outcomes, _) = run_all(c, &kept.link.notices, &job, statements, options).await;
+        let (outcomes, _) = run_all(c, &kept.link.notices, name, &job, statements, options).await;
         // DISCARD ALL and DEALLOCATE ALL also dropped the statements the driver prepared for
         // itself and still uses, which leaves the connection unusable: it ends, and what the
         // user asked for (settings, temporary tables) goes with it.
@@ -164,7 +165,7 @@ pub async fn run_with(
     if let Some(schema) = &setup.schema {
         apply_schema(&c, Some(schema)).await.map_err(pg_error)?;
     }
-    let (outcomes, reusable) = run_all(&c, c.notices(), &job, statements, options).await;
+    let (outcomes, reusable) = run_all(&c, c.notices(), name, &job, statements, options).await;
     let cancelled = job.cancelled();
     let stopped = Job::clone(&job);
     // Unregistered first, so no `Stop` arrives from now on.
@@ -193,6 +194,7 @@ pub async fn run_with(
 async fn run_all(
     c: &Client,
     notices: &Notices,
+    database: &str,
     job: &Job,
     statements: &[String],
     options: ScriptOptions,
@@ -210,7 +212,7 @@ async fn run_all(
         // What the server said before the statement is not its.
         notices.take();
         let started = Instant::now();
-        let ran = run_statement(c, job, sql, Some((options.page, size))).await;
+        let ran = run_statement(c, database, job, sql, Some((options.page, size))).await;
         let elapsed_ms = elapsed_ms(started);
         let (mut outcome, go_on) = match ran {
             Ok(result) => (StatementOutcome::ok(result, elapsed_ms, &mut kept), true),
@@ -302,9 +304,10 @@ fn drops_prepared(sql: &str) -> bool {
 /// the rows then come in PostgreSQL's text form, which every type has (extension types too),
 /// and become JSON by those types. A page is the statement wrapped in
 /// `SELECT * FROM (…) LIMIT … OFFSET …`, so its own text (its `LIMIT`, its order) is never
-/// rewritten.
+/// rewritten. `database` is the one `c` is connected to, for where the columns come from.
 pub(crate) async fn run_statement(
     c: &Client,
+    database: &str,
     job: &Job,
     sql: &str,
     paging: Option<(usize, usize)>,
@@ -326,6 +329,11 @@ pub(crate) async fn run_statement(
         .iter()
         .map(|c| c.name().to_owned())
         .collect();
+    let sources = if columns.is_empty() {
+        None
+    } else {
+        column_sources(c, database, prepared.columns()).await
+    };
     drop(prepared);
     if job.cancelled() {
         return Err(Failure {
@@ -381,6 +389,7 @@ pub(crate) async fn run_statement(
     }
     let mut result = QueryResult {
         columns,
+        sources,
         ..QueryResult::default()
     };
     if result.columns.is_empty() {
