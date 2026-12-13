@@ -68,9 +68,11 @@ Hash, List, Set, ZSet, and Stream take several items in a row table.
 - If the same key is already open, no new tab is created and you are taken to that one.
 - Double-clicking a string in a response of a query tab (CLI) (`KEYS`, `SCAN` results, etc.), or a cell of a table opened with **Show as table**, opens that value in the preview tab if it is a key name in this DB. If it is not a key, you only get the notice `"…" is not a key in db0`. Values over 200 characters or containing line breaks are not treated as keys. See [Redis in Running queries](03-query.md).
 
-The tab title is the key name. Hover over it to see the connection and DB in a tooltip.
+The tab title is the key name. The connection and DB the key lives in are in the `connection / dbN` chips of the card header at the top of the tab, next to the connection badges (`PROD`, …). A key lives in one DB, so this DB chip only shows it and cannot be picked.
 
 ### Top row
+
+The card header holds the icon buttons (delete, refresh, show command, reveal in sidebar, keep open) on its right; the type badge, key name box, and TTL box are on the row below.
 
 | Item                                  | Description                                                                                                                                                                                                      |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -143,11 +145,12 @@ The input fields of the **Add row** dialog depend on the type.
 
 ## Query tab DB vs. sidebar DB
 
-A Redis query tab (CLI) has its own DB, shown next to the tab title like `db3`, and the prompt in front of the input line (`db3>`) is that DB too.
+A Redis query tab (CLI) has its own DB, shown in the DB chip of the card header like `db3`, and the prompt in front of the input line (`db3>`) is that DB too.
 
-- If you run `SELECT 3` in the tab and it succeeds, that tab's DB and prompt become 3, and later commands in that tab run in DB 3. In pasted multiple lines, DB 3 applies from the line after `SELECT`. Other tabs and the sidebar are not affected.
-- The sidebar's DB dropdown changes only in the sidebar. It does not follow you when you move between tabs or when a query tab's DB differs, and choosing a DB in the sidebar leaves open query tabs' DB as it is.
-- If the DB of the query tab you are viewing differs from the sidebar's DB, a line `This tab: db3 · Sidebar: db0` appears above the CLI. Clicking **Show db3 in sidebar** on its right switches the sidebar to that DB.
+- If you run `SELECT 3` in the tab and it succeeds, that tab's DB chip and prompt become 3, and later commands in that tab run in DB 3. In pasted multiple lines, DB 3 applies from the line after `SELECT`. Other tabs and the sidebar are not affected.
+- You can also click the DB chip (`⌄`) and pick from the list (`db0 (12)`, the same list as the sidebar's DB picker). The chip is disabled while a command runs.
+- The sidebar's DB dropdown changes only in the sidebar. It does not follow you when you move between tabs or when a query tab's DB differs, and choosing a DB in the sidebar leaves open query tabs' DB as it is. Nothing tells you when the two differ.
+- To bring the sidebar to a query tab's DB, right-click the tab and choose **Reveal in sidebar**.
 - New query tabs (`+`) and keys opened from the sidebar use the sidebar's DB. **Show command** on a key tab only copies the command. If the key's DB differs from the CLI's prompt DB, align them with `SELECT` before pasting.
 
 ## Finding keys from commands

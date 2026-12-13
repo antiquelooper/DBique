@@ -802,34 +802,27 @@ export default function App() {
             host={host}
           />
           <footer className="sidebar-footer">
-            <button
-              type="button"
-              className="nav-item"
+            <IconButton
+              icon="gear"
+              label={t("shell.settings")}
               onClick={() => setSettings("appearance")}
-            >
-              <Icon name="gear" />
-              <span className="nav-label">{t("shell.settings")}</span>
-            </button>
-            <button
-              type="button"
-              className="nav-item"
-              title={tip(t("keymap.tipHelp"), "common.help")}
+            />
+            <IconButton
+              icon="help"
+              label={tip(t("keymap.tipHelp"), "common.help")}
               onClick={() => setHelp("")}
-            >
-              <Icon name="help" />
-              <span className="nav-label">{t("shell.help")}</span>
-            </button>
+            />
             {updateReady && (
               <button
                 type="button"
-                className="nav-item update-ready"
+                className="icon-btn update-ready"
+                aria-label={t("shell.updateRestartTitle", {
+                  version: updateReady,
+                })}
                 title={t("shell.updateRestartTitle", { version: updateReady })}
                 onClick={() => installUpdate(updateReady)}
               >
                 <Icon name="update" />
-                <span className="nav-label">
-                  {t("shell.updateRestartTitle", { version: updateReady })}
-                </span>
               </button>
             )}
           </footer>
@@ -855,7 +848,6 @@ export default function App() {
           onActivate={onActivate}
           onKeysChanged={keysChanged}
           onKeysTouched={onKeysTouched}
-          onShowDb={(connId, name) => setDbs((d) => ({ ...d, [connId]: name }))}
           onReveal={onReveal}
           host={host}
         />

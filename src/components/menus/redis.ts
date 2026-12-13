@@ -9,6 +9,7 @@ import {
 } from "../../lib/protect";
 import type {
   Connection,
+  KeyCount,
   KeyEdit,
   ObjectNode,
   RedisExportReport,
@@ -180,15 +181,23 @@ async function flushDb(conn: Connection, db: string, host: Host) {
 
 // --- Folder ---
 
-/** Counts the keys below `prefix` and says so while it works; null when there are none. */
+/** Counts the keys below `prefix` under a busy notice that goes away when done; null when there are none or counting failed (the notice then says so). */
 async function preview(
   conn: Connection,
   db: string,
   prefix: string,
   host: Host,
 ) {
-  host.notify(translate("rdmenu.counting", { pattern: `${prefix}*` }));
-  const found = await api.redisCountKeys(conn.id, db, prefix);
+  let found: KeyCount | undefined;
+  await host.background(
+    translate("rdmenu.counting", { pattern: `${prefix}*` }),
+    translate("rdmenu.countFailed"),
+    async () => {
+      found = await api.redisCountKeys(conn.id, db, prefix);
+      return null;
+    },
+  );
+  if (!found) return null;
   if (found.count === 0) {
     host.notify(translate("rdmenu.noMatch", { pattern: `${prefix}*` }));
     return null;

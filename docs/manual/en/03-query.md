@@ -32,7 +32,7 @@ The icons in the header have no text; hover over one to see its name and shortcu
 - **PostgreSQL** runs like MySQL, statement by statement on one connection, with PostgreSQL's own rules (a `;` inside a dollar quote such as `$$…$$` does not split, so function bodies can be pasted as they are). It connects to each database separately and resets the connection after each run, so see [PostgreSQL](13-postgres.md) for what carries over between runs.
 - **Redis** has no editor. The query tab is a command line (CLI) and there is no Run button. See the "Redis" section below.
 - While running, `Running…` appears at the right end of the result toolbar and the **Run** button turns into a red **Stop**. The Run all, Explain, and Continue on errors icons are disabled; the History icon stays usable.
-- Queries run in the current DB. The current DB is shown in the database chip of the editor card header, and changes when you click a database in the sidebar. A tab opened from a table or collection is tied to that database: a click does not move it, only MySQL `USE` or MongoDB `use` does (for Redis it is set per tab; see [Redis key browser](05-redis.md)). If nothing has been chosen, the connection's default Database is used.
+- Queries run in the current DB. The current DB is shown in the database chip of the editor card header, and changes when you click a database in the sidebar or pick one from the chip's list (`⌄`); the chip is disabled while a query runs. A tab opened from a table or collection is tied to that database: a sidebar click does not move it, only the chip, MySQL `USE`, or MongoDB `use` does (for Redis it is set per tab; see [Redis key browser](05-redis.md)). If nothing has been chosen, the connection's default Database is used.
 - MySQL results are fetched from the server one page at a time (100 rows by default) and paged through ([Viewing results](04-results.md)). MongoDB `find` and `aggregate` are also fetched one page at a time (100 documents by default). Statements that cannot be paged (MySQL `SHOW`, `EXPLAIN`, `CALL`, etc.; other MongoDB commands such as `count`) and Redis fetch at most 1000 rows (1000 documents for MongoDB), and if there are more, the right end of the result toolbar shows `Truncated: only the first N rows are shown`. Use `LIMIT` or conditions to fetch only what you need.
 
 ## Double-clicking tables and collections
@@ -219,7 +219,7 @@ SET greeting "hello world"
 | Previous/next command          | `↑` / `↓` (on the first/last line of the input). Going all the way down returns to what you were typing                                                         |
 | Search history                 | `Ctrl+R` → type a search term (case-insensitive). Press `Ctrl+R` again for older commands, `Enter` to bring it to the input line (does not run), `Esc` to close |
 | Complete command and key names | `Tab`                                                                                                                                                           |
-| Clear the screen               | `Ctrl+L`, type `clear`, or **Clear** in the tool row (does not go to the server)                                                                                |
+| Clear the screen               | `Ctrl+L`, type `clear`, or the **Clear** icon in the card header (does not go to the server)                                                                    |
 | Clear history                  | **Clear history** in the tool row                                                                                                                               |
 | Run several commands at once   | Paste several lines, or write several lines with `Shift+Enter`, then press `Enter`                                                                              |
 
@@ -230,7 +230,7 @@ SET greeting "hello world"
 - Inside single quotes only `\'` is an escape; everything else is literal.
 - A backslash outside quotes is passed through as is, so a pattern such as `user\*` works unchanged.
 - If a quote is not closed you get `(error) Unterminated double quote` or `Unterminated single quote`.
-- Commands run in this tab's DB (`db0`, `db1`…). Running `SELECT 3` changes the prompt and the tab title to `db3`, and later commands run in DB 3. It moves independently of the sidebar's DB. A new query tab opens with the sidebar's DB ([Redis key browser](05-redis.md)).
+- Commands run in this tab's DB (`db0`, `db1`…). Running `SELECT 3` changes the prompt and the DB chip in the card header to `db3`, and later commands run in DB 3. You can also pick the DB from the chip. It moves independently of the sidebar's DB. A new query tab opens with the sidebar's DB ([Redis key browser](05-redis.md)).
 - When you paste several lines, each line runs in order and each response is shown. It **stops at the first error** and tells you how many lines did not run. A line break inside quotes is part of the string. Pasting a single command does not run it; it goes into the input line.
 - Server errors look like `redis-cli`'s: `(error) WRONGTYPE Operation against a key holding the wrong kind of value`.
 

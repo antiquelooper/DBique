@@ -24,6 +24,9 @@ export const en = {
   "tabs.copyQuery": "Copy query",
   "tabs.queryWhat": "query",
   "tabs.queryName": "Query",
+  "tabs.dbPick":
+    "Default database: names without a database are looked up here",
+  "tabs.dbPickRedis": "The database this tab's commands run in",
   "tabs.keepOpen": "Keep open",
   "tabs.reload": "Reload",
   "tabs.swapSides": "Swap sides",
@@ -97,6 +100,9 @@ export const ko: Record<keyof typeof en, string> = {
   "tabs.copyQuery": "쿼리 복사",
   "tabs.queryWhat": "쿼리",
   "tabs.queryName": "쿼리",
+  "tabs.dbPick":
+    "기본 데이터베이스: 데이터베이스 없이 쓴 이름은 여기서 찾습니다",
+  "tabs.dbPickRedis": "이 탭의 명령이 실행되는 데이터베이스",
   "tabs.keepOpen": "열어 두기",
   "tabs.reload": "다시 불러오기",
   "tabs.swapSides": "좌우 바꾸기",

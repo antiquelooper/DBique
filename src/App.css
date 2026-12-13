@@ -551,6 +551,14 @@ samp {
   font-weight: 600;
 }
 
+/* A disabled primary looks like a disabled secondary: a faded dark (or light) block still reads
+   as a pressable button, especially in the light theme. */
+.btn.primary:disabled {
+  --btn-icon: var(--text);
+  background: var(--hover);
+  color: var(--text);
+}
+
 .btn.primary:hover:not(:disabled) {
   --btn-icon: var(--primary-fg);
   background: var(--primary-hover);
@@ -1722,6 +1730,15 @@ input[type="checkbox"].switch:checked::after {
   line-height: 1.55;
 }
 
+/* Paragraphs inside the text keep the body's padding as the only space above the first. */
+.modal-text > :where(p) {
+  margin: 0;
+}
+
+.modal-text > :where(p + p) {
+  margin-top: 8px;
+}
+
 .hint {
   grid-column: 2;
   margin: -4px 0 0;
@@ -1878,14 +1895,20 @@ input[type="checkbox"].switch:checked::after {
 .sidebar-footer {
   display: flex;
   flex: none;
-  flex-direction: column;
-  gap: 1px;
-  padding: 6px 8px 8px;
+  align-items: center;
+  gap: 4px;
+  height: var(--bar-h);
+  padding: 0 6px;
   border-top: 1px solid var(--border);
 }
 
-/* A navigation row, the tree row's grammar: the sidebar footer, Settings' section list and the
-   connection dialog's sections. */
+.sidebar-footer .icon-btn {
+  width: 28px;
+  height: 28px;
+}
+
+/* A navigation row, the tree row's grammar: Settings' section list and the connection dialog's
+   sections. */
 .nav-item {
   display: flex;
   align-items: center;
@@ -1913,15 +1936,28 @@ input[type="checkbox"].switch:checked::after {
 }
 
 /* A downloaded release: the one footer item that asks for attention, in the "done" green (it is
-   downloaded and verified) rather than the neutral of actions. */
+   downloaded and verified) rather than the neutral of actions, with a dot like an unread badge. */
 .sidebar-footer .update-ready {
-  --nav-icon: var(--ok);
+  position: relative;
+  margin-left: auto;
   color: var(--ok);
   animation: update-in 280ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.sidebar-footer .update-ready::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
 .sidebar-footer .update-ready:hover {
   background: var(--ok-soft);
+  color: var(--ok);
 }
 
 @keyframes update-in {
@@ -3120,8 +3156,9 @@ code.about-path {
   text-overflow: ellipsis;
 }
 
-/* Agents list dozens of models: about a dozen rows, then it scrolls. */
-.menu.ai-model-menu {
+/* Agents list dozens of models and servers dozens of databases: about a dozen rows, then it scrolls. */
+.menu.ai-model-menu,
+.menu.db-menu {
   max-height: min(calc(100vh - 8px), calc(var(--fs) * 26));
 }
 
@@ -3669,6 +3706,12 @@ code.about-path {
   outline: none;
 }
 
+.menu-check {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+}
+
 .menu-item:disabled {
   opacity: 0.45;
 }
@@ -4195,26 +4238,10 @@ code.about-path {
   color: var(--danger);
 }
 
-/* Redis: preview tab, tab/sidebar database hint, new key rows (-08, -16) */
+/* Redis: preview tab, new key rows (-08) */
 
 .tab-label.preview {
   font-style: italic;
-}
-
-.db-hint {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--hover);
-  color: var(--muted);
-}
-
-.db-hint strong {
-  color: var(--text);
 }
 
 .rows-editor {
@@ -4371,6 +4398,21 @@ code.about-path {
   color: var(--muted);
 }
 
+/* The database chip is a button when it picks the tab's database; the chevron says so. */
+button.editor-chip {
+  border: 0;
+  cursor: pointer;
+}
+
+button.editor-chip:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+button.editor-chip:hover:not(:disabled) {
+  background: var(--press);
+}
+
 /* The tooltip is the chip's, not the logo's. */
 .editor-chip .engine-icon {
   flex: none;
@@ -4389,7 +4431,7 @@ code.about-path {
    the dropped parts said stays in the tooltips. */
 @container editor-card (max-width: 400px) {
   .run-label,
-  .editor-chip > .icon,
+  .editor-chip > .icon:not(.icon-down),
   .editor-chip > .engine-icon {
     display: none;
   }
@@ -4411,19 +4453,6 @@ code.about-path {
 .run-label {
   min-width: 2.8em;
   text-align: center;
-}
-
-/* A key tab's header buttons are its main controls: larger and brighter than the 26px muted icon
-   buttons elsewhere. */
-.key-header > .icon-btn {
-  width: calc(var(--fs) * 28 / 13);
-  height: calc(var(--fs) * 28 / 13);
-  color: var(--text);
-}
-
-.key-header > .icon-btn svg {
-  width: calc(var(--fs) * 19 / 13);
-  height: calc(var(--fs) * 19 / 13);
 }
 
 .icon-btn[aria-pressed="true"] {
@@ -4732,23 +4761,60 @@ code.about-path {
   white-space: nowrap;
 }
 
-/* Connection dialog: engine cards, a 6-column field grid, the SSH tunnel as a closed section and
-   the protection settings as switches. Only the body scrolls. */
+/* Connection dialog: a list of sections on the left (General, SSH, Options), the fields on the
+   right as engine cards, a 6-column grid and switches. Only the right side scrolls. */
 
 .modal.conn-dialog {
-  /* 560px at 13px: the five engine cards fit one row. */
-  width: calc(var(--fs) * 43);
+  /* 702px at 13px: the section list plus room for the five engine cards in one row. */
+  width: calc(var(--fs) * 54);
 }
 
-/* The body is one column of its own, not the label/field grid of the other dialogs. */
-.modal.conn-dialog .modal-body {
+/* The dialog's body holds the list and the pane side by side, so it is not the label/field grid. */
+.modal.conn-dialog form > .modal-body {
+  display: flex;
+  align-items: stretch;
+  margin-top: 12px;
+  padding: 0;
+  border-top: 1px solid var(--border);
+  overflow: hidden;
+  /* A fixed height, so no section or field changes the dialog's size; a longer pane scrolls. */
+  height: calc(var(--fs) * 40);
+}
+
+.conn-nav {
+  flex: none;
+  gap: 2px;
+  width: calc(var(--fs) * 9.5);
+  padding: 8px 6px;
+  border-right: 1px solid var(--border);
+  background: var(--bg-alt);
+}
+
+.conn-main.modal-body {
   display: block;
+  flex: 1;
+  min-width: 0;
 }
 
-.conn-body {
+/* Only the open section is laid out. */
+.conn-pane {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.conn-pane.off {
+  display: none;
+}
+
+/* A dot after a section's name: something in it is on. */
+.nav-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--text-strong);
 }
 
 /* A field with its label above; the label is the first child (a span, or a label with `for`). */
@@ -4894,57 +4960,6 @@ code.about-path {
   flex: none;
 }
 
-/* A section that opens on demand: its title and, at the far end, whether it is on. */
-.disc-section {
-  border-top: 1px solid var(--border);
-}
-
-.disc {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  height: calc(var(--fs) * 38 / 13);
-  padding: 0 4px;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font-weight: 500;
-  text-align: left;
-}
-
-.disc:disabled {
-  opacity: 0.45;
-}
-
-.disc:hover:not(:disabled) {
-  color: var(--text-strong);
-}
-
-.disc .icon {
-  color: var(--faint);
-}
-
-.disc[aria-expanded="true"] .icon {
-  transform: rotate(90deg);
-}
-
-.disc-state {
-  color: var(--faint);
-  font-weight: 400;
-}
-
-.disc-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 2px 0 12px;
-}
-
-.disc-panel[hidden] {
-  display: none;
-}
-
 /* The SSH fields, disabled while the tunnel is off. */
 .ssh-fields {
   min-width: 0;
@@ -4958,15 +4973,15 @@ code.about-path {
 }
 
 /* A setting with a switch: its name and one line on what it does on the left. */
-.switches {
-  border-top: 1px solid var(--border);
-}
-
 .switch-row {
   display: flex;
   align-items: flex-start;
   gap: 24px;
-  padding: 12px 0;
+}
+
+.conn-pane > .switch-row + .switch-row {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
 
 .switch-text {
@@ -5313,22 +5328,6 @@ code.about-path {
   min-height: 0;
   font-family: var(--font-ui);
   font-size: var(--fs);
-}
-
-/* The CLI's toolbar: Clear on the left, whether it is ready or running at the right end. */
-.cli-bar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  min-height: calc(var(--fs) * 36 / 13);
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--border);
-}
-
-.cli-title {
-  color: var(--muted);
-  font-weight: 600;
 }
 
 .cli-transcript {

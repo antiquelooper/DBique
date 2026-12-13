@@ -156,14 +156,13 @@ const MAX_CLOSED = 20;
 
 /**
  * How a tab shows in the strip: `icon` stays when it is pinned, `label` is dropped; `title` is the
- * tooltip. `base`, `conn` and `db` let tabs that share a name be told apart (`tellApart`).
+ * tooltip. `conn` and `db` let tabs that share a name be told apart (`tellApart`).
  */
 interface TabEntry {
   name: string;
   title: string;
   icon: ReactNode;
   label: ReactNode;
-  base: string;
   conn?: string;
   db?: string;
 }
@@ -226,7 +225,6 @@ export function Workspace({
   onActivate,
   onKeysChanged,
   onKeysTouched,
-  onShowDb,
   onReveal,
   host,
 }: {
@@ -256,8 +254,6 @@ export function Workspace({
     db: string,
     touched: Pick<CommandInfo, "key" | "creates" | "removes" | "refresh">,
   ) => void;
-  /** The hint above a Redis tab's results: make `db` the sidebar's database. */
-  onShowDb: (connId: string, db: string) => void;
   /** Show a connection, database or table (`path` = [], [db] or [db, name]) in the sidebar. */
   onReveal: (connId: string, path: string[]) => void;
   /** Passed to engine menus and panels. */
@@ -316,14 +312,10 @@ export function Workspace({
     false,
   );
   // The newest callbacks, for async code that outlives the render it started in.
-  const latest = useRef({ onKeysTouched, onShowDb });
+  const latest = useRef({ onKeysTouched });
   useEffect(() => {
-    latest.current = { onKeysTouched, onShowDb };
+    latest.current = { onKeysTouched };
   });
-  const showDb = useCallback(
-    (connId: string, name: string) => latest.current.onShowDb(connId, name),
-    [],
-  );
   const editorOptions = useMemo(
     () => ({
       ...EDITOR_OPTIONS,
@@ -393,10 +385,9 @@ export function Workspace({
     title: string | null = null,
     object: string | null = null,
   ): QueryTab => {
+    // Unnamed tabs are numbered across connections, so their names never repeat.
     const seqs = live.current.tabs.flatMap((t) =>
-      t.kind === "query" && t.connId === connId && t.title === null
-        ? [t.seq]
-        : [],
+      t.kind === "query" && t.title === null ? [t.seq] : [],
     );
     const tab: QueryTab = {
       kind: "query",
@@ -548,6 +539,13 @@ export function Workspace({
     }
     return register;
   };
+
+  /** The header's database chip picked a database for a query tab: what `USE` and the tree's database click do to a plain tab, and nothing more. */
+  const onDb = useCallback(
+    (tabId: string, name: string) =>
+      update((s) => patchQuery(s, tabId, { db: name })),
+    [update],
+  );
 
   /** A command ran in a Redis tab's CLI: the tab follows its `SELECT`, and the sidebar learns what it did to keys. */
   const onCliRan = useCallback(
@@ -1245,7 +1243,6 @@ export function Workspace({
         title: name,
         icon: <Icon name="compare" />,
         label: <span className="tab-label">{name}</span>,
-        base: name,
       };
     }
     const c = connById(t.connId);
@@ -1263,7 +1260,6 @@ export function Workspace({
             {t.key}
           </span>
         ),
-        base: t.key,
         conn: c.name,
         db,
       };
@@ -1275,7 +1271,6 @@ export function Workspace({
         title: `${title}\n${where({ conn: c.name, db: t.db })}`,
         icon: <EngineIcon kind={c.kind} />,
         label: <span className="tab-label">{title}</span>,
-        base: title,
         conn: c.name,
         db: t.db,
       };
@@ -1287,8 +1282,6 @@ export function Workspace({
       title: `${label}\n${c.name} · ${c.file ?? db}`,
       icon: <EngineIcon kind={c.kind} />,
       label: <span className="tab-label">{label}</span>,
-      // Unnamed tabs ("Query", "Query 2") are told apart by their database or connection.
-      base: t.title ?? tr("tabs.queryName"),
       conn: c.name,
       db,
     };
@@ -1300,7 +1293,7 @@ export function Workspace({
   const apart = tellApart(
     entries.map((e) => ({
       id: e.tab.id,
-      name: e.base,
+      name: e.name,
       conn: e.conn,
       db: e.db,
     })),
@@ -1468,8 +1461,7 @@ export function Workspace({
                 db={redisDb(c, t.db)}
                 hidden={hidden}
                 font={resultsFont}
-                sidebarDb={c.id === conn?.id ? redisDb(c, db) : undefined}
-                onShowDb={showDb}
+                onDb={onDb}
                 onRan={onCliRan}
                 historyOpen={historyOpen}
                 onToggleHistory={toggleHistory}
@@ -1520,6 +1512,7 @@ export function Workspace({
               onPage={onPage}
               onSize={onSize}
               onCount={onCount}
+              onDb={onDb}
               host={host}
             />
           );
@@ -1682,6 +1675,7 @@ const QueryPane = memo(function QueryPane({
   onPage,
   onSize,
   onCount,
+  onDb,
   historyOpen,
   historyWidth,
   onHistoryWidth,
@@ -1718,6 +1712,8 @@ const QueryPane = memo(function QueryPane({
   onPage: (tabId: string, page: number) => void;
   onSize: (tabId: string, size: number) => void;
   onCount: (tabId: string) => Promise<void>;
+  /** The header's database chip picked `db` for the tab. */
+  onDb: (tabId: string, db: string) => void;
   /** The history panel beside the editor. */
   historyOpen: boolean;
   historyWidth: number;
@@ -1775,7 +1771,20 @@ const QueryPane = memo(function QueryPane({
     <div className="query-pane" hidden={hidden}>
       <div className="query-main">
         <div className="editor-card">
-          <EditorHeader conn={conn} db={queryDbName(tab, conn)}>
+          <EditorHeader
+            conn={conn}
+            db={queryDbName(tab, conn)}
+            // A SQLite connection is one file: there is no other database to pick.
+            picker={
+              conn.kind === "sqlite"
+                ? undefined
+                : {
+                    host,
+                    busy: run.running,
+                    onPick: (name) => onDb(tab.id, name),
+                  }
+            }
+          >
             <RunButton
               kind={conn.kind}
               runner={RUNNERS[conn.kind]}

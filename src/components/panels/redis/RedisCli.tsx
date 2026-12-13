@@ -61,6 +61,7 @@ import {
 import type { CommandInfo, Connection } from "../../../lib/types";
 import { redisArg, toAppError } from "../../../lib/util";
 import { EditorHeader, HistoryToggle } from "../../EditorHeader";
+import { IconButton } from "../../Icon";
 import { ResultGrid } from "../../results/ResultGrid";
 
 /** Stands in a hint for an action that has no shortcut. */
@@ -76,8 +77,7 @@ export const RedisCli = memo(function RedisCli({
   db,
   hidden,
   font,
-  sidebarDb,
-  onShowDb,
+  onDb,
   onRan,
   host,
   historyOpen,
@@ -91,9 +91,8 @@ export const RedisCli = memo(function RedisCli({
   hidden: boolean;
   /** The results font, for "Show as table". */
   font: PanelFont;
-  /** The sidebar's database for this connection; a hint shows when the tab's differs. */
-  sidebarDb?: string;
-  onShowDb: (connId: string, db: string) => void;
+  /** The header's database chip picked `db` for the tab. */
+  onDb: (tabId: string, db: string) => void;
   /** A command ran in `at`: what it did to keys and to the tab's database (`SELECT`). */
   onRan: (tabId: string, at: string, info: CommandInfo) => void;
   host: Host;
@@ -452,40 +451,24 @@ export const RedisCli = memo(function RedisCli({
     <div className="query-pane" hidden={hidden}>
       <div className="query-main">
         <div className="editor-card">
-          <EditorHeader conn={conn} db={`db${db}`}>
+          <EditorHeader
+            conn={conn}
+            db={`db${db}`}
+            picker={{ host, busy, onPick: (name) => onDb(tabId, name) }}
+          >
+            {busy && (
+              <span className="result-status" role="status">
+                {tr("rediscli.running")}
+              </span>
+            )}
+            <IconButton
+              icon="clear"
+              label={tip(tr("rediscli.clearTip"), "redis.clear")}
+              onClick={() => setEntries([])}
+            />
             <HistoryToggle open={historyOpen} onToggle={onToggleHistory} />
           </EditorHeader>
           <div className="redis-cli">
-            <div className="cli-bar">
-              <span className="cli-title">{tr("rediscli.title")}</span>
-              <span className="spacer" />
-              <button
-                type="button"
-                className="btn compact ghost"
-                title={tip(tr("rediscli.clearTip"), "redis.clear")}
-                onClick={() => setEntries([])}
-              >
-                {tr("rediscli.clear")}
-              </button>
-              <span className="result-status" role="status">
-                {busy ? tr("rediscli.running") : tr("rediscli.ready")}
-              </span>
-            </div>
-            {sidebarDb !== undefined && db !== sidebarDb && (
-              <div className="db-hint" role="status">
-                <span>
-                  {tr("rediscli.thisTab")} <strong>db{db}</strong> ·{" "}
-                  {tr("rediscli.sidebar")} <strong>db{sidebarDb}</strong>
-                </span>
-                <button
-                  type="button"
-                  className="btn compact"
-                  onClick={() => onShowDb(conn.id, db)}
-                >
-                  {tr("rediscli.showInSidebar", { db: `db${db}` })}
-                </button>
-              </div>
-            )}
             {/* biome-ignore lint/a11y/noStaticElementInteractions: a click hands the keyboard to the input, which keyboard users already have. */}
             <div
               className="cli-transcript"

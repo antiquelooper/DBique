@@ -42,6 +42,8 @@ const PATHS = {
   key: "M5 10.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5zM7.5 8h6.5M12 8v2M14 8v1.5",
   insert: "M3 3.5h10M3 6.5h6M3 9.5h6M11 8v5M8.5 10.5h5",
   close: "M4 4l8 8M12 4l-8 8",
+  // A circle struck through: empty the screen (the Redis CLI's transcript), not delete anything.
+  clear: "M8 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM3.4 3.4l9.2 9.2",
   check: "M4 8.5l2.5 2.5L12 5.5",
   send: "M8 13V3.5M4 7.5l4-4 4 4",
   search: "M7 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9zM10.3 10.3l3.2 3.2",

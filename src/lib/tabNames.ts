@@ -3,7 +3,7 @@
 
 export interface Named {
   id: string;
-  /** What the tab is named after, without the number of a second unnamed tab ("Query 2"). */
+  /** The name the strip shows; tabs that share one are told apart. */
   name: string;
   conn?: string;
   db?: string;
@@ -11,8 +11,8 @@ export interface Named {
 
 /**
  * For tabs that share a name, the shortest part of where they run that tells them apart: the
- * database, else the connection, else both. When nothing does (two unnamed tabs on the same
- * database), the database. Tabs with a name of their own get nothing.
+ * database, else the connection, else both. When nothing does (same name, same database), the
+ * database. Tabs with a name of their own get nothing.
  */
 export function tellApart(tabs: Named[]): Map<string, string> {
   const byName = new Map<string, Named[]>();

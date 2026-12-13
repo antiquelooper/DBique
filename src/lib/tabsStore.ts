@@ -67,7 +67,7 @@ export interface QueryTab {
   title: string | null;
   /** Which object `title` came from, so opening it again shows this tab. */
   object: string | null;
-  /** Numbers a connection's unnamed tabs ("Query 2"). */
+  /** Numbers the unnamed tabs of all connections ("Query 2"). */
   seq: number;
   run: Run;
 }

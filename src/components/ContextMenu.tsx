@@ -212,7 +212,12 @@ function MenuPanel({
               onClose();
             }}
           >
-            {item.checked && <Icon name="check" />}
+            {/* A choice list reserves the check's column so the labels line up. */}
+            {item.checked !== undefined && (
+              <span className="menu-check">
+                {item.checked && <Icon name="check" />}
+              </span>
+            )}
             {item.label}
           </button>
         );

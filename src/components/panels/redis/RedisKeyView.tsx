@@ -13,6 +13,7 @@ import type {
 } from "../../../lib/types";
 import { formatBytes, starterQuery, toAppError } from "../../../lib/util";
 import { ContextMenu, type MenuEntry } from "../../ContextMenu";
+import { EditorHeader } from "../../EditorHeader";
 import { Icon, IconButton, KeyType } from "../../Icon";
 import { ConfirmDialog, ErrorBox } from "../../Modal";
 import { rowMenu } from "../../menus/redisRow";
@@ -301,6 +302,55 @@ export function RedisKeyView({
 
   return (
     <section className="key-view" hidden={hidden} aria-label={keyName}>
+      {/* A key lives in one database, so its chip only shows it. */}
+      <EditorHeader conn={conn} db={`db${db}`}>
+        <IconButton
+          icon="trash"
+          danger
+          label={tr("rdmenu.deleteKeyTitle")}
+          onClick={() =>
+            setDialog({
+              type: "confirm",
+              title: tr("rdmenu.deleteKeyTitle"),
+              message: tr("rdmenu.deleteKeyText", { key: keyName, db }),
+              run: async () => {
+                await api.redisKeyEdit(conn.id, db, keyName, { op: "delete" });
+                onDeleted();
+              },
+            })
+          }
+        />
+        <IconButton
+          icon="refresh"
+          label={tr("common.refresh")}
+          onClick={reload}
+        />
+        <IconButton
+          icon="code"
+          label={tr("rediscli.showCommand")}
+          disabled={!info}
+          onClick={() =>
+            host.copy(
+              starterQuery("redis", {
+                name: keyName,
+                path: [db, keyName],
+                kind: "key",
+                leaf: true,
+                meta: type,
+              }),
+              tr("rediscli.commandCopied"),
+            )
+          }
+        />
+        <IconButton
+          icon="locate"
+          label={tr("rdmenu.reveal")}
+          onClick={() => host.revealKey(conn.id, db, keyName)}
+        />
+        {preview && (
+          <IconButton icon="pin" label={tr("rkey.keepTip")} onClick={onKeep} />
+        )}
+      </EditorHeader>
       <header className="key-header">
         <div className="key-field grow">
           <span className="key-field-label">
@@ -350,52 +400,6 @@ export function RedisKeyView({
             onClick={applyTtl}
           />
         </div>
-        <IconButton
-          icon="trash"
-          danger
-          label={tr("rdmenu.deleteKeyTitle")}
-          onClick={() =>
-            setDialog({
-              type: "confirm",
-              title: tr("rdmenu.deleteKeyTitle"),
-              message: tr("rdmenu.deleteKeyText", { key: keyName, db }),
-              run: async () => {
-                await api.redisKeyEdit(conn.id, db, keyName, { op: "delete" });
-                onDeleted();
-              },
-            })
-          }
-        />
-        <IconButton
-          icon="refresh"
-          label={tr("common.refresh")}
-          onClick={reload}
-        />
-        <IconButton
-          icon="code"
-          label={tr("rediscli.showCommand")}
-          disabled={!info}
-          onClick={() =>
-            host.copy(
-              starterQuery("redis", {
-                name: keyName,
-                path: [db, keyName],
-                kind: "key",
-                leaf: true,
-                meta: type,
-              }),
-              tr("rediscli.commandCopied"),
-            )
-          }
-        />
-        <IconButton
-          icon="locate"
-          label={tr("rdmenu.reveal")}
-          onClick={() => host.revealKey(conn.id, db, keyName)}
-        />
-        {preview && (
-          <IconButton icon="pin" label={tr("rkey.keepTip")} onClick={onKeep} />
-        )}
       </header>
 
       {error && <ErrorBox error={error} />}

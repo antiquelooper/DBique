@@ -56,10 +56,10 @@ test("both, when neither alone tells them apart", () => {
   );
 });
 
-test("unnamed tabs on one database keep showing it", () => {
+test("tabs with one name on one database keep showing it", () => {
   const out = tellApart([
-    { id: "a", name: "Query", conn: "dev", db: "shop" },
-    { id: "b", name: "Query", conn: "dev", db: "shop" },
+    { id: "a", name: "Query 2", conn: "dev", db: "shop" },
+    { id: "b", name: "Query 2", conn: "dev", db: "shop" },
   ]);
   assert.deepEqual(
     [...out],
