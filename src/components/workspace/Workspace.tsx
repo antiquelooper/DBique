@@ -399,7 +399,7 @@ export function Workspace({
       run: IDLE,
     };
     // A table's tab shows a result, so only blank tabs ask for the cursor.
-    wantFocus.current = title === null ? tab.id : null;
+    wantFocus.current = title === null && object === null ? tab.id : null;
     update((s) => add(s, tab));
     return tab;
   };
@@ -805,7 +805,7 @@ export function Workspace({
         }
         update((s) => show(patchQuery(s, id, { db: objectDb }), id));
       } else {
-        tab = openQuery(c.id, objectDb, node.name, object);
+        tab = openQuery(c.id, objectDb, null, object);
       }
       setTextOf(tab.id, c.kind, query);
       // Starter queries only read (and are capped), so opening a leaf runs it right away.
