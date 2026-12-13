@@ -4,6 +4,7 @@ import { type TextKey, useT } from "../lib/i18n";
 import type { AppError, ErrorKind } from "../lib/types";
 import { toAppError } from "../lib/util";
 import { Icon } from "./Icon";
+import { WindowControls } from "./WindowControls";
 
 const ERROR_TITLE: Record<ErrorKind, TextKey> = {
   connection: "common.err.connection",
@@ -92,6 +93,11 @@ export function Modal({
           </button>
         )}
       </form>
+      {/* showModal() makes the page inert, the app's title bar with it: this strip over the top
+          row keeps the window movable and its buttons usable while the dialog is open. */}
+      <div className="modal-titlebar" data-tauri-drag-region="deep">
+        <WindowControls />
+      </div>
     </dialog>
   );
 }

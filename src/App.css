@@ -5556,6 +5556,20 @@ button.editor-chip:hover:not(:disabled) {
   padding-top: calc(var(--fs) * 38 / 13);
 }
 
+/* Over the top row behind a modal dialog, under the dialog's own content (a tall dialog reaches
+   up into it). */
+.modal-titlebar {
+  position: fixed;
+  z-index: -1;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  justify-content: flex-end;
+  height: calc(var(--fs) * 38 / 13);
+  padding-right: 8px;
+}
+
 /* Settings has no first row of its own: this one holds the window buttons and drags the window. */
 .settings-bar {
   display: flex;
