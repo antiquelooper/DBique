@@ -114,7 +114,7 @@ If Host already holds a server address when you turn the tunnel on, that address
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | SSH host / port / user | The SSH server address (default port 22) and the login user.                                                                                                                                                                                                   |
 | Login                  | Either **Password** (the SSH password) or **Private key** (choose the key file with **Choose…**, and enter the Key passphrase if the key is protected by one). Only the key file's path is stored, not the key's contents.                                     |
-| Host key: Verify       | When on (the default), the server's host key fingerprint (`SHA256:…`) is shown on the first connection and you must click **Trust** to connect. The fingerprint is saved with the connection, and later the connection is refused if the server's key differs. |
+| Verify host key        | When on (the default), the server's host key fingerprint (`SHA256:…`) is shown on the first connection and you must click **Trust** to connect. The fingerprint is saved with the connection, and later the connection is refused if the server's key differs. |
 
 - The tunnel opens on the first connection and closes when you close or edit the connection. **Test** goes through the tunnel too.
 - The SSH password and key passphrase are stored only in the operating system keyring, like the connection password.

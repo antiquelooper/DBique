@@ -5010,9 +5010,19 @@ button.editor-chip:hover:not(:disabled) {
   gap: 24px;
 }
 
+.ssh-fields > .switch-row {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
 .conn-pane > .switch-row + .switch-row {
   padding-top: 16px;
   border-top: 1px solid var(--border);
+}
+
+.host-key-row {
+  margin-top: 8px;
 }
 
 .switch-text {
@@ -5057,8 +5067,8 @@ button.editor-chip:hover:not(:disabled) {
   flex: 1;
 }
 
-.field-row .check {
-  white-space: nowrap;
+.ssh-fields:disabled .host-key {
+  opacity: 0.55;
 }
 
 .trust-box {

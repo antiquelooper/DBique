@@ -108,9 +108,9 @@ export const en = {
   "conn.ssh.keyFile": "Key file",
   "conn.ssh.keyNone": "No file chosen",
   "conn.ssh.choose": "Choose…",
-  "conn.ssh.verify": "Verify",
-  "conn.ssh.hostKey": "Host key",
-  "conn.ssh.hostKeyNone": "You are asked on the first connection",
+  "conn.ssh.verify": "Verify host key",
+  "conn.ssh.verifyHint":
+    "Shows the server's fingerprint on the first connection for you to trust. If the key changes later, the connection is refused.",
   "conn.ssh.forget": "Forget",
   "conn.ssh.noTls":
     "The tunnel already encrypts the way to the SSH server, so TLS and SRV are off while it is on.",
@@ -268,9 +268,9 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.ssh.keyFile": "키 파일",
   "conn.ssh.keyNone": "선택한 파일 없음",
   "conn.ssh.choose": "찾아보기…",
-  "conn.ssh.verify": "확인",
-  "conn.ssh.hostKey": "호스트 키",
-  "conn.ssh.hostKeyNone": "처음 접속할 때 물어봅니다",
+  "conn.ssh.verify": "호스트 키 확인",
+  "conn.ssh.verifyHint":
+    "처음 접속할 때 서버 지문을 보여 주고 신뢰할지 묻습니다. 나중에 키가 바뀌면 접속을 거부합니다.",
   "conn.ssh.forget": "지우기",
   "conn.ssh.noTls":
     "SSH 서버까지는 터널이 이미 암호화하므로, 터널을 쓰는 동안에는 TLS와 SRV를 끕니다.",

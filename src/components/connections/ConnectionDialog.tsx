@@ -795,37 +795,25 @@ export function ConnectionDialog({
                   {t("conn.ssh.secretClear")}
                 </label>
               )}
-              <div className="fl c6">
-                <span>{t("conn.ssh.hostKey")}</span>
-                <div className="field-row">
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={sv.verifyHostKey}
-                      onChange={(e) =>
-                        setSsh({ verifyHostKey: e.target.checked })
-                      }
-                    />
-                    {t("conn.ssh.verify")}
-                  </label>
-                  {sv.verifyHostKey &&
-                    (sv.hostKey ? (
-                      <>
-                        <code className="host-key">{sv.hostKey}</code>
-                        <button
-                          type="button"
-                          className="btn"
-                          onClick={() => setSsh({ hostKey: null })}
-                        >
-                          {t("conn.ssh.forget")}
-                        </button>
-                      </>
-                    ) : (
-                      <span className="muted">{t("conn.ssh.hostKeyNone")}</span>
-                    ))}
-                </div>
-              </div>
             </div>
+            <SwitchRow
+              label={t("conn.ssh.verify")}
+              hint={t("conn.ssh.verifyHint")}
+              checked={sv.verifyHostKey}
+              onChange={(on) => setSsh({ verifyHostKey: on })}
+            />
+            {sv.verifyHostKey && sv.hostKey && (
+              <div className="field-row host-key-row">
+                <code className="host-key">{sv.hostKey}</code>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setSsh({ hostKey: null })}
+                >
+                  {t("conn.ssh.forget")}
+                </button>
+              </div>
+            )}
           </fieldset>
           {trust && (
             <div
