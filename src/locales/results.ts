@@ -1,8 +1,7 @@
 // Result view tools: export, find, value panel, rows/columns.
 export const en = {
   "results.export": "Export",
-  "results.exportTitle":
-    "Export the whole result (the statement runs again), not just the loaded rows",
+  "results.exportTitle": "Export the whole result (reruns the statement)",
   "results.exportCsv": "CSV",
   "results.exportJson": "JSON",
   "results.exportXlsx": "Excel (.xlsx)",
@@ -10,9 +9,9 @@ export const en = {
   "results.exportFailed": "Export failed",
   "results.exported": "Exported {count} {unit} ({size}, {time}) to {path}",
   "results.exportedCapped":
-    "Exported the first {count} {unit} ({size}, {time}) to {path}. The result has more; an export stops at that many.",
+    "Exported the first {count} {unit} ({size}, {time}) to {path}. The export limit was reached.",
   "results.exportClipped":
-    "{cells} cells were cut to the 32,767 characters an Excel cell holds.",
+    "{cells} cells were cut to Excel's 32,767-character limit.",
   "results.unitRows": "rows",
   "results.unitDocs": "documents",
   "results.find": "Find in results",
@@ -24,8 +23,8 @@ export const en = {
   "results.findNext": "Next match (Enter)",
   "results.findClose": "Close (Esc)",
   "results.value": "Value",
-  "results.valueTitle": "Show the value of the selected cell",
-  "results.valueEmpty": "Select a cell to see its value.",
+  "results.valueTitle": "Value of the selected cell",
+  "results.valueEmpty": "Select a cell.",
   "results.valueNull": "NULL",
   "results.valueBinary": "Binary, {size} bytes",
   "results.valueBinaryCut": "Binary, {size} bytes (the first {shown} shown)",
@@ -38,8 +37,7 @@ export const en = {
 
 export const ko: Record<keyof typeof en, string> = {
   "results.export": "내보내기",
-  "results.exportTitle":
-    "불러온 행뿐 아니라 결과 전체를 내보냅니다 (문장을 다시 실행합니다)",
+  "results.exportTitle": "결과 전체 내보내기 (문장을 다시 실행)",
   "results.exportCsv": "CSV",
   "results.exportJson": "JSON",
   "results.exportXlsx": "Excel (.xlsx)",
@@ -47,9 +45,8 @@ export const ko: Record<keyof typeof en, string> = {
   "results.exportFailed": "내보내기에 실패했습니다",
   "results.exported": "{path}에 내보냈습니다 ({count}{unit}, {size}, {time})",
   "results.exportedCapped":
-    "{path}에 앞부분만 내보냈습니다 ({count}{unit}, {size}, {time}). 결과가 더 있지만 한 번에 내보낼 수 있는 양은 여기까지입니다.",
-  "results.exportClipped":
-    "셀 {cells}개는 Excel 셀 최대 길이인 32,767자에서 잘렸습니다.",
+    "{path}에 앞부분만 내보냈습니다 ({count}{unit}, {size}, {time}). 내보내기 한도에 도달했습니다.",
+  "results.exportClipped": "셀 {cells}개를 Excel 한도 32,767자로 잘랐습니다.",
   "results.unitRows": "행",
   "results.unitDocs": "개 문서",
   "results.find": "결과에서 찾기",
@@ -61,8 +58,8 @@ export const ko: Record<keyof typeof en, string> = {
   "results.findNext": "다음 항목 (Enter)",
   "results.findClose": "닫기 (Esc)",
   "results.value": "값",
-  "results.valueTitle": "선택한 셀의 값을 보여 줍니다",
-  "results.valueEmpty": "셀을 선택하면 값을 보여 줍니다.",
+  "results.valueTitle": "선택한 셀의 값",
+  "results.valueEmpty": "셀을 선택하세요.",
   "results.valueNull": "NULL",
   "results.valueBinary": "바이너리, {size}바이트",
   "results.valueBinaryCut":

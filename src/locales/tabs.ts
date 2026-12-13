@@ -24,29 +24,26 @@ export const en = {
   "tabs.copyQuery": "Copy query",
   "tabs.queryWhat": "query",
   "tabs.queryName": "Query",
-  "tabs.dbPick":
-    "Default database: names without a database are looked up here",
-  "tabs.dbPickRedis": "The database this tab's commands run in",
+  "tabs.dbPick": "Default database for unqualified names",
+  "tabs.dbPickRedis": "Database for this tab's commands",
   "tabs.keepOpen": "Keep open",
   "tabs.reload": "Reload",
   "tabs.swapSides": "Swap sides",
 
   "tabs.renameTitle": "Rename tab",
   "tabs.renameLabel": "Tab name",
-  "tabs.renameHint": "Leave it blank to use the default name.",
+  "tabs.renameHint": "Blank uses the default name.",
 
   "tabs.discardTitle": "Discard changes?",
-  "tabs.discardOne":
-    "This tab has changes that were not applied. They will be lost.",
+  "tabs.discardOne": "This tab has unapplied changes. They will be lost.",
   "tabs.discardMany": "{n} tabs have unapplied changes. They will be lost.",
   "tabs.discardClose": "Discard and close",
 
   "tabs.keepTitle": "Keep your tabs for next time?",
-  "tabs.keepMessageOne":
-    "1 tab is open. DBique can open it again, with its query text, the next time it starts.",
+  "tabs.keepMessageOne": "Reopen this tab, with its query text, next start?",
   "tabs.keepMessage":
-    "{n} tabs are open. DBique can open them again, with their query text, the next time it starts.",
-  "tabs.keepHint": "You can change this in Settings › Appearance.",
+    "Reopen these {n} tabs, with their query text, next start?",
+  "tabs.keepHint": "Change this in Settings › Appearance.",
   "tabs.keepNever": "Never",
   "tabs.keepNot": "Not this time",
   "tabs.keepAlways": "Always",
@@ -56,16 +53,15 @@ export const en = {
   "tabs.restoreAsk": "Ask",
   "tabs.restoreNever": "Never",
   "tabs.restoreHint":
-    "Query text, databases, panels and key tabs are saved when the window closes. Results and unapplied edits are not.",
+    "Saves query text and tab layout. Results and unapplied edits are not saved.",
 
   "fonts.heading": "Font",
-  "fonts.hint":
-    "One font for the whole app. Blank keeps the default: an interface font for text and a monospace font for code.",
+  "fonts.hint": "Blank uses the default fonts.",
   "fonts.family": "Font family",
   "fonts.default": "Default",
   "fonts.monospace": "monospace",
   "fonts.proportional":
-    "This is a proportional font: columns in the editor and the result grid may not line up.",
+    "Proportional font: columns may not line up in the editor and results.",
   "fonts.size.ui": "Interface (toolbar, tabs, dialogs)",
   "fonts.size.sidebar": "Sidebar",
   "fonts.size.editor": "Query editor",
@@ -100,30 +96,26 @@ export const ko: Record<keyof typeof en, string> = {
   "tabs.copyQuery": "쿼리 복사",
   "tabs.queryWhat": "쿼리",
   "tabs.queryName": "쿼리",
-  "tabs.dbPick":
-    "기본 데이터베이스: 데이터베이스 없이 쓴 이름은 여기서 찾습니다",
-  "tabs.dbPickRedis": "이 탭의 명령이 실행되는 데이터베이스",
+  "tabs.dbPick": "데이터베이스를 생략한 이름의 기본 데이터베이스",
+  "tabs.dbPickRedis": "이 탭의 명령을 실행할 데이터베이스",
   "tabs.keepOpen": "열어 두기",
   "tabs.reload": "다시 불러오기",
   "tabs.swapSides": "좌우 바꾸기",
 
   "tabs.renameTitle": "탭 이름 바꾸기",
   "tabs.renameLabel": "탭 이름",
-  "tabs.renameHint": "비워 두면 기본 이름을 씁니다.",
+  "tabs.renameHint": "비우면 기본 이름을 씁니다.",
 
   "tabs.discardTitle": "변경 사항을 버릴까요?",
-  "tabs.discardOne":
-    "이 탭에 적용하지 않은 변경 사항이 있습니다. 닫으면 사라집니다.",
+  "tabs.discardOne": "이 탭에 적용하지 않은 변경 사항이 있습니다. 사라집니다.",
   "tabs.discardMany":
-    "탭 {n}개에 적용하지 않은 변경 사항이 있습니다. 닫으면 사라집니다.",
+    "탭 {n}개에 적용하지 않은 변경 사항이 있습니다. 사라집니다.",
   "tabs.discardClose": "버리고 닫기",
 
   "tabs.keepTitle": "다음에 시작할 때 탭을 다시 열까요?",
-  "tabs.keepMessageOne":
-    "열린 탭 1개를 다음에 DBique를 시작할 때 쿼리 내용과 함께 다시 열 수 있습니다.",
-  "tabs.keepMessage":
-    "열린 탭 {n}개를 다음에 DBique를 시작할 때 쿼리 내용과 함께 다시 열 수 있습니다.",
-  "tabs.keepHint": "설정 › 화면 모양에서 바꿀 수 있습니다.",
+  "tabs.keepMessageOne": "다음 시작 때 이 탭을 쿼리 내용과 함께 다시 열까요?",
+  "tabs.keepMessage": "다음 시작 때 탭 {n}개를 쿼리 내용과 함께 다시 열까요?",
+  "tabs.keepHint": "설정 › 화면 모양에서 바꿉니다.",
   "tabs.keepNever": "앞으로 안 함",
   "tabs.keepNot": "이번에는 안 함",
   "tabs.keepAlways": "항상",
@@ -133,16 +125,15 @@ export const ko: Record<keyof typeof en, string> = {
   "tabs.restoreAsk": "묻기",
   "tabs.restoreNever": "안 함",
   "tabs.restoreHint":
-    "창을 닫을 때 쿼리 내용과 고른 데이터베이스, 패널 탭, 키 탭을 저장해 두었다가 다시 엽니다. 결과와 적용하지 않은 편집은 저장하지 않습니다.",
+    "쿼리 내용과 탭 구성을 저장합니다. 결과와 적용하지 않은 편집은 저장하지 않습니다.",
 
   "fonts.heading": "글꼴",
-  "fonts.hint":
-    "앱 전체에 같은 글꼴을 씁니다. 비워 두면 일반 글자는 기본 UI 글꼴로, 코드는 기본 고정폭 글꼴로 보입니다.",
+  "fonts.hint": "비우면 기본 글꼴을 씁니다.",
   "fonts.family": "글꼴",
   "fonts.default": "기본",
   "fonts.monospace": "고정폭",
   "fonts.proportional":
-    "가변폭 글꼴입니다. 에디터와 결과 표에서 열이 맞지 않을 수 있습니다.",
+    "가변폭 글꼴: 에디터와 결과에서 열이 맞지 않을 수 있습니다.",
   "fonts.size.ui": "기본 UI (툴바, 탭, 대화 상자)",
   "fonts.size.sidebar": "사이드바",
   "fonts.size.editor": "쿼리 에디터",

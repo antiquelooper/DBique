@@ -15,32 +15,29 @@ export const en = {
   "settings.resetDefault": "Reset to default",
 
   "settings.language": "Language",
-  "settings.languageHint":
-    "Server messages and data stay as the database sends them.",
+  "settings.languageHint": "Server messages and data are not translated.",
   "settings.theme": "Theme",
   "settings.themeSystem": "System",
   "settings.themeLight": "Light",
   "settings.themeDark": "Dark",
-  "settings.themeHint": "System follows the OS setting and changes with it.",
+  "settings.themeHint": "System follows the OS.",
 
   // Settings > AI
-  "ai.lead":
-    "Pick what the AI panel uses. Unlike other settings, changes here take effect when you click Save.",
+  "ai.lead": "Applies when you click Save.",
   "ai.provider": "Provider",
   "ai.inUse": "In use",
   "ai.keyStoredShort": "Key stored",
   "ai.signIn": "Sign in",
   "ai.copyCommand": "Copy command",
   "ai.unsaved": "Unsaved changes",
-  "ai.modelsAfterSave":
-    "Save this agent to choose which of its models the AI panel lists.",
+  "ai.modelsAfterSave": "Save to choose its models.",
   "ai.openaiApi": "OpenAI-compatible API",
   "ai.customAcp": "Custom ACP command",
   "ai.customAgent": "Custom agent",
-  "ai.signInCodex": "Sign in once in a terminal with `codex login`.",
-  "ai.signInClaude": "Sign in once in a terminal: run `claude`, then `/login`.",
-  "ai.signInGrok": "Sign in once in a terminal by running `grok`.",
-  "ai.signInOmp": "Sign in once in a terminal with `omp login`.",
+  "ai.signInCodex": "Sign in once with `codex login`.",
+  "ai.signInClaude": "Sign in once: run `claude`, then `/login`.",
+  "ai.signInGrok": "Sign in once by running `grok`.",
+  "ai.signInOmp": "Sign in once with `omp login`.",
   "ai.command": "Command",
   "ai.baseUrl": "Base URL",
   "ai.model": "Model",
@@ -51,10 +48,10 @@ export const en = {
   "ai.keyNone": "No API key stored.",
   "ai.keyRemove": "Remove stored key",
   "ai.agentNote":
-    "Agents run on your machine and sign in through their own CLI. DBique never sees, stores or passes on your login tokens.",
+    "Agents run locally and sign in via their own CLI. DBique never sees, stores or sends your login tokens.",
   "ai.toolsNote":
-    "Agents other than Claude may run their own built-in tools in their empty workspace; DBique switches them to read-only or plan mode when they offer one.",
-  "ai.testTip": "Start the agent or reach the API without sending a prompt",
+    "Non-Claude agents may run built-in tools in an empty workspace. DBique uses their read-only or plan mode when available.",
+  "ai.testTip": "Start the agent or reach the API, no prompt sent",
   "ai.saved": "Settings saved.",
 
   // The AI panel
@@ -65,10 +62,9 @@ export const en = {
   "ai.agentModel": "Model of the AI agent",
   "ai.modelDefault": "Default model",
   "ai.modelLoading": "Loading models…",
-  "ai.noModels": "This agent does not offer a choice of model.",
+  "ai.noModels": "No model choice.",
   "ai.models": "Models",
-  "ai.modelsHint":
-    "Unchecked models stay out of the AI panel's model menu. Models the agent adds in an update show until you uncheck them.",
+  "ai.modelsHint": "Unchecked models are hidden from the model menu.",
   "ai.modelFilter": "Filter models",
   "ai.modelsHideAll": "Hide all",
   "ai.modelsShowAll": "Show all",
@@ -78,18 +74,17 @@ export const en = {
   "ai.showPanel": "Show the AI panel",
   "ai.resizePanel": "Resize AI panel",
   "ai.empty":
-    "Ask about this {engine} database or describe what you need. Nothing runs by itself: insert a query into the editor, or press Run on a query the AI proposes.",
+    "Ask about this {engine} database. Nothing runs by itself: insert a query into the editor, or press Run.",
   "ai.emptyNoConn": "Select a connection to ask for queries.",
   // "Run on <db>, the result is sent to the AI": the database name sits between the two parts.
   "ai.runOnPre": "Run on ",
   "ai.runOnPost": "",
   "ai.defaultDb": "the default database",
   "ai.resultSent": "the result is sent to the AI",
-  "ai.runTip": "Run this query now (it runs once)",
-  "ai.runCancelledTip":
-    "Stopped before it finished. The AI hears of it with your next message.",
+  "ai.runTip": "Run once",
+  "ai.runCancelledTip": "Stopped. The AI is told with your next message.",
   "ai.insert": "Insert",
-  "ai.insertTip": "Replace the editor text (undo brings it back)",
+  "ai.insertTip": "Replace the editor text (undo restores it)",
   "ai.copied": "Copied",
   "ai.generating": "Generating…",
   "ai.compose": "Message to the AI assistant",
@@ -99,11 +94,11 @@ export const en = {
   "ai.send": "Send",
   "ai.sendTip": "Send (Enter)",
   "ai.stop": "Stop",
-  "ai.stopTip": "Stop generating; what came so far stays",
+  "ai.stopTip": "Stop generating",
   "ai.stopped": "Stopped",
   "ai.rejected": "Rejected",
   "ai.rejectedTip":
-    "The answer did not finish, so this query cannot run from here. Insert it to check and run it yourself.",
+    "The answer was cut off. Insert it to check and run it yourself.",
 } as const;
 
 export const ko: Record<keyof typeof en, string> = {
@@ -122,32 +117,28 @@ export const ko: Record<keyof typeof en, string> = {
   "settings.resetDefault": "기본값으로",
 
   "settings.language": "언어",
-  "settings.languageHint":
-    "서버 메시지와 데이터는 번역하지 않고 데이터베이스가 보낸 그대로 보여 줍니다.",
+  "settings.languageHint": "서버 메시지와 데이터는 번역하지 않습니다.",
   "settings.theme": "테마",
   "settings.themeSystem": "시스템",
   "settings.themeLight": "밝게",
   "settings.themeDark": "어둡게",
-  "settings.themeHint": "시스템을 고르면 OS 설정을 따라 자동으로 바뀝니다.",
+  "settings.themeHint": "시스템은 OS 설정을 따릅니다.",
 
-  "ai.lead":
-    "AI 패널에서 쓸 제공자를 고릅니다. 다른 설정과 달리 저장을 눌러야 적용됩니다.",
+  "ai.lead": "저장을 눌러야 적용됩니다.",
   "ai.provider": "제공자",
   "ai.inUse": "사용 중",
   "ai.keyStoredShort": "키 저장됨",
   "ai.signIn": "로그인",
   "ai.copyCommand": "명령 복사",
   "ai.unsaved": "저장하지 않은 변경 사항",
-  "ai.modelsAfterSave":
-    "이 에이전트를 저장하면 AI 패널에 보일 모델을 고를 수 있습니다.",
+  "ai.modelsAfterSave": "저장하면 모델을 고를 수 있습니다.",
   "ai.openaiApi": "OpenAI 호환 API",
   "ai.customAcp": "사용자 지정 ACP 명령",
   "ai.customAgent": "사용자 지정 에이전트",
-  "ai.signInCodex": "터미널에서 `codex login`으로 한 번 로그인하세요.",
-  "ai.signInClaude":
-    "터미널에서 `claude`를 실행하고 `/login`으로 한 번 로그인하세요.",
-  "ai.signInGrok": "터미널에서 `grok`을 실행해 한 번 로그인하세요.",
-  "ai.signInOmp": "터미널에서 `omp login`으로 한 번 로그인하세요.",
+  "ai.signInCodex": "`codex login`으로 한 번 로그인하세요.",
+  "ai.signInClaude": "`claude`를 실행하고 `/login`으로 한 번 로그인하세요.",
+  "ai.signInGrok": "`grok`을 실행해 한 번 로그인하세요.",
+  "ai.signInOmp": "`omp login`으로 한 번 로그인하세요.",
   "ai.command": "명령",
   "ai.baseUrl": "Base URL",
   "ai.model": "모델",
@@ -158,11 +149,10 @@ export const ko: Record<keyof typeof en, string> = {
   "ai.keyNone": "저장된 API 키가 없습니다.",
   "ai.keyRemove": "저장된 키 삭제",
   "ai.agentNote":
-    "에이전트는 이 컴퓨터에서 실행되며 각자의 CLI로 로그인합니다. DBique는 로그인 토큰을 보거나 저장하거나 전달하지 않습니다.",
+    "에이전트는 로컬에서 실행되며 각자의 CLI로 로그인합니다. DBique는 로그인 토큰을 보거나 저장하거나 넘기지 않습니다.",
   "ai.toolsNote":
-    "Claude가 아닌 에이전트는 빈 작업 폴더에서 자체 도구를 실행할 수 있습니다. 에이전트에 읽기 전용 모드나 계획 모드가 있으면 DBique가 그 모드로 전환합니다.",
-  "ai.testTip":
-    "프롬프트를 보내지 않고 에이전트를 시작하거나 API에 연결해 봅니다",
+    "Claude 외 에이전트는 빈 작업 폴더에서 내장 도구를 실행할 수 있습니다. 읽기 전용·계획 모드가 있으면 그 모드를 씁니다.",
+  "ai.testTip": "프롬프트 없이 에이전트 시작 또는 API 연결",
   "ai.saved": "설정을 저장했습니다.",
 
   "ai.panel": "AI 어시스턴트",
@@ -172,10 +162,9 @@ export const ko: Record<keyof typeof en, string> = {
   "ai.agentModel": "AI 에이전트 모델",
   "ai.modelDefault": "기본 모델",
   "ai.modelLoading": "모델을 불러오는 중…",
-  "ai.noModels": "이 에이전트는 모델 선택을 지원하지 않습니다.",
+  "ai.noModels": "선택할 모델이 없습니다.",
   "ai.models": "모델",
-  "ai.modelsHint":
-    "체크를 해제한 모델은 AI 패널의 모델 메뉴에 나오지 않습니다. 에이전트 업데이트로 새로 생긴 모델은 체크를 해제하기 전까지 메뉴에 보입니다.",
+  "ai.modelsHint": "체크를 해제한 모델은 모델 메뉴에서 숨깁니다.",
   "ai.modelFilter": "모델 필터",
   "ai.modelsHideAll": "모두 숨기기",
   "ai.modelsShowAll": "모두 보이기",
@@ -185,18 +174,16 @@ export const ko: Record<keyof typeof en, string> = {
   "ai.showPanel": "AI 패널 보기",
   "ai.resizePanel": "AI 패널 너비 조절",
   "ai.empty":
-    "이 {engine} 데이터베이스에 관한 질문이나 필요한 작업을 적어 보세요. 쿼리는 저절로 실행되지 않습니다. 에디터에 넣거나, AI가 제안한 쿼리에서 실행을 누르세요.",
+    "이 {engine} 데이터베이스에 대해 물어보세요. 쿼리는 저절로 실행되지 않습니다. 에디터에 넣거나 실행을 누르세요.",
   "ai.emptyNoConn": "커넥션을 고르면 쿼리를 요청할 수 있습니다.",
   "ai.runOnPre": "",
   "ai.runOnPost": "에서 실행",
   "ai.defaultDb": "기본 데이터베이스",
   "ai.resultSent": "결과가 AI에 전달됩니다",
-  "ai.runTip": "이 쿼리를 지금 한 번 실행합니다",
-  "ai.runCancelledTip":
-    "끝나기 전에 중지했습니다. 다음 메시지를 보낼 때 AI에게도 알립니다.",
+  "ai.runTip": "한 번 실행",
+  "ai.runCancelledTip": "중지했습니다. 다음 메시지에서 AI에 알립니다.",
   "ai.insert": "넣기",
-  "ai.insertTip":
-    "에디터 내용을 이 쿼리로 바꿉니다. 실행 취소하면 되돌아옵니다",
+  "ai.insertTip": "에디터 내용을 바꿉니다 (실행 취소로 복원)",
   "ai.copied": "복사됨",
   "ai.generating": "생성 중…",
   "ai.compose": "AI 어시스턴트에게 보낼 메시지",
@@ -206,9 +193,9 @@ export const ko: Record<keyof typeof en, string> = {
   "ai.send": "보내기",
   "ai.sendTip": "보내기 (Enter)",
   "ai.stop": "중지",
-  "ai.stopTip": "생성을 멈춥니다. 지금까지 받은 답변은 그대로 남습니다",
+  "ai.stopTip": "생성 중지",
   "ai.stopped": "중지됨",
   "ai.rejected": "실행 불가",
   "ai.rejectedTip":
-    "답변이 중간에 끊겨 여기서는 이 쿼리를 실행할 수 없습니다. 에디터에 넣어 확인한 뒤 직접 실행하세요.",
+    "답변이 끊겼습니다. 에디터에 넣어 확인한 뒤 직접 실행하세요.",
 };

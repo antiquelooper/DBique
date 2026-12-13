@@ -1,28 +1,27 @@
 // Running queries and showing their results.
 export const en = {
   "run.run": "Run",
-  "run.runTip": "Run the statement under the cursor, or the selection",
+  "run.runTip": "Run the statement at the cursor, or the selection",
   "run.runAll": "Run all",
   "run.explain": "Explain current",
   "run.continueOnError": "Continue on errors",
   "run.stop": "Stop",
   "run.stopTip": "Stop the running query",
-  "run.explainOne": "Select a single statement to explain.",
+  "run.explainOne": "Select one statement to explain.",
   "run.explainNo":
-    "Only SELECT, INSERT, UPDATE, DELETE, REPLACE and similar statements can be explained.",
-  "run.formatFailed": "The query was left as it is: {error}",
+    "Only SELECT, INSERT, UPDATE, DELETE and REPLACE can be explained.",
+  "run.formatFailed": "Not formatted: {error}",
   "run.formatDelimiter":
-    "Text with DELIMITER lines cannot be formatted. Select the statements between them and format those.",
+    "Cannot format text with DELIMITER lines. Select the statements between them.",
 
   "run.discardTitle": "Discard changes?",
-  "run.discardMessage":
-    "This tab has changes that were not applied. They will be lost.",
+  "run.discardMessage": "This tab has unapplied changes. They will be lost.",
   "run.discardRun": "Discard and run",
   "run.discardPage": "Discard and continue",
   "run.discardSwitch": "Discard and switch",
 
-  "run.hint": "Press {keys} to run the query, or the selected part of it.",
-  "run.hintButton": "Click Run to run the query, or the selected part of it.",
+  "run.hint": "Press {keys} to run the query or the selection.",
+  "run.hintButton": "Click Run to run the query or the selection.",
   "run.running": "Running…",
   "run.ready": "Ready",
   "run.failed": "Failed",
@@ -39,16 +38,15 @@ export const en = {
   "run.truncated": "Truncated: only the first {n} rows are shown",
   "run.editable": "Editable",
   "run.editableTip":
-    "Double-click a cell to change it; Delete marks the selected rows. Nothing is saved until you apply.",
+    "Double-click a cell to edit; Delete marks rows. Nothing is saved until you apply.",
   "run.readOnly": "Read-only",
-  "run.connReadOnly":
-    "The connection is read-only, so its results cannot be edited",
+  "run.connReadOnly": "Read-only connection: results cannot be edited",
   "run.statements": "{n} statements",
   "run.statementsOne": "1 statement",
   "run.failedN": "{n} failed",
   "run.rolledBack": "Transaction rolled back",
   "run.rolledBackNote":
-    "A transaction was still open, so it was rolled back and its changes were not saved. Nothing carries over from one run to the next: run BEGIN through COMMIT together to keep them.",
+    "An open transaction was rolled back; its changes were not saved. Run BEGIN through COMMIT together to keep them.",
 
   "run.results": "Results",
   "run.resultN": "Result {n}",
@@ -65,41 +63,38 @@ export const en = {
   "run.noRowsHere": "No rows on this page",
   "run.total": "{n} rows in all",
   "run.count": "Count",
-  "run.countTip": "Count all rows of the statement (gives up after 30 seconds)",
+  "run.countTip": "Count all rows (stops after 30 seconds)",
   "run.counting": "Counting…",
   "run.pageSize": "Rows per page",
   "run.resizeResults": "Resize results",
   "run.sessionBound":
-    "Paging, Count and Export are off: this result needs the script's own session (variables, temporary tables, prepared statements), which a new request would not have.",
+    "Paging, Count and Export are off: this result needs the script's session (variables, temporary tables, prepared statements).",
   "run.defaultDb": "(default)",
 } as const;
 
 export const ko: Record<keyof typeof en, string> = {
   "run.run": "실행",
-  "run.runTip": "커서가 있는 문장이나 선택한 부분을 실행합니다",
+  "run.runTip": "커서의 문장 또는 선택 부분 실행",
   "run.runAll": "모두 실행",
   "run.explain": "현재 문장 EXPLAIN",
   "run.continueOnError": "오류가 나도 계속",
   "run.stop": "중지",
-  "run.stopTip": "실행 중인 쿼리를 중지합니다",
-  "run.explainOne": "EXPLAIN할 문장 하나만 선택하세요.",
+  "run.stopTip": "실행 중인 쿼리 중지",
+  "run.explainOne": "EXPLAIN할 문장 하나를 선택하세요.",
   "run.explainNo":
-    "SELECT, INSERT, UPDATE, DELETE, REPLACE 같은 문장만 EXPLAIN할 수 있습니다.",
-  "run.formatFailed": "정렬하지 못해 쿼리를 그대로 두었습니다: {error}",
+    "SELECT, INSERT, UPDATE, DELETE, REPLACE만 EXPLAIN할 수 있습니다.",
+  "run.formatFailed": "정렬하지 못했습니다: {error}",
   "run.formatDelimiter":
-    "DELIMITER 줄이 있으면 정렬할 수 없습니다. DELIMITER 줄 사이의 문장만 선택해서 정렬하세요.",
+    "DELIMITER 줄이 있으면 정렬할 수 없습니다. 그 사이의 문장만 선택하세요.",
 
   "run.discardTitle": "변경 사항을 버릴까요?",
-  "run.discardMessage":
-    "이 탭에 적용하지 않은 변경 사항이 있습니다. 계속하면 변경 사항이 사라집니다.",
+  "run.discardMessage": "적용하지 않은 변경 사항이 있습니다. 사라집니다.",
   "run.discardRun": "버리고 실행",
   "run.discardPage": "버리고 계속",
   "run.discardSwitch": "버리고 이동",
 
-  "run.hint":
-    "{keys} 키로 쿼리를 실행합니다. 일부를 선택하면 그 부분만 실행합니다.",
-  "run.hintButton":
-    "실행 버튼을 누르면 쿼리를 실행합니다. 일부를 선택하면 그 부분만 실행합니다.",
+  "run.hint": "{keys}: 쿼리 또는 선택 부분 실행",
+  "run.hintButton": "실행을 눌러 쿼리 또는 선택 부분을 실행하세요.",
   "run.running": "실행 중…",
   "run.ready": "준비됨",
   "run.failed": "실패",
@@ -116,7 +111,7 @@ export const ko: Record<keyof typeof en, string> = {
   "run.truncated": "결과가 많아 처음 {n}행만 보여 줍니다",
   "run.editable": "편집 가능",
   "run.editableTip":
-    "셀을 더블클릭해 값을 고치고, Delete 키로 선택한 행을 삭제할 행으로 표시합니다. 적용하기 전에는 아무것도 저장되지 않습니다.",
+    "셀을 더블클릭해 수정하고, Delete로 행을 표시합니다. 적용하기 전에는 저장되지 않습니다.",
   "run.readOnly": "읽기 전용",
   "run.connReadOnly": "읽기 전용 커넥션이라 결과를 편집할 수 없습니다",
   "run.statements": "문장 {n}개",
@@ -124,7 +119,7 @@ export const ko: Record<keyof typeof en, string> = {
   "run.failedN": "{n}개 실패",
   "run.rolledBack": "트랜잭션 롤백됨",
   "run.rolledBackNote":
-    "열린 채 남은 트랜잭션을 롤백해서 그 변경은 저장되지 않았습니다. 실행과 실행 사이에는 아무것도 이어지지 않으므로, 변경을 남기려면 BEGIN부터 COMMIT까지 한 번에 실행하세요.",
+    "열린 트랜잭션을 롤백했습니다. 변경은 저장되지 않았습니다. 남기려면 BEGIN부터 COMMIT까지 한 번에 실행하세요.",
 
   "run.results": "결과",
   "run.resultN": "결과 {n}",
@@ -141,11 +136,11 @@ export const ko: Record<keyof typeof en, string> = {
   "run.noRowsHere": "이 페이지에는 행이 없습니다",
   "run.total": "전체 {n}행",
   "run.count": "개수 세기",
-  "run.countTip": "이 문장의 전체 행 수를 셉니다 (30초가 넘으면 중단합니다)",
+  "run.countTip": "전체 행 수 세기 (30초 후 중단)",
   "run.counting": "세는 중…",
   "run.pageSize": "페이지당 행 수",
   "run.resizeResults": "결과 영역 높이 조절",
   "run.sessionBound":
-    "이 결과는 스크립트 자체의 세션(변수, 임시 테이블, 준비된 문장)이 필요해서 페이지 이동, 개수 세기, 내보내기를 쓸 수 없습니다.",
+    "페이지 이동, 개수 세기, 내보내기를 쓸 수 없습니다. 이 결과에는 스크립트의 세션(변수, 임시 테이블, 준비된 문장)이 필요합니다.",
   "run.defaultDb": "(기본)",
 };

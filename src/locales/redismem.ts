@@ -3,11 +3,10 @@ export const en = {
   "redismem.menu": "Memory analysis…",
   "redismem.title": "Memory · db{db}",
   "redismem.intro":
-    "Samples keys with SCAN (never KEYS) and measures each with MEMORY USAGE. It reads only; sizes of a sample are estimates for the whole database.",
+    "Samples keys with SCAN and MEMORY USAGE. Read-only; totals are estimates.",
   "redismem.sample": "Keys to sample",
   "redismem.sampleHint": "{total} keys in db{db}: sampling {count} of them.",
-  "redismem.sampleAll":
-    "{total} keys in db{db}: the whole database is scanned.",
+  "redismem.sampleAll": "{total} keys in db{db}: all are scanned.",
   "redismem.start": "Analyze",
   "redismem.restart": "Analyze again",
   "redismem.stop": "Stop",
@@ -15,7 +14,7 @@ export const en = {
   "redismem.progress": "{scanned} of {total} keys measured ({bytes})",
   "redismem.prodTitle": "Analyze a production server?",
   "redismem.prodMessage":
-    "“{name}” is marked as production. The analysis runs SCAN and MEMORY USAGE for up to {count} keys, which adds load to the server. Stop it any time.",
+    "“{name}” is a production connection. SCAN and MEMORY USAGE on up to {count} keys add load to the server.",
   "redismem.prodConfirm": "Analyze",
   "redismem.summary": "Summary",
   "redismem.keys": "Keys measured",
@@ -23,16 +22,14 @@ export const en = {
   "redismem.sampledBytes": "Memory of those keys",
   "redismem.estimated": "Estimated for the database",
   "redismem.usedMemory": "Server used_memory (all databases)",
-  "redismem.noteSample":
-    "A sample of the database: the estimate scales the sampled size to all {total} keys.",
+  "redismem.noteSample": "Sampled; the estimate scales to all {total} keys.",
   "redismem.noteComplete": "The whole database was scanned.",
-  "redismem.noteCancelled": "Stopped early: figures cover the keys measured.",
+  "redismem.noteCancelled": "Stopped early; figures cover the keys measured.",
   "redismem.top": "Biggest keys",
   "redismem.topHint": "Double-click a key to open it.",
   "redismem.prefixes": "Prefixes",
   "redismem.depth": "Depth {n}",
-  "redismem.prefixesCut":
-    "Only the biggest prefixes are listed; the rest still count in the totals above.",
+  "redismem.prefixesCut": "Biggest prefixes only; the totals include the rest.",
   "redismem.types": "Types",
   "redismem.colKey": "Key",
   "redismem.colType": "Type",
@@ -54,11 +51,10 @@ export const ko: Record<keyof typeof en, string> = {
   "redismem.menu": "메모리 분석…",
   "redismem.title": "메모리 · db{db}",
   "redismem.intro":
-    "KEYS 대신 SCAN으로 키 표본을 뽑고 MEMORY USAGE로 키마다 크기를 잽니다. 데이터는 읽기만 하며, 표본으로 잰 크기로 DB 전체 크기를 추정합니다.",
+    "SCAN과 MEMORY USAGE로 키를 표본 측정합니다. 읽기 전용이며 합계는 추정치입니다.",
   "redismem.sample": "표본 키 수",
-  "redismem.sampleHint":
-    "db{db}에 키가 {total}개 있습니다. 그중 {count}개를 표본으로 잽니다.",
-  "redismem.sampleAll": "db{db}에 키가 {total}개 있습니다. DB 전체를 훑습니다.",
+  "redismem.sampleHint": "db{db}의 키 {total}개 중 {count}개를 측정합니다.",
+  "redismem.sampleAll": "db{db}의 키 {total}개를 모두 훑습니다.",
   "redismem.start": "분석",
   "redismem.restart": "다시 분석",
   "redismem.stop": "중지",
@@ -66,7 +62,7 @@ export const ko: Record<keyof typeof en, string> = {
   "redismem.progress": "키 {total}개 중 {scanned}개 측정 ({bytes})",
   "redismem.prodTitle": "운영 서버를 분석할까요?",
   "redismem.prodMessage":
-    "“{name}”은(는) 운영 커넥션입니다. 분석하는 동안 키 최대 {count}개에 SCAN과 MEMORY USAGE를 실행하므로 서버에 부하가 생깁니다. 언제든 중지할 수 있습니다.",
+    "“{name}”은(는) 운영 커넥션입니다. 키 최대 {count}개에 SCAN과 MEMORY USAGE를 실행해 서버에 부하가 생깁니다.",
   "redismem.prodConfirm": "분석",
   "redismem.summary": "요약",
   "redismem.keys": "측정한 키",
@@ -75,16 +71,15 @@ export const ko: Record<keyof typeof en, string> = {
   "redismem.estimated": "DB 전체 추정치",
   "redismem.usedMemory": "서버 used_memory (모든 DB)",
   "redismem.noteSample":
-    "표본으로 잰 결과입니다. 추정치는 표본 크기를 전체 키 {total}개 기준으로 환산한 값입니다.",
+    "표본 측정입니다. 추정치는 전체 키 {total}개로 환산한 값입니다.",
   "redismem.noteComplete": "DB 전체를 훑었습니다.",
-  "redismem.noteCancelled":
-    "중간에 중지했습니다. 수치에는 측정을 마친 키만 들어 있습니다.",
+  "redismem.noteCancelled": "중간에 중지했습니다. 측정한 키만 집계했습니다.",
   "redismem.top": "가장 큰 키",
   "redismem.topHint": "키를 더블클릭하면 엽니다.",
   "redismem.prefixes": "접두사",
   "redismem.depth": "깊이 {n}",
   "redismem.prefixesCut":
-    "큰 접두사만 보여 줍니다. 나머지 접두사도 위 합계에는 포함됩니다.",
+    "큰 접두사만 보여 줍니다. 합계에는 나머지도 포함됩니다.",
   "redismem.types": "타입",
   "redismem.colKey": "키",
   "redismem.colType": "타입",

@@ -19,7 +19,7 @@ export const en = {
   "shell.deleteConnMessage": "Delete “{name}” and its stored password?",
   "shell.deleteFolderTitle": "Delete folder",
   "shell.deleteFolderMessage":
-    "Delete the folder “{name}”? Only empty folders can be deleted.",
+    "Delete “{name}”? Only empty folders can be deleted.",
 
   "shell.dumpBusy": "Dumping “{name}”…",
   "shell.dumpFailed": "Dump of “{name}” failed",
@@ -46,11 +46,10 @@ export const en = {
 
   // Connection tree
   "tree.noConnections": "No connections yet",
-  "tree.noConnectionsHint":
-    "Add a database to browse its tables and run queries.",
+  "tree.noConnectionsHint": "Add a database to get started.",
   "tree.openInTab": "Open in tab",
-  "tree.keyHint": "Click to preview, double-click to keep it open",
-  "tree.leafHint": "Double-click to open (runs a read-only query)",
+  "tree.keyHint": "Click to preview, double-click to keep open",
+  "tree.leafHint": "Double-click to open (read-only query)",
   "tree.copyName": "Copy name",
   "tree.dump": "Dump…",
   "tree.restore": "Restore…",
@@ -68,28 +67,26 @@ export const en = {
   "tree.duplicateName": "{name} (copy)",
   "tree.empty": "Empty",
   "tree.open": "Open {name}",
-  "tree.openQuery": "Open {name} (runs a read-only query)",
+  "tree.openQuery": "Open {name} (read-only query)",
   "tree.filter": "Filter the tree",
   "tree.filterPlaceholder": "Filter by name",
-  "tree.filterTip":
-    "Shows folders, connections, databases, tables and collections whose name contains the text, among what has been loaded. Esc clears it and goes back to the tree.",
+  "tree.filterTip": "Matches loaded names only. Esc clears.",
   "tree.noMatches": "No matches",
 
   // Redis key browser
   "tree.createKey": "Create a key in db{db}",
   "tree.newKey": "New key",
   "tree.reveal": "Reveal keys from commands",
-  "tree.revealTip":
-    "Reveal keys from commands: when a command in a query tab, or the key tab you show, uses a key in this database, expand the tree to it and select it",
+  "tree.revealTip": "Select the key a command or key tab uses",
   "tree.noKeys": "No keys",
   "tree.noKeysMatch": "No matching keys",
-  "tree.keyLimit": "Showing the first {n} keys; search to narrow down",
+  "tree.keyLimit": "Showing the first {n} keys. Search to narrow down",
   "tree.keyBudget":
-    "The scan took too long and stopped; showing the keys found so far. Search to narrow down",
+    "Scan stopped early; showing keys found so far. Search to narrow down",
   "tree.search": "Search keys",
   "tree.searchPlaceholder": "Search keys (Enter)",
   "tree.searchTip":
-    "Substring, or a glob like user:*. Enter searches, Esc clears.",
+    "Substring or glob like user:*. Enter searches, Esc clears.",
   "tree.clearSearch": "Clear search",
   "tree.collapseAll": "Collapse all",
 } as const;
@@ -108,8 +105,7 @@ export const ko: Record<keyof typeof en, string> = {
   "shell.settings": "설정",
   "shell.help": "도움말",
   "shell.resizeSidebar": "사이드바 너비 조절",
-  "shell.splitterTip":
-    "드래그하면 크기를 바꾸고, 더블클릭하면 원래 크기로 돌아갑니다",
+  "shell.splitterTip": "드래그로 크기 조절, 더블클릭으로 초기화",
 
   "shell.deleteConnTitle": "커넥션 삭제",
   "shell.deleteConnMessage": "“{name}” 커넥션과 저장된 비밀번호를 삭제할까요?",
@@ -143,11 +139,10 @@ export const ko: Record<keyof typeof en, string> = {
   "shell.updateNotes": "변경 내역",
 
   "tree.noConnections": "아직 커넥션이 없습니다",
-  "tree.noConnectionsHint":
-    "데이터베이스를 추가하면 테이블을 둘러보고 쿼리를 실행할 수 있습니다.",
+  "tree.noConnectionsHint": "데이터베이스를 추가해 시작하세요.",
   "tree.openInTab": "탭에서 열기",
-  "tree.keyHint": "클릭하면 미리 보고, 더블클릭하면 탭을 계속 열어 둡니다",
-  "tree.leafHint": "더블클릭하면 엽니다 (읽기 전용 쿼리 실행)",
+  "tree.keyHint": "클릭하면 미리 보기, 더블클릭하면 탭 유지",
+  "tree.leafHint": "더블클릭해서 열기 (읽기 전용 쿼리)",
   "tree.copyName": "이름 복사",
   "tree.dump": "덤프…",
   "tree.restore": "복원…",
@@ -165,27 +160,25 @@ export const ko: Record<keyof typeof en, string> = {
   "tree.duplicateName": "{name} (복사본)",
   "tree.empty": "비어 있음",
   "tree.open": "{name} 열기",
-  "tree.openQuery": "{name} 열기 (읽기 전용 쿼리 실행)",
+  "tree.openQuery": "{name} 열기 (읽기 전용 쿼리)",
   "tree.filter": "트리 필터",
   "tree.filterPlaceholder": "이름으로 필터링",
-  "tree.filterTip":
-    "이미 불러온 항목 중 이름에 입력한 글자가 들어간 폴더, 커넥션, 데이터베이스, 테이블, 컬렉션을 보여 줍니다. Esc를 누르면 필터를 지우고 트리로 돌아갑니다.",
+  "tree.filterTip": "불러온 이름만 찾습니다. Esc로 지웁니다.",
   "tree.noMatches": "일치하는 항목이 없습니다",
 
   "tree.createKey": "db{db}에 키 만들기",
   "tree.newKey": "새 키",
   "tree.reveal": "명령에 쓰인 키 따라가기",
-  "tree.revealTip":
-    "명령에 쓰인 키 따라가기: 쿼리 탭의 명령이나 지금 보는 키 탭이 이 데이터베이스의 키를 쓰면 트리를 그 키까지 펼쳐 선택합니다",
+  "tree.revealTip": "명령이나 키 탭이 쓰는 키를 트리에서 선택합니다",
   "tree.noKeys": "키가 없습니다",
   "tree.noKeysMatch": "일치하는 키가 없습니다",
-  "tree.keyLimit": "키를 처음 {n}개만 보여 줍니다. 검색해서 범위를 좁혀 보세요",
+  "tree.keyLimit": "처음 {n}개만 보여 줍니다. 검색해서 좁혀 보세요",
   "tree.keyBudget":
-    "스캔이 오래 걸려 중단했습니다. 지금까지 찾은 키만 보여 줍니다. 검색해서 범위를 좁혀 보세요",
+    "스캔을 중단했습니다. 지금까지 찾은 키만 보여 줍니다. 검색해서 좁혀 보세요",
   "tree.search": "키 검색",
   "tree.searchPlaceholder": "키 검색 (Enter)",
   "tree.searchTip":
-    "부분 문자열이나 user:* 같은 glob 패턴으로 찾습니다. Enter로 검색하고 Esc로 지웁니다.",
+    "부분 문자열 또는 user:* 같은 glob. Enter 검색, Esc 지우기.",
   "tree.clearSearch": "검색 지우기",
   "tree.collapseAll": "모두 접기",
 };

@@ -23,26 +23,24 @@ export const en = {
   "keymap.scope": "Shortcuts for",
   "keymap.scopeCommon": "Common",
   "keymap.hint":
-    "Click a shortcut, then press the new keys. Esc cancels, Backspace removes the shortcut. Changes apply at once.",
+    "Click a shortcut, then press new keys. Esc cancels, Backspace removes it.",
   "keymap.hintCommon":
-    "These work in every tab. Inside an engine's tabs, that engine's own shortcut wins when both use the same keys.",
-  "keymap.hintEngine":
-    "These work in {engine} tabs and win over a Common shortcut that uses the same keys.",
+    "Work in every tab. An engine's shortcut wins on a clash.",
+  "keymap.hintEngine": "Work in {engine} tabs and win over Common on a clash.",
   "keymap.hintRedis":
-    "These work in the Redis CLI input and win over a Common shortcut that uses the same keys.",
+    "Work in the Redis CLI input and win over Common on a clash.",
   "keymap.press": "Press keys…",
   "keymap.unassigned": "Unassigned",
-  "keymap.change": "Change the shortcut: click, then press the new keys",
+  "keymap.change": "Click, then press new keys",
   "keymap.reset": "Reset",
   "keymap.resetTip": "Back to the default ({keys})",
   "keymap.resetScope": "Reset {scope}",
   "keymap.resetAll": "Reset all shortcuts",
 
-  "keymap.reserved":
-    "{keys} is reserved by the system or the web view and cannot be used.",
+  "keymap.reserved": "{keys} is reserved by the system and cannot be used.",
   "keymap.needsModifier":
-    "{keys} would trigger while you type. Add Ctrl or Alt (Cmd or Option on macOS), or use an F key.",
-  "keymap.unusable": "That key cannot be used in a shortcut.",
+    "{keys} would trigger while typing. Add Ctrl or Alt (Cmd or Option on macOS), or use an F key.",
+  "keymap.unusable": "That key cannot be used.",
   "keymap.conflictSame": "{keys} is already used by {others}.",
   "keymap.conflictOver":
     "{keys} is also used by {others}. The {engine} shortcut wins in {engine} tabs.",
@@ -80,26 +78,25 @@ export const ko: Record<keyof typeof en, string> = {
   "keymap.scope": "단축키 대상",
   "keymap.scopeCommon": "공통",
   "keymap.hint":
-    "단축키를 클릭한 다음 새 키를 누르세요. Esc를 누르면 취소하고, Backspace를 누르면 단축키를 지웁니다. 바꾸면 바로 적용됩니다.",
+    "단축키를 클릭하고 새 키를 누르세요. Esc는 취소, Backspace는 삭제입니다.",
   "keymap.hintCommon":
-    "모든 탭에서 동작합니다. 엔진 탭에서 같은 키를 쓰는 엔진 단축키가 있으면 그쪽이 우선합니다.",
+    "모든 탭에서 동작합니다. 키가 겹치면 엔진 단축키가 우선합니다.",
   "keymap.hintEngine":
-    "{engine} 탭에서 동작하며, 같은 키를 쓰는 공통 단축키보다 우선합니다.",
+    "{engine} 탭에서 동작하며 키가 겹치면 공통보다 우선합니다.",
   "keymap.hintRedis":
-    "Redis CLI 입력 줄에서 동작하며, 같은 키를 쓰는 공통 단축키보다 우선합니다.",
+    "Redis CLI 입력 줄에서 동작하며 키가 겹치면 공통보다 우선합니다.",
   "keymap.press": "키를 누르세요…",
   "keymap.unassigned": "지정 안 됨",
-  "keymap.change": "클릭한 다음 새 키를 눌러 단축키를 바꿉니다",
+  "keymap.change": "클릭하고 새 키를 누르세요",
   "keymap.reset": "초기화",
   "keymap.resetTip": "기본값({keys})으로 되돌리기",
   "keymap.resetScope": "{scope} 초기화",
   "keymap.resetAll": "모든 단축키 초기화",
 
-  "keymap.reserved":
-    "{keys}은(는) 시스템이나 웹뷰가 쓰는 키라 사용할 수 없습니다.",
+  "keymap.reserved": "{keys}은(는) 시스템이 쓰는 키라 사용할 수 없습니다.",
   "keymap.needsModifier":
-    "{keys}만으로는 글자를 입력할 때도 실행됩니다. Ctrl이나 Alt(macOS는 Cmd나 Option)를 함께 누르거나 F 키를 쓰세요.",
-  "keymap.unusable": "단축키에 쓸 수 없는 키입니다.",
+    "{keys}만으로는 글자 입력 때도 실행됩니다. Ctrl이나 Alt(macOS는 Cmd나 Option)를 함께 누르거나 F 키를 쓰세요.",
+  "keymap.unusable": "쓸 수 없는 키입니다.",
   "keymap.conflictSame": "{keys}은(는) 이미 {others}에 지정되어 있습니다.",
   "keymap.conflictOver":
     "{keys}은(는) {others}에도 지정되어 있습니다. {engine} 탭에서는 {engine} 단축키가 우선합니다.",
