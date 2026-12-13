@@ -1288,10 +1288,17 @@ export function Workspace({
     const entry = tabEntry(t);
     return entry ? [{ tab: t, ...entry }] : [];
   });
+  // Two connections of one engine (a copied connection) share an icon, so once query tabs span
+  // several connections each says which one it is.
+  const connPrefix =
+    new Set(state.tabs.flatMap((t) => (t.kind === "query" ? [t.connId] : [])))
+      .size > 1;
   const apart = tellApart(
     entries.map((e) => ({
       id: e.tab.id,
-      name: e.name,
+      // The prefix already tells connections apart, so only the database is left to tell.
+      name:
+        connPrefix && e.tab.kind === "query" ? `${e.conn}\0${e.name}` : e.name,
       conn: e.conn,
       db: e.db,
     })),
@@ -1336,6 +1343,9 @@ export function Workspace({
                   onClose={() => closeTab(t.id)}
                   onMenu={(x, y) => setTabMenu({ x, y, id: t.id })}
                 >
+                  {connPrefix && t.kind === "query" && (
+                    <span className="tab-conn">{entry.conn} ·</span>
+                  )}
                   {entry.label}
                   {meta && <span className="tab-meta">{meta}</span>}
                 </StripTab>

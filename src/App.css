@@ -974,6 +974,19 @@ input[type="checkbox"].switch:checked::after {
   font-weight: 400;
 }
 
+/* Room for the connection's first word before the strip starts scrolling. */
+.tab:has(.tab-conn) {
+  min-width: calc(var(--fs) * 15);
+}
+
+.tab-conn {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+}
+
 .tab-meta {
   /* Shrinks long before the key name does. */
   flex: 0 1000 auto;
