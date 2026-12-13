@@ -5593,3 +5593,14 @@ button.editor-chip:hover:not(:disabled) {
   stroke: currentColor;
   stroke-width: 1;
 }
+
+/* The card's actions read at a glance, a size up from the 16px icons elsewhere. */
+.editor-actions .icon-btn {
+  width: calc(var(--fs) * 30 / 13);
+  height: calc(var(--fs) * 30 / 13);
+}
+
+.editor-actions .icon-btn > svg {
+  width: calc(var(--fs) * 18 / 13);
+  height: calc(var(--fs) * 18 / 13);
+}
