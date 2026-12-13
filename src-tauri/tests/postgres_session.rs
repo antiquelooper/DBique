@@ -10,6 +10,8 @@ use dbique_lib::db::mysql::exec::{Runs, ScriptOptions, ScriptResult, Status};
 use dbique_lib::db::postgres::Db;
 use dbique_lib::db::postgres::exec::{Ran, cancel, count_rows_with, run_with};
 use dbique_lib::db::postgres::session::Setup;
+use dbique_lib::db::postgres::tools::transfer::export_query;
+use dbique_lib::db::result_export::ResultFormat;
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::store::{Connection, Kind};
 use serde_json::{Value, json};
@@ -312,6 +314,42 @@ async fn a_schema_goes_first_in_the_search_path_for_the_run() {
         )
         .await;
     assert_eq!(first(&ran.script, 0), json!(7));
+    ctx.done().await;
+}
+
+#[tokio::test]
+async fn exporting_a_result_reads_the_schema_the_tab_ran_with() {
+    let Some(ctx) = Ctx::new("export", false).await else {
+        return;
+    };
+    let s = &ctx.schema;
+    ctx.run(
+        &[
+            &format!("CREATE TABLE {s}.pick (id int)"),
+            &format!("INSERT INTO {s}.pick VALUES (7), (8)"),
+        ],
+        None,
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pick.csv");
+    let job = ctx.runs.start("export");
+    let query = "SELECT id FROM pick ORDER BY id";
+    let (pg, csv) = (ctx.pg(), ResultFormat::Csv);
+    let report = export_query(pg, Some(DATABASE), Some(s), query, csv, &path, 100, &job)
+        .await
+        .unwrap();
+    assert_eq!(report.rows, 2);
+    assert_eq!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("\r\n", "\n"),
+        "id\n7\n8\n"
+    );
+    // Without it the bare name is not found, as in a tab with no schema.
+    let bare = export_query(pg, Some(DATABASE), None, query, csv, &path, 100, &job).await;
+    assert!(bare.is_err());
+    drop(job);
     ctx.done().await;
 }
 

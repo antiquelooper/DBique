@@ -2021,6 +2021,7 @@ const QueryPane = memo(function QueryPane({
             conn={conn}
             db={db}
             host={host}
+            inTransaction={held}
             editing={editing}
             readOnly={
               support && "readOnly" in support ? support.readOnly : undefined
@@ -2092,6 +2093,7 @@ function ResultArea({
   conn,
   db,
   host,
+  inTransaction,
   editing,
   readOnly,
   onShow,
@@ -2103,6 +2105,8 @@ function ResultArea({
   conn: Connection;
   db?: string;
   host: Host;
+  /** A transaction is open on the tab's kept session: its uncommitted rows are visible there only. */
+  inTransaction: boolean;
   /** Present when the result can be edited in place. */
   editing: Editing | null;
   /** Why the shown result cannot be edited. */
@@ -2227,11 +2231,13 @@ function ResultArea({
           grid?.({ ...at, conn, db: origin.db, query, result, host }) ?? [],
         )
       }
-      // Export reruns the statement through MySQL's or MongoDB's exporter; SQLite and PostgreSQL have none.
+      // Export reruns the statement through the engine's exporter; SQLite has none.
+      // Nor while a kept session holds a transaction: the export reads on another connection,
+      // which does not see what the transaction changed.
       source={
-        conn.kind === "sqlite" || conn.kind === "postgres" || set.sessionBound
+        conn.kind === "sqlite" || set.sessionBound || inTransaction
           ? undefined
-          : { conn, db: origin.db, query, host }
+          : { conn, db: origin.db, schema: set.schema, query, host }
       }
     />
   );

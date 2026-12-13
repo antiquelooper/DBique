@@ -461,6 +461,11 @@ pub fn run() {
             commands::postgres_roles::postgres_extensions,
             commands::postgres_roles::postgres_create_extension,
             commands::postgres_roles::postgres_drop_extension,
+            // PostgreSQL transfer
+            commands::postgres_transfer::postgres_export_table,
+            commands::postgres_transfer::postgres_export_query,
+            commands::postgres_transfer::postgres_import_pick,
+            commands::postgres_transfer::postgres_import_run,
             // PostgreSQL result tools
             commands::postgres_edit::postgres_table_keys,
             commands::postgres_edit::postgres_row_sql,

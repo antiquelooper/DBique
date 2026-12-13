@@ -10,6 +10,7 @@ pub mod postgres_roles;
 pub mod postgres_server;
 pub mod postgres_session;
 pub mod postgres_table;
+pub mod postgres_transfer;
 pub mod redis_cli;
 pub mod redis_mem;
 pub mod redis_tools;

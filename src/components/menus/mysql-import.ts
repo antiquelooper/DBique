@@ -16,15 +16,21 @@ const DELIMITER_NAME: Record<string, TextKey> = {
 /**
  * Import CSV…: the backend opens the file dialog and reads the head of the file,
  * the user maps its columns and confirms, then the backend inserts in one transaction.
+ * `schema` is PostgreSQL's: it names the table (`schema.table`) and picks that engine's commands.
  */
 export async function importCsv(
   conn: Connection,
   db: string,
   table: string,
   host: Host,
+  schema?: string,
 ) {
-  const pick = await api.mysqlImportPick(conn.id, db, table);
+  const pick =
+    schema === undefined
+      ? await api.mysqlImportPick(conn.id, db, table)
+      : await api.postgresImportPick(conn.id, db, schema, table);
   if (!pick) return;
+  const name = `${schema ?? db}.${table}`;
   const names = pick.columns.map((c) => c.name);
   // Header names that match table columns map by name; with no match at all, by position.
   const named = pick.header.some((h) => matchColumn(names, h) !== undefined);
@@ -97,10 +103,12 @@ export async function importCsv(
 
   const ok = await confirmAction(host, conn, {
     title: t("menus.importConfirmTitle"),
-    message: t("menus.importConfirmText", {
-      file: pick.fileName,
-      name: `${db}.${table}`,
-    }),
+    message: t(
+      schema === undefined
+        ? "menus.importConfirmText"
+        : "pgtransfer.importConfirmText",
+      { file: pick.fileName, name },
+    ),
     confirmLabel: t("menus.importConfirm"),
     danger: false,
   });
@@ -110,19 +118,31 @@ export async function importCsv(
     t("menus.importing", { file: pick.fileName }),
     t("menus.importFailed"),
     async () => {
-      const report = await api.mysqlImportRun(
-        conn.id,
-        requestId,
-        db,
-        table,
-        pick.token,
-        {
-          delimiter: pick.delimiter,
-          hasHeader: values.hasHeader === "true",
-          mapping,
-          emptyAsNull: values.emptyAsNull === "true",
-        },
-      );
+      const options = {
+        delimiter: pick.delimiter,
+        hasHeader: values.hasHeader === "true",
+        mapping,
+        emptyAsNull: values.emptyAsNull === "true",
+      };
+      const report =
+        schema === undefined
+          ? await api.mysqlImportRun(
+              conn.id,
+              requestId,
+              db,
+              table,
+              pick.token,
+              options,
+            )
+          : await api.postgresImportRun(
+              conn.id,
+              requestId,
+              db,
+              schema,
+              table,
+              pick.token,
+              options,
+            );
       return t("menus.imported", {
         n: report.rows.toLocaleString(locale()),
         table,

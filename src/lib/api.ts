@@ -420,6 +420,77 @@ export const api = {
   postgresDropExtension: (id: string, database: string, name: string) =>
     invoke<void>("postgres_drop_extension", { id, database, name }),
 
+  // PostgreSQL transfer
+  /** Writes a table, view or materialized view to a file the user picks (null if they cancel). `cancelQuery(id, requestId)` stops it. */
+  postgresExportTable: (
+    id: string,
+    requestId: string,
+    database: string,
+    schema: string,
+    table: string,
+    format: ExportFormat,
+  ) =>
+    invoke<MysqlExportReport | null>("postgres_export_table", {
+      id,
+      requestId,
+      database,
+      schema,
+      table,
+      format,
+      title: t("common.dialog.exportTable"),
+    }),
+  /** Runs a read statement again and writes its whole result (up to a million rows) to a file the user picks (null if they cancel). */
+  postgresExportQuery: (
+    id: string,
+    requestId: string,
+    database: string | null,
+    schema: string | null,
+    query: string,
+    format: ResultFormat,
+  ) =>
+    invoke<ResultExportReport | null>("postgres_export_query", {
+      id,
+      requestId,
+      database,
+      schema,
+      query,
+      format,
+      title: t("common.dialog.exportResult", { format: FORMAT_NAME[format] }),
+    }),
+  /** Step one of a CSV import: the user picks the file; null if they cancel. */
+  postgresImportPick: (
+    id: string,
+    database: string,
+    schema: string,
+    table: string,
+  ) =>
+    invoke<ImportPick | null>("postgres_import_pick", {
+      id,
+      database,
+      schema,
+      table,
+      title: t("common.dialog.chooseCsv"),
+    }),
+  /** Step two: inserts the picked file (by token) in one transaction. Confirm with the user first. `cancelQuery(id, requestId)` stops it and rolls it back. */
+  postgresImportRun: (
+    id: string,
+    requestId: string,
+    database: string,
+    schema: string,
+    table: string,
+    token: string,
+    options: ImportOptions,
+  ) =>
+    invoke<MysqlImportReport>("postgres_import_run", {
+      id,
+      requestId,
+      database,
+      schema,
+      table,
+      token,
+      options,
+    }),
+
   // PostgreSQL result tools
   /** The row key and both directions of foreign keys of a PostgreSQL table, for the grid menu. */
   postgresTableKeys: (

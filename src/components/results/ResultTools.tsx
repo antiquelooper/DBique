@@ -17,7 +17,9 @@ import { Icon, IconButton } from "../Icon";
 export interface ExportSource {
   conn: Connection;
   db?: string;
-  /** The statement (MySQL) or command (MongoDB) that ran. */
+  /** PostgreSQL: the schema that went first in `search_path` when the statement ran. */
+  schema?: string | null;
+  /** The statement (MySQL, PostgreSQL) or command (MongoDB) that ran. */
   query: string;
   host: Host;
 }
@@ -33,10 +35,19 @@ const FORMATS: [
 
 /** Runs the statement again on the backend and streams every row to a file the user picks. */
 async function exportResult(
-  { conn, db, query, host }: ExportSource,
+  { conn, db, schema, query, host }: ExportSource,
   format: ResultFormat,
 ) {
   const mongo = conn.kind === "mongodb";
+  // The export runs the statement again; the backend refuses a writing one too, in English,
+  // so the user is told here first, before a file is asked for.
+  if (
+    conn.kind === "postgres" &&
+    (await api.classifyWrite(conn.kind, query).catch(() => false))
+  ) {
+    host.notify(t("pgtransfer.exportReadOnly"), "error");
+    return;
+  }
   const requestId = crypto.randomUUID();
   await host.background(
     t("results.exportBusy"),
@@ -50,13 +61,22 @@ async function exportResult(
             query,
             format,
           )
-        : await api.mysqlExportQuery(
-            conn.id,
-            requestId,
-            db ?? null,
-            query,
-            format,
-          );
+        : conn.kind === "postgres"
+          ? await api.postgresExportQuery(
+              conn.id,
+              requestId,
+              db ?? null,
+              schema ?? null,
+              query,
+              format,
+            )
+          : await api.mysqlExportQuery(
+              conn.id,
+              requestId,
+              db ?? null,
+              query,
+              format,
+            );
       if (!r) return null;
       const text = t(r.capped ? "results.exportedCapped" : "results.exported", {
         count: r.rows.toLocaleString(locale()),

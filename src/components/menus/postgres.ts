@@ -3,9 +3,10 @@ import { postgresGridMenu } from "./postgres-grid";
 import { pgRolesMenus } from "./postgres-roles";
 import { pgServerMenus } from "./postgres-server";
 import { pgTableMenus } from "./postgres-table";
+import { pgTransferMenus } from "./postgres-transfer";
 
 // Each tool area builds its own items; a row shows the groups in this order.
-const AREAS = [pgTableMenus, pgServerMenus, pgRolesMenus];
+const AREAS = [pgTableMenus, pgTransferMenus, pgServerMenus, pgRolesMenus];
 
 export const postgresMenus: EngineMenus = {
   connection: (conn, host) =>
