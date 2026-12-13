@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useState } from "react";
+import { type ReactNode, useCallback, useRef, useState } from "react";
 import { api } from "../lib/api";
 import type { Host } from "../lib/host";
 import { useT } from "../lib/i18n";
@@ -44,7 +44,10 @@ export function EditorHeader({
 }) {
   return (
     <div className="editor-head">
-      <span className="editor-chip" title={chipTitle(conn)}>
+      <span
+        className="editor-chip"
+        title={`${conn.name}\n${chipTitle(conn) ?? ""}`.trim()}
+      >
         <EngineIcon kind={conn.kind} />
         <span className="editor-chip-name">{conn.name}</span>
       </span>
@@ -72,13 +75,21 @@ function DbChip({
     items: MenuEntry[];
   } | null>(null);
   const close = useCallback(() => setMenu(null), []);
+  // The menu's picks run later than the render that opened it: a run may have started since.
+  const busy = useRef(false);
+  busy.current = picker?.busy === true;
   const name = (
     <>
       <Icon name="database" />
       <span className="editor-chip-name">{db}</span>
     </>
   );
-  if (!picker) return <span className="editor-chip">{name}</span>;
+  if (!picker)
+    return (
+      <span className="editor-chip" title={db}>
+        {name}
+      </span>
+    );
   const redis = conn.kind === "redis";
   // The tree's own listing, so the menu names what the tree shows (Redis: `db3`, with its key count).
   const open = async (box: DOMRect) => {
@@ -93,7 +104,9 @@ function DbChip({
               ? `${n.name} (${n.meta})`
               : n.name,
           checked: n.name === db,
-          onSelect: () => picker.onPick(redis ? n.path[0] : n.name),
+          onSelect: () => {
+            if (!busy.current) picker.onPick(redis ? n.path[0] : n.name);
+          },
         })),
       });
     } catch (e) {
@@ -105,7 +118,8 @@ function DbChip({
       <button
         type="button"
         className="editor-chip"
-        title={t(redis ? "tabs.dbPickRedis" : "tabs.dbPick")}
+        // The name first: a narrow card cuts it short.
+        title={`${db}\n${t(redis ? "tabs.dbPickRedis" : "tabs.dbPick")}`}
         aria-haspopup="menu"
         aria-expanded={menu !== null}
         disabled={picker.busy}
