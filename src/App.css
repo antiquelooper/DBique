@@ -968,7 +968,8 @@ input[type="checkbox"].switch:checked::after {
 /* The name keeps its width (up to a cap) and the where-it-runs text gives way first; once only
    names are left, the strip scrolls instead of cutting names to "ord…". */
 .tab-label {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: calc(var(--fs) * 16);
   overflow: hidden;
   font-weight: inherit;

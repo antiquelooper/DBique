@@ -1,12 +1,9 @@
 import { type EngineMenus, joinGroups } from ".";
+import { pgServerMenus } from "./postgres-server";
 import { pgTableMenus } from "./postgres-table";
 
-type Area = Required<
-  Pick<EngineMenus, "connection" | "database" | "schema" | "object">
->;
-
 // Each tool area builds its own items; a row shows the groups in this order.
-const AREAS: Area[] = [pgTableMenus];
+const AREAS = [pgTableMenus, pgServerMenus];
 
 export const postgresMenus: EngineMenus = {
   connection: (conn, host) =>

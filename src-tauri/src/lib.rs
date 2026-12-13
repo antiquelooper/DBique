@@ -427,6 +427,15 @@ pub fn run() {
             commands::postgres_table::postgres_drop_table,
             commands::postgres_table::postgres_rename_table,
             commands::postgres_table::postgres_refresh_matview,
+            // PostgreSQL server tools
+            commands::postgres_server::postgres_server_info,
+            commands::postgres_server::postgres_database_sizes,
+            commands::postgres_server::postgres_activity,
+            commands::postgres_server::postgres_kill,
+            commands::postgres_server::postgres_listen_start,
+            commands::postgres_server::postgres_listen_poll,
+            commands::postgres_server::postgres_listen_stop,
+            commands::postgres_server::postgres_notify,
             // MySQL tools
             commands::mysql_dump_plan,
             commands::mysql_dump,

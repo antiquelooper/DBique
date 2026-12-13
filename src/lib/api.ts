@@ -72,6 +72,10 @@ import type {
   MysqlSyncReport,
   MysqlTableDef,
   ObjectNode,
+  PgActivity,
+  PgDatabaseSizes,
+  PgNotifyPoll,
+  PgServerInfo,
   PgTableDetails,
   ProcessList,
   PubsubChannels,
@@ -344,6 +348,36 @@ export const api = {
       schema,
       name,
     }),
+
+  // PostgreSQL server tools
+  postgresServerInfo: (id: string) =>
+    invoke<PgServerInfo>("postgres_server_info", { id }),
+  /** Reads every database's files, so ask when the user looks, not on a timer. */
+  postgresDatabaseSizes: (id: string) =>
+    invoke<PgDatabaseSizes>("postgres_database_sizes", { id }),
+  postgresActivity: (id: string) =>
+    invoke<PgActivity>("postgres_activity", { id }),
+  /** terminate: pg_terminate_backend (closes the connection) instead of pg_cancel_backend (stops its statement). Confirm with the user first. */
+  postgresKill: (id: string, pid: number, terminate: boolean) =>
+    invoke<void>("postgres_kill", { id, pid, terminate }),
+  /** LISTEN on a connection of its own to `database`; channel names are used exactly as given. Read it with postgresListenPoll. */
+  postgresListenStart: (
+    id: string,
+    database: string | null,
+    channels: string[],
+  ) => invoke<StreamStart>("postgres_listen_start", { id, database, channels }),
+  /** Notifications after `since`; rejects with kind "notFound" once the listener was stopped. Not polling for 15 s ends it. */
+  postgresListenPoll: (stream: string, since: number) =>
+    invoke<PgNotifyPoll>("postgres_listen_poll", { stream, since }),
+  postgresListenStop: (stream: string) =>
+    invoke<void>("postgres_listen_stop", { stream }),
+  /** NOTIFY via pg_notify; a production connection is confirmed first. */
+  postgresNotify: (
+    id: string,
+    database: string | null,
+    channel: string,
+    payload: string,
+  ) => invoke<void>("postgres_notify", { id, database, channel, payload }),
 
   // MySQL tools
 

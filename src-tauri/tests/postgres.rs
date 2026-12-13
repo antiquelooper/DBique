@@ -650,7 +650,8 @@ async fn a_connection_comes_back_as_it_started() {
     assert_eq!(statuses(&r), vec![Status::Ok; 3]);
     assert_eq!(
         result(&r, 0).rows,
-        [[pid.clone(), json!(""), json!(true), json!(0)]],
+        // The reset puts back the name the app connects with, not what the script set.
+        [[pid.clone(), json!("DBique"), json!(true), json!(0)]],
         "the same connection, reset"
     );
     assert_eq!(result(&r, 2).rows, [[json!("a")]]);

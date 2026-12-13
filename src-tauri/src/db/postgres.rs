@@ -9,7 +9,7 @@ pub mod exec;
 mod tls;
 pub mod tools;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::ops::Deref;
 use std::pin::pin;
@@ -18,11 +18,11 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use serde_json::Value;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_postgres::config::SslMode;
 use tokio_postgres::error::{ErrorPosition, SqlState};
 use tokio_postgres::types::{FromSql, Kind as TypeKind, Type};
-use tokio_postgres::{Client, Config, Row, SimpleQueryMessage};
+use tokio_postgres::{AsyncMessage, Client, Config, Row, SimpleQueryMessage};
 
 use self::tls::Tls;
 use super::mysql::schema_names::{Collect, ColumnName, MAX_COLUMNS, SchemaNames};
@@ -60,6 +60,29 @@ const RELATIONS: &str = "c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relisp
 /// `public` first, so the caps cut other schemas before it.
 const SCHEMA_ORDER: &str = "n.nspname <> 'public', n.nspname, c.relname";
 
+/// The backend process ids of the connections this session has open: what the Activity panel
+/// calls its own. Another DBique on the same machine, or the same user's other tools, are not.
+#[derive(Clone, Default)]
+struct Backends(Arc<Mutex<HashSet<i32>>>);
+
+/// A connection's place in `Backends`, left when the connection is dropped.
+struct BackendMark {
+    backends: Backends,
+    pid: i32,
+}
+
+impl Drop for BackendMark {
+    fn drop(&mut self) {
+        lock(&self.backends.0).remove(&self.pid);
+    }
+}
+
+/// A connection, with its place among the session's backends.
+pub(crate) struct Link {
+    client: Client,
+    _backend: BackendMark,
+}
+
 /// A session: what connecting takes, and a pool per database. Cloning it is cheap.
 #[derive(Clone)]
 pub struct Db(Arc<Inner>);
@@ -71,12 +94,13 @@ struct Inner {
     /// The database a connection goes to when none is named.
     default_db: String,
     pools: Mutex<HashMap<String, Arc<Pool>>>,
+    backends: Backends,
 }
 
 struct Pool {
     lent: Arc<Semaphore>,
     /// With the time each came back.
-    idle: Mutex<Vec<(Client, Instant)>>,
+    idle: Mutex<Vec<(Link, Instant)>>,
 }
 
 impl Pool {
@@ -100,7 +124,7 @@ fn sweep(pools: &mut HashMap<String, Arc<Pool>>, keep: &str) {
 
 /// A connection borrowed from a pool. `release` gives it back; dropped instead, it closes.
 pub struct Pooled {
-    client: Client,
+    link: Link,
     pool: Arc<Pool>,
     permit: OwnedSemaphorePermit,
 }
@@ -109,7 +133,7 @@ impl Deref for Pooled {
     type Target = Client;
 
     fn deref(&self) -> &Client {
-        &self.client
+        &self.link.client
     }
 }
 
@@ -129,6 +153,8 @@ impl Db {
             .user(user)
             .connect_timeout(CONNECT_TIMEOUT)
             .keepalives_idle(KEEPALIVE_IDLE)
+            // The Activity panel tells the app's own backends by this name.
+            .application_name("DBique")
             // Off is plain text, never upgraded behind the user's back; on fails without TLS.
             .ssl_mode(if conn.tls {
                 SslMode::Require
@@ -150,6 +176,7 @@ impl Db {
                 .unwrap_or(user)
                 .to_owned(),
             pools: Mutex::default(),
+            backends: Backends::default(),
         })))
     }
 
@@ -183,30 +210,66 @@ impl Db {
     ) -> Result<Pooled> {
         // One the server or the network dropped while it sat idle is left behind.
         let idle = std::iter::from_fn(|| lock(&pool.idle).pop())
-            .find(|(c, since)| !c.is_closed() && since.elapsed() < IDLE_MAX);
-        let client = match idle {
-            Some((client, _)) => client,
-            None => self.open(database).await?,
+            .find(|(l, since)| !l.client.is_closed() && since.elapsed() < IDLE_MAX);
+        let link = match idle {
+            Some((link, _)) => link,
+            None => self.connect(database, None).await?,
         };
-        Ok(Pooled {
-            client,
-            pool,
-            permit,
-        })
+        Ok(Pooled { link, pool, permit })
     }
 
-    async fn open(&self, database: &str) -> Result<Client> {
+    /// Connects to `database`, and reads and writes the socket in a task until the client is
+    /// dropped or the server goes away. With `forward` every message also goes there
+    /// (notifications of `LISTEN`).
+    async fn connect(
+        &self,
+        database: &str,
+        forward: Option<mpsc::UnboundedSender<AsyncMessage>>,
+    ) -> Result<Link> {
         let mut config = self.0.config.clone();
         config.dbname(database);
         // The driver's own timeout covers reaching the server, not the login after it.
-        let (client, connection) =
+        let (client, mut connection) =
             tokio::time::timeout(CONNECT_TIMEOUT, config.connect(self.0.tls.clone()))
                 .await
                 .map_err(|_| AppError::Connection("Timed out connecting to PostgreSQL".into()))?
                 .map_err(|e| AppError::Connection(error_text(&e, None)))?;
-        // Reads and writes the socket until the client is dropped or the server goes away.
-        tokio::spawn(connection);
-        Ok(client)
+        tokio::spawn(async move {
+            // Polling drives the socket, so it goes on after the receiver is gone.
+            let mut messages = futures_util::stream::poll_fn(|cx| connection.poll_message(cx));
+            while let Some(Ok(message)) = messages.next().await {
+                if let Some(tx) = &forward {
+                    let _ = tx.send(message);
+                }
+            }
+        });
+        // Unlike the cancel token, the driver does not tell the process id.
+        let pid = backend_pid(&client).await?;
+        lock(&self.0.backends.0).insert(pid);
+        Ok(Link {
+            client,
+            _backend: BackendMark {
+                backends: self.0.backends.clone(),
+                pid,
+            },
+        })
+    }
+
+    /// Whether backend `pid` is one of this session's own connections (pooled, kept by a tab,
+    /// or a listener's).
+    pub fn is_own_backend(&self, pid: i32) -> bool {
+        lock(&self.0.backends.0).contains(&pid)
+    }
+
+    /// A connection of its own to `database`, outside the pools, with the server's
+    /// notifications (`LISTEN`) on the receiver. It closes when the link is dropped.
+    pub(crate) async fn open_unpooled(
+        &self,
+        database: Option<&str>,
+    ) -> Result<(Link, mpsc::UnboundedReceiver<AsyncMessage>)> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let link = self.connect(self.database(database), Some(tx)).await?;
+        Ok((link, rx))
     }
 
     /// Runs `work` on a connection to `database` and gives the connection back.
@@ -236,21 +299,31 @@ impl Pooled {
     /// Gives the connection back once `RESET` has run on it; one that cannot be reset closes.
     /// Its place stays taken until then, so the next borrower always gets a clean connection.
     pub fn release(self) {
-        let Self {
-            client,
-            pool,
-            permit,
-        } = self;
-        if client.is_closed() {
+        let Self { link, pool, permit } = self;
+        if link.client.is_closed() {
             return;
         }
         tokio::spawn(async move {
-            if reset(&client).await.is_ok() {
-                lock(&pool.idle).push((client, Instant::now()));
+            if reset(&link.client).await.is_ok() {
+                lock(&pool.idle).push((link, Instant::now()));
             }
             drop(permit);
         });
     }
+}
+
+/// The server process behind `c`.
+async fn backend_pid(c: &Client) -> Result<i32> {
+    let rows = c
+        .simple_query("SELECT pg_backend_pid()")
+        .await
+        .map_err(|e| AppError::Connection(error_text(&e, None)))?;
+    rows.iter()
+        .find_map(|m| match m {
+            SimpleQueryMessage::Row(row) => row.try_get(0).ok().flatten()?.parse().ok(),
+            _ => None,
+        })
+        .ok_or_else(|| AppError::internal("The server did not tell its process id"))
 }
 
 async fn reset(c: &Client) -> Result<(), tokio_postgres::Error> {

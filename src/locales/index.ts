@@ -11,6 +11,7 @@ import * as menus from "./menus";
 import * as mongo from "./mongo";
 import * as mongoshell from "./mongoshell";
 import * as panels from "./panels";
+import * as pgserver from "./pgserver";
 import * as pgtable from "./pgtable";
 import * as rediscli from "./rediscli";
 import * as redismem from "./redismem";
@@ -34,6 +35,7 @@ export const DICTIONARIES = [
   mongo,
   mongoshell,
   panels,
+  pgserver,
   pgtable,
   rediscli,
   redismem,

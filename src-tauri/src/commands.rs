@@ -5,6 +5,7 @@ pub mod about;
 pub mod editor;
 pub mod mongo_tools;
 pub mod mysql_tools;
+pub mod postgres_server;
 pub mod postgres_table;
 pub mod redis_cli;
 pub mod redis_mem;
@@ -26,6 +27,7 @@ use crate::db::mysql::dump::restore::{self, RestoreOptions, RestorePick, Restore
 use crate::db::mysql::dump::{self as mysql_dump, DumpOptions, DumpPlan, DumpReport};
 use crate::db::mysql::exec::{self as mysql_exec, ScriptOptions, ScriptResult};
 use crate::db::postgres::exec as postgres_exec;
+use crate::db::postgres::tools::server as pg_server;
 use crate::db::redis::{self, KeyEdit, KeyInfo, KeyList, KeyPage};
 use crate::db::sqlite::exec as sqlite_exec;
 use crate::db::{self, ObjectNode, QueryResult, Session};
@@ -105,6 +107,7 @@ pub async fn save_connection(
                 .apply(&Secrets::ssh_account(&saved.id), ssh_secret.as_deref()),
         );
     state.drop_session(&saved.id).await;
+    end_streams(&saved.id);
     forget_chat(&state, &saved.id).await;
     if is_new && applied.is_err() {
         discard_connection(&state, &saved.id);
@@ -158,6 +161,7 @@ pub async fn delete_connection(state: State<'_, AppState>, id: String) -> Result
         .delete(&Secrets::conn_account(&id))
         .and(state.secrets.delete(&Secrets::ssh_account(&id)));
     state.drop_session(&id).await;
+    end_streams(&id);
     forget_chat(&state, &id).await;
     deleted
 }
@@ -222,11 +226,18 @@ pub async fn connect_session(state: State<'_, AppState>, id: String) -> Result<(
     Ok(())
 }
 
-/// Disconnect: drops the session and ends its Redis streams. The AI chat stays; it holds no connection.
+/// Ends what a connection's panels keep running on connections of their own (Redis streams,
+/// PostgreSQL listeners): none of it may outlive the session, an edit or a delete.
+fn end_streams(id: &str) {
+    redis::tools::streams::stop_conn_streams(id);
+    pg_server::stop_conn_listeners(id);
+}
+
+/// Disconnect: drops the session and ends its Redis streams and PostgreSQL listeners. The AI chat stays; it holds no connection.
 #[tauri::command]
 pub async fn close_session(state: State<'_, AppState>, id: String) -> Result<()> {
     state.drop_session(&id).await;
-    redis::tools::streams::stop_conn_streams(&id);
+    end_streams(&id);
     Ok(())
 }
 

@@ -1576,3 +1576,86 @@ export interface PgTableDetails {
   referencedByTruncated: boolean;
   ddl: string;
 }
+
+// --- PostgreSQL server tools ---
+
+export interface PgSetting {
+  name: string;
+  value: string;
+  /** `8kB`, `MB`, `ms`, …: the value counts in it. */
+  unit: string | null;
+}
+
+export interface PgDatabaseSize {
+  name: string;
+  /** Bytes; null when this user may not connect to the database. */
+  size: number | null;
+}
+
+export interface PgServerInfo {
+  /** The server's full banner (`version()`). */
+  version: string;
+  serverVersion: string;
+  uptimeSeconds: number;
+  /** Client backends connected now. */
+  connections: number;
+  /** Databases that are not templates; their sizes come with postgresDatabaseSizes. */
+  databaseCount: number;
+  settings: PgSetting[];
+  /** Settings were cut at 2000. */
+  truncated: boolean;
+}
+
+export interface PgDatabaseSizes {
+  items: PgDatabaseSize[];
+  /** Cut at 1000. */
+  truncated: boolean;
+}
+
+export interface PgBackend {
+  pid: number;
+  user: string | null;
+  database: string | null;
+  app: string;
+  /** `address:port`; null on a Unix socket. */
+  client: string | null;
+  state: string | null;
+  /** `Lock:relation`, … while it waits. */
+  wait: string | null;
+  /** Milliseconds since the Unix epoch. */
+  queryStart: number | null;
+  /** Since queryStart. */
+  seconds: number | null;
+  /** The running or last statement. */
+  query: string | null;
+  /** `client backend`, `autovacuum worker`, … */
+  kind: string;
+  /** This app's own connection: it cannot cancel or end it. */
+  own: boolean;
+}
+
+export interface PgActivity {
+  rows: PgBackend[];
+  /** Cut at 1000. */
+  truncated: boolean;
+}
+
+export interface PgNotification {
+  seq: number;
+  /** Milliseconds since the Unix epoch when it reached the app. */
+  atMs: number;
+  channel: string;
+  payload: string;
+  /** The backend that sent it. */
+  pid: number;
+}
+
+export interface PgNotifyPoll {
+  lines: PgNotification[];
+  /** Pass back as `since`. */
+  next: number;
+  /** Notifications lost to the buffer cap since `since`. */
+  dropped: number;
+  /** Why the listener ended; every notification has been delivered by then. */
+  stopped: StreamStop | null;
+}
