@@ -160,7 +160,7 @@ export interface ObjectNode {
   kind: ObjectKind;
   /** True when the node has no children (tables, collections, keys). */
   leaf: boolean;
-  /** MySQL and SQLite: "view" for a view; PostgreSQL also "matview". Redis: a key's type ("hash", "ReJSON-RL", …) or a database's key count. */
+  /** MySQL and SQLite: "view" for a view; PostgreSQL also "matview" and "foreign" (foreign table). Redis: a key's type ("hash", "ReJSON-RL", …) or a database's key count. */
   meta: string | null;
 }
 
@@ -1480,4 +1480,99 @@ export interface SchemaNames {
   }[];
   /** The database has more tables or columns than the caps (2000 tables, 50000 columns). */
   truncated: boolean;
+}
+
+// --- PostgreSQL table tools ---
+
+export type PgRelationKind =
+  | "table"
+  | "partitioned"
+  | "view"
+  | "matview"
+  | "foreign";
+
+export interface PgTableColumn {
+  name: string;
+  /** format_type: "character varying(20)", "numeric(10,2)". */
+  dataType: string;
+  notNull: boolean;
+  /** Not for a generated column. */
+  default: string | null;
+  identity: "always" | "by default" | null;
+  /** The expression of a generated column. */
+  generated: string | null;
+  primaryKey: boolean;
+  comment: string | null;
+}
+
+export interface PgTableIndex {
+  name: string;
+  unique: boolean;
+  primary: boolean;
+  /** False while an index is being built or after a failed concurrent build. */
+  valid: boolean;
+  method: string;
+  columns: string[];
+  include: string[];
+  /** The WHERE of a partial index. */
+  predicate: string | null;
+  comment: string | null;
+}
+
+export interface PgTableConstraint {
+  name: string;
+  kind: "primary key" | "unique" | "foreign key" | "check" | "exclusion";
+  /** What the server prints after the name: "FOREIGN KEY (a) REFERENCES t (id)". */
+  definition: string;
+  /** False for NOT VALID: new rows are checked, old rows are not. */
+  validated: boolean;
+}
+
+export interface PgTableTrigger {
+  name: string;
+  enabled: "enabled" | "disabled" | "replica" | "always";
+  /** CREATE TRIGGER … */
+  definition: string;
+}
+
+export interface PgTablePartition {
+  schema: string;
+  name: string;
+  /** "FOR VALUES FROM (…) TO (…)" or "DEFAULT". */
+  bound: string;
+  partitioned: boolean;
+  rowsEstimate: number | null;
+}
+
+export interface PgTableReferrer {
+  name: string;
+  schema: string;
+  table: string;
+  definition: string;
+}
+
+export interface PgTableDetails {
+  schema: string;
+  name: string;
+  kind: PgRelationKind;
+  unlogged: boolean;
+  owner: string;
+  comment: string | null;
+  /** The planner's estimate; null before the first ANALYZE, and for views. */
+  rowsEstimate: number | null;
+  tableBytes: number | null;
+  indexBytes: number | null;
+  columns: PgTableColumn[];
+  indexes: PgTableIndex[];
+  constraints: PgTableConstraint[];
+  triggers: PgTableTrigger[];
+  /** "RANGE (created)" of a partitioned table. */
+  partitionKey: string | null;
+  /** Set when this table is a partition. */
+  partitionOf: { schema: string; table: string; bound: string } | null;
+  partitions: PgTablePartition[];
+  partitionsTruncated: boolean;
+  referencedBy: PgTableReferrer[];
+  referencedByTruncated: boolean;
+  ddl: string;
 }

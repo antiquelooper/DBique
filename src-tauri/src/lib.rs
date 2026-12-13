@@ -419,6 +419,14 @@ pub fn run() {
             commands::postgres_count_result,
             commands::sqlite_count_result,
             commands::pick_sqlite_file,
+            // PostgreSQL table tools
+            commands::postgres_table::postgres_table_details,
+            commands::postgres_table::postgres_generate,
+            commands::postgres_table::postgres_count_rows,
+            commands::postgres_table::postgres_truncate_table,
+            commands::postgres_table::postgres_drop_table,
+            commands::postgres_table::postgres_rename_table,
+            commands::postgres_table::postgres_refresh_matview,
             // MySQL tools
             commands::mysql_dump_plan,
             commands::mysql_dump,

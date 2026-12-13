@@ -7,6 +7,7 @@
 
 pub mod exec;
 mod tls;
+pub mod tools;
 
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -20,7 +21,7 @@ use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_postgres::config::SslMode;
 use tokio_postgres::error::{ErrorPosition, SqlState};
-use tokio_postgres::types::{Kind as TypeKind, Type};
+use tokio_postgres::types::{FromSql, Kind as TypeKind, Type};
 use tokio_postgres::{Client, Config, Row, SimpleQueryMessage};
 
 use self::tls::Tls;
@@ -209,7 +210,7 @@ impl Db {
     }
 
     /// Runs `work` on a connection to `database` and gives the connection back.
-    async fn with<T>(
+    pub(crate) async fn with<T>(
         &self,
         database: Option<&str>,
         work: impl AsyncFnOnce(&Client) -> Result<T>,
@@ -226,7 +227,7 @@ impl Db {
     }
 
     /// What the server's cancel request is sent with: the same TLS as the connection.
-    fn tls(&self) -> Tls {
+    pub(crate) fn tls(&self) -> Tls {
         self.0.tls.clone()
     }
 }
@@ -360,11 +361,16 @@ pub(crate) fn query_error(e: &tokio_postgres::Error, sql: &str) -> AppError {
     AppError::Query(error_text(e, Some(sql)))
 }
 
-fn pg_error(e: tokio_postgres::Error) -> AppError {
+pub(crate) fn pg_error(e: tokio_postgres::Error) -> AppError {
     AppError::Query(error_text(&e, None))
 }
 
-fn text(row: &Row, i: usize) -> Result<String> {
+pub(crate) fn text(row: &Row, i: usize) -> Result<String> {
+    row.try_get(i).map_err(AppError::internal)
+}
+
+/// Column `i` of `row` as a `T`; a type that does not match is an internal error, not a panic.
+pub(crate) fn get<'a, T: FromSql<'a>>(row: &'a Row, i: usize) -> Result<T> {
     row.try_get(i).map_err(AppError::internal)
 }
 
@@ -372,10 +378,15 @@ pub(crate) fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+/// `"schema"."name"`.
+pub(crate) fn qualified(schema: &str, name: &str) -> String {
+    format!("{}.{}", quote_ident(schema), quote_ident(name))
+}
+
 // --- Tree ---
 
 /// `[]`: the databases one can connect to. `[db]`: its schemas. `[db, schema]`: its tables and
-/// views, views marked `view` and materialized views `matview`.
+/// views, marked `view`, `matview` (materialized) and `foreign` (foreign tables).
 pub async fn list_objects(db: &Db, path: &[String]) -> Result<Vec<ObjectNode>> {
     let node = |path: Vec<String>, kind, leaf, meta: Option<&str>| ObjectNode {
         name: path.last().cloned().unwrap_or_default(),
@@ -422,6 +433,7 @@ pub async fn list_objects(db: &Db, path: &[String]) -> Result<Vec<ObjectNode>> {
                     let meta = match text(row, 1)?.as_str() {
                         "v" => Some("view"),
                         "m" => Some("matview"),
+                        "f" => Some("foreign"),
                         _ => None,
                     };
                     let path = vec![database.clone(), schema.clone(), text(row, 0)?];

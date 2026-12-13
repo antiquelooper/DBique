@@ -72,6 +72,7 @@ import type {
   MysqlSyncReport,
   MysqlTableDef,
   ObjectNode,
+  PgTableDetails,
   ProcessList,
   PubsubChannels,
   QueryResult,
@@ -258,6 +259,91 @@ export const api = {
   /** How many rows one PostgreSQL read statement returns in all (30 s limit on the server). */
   postgresCountResult: (id: string, query: string, database: string | null) =>
     invoke<number>("postgres_count_result", { id, query, database }),
+
+  // PostgreSQL table tools
+  postgresTableDetails: (
+    id: string,
+    database: string,
+    schema: string,
+    table: string,
+  ) =>
+    invoke<PgTableDetails>("postgres_table_details", {
+      id,
+      database,
+      schema,
+      table,
+    }),
+  /** SQL for the editor: a template or the CREATE; nothing runs. */
+  postgresGenerate: (
+    id: string,
+    database: string,
+    schema: string,
+    table: string,
+    what: SqlTemplate,
+  ) =>
+    invoke<string>("postgres_generate", {
+      id,
+      database,
+      schema,
+      table,
+      what,
+    }),
+  /** Exact count(*) of a table, view or materialized view; the server stops it after 30 s. */
+  postgresCountRows: (
+    id: string,
+    database: string,
+    schema: string,
+    table: string,
+  ) => invoke<number>("postgres_count_rows", { id, database, schema, table }),
+  /** Confirm with the user (typed name) first. */
+  postgresTruncateTable: (
+    id: string,
+    database: string,
+    schema: string,
+    table: string,
+  ) =>
+    invoke<void>("postgres_truncate_table", {
+      id,
+      database,
+      schema,
+      table,
+    }),
+  /** Drops a table, view, materialized view or foreign table. Confirm with the user (typed name) first. */
+  postgresDropTable: (
+    id: string,
+    database: string,
+    schema: string,
+    table: string,
+  ) => invoke<void>("postgres_drop_table", { id, database, schema, table }),
+  postgresRenameTable: (
+    id: string,
+    database: string,
+    schema: string,
+    table: string,
+    newName: string,
+  ) =>
+    invoke<void>("postgres_rename_table", {
+      id,
+      database,
+      schema,
+      table,
+      newName,
+    }),
+  /** `cancelQuery(id, requestId)` stops it. */
+  postgresRefreshMatview: (
+    id: string,
+    requestId: string,
+    database: string,
+    schema: string,
+    name: string,
+  ) =>
+    invoke<void>("postgres_refresh_matview", {
+      id,
+      requestId,
+      database,
+      schema,
+      name,
+    }),
 
   // MySQL tools
 

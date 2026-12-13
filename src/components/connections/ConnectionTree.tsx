@@ -76,9 +76,9 @@ function objectMenu(
   const db = node.path[0];
   // A PostgreSQL schema is only a level between a database and its tables, not where a tab runs.
   if (node.kind === "schema") {
-    return [
+    return joinGroups(engine.schema?.(conn, db, node.name, host) ?? [], [
       { label: t("common.refresh"), onSelect: () => on.refresh(conn, db) },
-    ];
+    ]);
   }
   return joinGroups(
     [{ label: t("tabs.new"), onSelect: () => on.newQuery(conn, db) }],

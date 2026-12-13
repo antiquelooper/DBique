@@ -5,6 +5,7 @@ pub mod about;
 pub mod editor;
 pub mod mongo_tools;
 pub mod mysql_tools;
+pub mod postgres_table;
 pub mod redis_cli;
 pub mod redis_mem;
 pub mod redis_tools;
@@ -34,6 +35,12 @@ use crate::history;
 use crate::secrets::{AI_ACCOUNT, Secrets};
 use crate::ssh;
 use crate::store::{self, AiSettings, Connection, Folder, Kind, Provider, Ssh, Tree};
+
+/// The connection's PostgreSQL session (a cheap clone), connecting on first use.
+pub(crate) async fn pg(state: &State<'_, AppState>, id: &str) -> Result<db::postgres::Db> {
+    let conn = state.connection(id)?;
+    Ok(state.session(&conn).await?.postgres()?.clone())
+}
 
 pub(crate) fn required(value: &str, what: &str) -> Result<()> {
     if value.trim().is_empty() {

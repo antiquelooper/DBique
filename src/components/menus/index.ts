@@ -3,6 +3,7 @@ import type { Connection, Kind, ObjectNode } from "../../lib/types";
 import type { MenuEntry } from "../ContextMenu";
 import { mongoMenus } from "./mongo";
 import { mysqlMenus } from "./mysql";
+import { postgresMenus } from "./postgres";
 import { redisMenus } from "./redis";
 
 /**
@@ -14,6 +15,13 @@ export interface EngineMenus {
   connection?: (conn: Connection, host: Host) => MenuEntry[];
   /** A database row (MySQL, MongoDB) or the Redis database picker's row. */
   database?: (conn: Connection, db: string, host: Host) => MenuEntry[];
+  /** A PostgreSQL schema row. */
+  schema?: (
+    conn: Connection,
+    db: string,
+    schema: string,
+    host: Host,
+  ) => MenuEntry[];
   /** A table, view, collection or Redis key row. */
   object?: (conn: Connection, node: ObjectNode, host: Host) => MenuEntry[];
   /** Redis: a `:` folder of keys. `prefix` ends with ":". */
@@ -29,8 +37,8 @@ export interface EngineMenus {
 
 export const ENGINE_MENUS: Record<Kind, EngineMenus> = {
   mysql: mysqlMenus,
-  // The common items (new query, open, copy name, refresh) are all a SQLite or PostgreSQL connection offers.
-  postgres: {},
+  postgres: postgresMenus,
+  // The common items (new query, open, copy name, refresh) are all a SQLite connection offers.
   sqlite: {},
   mongodb: mongoMenus,
   redis: redisMenus,
