@@ -21,6 +21,7 @@ import {
 import {
   connOf,
   find,
+  moveDb,
   patchQuery,
   type QueryTab,
   recentQuery,
@@ -149,7 +150,10 @@ export function useQueryRuns({
       run = { ...IDLE, error: toAppError(e) };
     }
     running.current.delete(tabId);
-    update((s) => patchQuery(s, tabId, moved ? { run, db: moved } : { run }));
+    update((s) => {
+      const ran = patchQuery(s, tabId, { run });
+      return moved ? moveDb(ran, tabId, moved) : ran;
+    });
   };
 
   /** Runs text the app built (a starter query, a menu's follow-up), statement by statement. */

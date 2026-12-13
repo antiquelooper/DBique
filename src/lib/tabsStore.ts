@@ -201,6 +201,33 @@ export const patchQuery = (
   ),
 });
 
+/** The number for a new unnamed query tab: one past the highest of any connection ("Query 3"). */
+export const nextSeq = (s: State): number =>
+  Math.max(
+    0,
+    ...s.tabs.flatMap((t) =>
+      t.kind === "query" && t.title === null ? [t.seq] : [],
+    ),
+  ) + 1;
+
+/**
+ * A query tab moves to database `db` (the chip, `USE`, the tree). A tab opened from a table that
+ * moves away from the table's database stops being that table's tab, so its name, the chip and the
+ * tree's highlight all point at `db`: it drops the table and, unless the user renamed it, its name.
+ */
+export const moveDb = (s: State, id: string, db: string): State => {
+  const tab = find(s, id);
+  if (tab?.kind !== "query") return s;
+  const path = tab.object?.split("\0") ?? [];
+  if (tab.object === null || path[1] === db) return patchQuery(s, id, { db });
+  const named = tab.title !== null && tab.title !== path[path.length - 1];
+  return patchQuery(s, id, {
+    db,
+    object: null,
+    ...(named ? {} : { title: null, seq: nextSeq(s) }),
+  });
+};
+
 /** The connection's query tab shown last. */
 export function recentQuery(s: State, connId: string): QueryTab | undefined {
   for (const id of s.recent) {

@@ -40,6 +40,8 @@ import {
   type DiffTab,
   find,
   type KeyTab,
+  moveDb,
+  nextSeq,
   patchKey,
   patchQuery,
   pin,
@@ -385,10 +387,6 @@ export function Workspace({
     title: string | null = null,
     object: string | null = null,
   ): QueryTab => {
-    // Unnamed tabs are numbered across connections, so their names never repeat.
-    const seqs = live.current.tabs.flatMap((t) =>
-      t.kind === "query" && t.title === null ? [t.seq] : [],
-    );
     const tab: QueryTab = {
       kind: "query",
       id: `q${++nextTab}`,
@@ -396,7 +394,8 @@ export function Workspace({
       db: queryDb,
       title,
       object,
-      seq: Math.max(0, ...seqs) + 1,
+      // Unnamed tabs are numbered across connections, so their names never repeat.
+      seq: nextSeq(live.current),
       run: IDLE,
     };
     // A table's tab shows a result, so only blank tabs ask for the cursor.
@@ -540,10 +539,9 @@ export function Workspace({
     return register;
   };
 
-  /** The header's database chip picked a database for a query tab: what `USE` and the tree's database click do to a plain tab, and nothing more. */
+  /** The header's database chip picked a database for a query tab: what `USE` does (a table's tab moved elsewhere becomes a plain one). */
   const onDb = useCallback(
-    (tabId: string, name: string) =>
-      update((s) => patchQuery(s, tabId, { db: name })),
+    (tabId: string, name: string) => update((s) => moveDb(s, tabId, name)),
     [update],
   );
 
@@ -553,7 +551,7 @@ export function Workspace({
       const tab = find(live.current, tabId);
       if (tab?.kind !== "query") return;
       const { select } = info;
-      if (select !== null) update((s) => patchQuery(s, tabId, { db: select }));
+      if (select !== null) update((s) => moveDb(s, tabId, select));
       latest.current.onKeysTouched(tab.connId, at, info);
     },
     [update],

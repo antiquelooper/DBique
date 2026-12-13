@@ -4,7 +4,9 @@ import { test } from "node:test";
 import { IDLE, LOG } from "./run/model.ts";
 import {
   add,
+  find,
   type KeyTab,
+  moveDb,
   parseSaved,
   pin,
   type QueryTab,
@@ -157,4 +159,33 @@ test("a query tab shows its picked result; any other tab id gives the log", () =
   assert.equal(shownOf(s, "a"), 2);
   assert.equal(shownOf(s, "c1/k"), LOG);
   assert.equal(shownOf(s, "gone"), LOG);
+});
+
+const tableTab = (id: string, title: string): QueryTab => ({
+  ...query(id),
+  db: "shop",
+  title,
+  object: "c1\0shop\0events",
+  seq: 0,
+});
+
+test("a table's tab moved to another database becomes the next unnamed Query tab", () => {
+  const s = moveDb(opened(query("a"), tableTab("t", "events")), "t", "shop_v2");
+  const t = find(s, "t");
+  assert.equal(t?.kind === "query" && t.db, "shop_v2");
+  assert.equal(t?.kind === "query" && t.object, null);
+  assert.equal(t?.kind === "query" && t.title, null);
+  assert.equal(t?.kind === "query" && t.seq, 2);
+});
+
+test("a table's tab keeps its table in its own database, and a name the user gave elsewhere", () => {
+  const same = find(moveDb(opened(tableTab("t", "events")), "t", "shop"), "t");
+  assert.equal(same?.kind === "query" && same.object, "c1\0shop\0events");
+  assert.equal(same?.kind === "query" && same.title, "events");
+  const renamed = find(
+    moveDb(opened(tableTab("t", "Weekly report")), "t", "shop_v2"),
+    "t",
+  );
+  assert.equal(renamed?.kind === "query" && renamed.object, null);
+  assert.equal(renamed?.kind === "query" && renamed.title, "Weekly report");
 });

@@ -619,10 +619,7 @@ export function ConnectionTree({
     activeId,
     activeObject,
     pathFolders,
-    // A table tab whose current database was switched still sits under its table's database.
-    pathDb: activeObject?.startsWith(`${activeId}\0`)
-      ? activeObject.split("\0")[1]
-      : activeDb,
+    pathDb: activeDb,
     dbs,
     revealOn,
     links,
