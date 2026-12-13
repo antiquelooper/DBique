@@ -13,6 +13,7 @@ import * as mongoshell from "./mongoshell";
 import * as panels from "./panels";
 import * as pgroles from "./pgroles";
 import * as pgserver from "./pgserver";
+import * as pgsession from "./pgsession";
 import * as pgtable from "./pgtable";
 import * as rediscli from "./rediscli";
 import * as redismem from "./redismem";
@@ -38,6 +39,7 @@ export const DICTIONARIES = [
   panels,
   pgroles,
   pgserver,
+  pgsession,
   pgtable,
   rediscli,
   redismem,

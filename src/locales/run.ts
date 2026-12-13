@@ -41,6 +41,8 @@ export const en = {
     "Double-click a cell to edit; Delete marks rows. Nothing is saved until you apply.",
   "run.readOnly": "Read-only",
   "run.connReadOnly": "Read-only connection: results cannot be edited",
+  "run.readOnlyRefused":
+    '"{name}" is a read-only connection: writes are refused',
   "run.statements": "{n} statements",
   "run.statementsOne": "1 statement",
   "run.failedN": "{n} failed",
@@ -114,6 +116,8 @@ export const ko: Record<keyof typeof en, string> = {
     "셀을 더블클릭해 수정하고, Delete로 행을 표시합니다. 적용하기 전에는 저장되지 않습니다.",
   "run.readOnly": "읽기 전용",
   "run.connReadOnly": "읽기 전용 커넥션이라 결과를 편집할 수 없습니다",
+  "run.readOnlyRefused":
+    '"{name}"은(는) 읽기 전용 커넥션이라 쓰기를 거부합니다',
   "run.statements": "문장 {n}개",
   "run.statementsOne": "문장 {n}개",
   "run.failedN": "{n}개 실패",

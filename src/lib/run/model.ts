@@ -1,5 +1,6 @@
 import type {
   AppError,
+  Notice,
   Paging,
   QueryResult,
   ScriptResult,
@@ -19,6 +20,10 @@ export interface LogEntry {
   rows: number | null;
   affected: number | null;
   error?: AppError;
+  /** PostgreSQL: what the server reported while it ran. Absent: nothing. */
+  notices?: Notice[];
+  /** PostgreSQL: how many more notices came past those in `notices`. Absent: none. */
+  noticesDropped?: number;
   /** Index into `Run.sets` of the result it opened; absent: it opened none. */
   set?: number;
 }
@@ -35,6 +40,8 @@ export interface ResultSet {
   totalKind?: Paging["totalKind"];
   /** The database it ran in, for its next page and Count: the script may have moved on with `use`. */
   db?: string | null;
+  /** PostgreSQL: the schema that went first in `search_path` when it ran, for its next page and Count. */
+  schema?: string | null;
   /** It needs the session of the script that made it: no other page, Count or Export can reproduce it. */
   sessionBound?: boolean;
 }
@@ -60,6 +67,8 @@ export interface Run {
   cancelled?: boolean;
   /** SQLite or PostgreSQL rolled back a transaction the script left open (or that a failed or stopped statement ended). */
   rolledBack?: boolean;
+  /** PostgreSQL: the tab's kept connection is gone (lost, or ended by Stop), so what it carried is too. */
+  lost?: boolean;
 }
 
 export const IDLE: Run = {
@@ -96,7 +105,9 @@ export function singleRun(
 
 /** The run that `statements` made, from what the engine returned. */
 export function buildRun(statements: string[], res: ScriptResult): Run {
-  const multi = statements.length > 1;
+  // A statement's notices show in the log, which only a run with result tabs has.
+  const multi =
+    statements.length > 1 || res.outcomes.some((o) => o.notices?.length);
   const sets: ResultSet[] = [];
   const log = statements.map((sql, i): LogEntry => {
     const o = res.outcomes[i];
@@ -117,6 +128,8 @@ export function buildRun(statements: string[], res: ScriptResult): Run {
       affected: o.result?.affected ?? null,
       error: o.error ?? undefined,
     };
+    if (o.notices?.length) entry.notices = o.notices;
+    if (o.noticesDropped) entry.noticesDropped = o.noticesDropped;
     const keeps =
       o.result && !o.dropped && (!multi || o.result.columns.length > 0);
     if (o.result && keeps) {
@@ -143,12 +156,18 @@ export function buildRun(statements: string[], res: ScriptResult): Run {
     sets,
     // A script that went wrong, was stopped or lost its open transaction opens on its log, where the reason is.
     shown:
-      multi && (failed || res.cancelled || res.rolledBack || sets.length === 0)
+      multi &&
+      (failed ||
+        res.cancelled ||
+        res.rolledBack ||
+        res.lost ||
+        sets.length === 0)
         ? LOG
         : 0,
     error: multi ? undefined : log[0]?.error,
     cancelled: res.cancelled || undefined,
     rolledBack: res.rolledBack || undefined,
+    lost: res.lost || undefined,
   };
 }
 

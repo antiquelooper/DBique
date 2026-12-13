@@ -37,6 +37,8 @@ export interface CompletionTarget {
   kind: Kind;
   /** The tab's current database (Redis: unused). */
   db: string | null;
+  /** PostgreSQL: the tab's default schema, first in its `search_path`; its tables go by bare name. */
+  schema?: string | null;
 }
 
 type Monaco = typeof monacoApi;
@@ -219,7 +221,7 @@ async function sqlItems(
     const { tables } = await tablesOf(connId, db);
     return (
       pg
-        ? pgTables(tables, schema)
+        ? pgTables(tables, schema, target.schema ?? undefined)
         : tables.map((table) => ({ table, names: [table.name] }))
     ).map(({ table, names }) =>
       named(
@@ -242,7 +244,7 @@ async function sqlItems(
     const { tables } = await tablesOf(connId, db);
     const wanted = ref.table.toLowerCase();
     const table = pg
-      ? pgTableFor(tables, ref)
+      ? pgTableFor(tables, ref, target.schema ?? undefined)
       : tables.find((candidate) => candidate.name.toLowerCase() === wanted);
     return (table?.columns ?? []).map((c) =>
       named(

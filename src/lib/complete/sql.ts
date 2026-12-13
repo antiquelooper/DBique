@@ -409,12 +409,21 @@ interface SchemaTable {
 /**
  * The PostgreSQL tables completion offers, each with the names to write: with no `schema`, `public`
  * tables by name and the others as `schema.table`; after `schema.`, that schema's tables by name.
+ * `home`, the tab's default schema, comes first in the search path: its tables go by name too, and
+ * hide a `public` table of the same name, which then needs its schema.
  */
 export function pgTables<T extends SchemaTable>(
   tables: T[],
   schema?: string,
+  home?: string,
 ): { table: T; names: string[] }[] {
   const wanted = schema?.toLowerCase();
+  const first = home?.toLowerCase();
+  const hidden = new Set(
+    tables
+      .filter((t) => (t.schema ?? "public").toLowerCase() === first)
+      .map((t) => t.name.toLowerCase()),
+  );
   return tables.flatMap((table) => {
     const own = table.schema ?? "public";
     if (wanted !== undefined) {
@@ -422,16 +431,18 @@ export function pgTables<T extends SchemaTable>(
         ? [{ table, names: [table.name] }]
         : [];
     }
-    return [
-      { table, names: own === "public" ? [table.name] : [own, table.name] },
-    ];
+    const bare =
+      own.toLowerCase() === first ||
+      (own === "public" && !hidden.has(table.name.toLowerCase()));
+    return [{ table, names: bare ? [table.name] : [own, table.name] }];
   });
 }
 
-/** The PostgreSQL table `ref` names (`db` is its schema); a bare name is looked up in `public` first, as the default search_path does. */
+/** The PostgreSQL table `ref` names (`db` is its schema); a bare name is looked up in `home`, the tab's default schema, then in `public`, as the search path does. */
 export function pgTableFor<T extends SchemaTable>(
   tables: T[],
   ref: TableRef,
+  home?: string,
 ): T | undefined {
   const name = ref.table.toLowerCase();
   const schema = ref.db?.toLowerCase();
@@ -440,5 +451,9 @@ export function pgTableFor<T extends SchemaTable>(
       t.name.toLowerCase() === name &&
       (schema === undefined || (t.schema ?? "public").toLowerCase() === schema),
   );
-  return named.find((t) => (t.schema ?? "public") === "public") ?? named[0];
+  const inSchema = (s: string | undefined) => (t: T) =>
+    s !== undefined && (t.schema ?? "public").toLowerCase() === s.toLowerCase();
+  return (
+    named.find(inSchema(home)) ?? named.find(inSchema("public")) ?? named[0]
+  );
 }

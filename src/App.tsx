@@ -194,6 +194,31 @@ export default function App() {
   // Closing the window keeps the open tabs for the next start, as far as the setting allows.
   useEffect(() => {
     const unlisten = getCurrentWindow().onCloseRequested(async (event) => {
+      // Quitting ends the sessions that tabs keep, which rolls their open transactions back.
+      const open = workspace.current?.pending().transactions ?? 0;
+      if (open > 0) {
+        // The project's TypeScript lib has no `Promise.withResolvers`. A promise settles once,
+        // whatever else calls `settle`.
+        const go = await new Promise<boolean>((settle) =>
+          setDialog({
+            type: "ask",
+            seq: ++nextAsk,
+            opts: {
+              title: t("pgsession.endTitle"),
+              message:
+                open === 1
+                  ? t("pgsession.losesOne")
+                  : t("pgsession.loses", { n: open }),
+              confirmLabel: t("pgsession.quitConfirm"),
+            },
+            settle,
+          }),
+        );
+        if (!go) {
+          event.preventDefault();
+          return;
+        }
+      }
       const saved = workspace.current?.snapshot();
       const mode = restoreMode();
       // Ask only about query tabs: a window with just panels or keys closes without a question.
@@ -225,7 +250,7 @@ export default function App() {
     return () => {
       unlisten.then((off) => off());
     };
-  }, [setDialog]);
+  }, [setDialog, t]);
 
   // Once the connections are known, open the tabs the last session kept.
   const restored = useRef(false);
@@ -528,11 +553,13 @@ export default function App() {
 
   /** Restarts into the downloaded release, after asking when that would end work in progress. */
   const installUpdate = async (version: string) => {
-    const { running, unapplied } = workspace.current?.pending() ?? {
-      running: 0,
-      unapplied: 0,
-    };
-    if (running > 0 || unapplied > 0) {
+    const { running, unapplied, transactions } =
+      workspace.current?.pending() ?? {
+        running: 0,
+        unapplied: 0,
+        transactions: 0,
+      };
+    if (running > 0 || unapplied > 0 || transactions > 0) {
       const lost = [
         running > 0 &&
           (running === 1
@@ -542,6 +569,10 @@ export default function App() {
           (unapplied === 1
             ? t("shell.updateLosesEditsOne")
             : t("shell.updateLosesEdits", { n: unapplied })),
+        transactions > 0 &&
+          (transactions === 1
+            ? t("pgsession.losesOne")
+            : t("pgsession.loses", { n: transactions })),
       ].filter(Boolean);
       const ok = await host.confirm({
         title: t("shell.updateAskTitle"),
@@ -573,7 +604,14 @@ export default function App() {
     if (name === undefined) return;
     setDbs((d) => ({ ...d, [conn.id]: name }));
     // Redis tabs keep their own database; a tab opened from a table keeps it too (Workspace `setDb`).
-    if (conn.kind !== "redis") workspace.current?.setDb(conn.id, name);
+    // A PostgreSQL schema also becomes the tab's default schema.
+    if (conn.kind !== "redis") {
+      workspace.current?.setDb(
+        conn.id,
+        name,
+        node.kind === "schema" ? node.name : undefined,
+      );
+    }
   };
 
   /** Picks a connections file and shows what importing it would do. */
@@ -699,10 +737,20 @@ export default function App() {
       }
     },
     // A query still running keeps its own handle and finishes; nothing on the server is lost.
-    disconnect: (conn) =>
-      api
-        .closeSession(conn.id)
-        .catch((e) => host.notify(toAppError(e).message, "error")),
+    disconnect: async (conn) => {
+      // Closing rolls back the transaction a PostgreSQL tab keeps open: ask first.
+      if (!((await workspace.current?.confirmDisconnect(conn.id)) ?? true)) {
+        return false;
+      }
+      try {
+        await api.closeSession(conn.id);
+        workspace.current?.sessionClosed(conn.id);
+        return true;
+      } catch (e) {
+        host.notify(toAppError(e).message, "error");
+        return false;
+      }
+    },
     newFolder: (parentId) =>
       setDialog({ type: "folder", folder: { id: "", name: "", parentId } }),
     editFolder: (folder) => setDialog({ type: "folder", folder }),
@@ -891,7 +939,14 @@ export default function App() {
           folderId={dialog.folderId}
           folders={tree.folders}
           onClose={close}
+          openTransactions={() =>
+            dialog.conn
+              ? (workspace.current?.openTransactions(dialog.conn.id) ?? 0)
+              : 0
+          }
           onSaved={(saved) => {
+            // Saving closed the connection's session, with what its tabs kept.
+            workspace.current?.sessionClosed(saved.id);
             close();
             forgetChat(saved.id);
             setActiveId(saved.id);

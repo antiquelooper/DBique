@@ -111,8 +111,8 @@ export interface TreeActions {
   deleteConnection: (conn: Connection) => void;
   /** Opens the session now; an SSH connection asks to trust its host key first. */
   connect: (conn: Connection) => void;
-  /** Closes the session (and its Redis streams); the next use connects again. */
-  disconnect: (conn: Connection) => void;
+  /** Closes the session (and its Redis streams); the next use connects again. False: it was not closed (the user kept it, or closing failed). */
+  disconnect: (conn: Connection) => Promise<boolean>;
   /** Saves a copy with the same settings and secrets, then opens it for editing. */
   duplicateConnection: (conn: Connection) => void;
   newFolder: (parentId: string | null) => void;
@@ -1095,10 +1095,11 @@ function ConnectionItem({
                   ? [
                       {
                         label: t("tree.disconnect"),
-                        onSelect: () => {
+                        onSelect: async () => {
+                          // A refused disconnect (an open transaction the user keeps) leaves the row as it is.
+                          if (!(await on.disconnect(conn))) return;
                           // Its listings were read before; they load again when reopened.
                           if (open) flip(ctx, key);
-                          on.disconnect(conn);
                         },
                       },
                     ]
@@ -1292,8 +1293,9 @@ function ObjectItem({
             }
             return;
           }
-          // A schema only groups tables: it opens and closes, the tab's database stays.
+          // A schema opens and closes, and the shown query tab takes it as its default schema.
           if (node.kind === "schema") {
+            on.selectObject(conn, node);
             flip(ctx, key);
             return;
           }

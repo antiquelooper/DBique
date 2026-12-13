@@ -248,6 +248,8 @@ pub async fn run_script(
                     rows: 0,
                     dropped: false,
                     error: (!interrupted).then_some(error),
+                    notices: Vec::new(),
+                    notices_dropped: 0,
                 };
                 (outcome, options.continue_on_error && !interrupted)
             }

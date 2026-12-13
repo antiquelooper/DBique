@@ -6,11 +6,13 @@ use std::pin::pin;
 use std::time::Instant;
 
 use futures_util::StreamExt;
+use serde::Serialize;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::types::Type;
 use tokio_postgres::{Client, SimpleQueryMessage};
 
-use super::{Db, cell, error_text, query_error};
+use super::session::{LOST, Setup, apply_schema};
+use super::{Db, Notices, cell, error_text, pg_error, query_error};
 use crate::db::mysql::exec::{Job, Runs, ScriptOptions, ScriptResult, StatementOutcome, Status};
 use crate::db::protect::{self, PgTokenKind};
 use crate::db::{Paging, QueryResult, RESULT_BYTE_LIMIT, ROW_LIMIT, TotalKind, elapsed_ms};
@@ -62,6 +64,48 @@ pub async fn run_script(
     statements: &[String],
     options: ScriptOptions,
 ) -> Result<ScriptResult> {
+    let setup = Setup::default();
+    let ran = run_with(
+        db, runs, conn, request_id, database, statements, options, &setup,
+    )
+    .await?;
+    Ok(ran.script)
+}
+
+/// A script's result, and what the tab's kept session adds to it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ran {
+    #[serde(flatten)]
+    pub script: ScriptResult,
+    /// Kept session: a transaction is open on it afterwards, also one an error aborted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub transaction: bool,
+    /// Kept session: the connection kept before is gone (lost, or closed because `Stop` ended
+    /// the run), so its transaction, settings and temporary tables are too. The next run, or
+    /// this one when it found the connection missing, is on a new one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lost: bool,
+    /// Kept session: the connection was closed after this run (`Stop`, or `DISCARD ALL`, which
+    /// leaves the driver's own prepared statements gone), so none is open until the next run.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
+}
+
+/// `run_script` for a tab: with its default schema first in `search_path`, and on the
+/// connection kept for it when it keeps its session. That connection is not reset, and a
+/// transaction the script leaves open stays open (`Ran::transaction`).
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with(
+    db: &Db,
+    runs: &Runs,
+    conn: &Connection,
+    request_id: &str,
+    database: Option<&str>,
+    statements: &[String],
+    options: ScriptOptions,
+    setup: &Setup,
+) -> Result<Ran> {
     if conn.read_only
         && statements
             .iter()
@@ -71,24 +115,104 @@ pub async fn run_script(
     }
     // Registered before connecting, so a `Stop` pressed early is not lost.
     let job = runs.start(request_id);
+    let name = db.database(database);
+    if let Some(tab) = &setup.keep {
+        let (kept, mut lost) = db.kept(tab, Some(name), setup.resumed).await?;
+        // Held to the end: the runs, pages and counts of a tab never overlap.
+        let mut applied = kept.schema.lock().await;
+        let c = &kept.link.client;
+        job.on_postgres(c);
+        kept.use_schema(&mut applied, setup.schema.as_deref())
+            .await?;
+        let (outcomes, _) = run_all(c, &kept.link.notices, &job, statements, options).await;
+        // DISCARD ALL and DEALLOCATE ALL also dropped the statements the driver prepared for
+        // itself and still uses, which leaves the connection unusable: it ends, and what the
+        // user asked for (settings, temporary tables) goes with it.
+        let reset = statements
+            .iter()
+            .take(outcomes.len())
+            .any(|s| resets_session(s));
+        let cancelled = job.cancelled();
+        let stopped = Job::clone(&job);
+        // Unregistered first, so no `Stop` finds the run from now on.
+        drop(job);
+        // A cancel request already on its way would hit the next statement, the probe below
+        // included, and a `Stop` that came after cannot be told from it: the connection ends,
+        // which also rolls back what it had open.
+        let stop = cancelled || stopped.cancelled();
+        lost |= stop;
+        let ended = stop || reset;
+        let transaction = if ended {
+            db.end_kept(tab);
+            false
+        } else {
+            txn_state(c).await != Txn::None
+        };
+        return Ok(Ran {
+            script: ScriptResult {
+                outcomes,
+                cancelled,
+                rolled_back: false,
+            },
+            transaction,
+            lost,
+            ended,
+        });
+    }
     let c = db.get(database).await?;
     job.on_postgres(&c);
+    if let Some(schema) = &setup.schema {
+        apply_schema(&c, Some(schema)).await.map_err(pg_error)?;
+    }
+    let (outcomes, reusable) = run_all(&c, c.notices(), &job, statements, options).await;
+    let cancelled = job.cancelled();
+    let stopped = Job::clone(&job);
+    // Unregistered first, so no `Stop` arrives from now on.
+    drop(job);
+    let rolled_back = end_transaction(&c).await;
+    // A cancel request already on its way would hit the next borrower's statement.
+    if reusable && !stopped.cancelled() {
+        c.release();
+    }
+    Ok(Ran {
+        script: ScriptResult {
+            outcomes,
+            cancelled,
+            rolled_back,
+        },
+        transaction: false,
+        lost: false,
+        ended: false,
+    })
+}
+
+/// The statements in order on one connection, until the first failure (unless
+/// `continue_on_error`) or `Stop`; each with the notices it raised. `false`: DISCARD or
+/// DEALLOCATE also dropped the statements the driver prepared for itself and goes on using, so
+/// the connection is not fit for the next borrower.
+async fn run_all(
+    c: &Client,
+    notices: &Notices,
+    job: &Job,
+    statements: &[String],
+    options: ScriptOptions,
+) -> (Vec<StatementOutcome>, bool) {
     // One extra row tells whether another page exists, and the whole stays within the row cap.
     let size = options.page_size.clamp(1, ROW_LIMIT - 1);
     let mut outcomes = Vec::with_capacity(statements.len());
     let mut kept = 0;
-    // DISCARD and DEALLOCATE also drop the statements the driver prepared for itself and
-    // goes on using, so the connection is not fit for the next borrower.
     let mut reusable = true;
     for sql in statements {
         if job.cancelled() {
             break;
         }
         reusable &= !drops_prepared(sql);
+        // What the server said before the statement is not its.
+        notices.take();
         let started = Instant::now();
-        let ran = run_statement(&c, &job, sql, Some((options.page, size))).await;
+        let ran = run_statement(c, job, sql, Some((options.page, size))).await;
         let elapsed_ms = elapsed_ms(started);
-        let (outcome, go_on) = match ran {
+        let (mut outcome, go_on) = match ran {
             Ok(result) => (StatementOutcome::ok(result, elapsed_ms, &mut kept), true),
             Err(Failure { error, cancelled }) => {
                 let cancelled = cancelled && job.cancelled();
@@ -103,47 +227,66 @@ pub async fn run_script(
                     rows: 0,
                     dropped: false,
                     error: (!cancelled).then_some(error),
+                    notices: Vec::new(),
+                    notices_dropped: 0,
                 };
                 // A lost connection would fail every following statement the same way.
                 let go_on = options.continue_on_error && !cancelled && !c.is_closed();
                 (outcome, go_on)
             }
         };
+        (outcome.notices, outcome.notices_dropped) = notices.take();
         outcomes.push(outcome);
         if !go_on {
             break;
         }
     }
-    let cancelled = job.cancelled();
-    let stopped = Job::clone(&job);
-    // Unregistered first, so no `Stop` arrives from now on.
-    drop(job);
-    let rolled_back = end_transaction(&c).await;
-    // A cancel request already on its way would hit the next borrower's statement.
-    if reusable && !stopped.cancelled() {
-        c.release();
-    }
-    Ok(ScriptResult {
-        outcomes,
-        cancelled,
-        rolled_back,
-    })
+    (outcomes, reusable)
 }
 
-/// Rolls back a transaction the script left open, also one an error aborted, which refuses
-/// anything else. `false` when none was open. Outside a transaction block each statement is a
-/// transaction of its own, which starts with it; inside one, the transaction started earlier.
-async fn end_transaction(c: &Client) -> bool {
-    let open = match c
+/// Whether a connection is in a transaction block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Txn {
+    None,
+    Open,
+    /// An error aborted it: it refuses anything but ending it.
+    Aborted,
+}
+
+/// The transaction state of `c`. Outside a transaction block each statement is a transaction of
+/// its own, which starts with it; inside one, the transaction started earlier.
+pub(super) async fn txn_state(c: &Client) -> Txn {
+    match c
         .simple_query("SELECT transaction_timestamp() <> statement_timestamp()")
         .await
     {
-        Ok(messages) => messages.iter().any(|m| {
-            matches!(m, SimpleQueryMessage::Row(row) if row.try_get(0).ok().flatten() == Some("t"))
-        }),
-        Err(e) => e.code() == Some(&SqlState::IN_FAILED_SQL_TRANSACTION),
-    };
-    open && c.batch_execute("ROLLBACK").await.is_ok()
+        Ok(messages)
+            if messages.iter().any(|m| {
+                matches!(m, SimpleQueryMessage::Row(row) if row.try_get(0).ok().flatten() == Some("t"))
+            }) =>
+        {
+            Txn::Open
+        }
+        Ok(_) => Txn::None,
+        Err(e) if e.code() == Some(&SqlState::IN_FAILED_SQL_TRANSACTION) => Txn::Aborted,
+        Err(_) => Txn::None,
+    }
+}
+
+/// Rolls back a transaction the script left open, also one an error aborted. `false` when none
+/// was open.
+async fn end_transaction(c: &Client) -> bool {
+    txn_state(c).await != Txn::None && c.batch_execute("ROLLBACK").await.is_ok()
+}
+
+/// `DISCARD ALL` or `DEALLOCATE ALL`: they drop every prepared statement, the driver's own too.
+fn resets_session(sql: &str) -> bool {
+    protect::postgres_statements(sql, false)
+        .iter()
+        .any(|words| {
+            matches!(protect::postgres_verb(words), "discard" | "deallocate")
+                && words.iter().skip(1).any(|w| w == "all")
+        })
 }
 
 fn drops_prepared(sql: &str) -> bool {
@@ -308,21 +451,44 @@ pub async fn cancel(db: &Db, runs: &Runs, request_id: &str) -> Result<bool> {
 /// How many rows one read statement returns in all, by `SELECT count(*)` over it, given up by
 /// the server after 30 s.
 pub async fn count_rows(db: &Db, database: Option<&str>, sql: &str) -> Result<u64> {
+    count_rows_with(db, database, sql, &Setup::default()).await
+}
+
+/// `count_rows` for a tab: with its default schema first in `search_path`, and on the
+/// connection kept for it when it keeps its session.
+pub async fn count_rows_with(
+    db: &Db,
+    database: Option<&str>,
+    sql: &str,
+    setup: &Setup,
+) -> Result<u64> {
     if !pageable(sql) {
         return Err(AppError::Invalid(
             "Only one SELECT, WITH … SELECT, VALUES or TABLE statement can be counted".into(),
         ));
     }
     let query = count_sql(sql);
-    let c = db.get(database).await?;
-    let counted = async {
-        // The reset puts the timeout back when the connection returns.
-        c.batch_execute(&format!("SET statement_timeout = {COUNT_TIMEOUT_MS}"))
+    let counted = if let Some(tab) = &setup.keep {
+        let (kept, lost) = db.kept(tab, database, setup.resumed).await?;
+        if lost {
+            return Err(AppError::Connection(LOST.into()));
+        }
+        let mut applied = kept.schema.lock().await;
+        kept.use_schema(&mut applied, setup.schema.as_deref())
             .await?;
-        c.query_one(&query, &[]).await?.try_get::<_, i64>(0)
-    }
-    .await;
-    c.release();
+        count_on(&kept.link.client, &query).await
+    } else {
+        let c = db.get(database).await?;
+        let counted = async {
+            if let Some(schema) = &setup.schema {
+                apply_schema(&c, Some(schema)).await?;
+            }
+            count_on(&c, &query).await
+        }
+        .await;
+        c.release();
+        counted
+    };
     match counted {
         Ok(n) => u64::try_from(n).map_err(AppError::internal),
         Err(e) if e.code() == Some(&SqlState::QUERY_CANCELED) => {
@@ -330,6 +496,32 @@ pub async fn count_rows(db: &Db, database: Option<&str>, sql: &str) -> Result<u6
         }
         Err(e) => Err(query_error(&e, &query)),
     }
+}
+
+/// `query` with a statement timeout, in a transaction (or a savepoint of the one the connection
+/// has open) that always ends by rolling back: the timeout goes with it, and a failure leaves
+/// the user's transaction as it was instead of aborting it.
+async fn count_on(c: &Client, query: &str) -> std::result::Result<i64, tokio_postgres::Error> {
+    // An aborted transaction refuses the savepoint too, which leaves it as it is.
+    let (begin, end) = if txn_state(c).await != Txn::None {
+        (
+            "SAVEPOINT dbique_count",
+            "ROLLBACK TO SAVEPOINT dbique_count; RELEASE SAVEPOINT dbique_count",
+        )
+    } else {
+        ("BEGIN", "ROLLBACK")
+    };
+    let counted = async {
+        c.batch_execute(&format!(
+            "{begin}; SET LOCAL statement_timeout = {COUNT_TIMEOUT_MS}"
+        ))
+        .await?;
+        c.query_one(query, &[]).await?.try_get::<_, i64>(0)
+    }
+    .await;
+    // Its own failure (a dead connection) says nothing the count's does not.
+    let _ = c.batch_execute(end).await;
+    counted
 }
 
 // --- Paging: wrapping a read statement ---

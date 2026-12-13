@@ -85,6 +85,11 @@ export function ResultStatus({
           {t("run.rolledBack")}
         </span>
       )}
+      {run.lost && !run.running && (
+        <span className="warn" title={t("pgsession.lost")}>
+          {t("pgsession.lostChip")}
+        </span>
+      )}
     </span>
   );
 }
@@ -99,6 +104,7 @@ export function ResultTabs({
 }) {
   const t = useT();
   const failed = run.log.some((e) => e.status === "error");
+  const noticed = run.log.some((e) => e.notices);
   const tab = (index: number, label: string, title?: string) => (
     <button
       key={index}
@@ -117,6 +123,11 @@ export function ResultTabs({
       {run.sets.map((s, i) => tab(i, t("run.resultN", { n: i + 1 }), s.sql))}
       {tab(LOG, t("run.log"))}
       {failed && <span className="danger">●</span>}
+      {noticed && (
+        <span className="warn" title={t("pgsession.noticesTip")}>
+          ●
+        </span>
+      )}
     </div>
   );
 }
@@ -309,6 +320,22 @@ export function RunLog({
                 <code className="run-log-sql" title={e.sql}>
                   {e.sql.replace(/\s+/g, " ").slice(0, 300)}
                 </code>
+                {e.notices?.map((n, j) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: the log is fixed once a run ends.
+                  <div key={j} className="run-log-notice">
+                    <b>{n.severity}</b> {n.message}
+                  </div>
+                ))}
+                {e.noticesDropped ? (
+                  <div className="run-log-notice">
+                    {t(
+                      e.noticesDropped === 1
+                        ? "pgsession.noticesMoreOne"
+                        : "pgsession.noticesMore",
+                      { n: e.noticesDropped.toLocaleString(locale()) },
+                    )}
+                  </div>
+                ) : null}
                 {e.error && (
                   <div className="run-log-error">{e.error.message}</div>
                 )}
@@ -333,6 +360,7 @@ export function RunLog({
       {run.rolledBack && (
         <p className="run-log-note warn">{t("run.rolledBackNote")}</p>
       )}
+      {run.lost && <p className="run-log-note warn">{t("pgsession.lost")}</p>}
     </div>
   );
 }

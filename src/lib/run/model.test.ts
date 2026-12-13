@@ -179,3 +179,67 @@ test("a count that gave up rises with the documents seen", () => {
   assert.equal(exact.sets[0].total, 60);
   assert.equal(exact.sets[0].totalKind, undefined);
 });
+
+test("a statement's notices go in the log, and a single statement with notices gets the log tab", () => {
+  const notice = { severity: "NOTICE", message: "hello" };
+  const write = result({ columns: [], rows: [], affected: 0 });
+  const run = buildRun(["DO $$ BEGIN RAISE NOTICE 'hello'; END $$"], {
+    outcomes: [ok({ result: write, rows: 0, notices: [notice] })],
+    cancelled: false,
+  });
+  assert.equal(run.multi, true);
+  assert.deepEqual(run.log[0].notices, [notice]);
+  // Nothing to show but the log, where they are.
+  assert.equal(run.shown, LOG);
+  // A statement that failed after raising them keeps them beside its error.
+  const raised = buildRun(["DO $$ ... $$"], {
+    outcomes: [{ ...failed, notices: [notice] }],
+    cancelled: false,
+  });
+  assert.deepEqual(raised.log[0].notices, [notice]);
+  assert.equal(raised.log[0].error?.message, "boom");
+  // None: nothing changes for a single statement.
+  const plain = buildRun(["SELECT 1"], { outcomes: [ok()], cancelled: false });
+  assert.equal(plain.multi, false);
+  assert.equal("notices" in plain.log[0], false);
+});
+
+test("a lost kept connection is reported with the run, and a script that lost it opens on its log", () => {
+  const run = buildRun(["SELECT 1"], {
+    outcomes: [ok()],
+    cancelled: false,
+    lost: true,
+  });
+  // The chip beside the single result says it; there are no tabs to put it in.
+  assert.equal(run.lost, true);
+  assert.equal(run.shown, 0);
+  assert.equal(
+    buildRun(["SELECT 1"], { outcomes: [ok()], cancelled: false }).lost,
+    undefined,
+  );
+  const script = buildRun(["SELECT 1", "SELECT 2"], {
+    outcomes: [ok(), ok()],
+    cancelled: false,
+    lost: true,
+  });
+  assert.equal(script.shown, LOG);
+});
+
+test("notices the server raised past the cap are counted in the log entry", () => {
+  const notice = { severity: "NOTICE", message: "n" };
+  const write = result({ columns: [], rows: [], affected: 0 });
+  const run = buildRun(["DO $$ ... $$", "SELECT 1"], {
+    outcomes: [
+      ok({
+        result: write,
+        rows: 0,
+        notices: [notice],
+        noticesDropped: 2900,
+      }),
+      ok(),
+    ],
+    cancelled: false,
+  });
+  assert.equal(run.log[0].noticesDropped, 2900);
+  assert.equal("noticesDropped" in run.log[1], false);
+});

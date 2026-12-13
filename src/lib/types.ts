@@ -227,6 +227,10 @@ export interface StatementOutcome {
   dropped: boolean;
   /** `error` only. */
   error: AppError | null;
+  /** PostgreSQL: what the server reported while it ran (also when it failed), at most 100. Absent: nothing. */
+  notices?: Notice[];
+  /** PostgreSQL: how many more notices it reported past those in `notices`. Absent: none. */
+  noticesDropped?: number;
 }
 
 export interface ScriptResult {
@@ -236,6 +240,12 @@ export interface ScriptResult {
   cancelled: boolean;
   /** SQLite and PostgreSQL: a transaction was still open when the script ended (or a failed or stopped statement ended it) and was rolled back. Absent: none was. */
   rolledBack?: boolean;
+  /** PostgreSQL kept session: a transaction is open on it after the run, also one an error aborted. Absent: none. */
+  transaction?: boolean;
+  /** PostgreSQL kept session: the connection kept before is gone (the server closed it, or Stop ended the run), so its transaction, settings and temporary tables are too. Absent: not. */
+  lost?: boolean;
+  /** PostgreSQL kept session: the connection was closed after this run (Stop, or DISCARD ALL), so none is open until the next run. Absent: it is. */
+  ended?: boolean;
 }
 
 // MySQL tools
@@ -1727,4 +1737,24 @@ export interface PgExtensions {
     comment: string | null;
   }[];
   truncated: boolean;
+}
+
+// --- PostgreSQL session ---
+
+/** A message the server sent beside a statement's result (NOTICE, WARNING, INFO …). */
+export interface Notice {
+  /** The server's word for it, in the server's language. */
+  severity: string;
+  /** With its DETAIL and HINT lines when it has them. */
+  message: string;
+}
+
+/** How a PostgreSQL query tab's statements run. */
+export interface PostgresSetup {
+  /** Put first in `search_path` while they run. */
+  schema: string | null;
+  /** The tab's id when it keeps its session (one connection that carries a transaction, `SET` and temporary tables from run to run). */
+  keep: string | null;
+  /** The tab used its kept session before, so a missing connection is a loss. */
+  resumed: boolean;
 }

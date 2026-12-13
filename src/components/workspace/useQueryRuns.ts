@@ -2,14 +2,20 @@
 // counting and switching its results.
 import type { editor } from "monaco-editor/editor";
 import { type RefObject, useRef } from "react";
+import { api } from "../../lib/api";
 import { invalidateSchema } from "../../lib/complete/cache";
 import { changesSchema } from "../../lib/complete/ddl";
 import { historyEntries, recordHistory } from "../../lib/history";
 import type { Host } from "../../lib/host";
 import { t } from "../../lib/i18n";
-import { confirmWrite } from "../../lib/protect";
+import { confirmProduction, confirmWrite } from "../../lib/protect";
 import { requestCli } from "../../lib/redisCli/store";
-import { type EngineRunner, type Range, RUNNERS } from "../../lib/run";
+import {
+  type EngineRunner,
+  type Range,
+  RUNNERS,
+  type RunTarget,
+} from "../../lib/run";
 import {
   buildRun,
   IDLE,
@@ -28,12 +34,39 @@ import {
   type State,
   show,
 } from "../../lib/tabsStore";
-import type { AppError, Connection, QueryResult } from "../../lib/types";
+import type {
+  AppError,
+  Connection,
+  QueryResult,
+  ScriptResult,
+} from "../../lib/types";
 import { redisDb, toAppError } from "../../lib/util";
 
 /** The text of each statement `runner` finds in `text`. */
 const slices = (text: string, runner: EngineRunner, delimiter?: string) =>
   runner.split(text, delimiter).map((r: Range) => text.slice(r.start, r.end));
+
+/**
+ * Where `tab`'s statements run in database `db`: PostgreSQL adds the schema (the tab's, or the
+ * one a result remembers) and the tab's kept session.
+ */
+const targetOf = (
+  tab: QueryTab,
+  c: Connection,
+  db: string | null,
+  schema: string | null | undefined = tab.schema,
+): RunTarget => ({
+  connId: c.id,
+  db,
+  schema: schema ?? null,
+  keep: tab.keep ? tab.id : null,
+  // Finding its connection gone is then a loss to report, not a first use.
+  resumed: tab.keep === true && (tab.opened === true || tab.txn === true),
+});
+
+/** What a run on a tab's kept session says about it: whether a transaction is open, and whether its connection is. */
+const sessionOf = (tab: QueryTab, res: ScriptResult): Partial<QueryTab> =>
+  tab.keep ? { txn: res.transaction === true, opened: res.ended !== true } : {};
 
 /** The run commands of the workspace's query tabs; `running` holds the tabs with a request out. */
 export function useQueryRuns({
@@ -100,8 +133,24 @@ export function useQueryRuns({
       return;
     }
     if (!(await discardOk(tabId, t("run.discardRun")))) return;
-    // A production connection asks before a write.
     const owner = connById(current.connId);
+    // A read-only connection refuses a write whatever runs it: said here in the user's language,
+    // before the backend refuses it (a kept session's run included) with its English text. A
+    // statement that cannot be classified is left to the backend.
+    if (owner?.readOnly) {
+      const flags = await api
+        .classifyWrites(owner.kind, statements)
+        .catch(() => []);
+      if (flags.some(Boolean)) {
+        const error: AppError = {
+          kind: "invalid",
+          message: t("run.readOnlyRefused", { name: owner.name }),
+        };
+        update((s) => patchQuery(s, tabId, { run: { ...IDLE, error } }));
+        return;
+      }
+    }
+    // A production connection asks before a write.
     if (owner && !(await confirmWrite(host, owner, statements))) return;
     // The tab may have changed while the question was open.
     const tab = find(live.current, tabId);
@@ -119,13 +168,15 @@ export function useQueryRuns({
     const startedAt = Date.now();
     // `use <db>`: the tab goes on in that database.
     let moved: string | undefined;
+    let session: Partial<QueryTab> = {};
     try {
       const res = await runner.run(
-        { connId: c.id, db: tab.db ?? c.database ?? null },
+        targetOf(tab, c, tab.db ?? c.database ?? null),
         requestId,
         statements,
         { continueOnError, pageSize, page: 0 },
       );
+      session = sessionOf(tab, res);
       // Where each statement ran: MongoDB reports a `use`, MySQL's is read from its text.
       const dbs = [tab.db ?? c.database ?? null];
       res.outcomes.forEach((o, i) => {
@@ -141,6 +192,7 @@ export function useQueryRuns({
       run.sets = run.sets.map((set) => ({
         ...set,
         db: dbs[set.statement],
+        schema: tab.schema ?? null,
         sessionBound: runner.sessionBound?.(statements, set.statement),
       }));
       const last = dbs[dbs.length - 1];
@@ -151,7 +203,7 @@ export function useQueryRuns({
     }
     running.current.delete(tabId);
     update((s) => {
-      const ran = patchQuery(s, tabId, { run });
+      const ran = patchQuery(s, tabId, { run, ...session });
       return moved ? moveDb(ran, tabId, moved) : ran;
     });
   };
@@ -261,18 +313,16 @@ export function useQueryRuns({
       patchQuery(s, tabId, { run: { ...tab.run, running: true, requestId } }),
     );
     let fetched: QueryResult | undefined;
+    let session: Partial<QueryTab> = {};
     try {
       const res = await runner.run(
         // A result remembers its database: a script may have moved on with `use`.
-        {
-          connId: c.id,
-          db:
-            set.result.mongo?.database ??
-            set.db ??
-            tab.db ??
-            c.database ??
-            null,
-        },
+        targetOf(
+          tab,
+          c,
+          set.result.mongo?.database ?? set.db ?? tab.db ?? c.database ?? null,
+          set.schema ?? null,
+        ),
         requestId,
         [set.sql],
         {
@@ -283,7 +333,9 @@ export function useQueryRuns({
       );
       const outcome = res.outcomes[0];
       fetched = outcome?.result ?? undefined;
+      session = sessionOf(tab, res);
       if (outcome?.error) host.notify(outcome.error.message, "error");
+      if (res.lost) host.notify(t("pgsession.lost"), "error");
     } catch (e) {
       host.notify(toAppError(e).message, "error");
     }
@@ -294,6 +346,7 @@ export function useQueryRuns({
       const run = fetched ? withPage(cur.run, index, fetched) : cur.run;
       return patchQuery(s, tabId, {
         run: { ...run, running: false, requestId: undefined },
+        ...session,
       });
     });
   };
@@ -319,10 +372,12 @@ export function useQueryRuns({
     if (tab?.kind !== "query" || !set || !target?.runner.count) return;
     try {
       const total = await target.runner.count(
-        {
-          connId: target.c.id,
-          db: set.db ?? tab.db ?? target.c.database ?? null,
-        },
+        targetOf(
+          tab,
+          target.c,
+          set.db ?? tab.db ?? target.c.database ?? null,
+          set.schema ?? null,
+        ),
         set.sql,
       );
       update((s) => {
@@ -332,7 +387,12 @@ export function useQueryRuns({
           : s;
       });
     } catch (e) {
-      host.notify(toAppError(e).message, "error");
+      const err = toAppError(e);
+      host.notify(err.message, "error");
+      // A kept session whose connection is gone has lost its transaction with it.
+      if (tab.keep && err.kind === "connection") {
+        update((s) => patchQuery(s, tabId, { txn: false }));
+      }
     }
   };
 
@@ -373,13 +433,74 @@ export function useQueryRuns({
     }
     // Its Export and pages run where the AI ran it, not in the tab's database.
     const run = singleRun(query, outcome);
-    run.sets = run.sets.map((set) => ({ ...set, db: database }));
+    run.sets = run.sets.map((set) => ({ ...set, db: database, schema: null }));
     update((s) => patchQuery(here ? show(s, id) : s, id, { run }));
+  };
+
+  /**
+   * Ends the connection a tab keeps, rolling back what it had open. Asks first when a
+   * transaction is open (`ask`); false: the user chose to keep it.
+   */
+  const endSession = async (tabId: string, ask = true) => {
+    const tab = find(live.current, tabId);
+    const c = tab?.kind === "query" ? connById(tab.connId) : undefined;
+    if (tab?.kind !== "query" || !tab.keep || !c) return true;
+    if (
+      ask &&
+      tab.txn &&
+      !(await host.confirm({
+        title: t("pgsession.endTitle"),
+        message: t("pgsession.endMessage"),
+        confirmLabel: t("pgsession.endConfirm"),
+      }))
+    ) {
+      return false;
+    }
+    try {
+      await api.postgresEndSession(c.id, tabId);
+    } catch (e) {
+      host.notify(toAppError(e).message, "error");
+    }
+    update((s) => patchQuery(s, tabId, { txn: undefined, opened: undefined }));
+    return true;
+  };
+
+  /** The header's Keep session toggle; turning it off ends the session. */
+  const setKeep = async (tabId: string, keep: boolean) => {
+    if (!keep && !(await endSession(tabId))) return;
+    update((s) =>
+      patchQuery(s, tabId, { keep, txn: undefined, opened: undefined }),
+    );
+  };
+
+  /** Commit or Rollback of the open transaction of a tab's kept session. */
+  const finishSession = async (tabId: string, commit: boolean) => {
+    const tab = find(live.current, tabId);
+    const c = tab?.kind === "query" ? connById(tab.connId) : undefined;
+    if (!c || running.current.has(tabId)) return;
+    if (
+      commit &&
+      !(await confirmProduction(host, c, t("pgsession.commitWhat")))
+    ) {
+      return;
+    }
+    try {
+      const open = await api.postgresFinishSession(c.id, tabId, commit);
+      update((s) => patchQuery(s, tabId, { txn: open }));
+    } catch (e) {
+      host.notify(toAppError(e).message, "error");
+      // A Commit that failed (or whose connection was gone) rolled the transaction back, and
+      // a Rollback that failed lost its connection: either way none is open.
+      update((s) => patchQuery(s, tabId, { txn: false }));
+    }
   };
 
   return {
     running,
     stop,
+    endSession,
+    setKeep,
+    finishSession,
     runQuery,
     execute,
     executeAll,

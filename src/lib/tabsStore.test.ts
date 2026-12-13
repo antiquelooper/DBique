@@ -8,6 +8,7 @@ import {
   type KeyTab,
   moveDb,
   parseSaved,
+  patchQuery,
   pin,
   type QueryTab,
   recentQuery,
@@ -173,4 +174,80 @@ test("a table's tab leaves its table only when it moves to another database", ()
   assert.equal(moved?.kind === "query" && moved.object, null);
   const same = find(moveDb(opened(tableTab("t")), "t", "shop"), "t");
   assert.equal(same?.kind === "query" && same.object, "c1\0shop\0events");
+});
+
+test("a tab's schema belongs to its database: another database clears it", () => {
+  const pg = (patch: Partial<QueryTab>) => ({
+    ...query("p"),
+    db: "shop",
+    schema: "sales",
+    ...patch,
+  });
+  const shown = (s: State) => {
+    const t = find(s, "p");
+    return t?.kind === "query" ? t : undefined;
+  };
+  assert.equal(shown(moveDb(opened(pg({})), "p", "other"))?.schema, undefined);
+  assert.equal(shown(moveDb(opened(pg({})), "p", "shop"))?.schema, "sales");
+  // A tab on the default database has not named one, so naming it is no move.
+  const home = shown(
+    patchQuery(opened(pg({ db: undefined })), "p", { db: "shop" }),
+  );
+  assert.equal(home?.schema, "sales");
+  // A tree click on a schema picks the database and the schema together.
+  const click = shown(
+    patchQuery(opened(pg({})), "p", { db: "other", schema: "audit" }),
+  );
+  assert.deepEqual([click?.db, click?.schema], ["other", "audit"]);
+});
+
+test("a saved query tab brings its schema and kept session back", () => {
+  const saved = parseSaved({
+    tabs: [
+      {
+        kind: "query",
+        pinned: false,
+        connId: "c1",
+        db: "shop",
+        title: null,
+        object: null,
+        seq: 1,
+        text: "SELECT 1",
+        schema: "sales",
+        keep: true,
+        // Never saved, never trusted.
+        txn: true,
+      },
+      {
+        kind: "query",
+        pinned: false,
+        connId: "c1",
+        title: null,
+        object: null,
+        seq: 2,
+        text: "",
+      },
+      {
+        kind: "query",
+        pinned: false,
+        connId: "c1",
+        title: null,
+        object: null,
+        seq: 3,
+        text: "",
+        schema: 7,
+      },
+    ],
+    active: 0,
+  });
+  const [first, second] = saved?.tabs ?? [];
+  assert.equal(saved?.tabs.length, 2);
+  assert.deepEqual(
+    first.kind === "query" && [first.schema, first.keep, "txn" in first],
+    ["sales", true, false],
+  );
+  assert.deepEqual(second.kind === "query" && [second.schema, second.keep], [
+    undefined,
+    undefined,
+  ]);
 });

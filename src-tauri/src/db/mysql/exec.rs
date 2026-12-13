@@ -178,6 +178,15 @@ pub enum Status {
     Cancelled,
 }
 
+/// A message the server sent beside a statement's result: PostgreSQL's NOTICE, WARNING, INFO ….
+#[derive(Debug, Serialize)]
+pub struct Notice {
+    /// The server's word for it (`NOTICE`, `WARNING`, …), in the server's language.
+    pub severity: String,
+    /// The message, with its DETAIL and HINT lines when it has them.
+    pub message: String,
+}
+
 /// What one statement of a script did.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -191,6 +200,16 @@ pub struct StatementOutcome {
     pub dropped: bool,
     /// `Error` only.
     pub error: Option<AppError>,
+    /// PostgreSQL: what the server reported while it ran (also when it failed), at most 100.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<Notice>,
+    /// PostgreSQL: how many more notices it reported past those kept.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub notices_dropped: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl StatementOutcome {
@@ -214,6 +233,8 @@ impl StatementOutcome {
             rows,
             dropped,
             error: None,
+            notices: Vec::new(),
+            notices_dropped: 0,
         }
     }
 }
@@ -276,6 +297,8 @@ pub async fn run_script(
                     rows: 0,
                     dropped: false,
                     error: None,
+                    notices: Vec::new(),
+                    notices_dropped: 0,
                 },
                 false,
             ),
@@ -297,6 +320,8 @@ pub async fn run_script(
                     rows: 0,
                     dropped: false,
                     error: (!interrupted).then(|| AppError::query(e)),
+                    notices: Vec::new(),
+                    notices_dropped: 0,
                 };
                 (outcome, go_on && !interrupted)
             }

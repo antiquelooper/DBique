@@ -113,8 +113,14 @@ import { useQueryRuns } from "./useQueryRuns";
 export interface WorkspaceHandle {
   /** Shows a connection's most recent query tab, or opens one (in `newDb`). No-op while a tab of it is shown. */
   focusConnection: (connId: string, newDb?: string) => void;
-  /** Picks `db` in the tree. The shown query tab of the connection stays shown and moves to `db`, unless it was opened from a table or collection (it keeps its database). From another connection's tab: its most recent plain query tab moves to `db` and is shown, else a new one opens in `db`. */
-  setDb: (connId: string, db: string) => void;
+  /** Picks `db` in the tree. The shown query tab of the connection stays shown and moves to `db`, unless it was opened from a table or collection (it keeps its database). From another connection's tab: its most recent plain query tab moves to `db` and is shown, else a new one opens in `db`. PostgreSQL: `schema` (a schema picked in the tree) is the tab's default schema in `db`. */
+  setDb: (connId: string, db: string, schema?: string) => void;
+  /** Before a connection is closed: asks when a PostgreSQL tab of it has a transaction open, which closing rolls back. False: the user chose to stay connected. */
+  confirmDisconnect: (connId: string) => Promise<boolean>;
+  /** The connection's session was closed: its tabs no longer hold an open transaction or connection. */
+  sessionClosed: (connId: string) => void;
+  /** PostgreSQL tabs of the connection with a transaction open: what saving it (which ends its sessions) would roll back. */
+  openTransactions: (connId: string) => number;
   /** Stops what the tabs of a connection run. Resolves once the stops are sent, so the connection can be deleted after. */
   stopConnection: (connId: string) => Promise<void>;
   /** Always opens a new query tab. */
@@ -142,8 +148,8 @@ export interface WorkspaceHandle {
   /** Shows the AI panel on the connection and sends `message`. */
   /** The open tabs as they are kept for the next start. */
   snapshot: () => SavedTabs;
-  /** Queries still running, and tabs with changes not yet applied: what a restart would end. */
-  pending: () => { running: number; unapplied: number };
+  /** Queries still running, tabs with changes not yet applied, and transactions open on kept sessions: what a restart would end. */
+  pending: () => { running: number; unapplied: number; transactions: number };
   /** Opens kept tabs whose connections still exist. */
   restore: (saved: SavedTabs) => void;
 }
@@ -405,8 +411,16 @@ export function Workspace({
     return tab;
   };
 
-  /** The tab to put a query in: the shown one, else the connection's most recent, else a new one. */
-  const queryTabFor = (connId: string, queryDb?: string): QueryTab => {
+  /**
+   * The tab to put a query in: the shown one, else the connection's most recent, else a new one.
+   * A tab with a kept PostgreSQL session does not follow the query to another database behind
+   * the user's back: the session ends first (asking, with a transaction open), and when the
+   * user keeps it, a new tab takes the query.
+   */
+  const queryTabFor = async (
+    connId: string,
+    queryDb?: string,
+  ): Promise<QueryTab> => {
     const s = live.current;
     const cur = find(s, s.active);
     const tab =
@@ -414,6 +428,9 @@ export function Workspace({
         ? cur
         : recentQuery(s, connId);
     if (!tab) return openQuery(connId, queryDb);
+    if (queryDb !== undefined && !(await endMovedSession(tab.id, queryDb))) {
+      return openQuery(connId, queryDb);
+    }
     update((s) =>
       show(
         queryDb === undefined ? s : patchQuery(s, tab.id, { db: queryDb }),
@@ -424,10 +441,10 @@ export function Workspace({
   };
 
   /** Adds `text` to a query tab, keeping what it has, and shows it. Nothing runs: the user reviews it first. A Redis tab's command line takes it in place of what is typed. */
-  const putQuery = (connId: string, text: string, queryDb?: string) => {
+  const putQuery = async (connId: string, text: string, queryDb?: string) => {
     const c = connById(connId);
     if (!c) return;
-    const tab = queryTabFor(connId, queryDb);
+    const tab = await queryTabFor(connId, queryDb);
     if (c.kind === "redis") setCliInput(tab.id, text, true);
     else insertQueryText(tab.id, c.kind, text);
     wantFocus.current = tab.id;
@@ -436,6 +453,9 @@ export function Workspace({
   const {
     running,
     stop,
+    endSession,
+    setKeep,
+    finishSession,
     runQuery,
     execute,
     executeAll,
@@ -456,7 +476,31 @@ export function Workspace({
     host,
   });
 
-  /** Closes tabs after one question about any with unapplied changes; each is remembered for Ctrl+Shift+T. */
+  /** PostgreSQL tabs of a connection with a transaction open on their kept session. */
+  const txnCount = (connId: string) =>
+    live.current.tabs.filter(
+      (t) => t.kind === "query" && t.connId === connId && t.txn,
+    ).length;
+
+  /**
+   * A kept PostgreSQL session cannot follow its tab to another database: it ends first, asking
+   * when a transaction is open. False: the user kept it, so the tab stays where it is.
+   */
+  const endMovedSession = async (tabId: string, db: string) => {
+    const tab = find(live.current, tabId);
+    const c = tab?.kind === "query" ? connById(tab.connId) : undefined;
+    if (
+      tab?.kind !== "query" ||
+      !tab.keep ||
+      !c ||
+      (tab.db ?? homeDb(c)) === db
+    ) {
+      return true;
+    }
+    return endSession(tabId);
+  };
+
+  /** Closes tabs after one question about any with unapplied changes or an open transaction; each is remembered for Ctrl+Shift+T. */
   const closeTabs = async (ids: string[]) => {
     const unapplied = ids.filter((id) => dirty.current.has(id)).length;
     if (
@@ -472,6 +516,24 @@ export function Workspace({
     ) {
       return;
     }
+    // Closing a tab ends the session it keeps, which rolls its transaction back.
+    const open = ids.filter((id) => {
+      const tab = find(live.current, id);
+      return tab?.kind === "query" && tab.txn;
+    }).length;
+    if (
+      open > 0 &&
+      !(await host.confirm({
+        title: tr("pgsession.endTitle"),
+        message:
+          open === 1
+            ? tr("pgsession.endMessage")
+            : tr("pgsession.endMessageMany", { n: open }),
+        confirmLabel: tr("pgsession.endConfirm"),
+      }))
+    ) {
+      return;
+    }
     // Tabs may have opened or closed while the question was open.
     const tabs = ids.flatMap((id) => find(live.current, id) ?? []);
     for (const tab of tabs) {
@@ -479,7 +541,7 @@ export function Workspace({
       const kept: Closed =
         tab.kind === "query"
           ? {
-              tab: { ...tab, run: IDLE },
+              tab: { ...tab, run: IDLE, txn: undefined },
               text: textOf(tab.id, connById(tab.connId)?.kind),
             }
           : { tab };
@@ -498,6 +560,7 @@ export function Workspace({
   /** Drops what the workspace keeps for a tab that goes away. A query left running in it would only hold its connection. */
   const forgetTab = (id: string) => {
     stop(id);
+    endSession(id, false);
     forgetCli(id);
     dirty.current.delete(id);
     running.current.delete(id);
@@ -542,8 +605,27 @@ export function Workspace({
 
   /** The header's database chip picked a database for a query tab: what `USE` does (a table's tab moved elsewhere becomes a plain one). */
   const onDb = useCallback(
-    (tabId: string, name: string) => update((s) => moveDb(s, tabId, name)),
+    async (tabId: string, name: string) => {
+      if (await commands.current.endMovedSession(tabId, name)) {
+        update((s) => moveDb(s, tabId, name));
+      }
+    },
     [update],
+  );
+  /** The schema chip picked a schema (null: the server's) for a PostgreSQL query tab, which it pins to the database it shows. */
+  const onSchema = useCallback(
+    (tabId: string, db: string, schema: string | null) =>
+      update((s) => patchQuery(s, tabId, { db, schema: schema ?? undefined })),
+    [update],
+  );
+  const onKeep = useCallback(
+    (tabId: string, keep: boolean) => commands.current.setKeep(tabId, keep),
+    [],
+  );
+  const onFinish = useCallback(
+    (tabId: string, commit: boolean) =>
+      commands.current.finishSession(tabId, commit),
+    [],
   );
 
   /** A command ran in a Redis tab's CLI: the tab follows its `SELECT`, and the sidebar learns what it did to keys. */
@@ -599,6 +681,9 @@ export function Workspace({
     explain,
     format,
     stop,
+    endMovedSession,
+    setKeep,
+    finishSession,
     loadPage,
     showSet,
     countRows,
@@ -611,6 +696,9 @@ export function Workspace({
       explain,
       format,
       stop,
+      endMovedSession,
+      setKeep,
+      finishSession,
       loadPage,
       showSet,
       countRows,
@@ -761,12 +849,14 @@ export function Workspace({
       if (tab) update((s) => show(s, tab.id));
       else openQuery(connId, newDb);
     },
-    setDb: (connId, name) => {
+    setDb: async (connId, name, schema) => {
       const s = live.current;
       const cur = find(s, s.active);
+      // A PostgreSQL schema picks its database too, and the tab's schema.
+      const to = schema === undefined ? { db: name } : { db: name, schema };
       if (cur?.kind === "query" && cur.connId === connId) {
-        if (cur.object === null)
-          update((s) => patchQuery(s, cur.id, { db: name }));
+        if (cur.object === null && (await endMovedSession(cur.id, name)))
+          update((s) => patchQuery(s, cur.id, to));
         return;
       }
       const plain = s.recent
@@ -775,10 +865,37 @@ export function Workspace({
           (t): t is QueryTab =>
             t?.kind === "query" && t.connId === connId && t.object === null,
         );
-      if (plain)
-        update((s) => show(patchQuery(s, plain.id, { db: name }), plain.id));
-      else openQuery(connId, name);
+      if (!plain) {
+        const tab = openQuery(connId, name);
+        if (schema !== undefined) update((s) => patchQuery(s, tab.id, to));
+      } else if (await endMovedSession(plain.id, name)) {
+        update((s) => show(patchQuery(s, plain.id, to), plain.id));
+      }
     },
+    openTransactions: txnCount,
+    confirmDisconnect: async (connId) => {
+      const open = txnCount(connId);
+      return (
+        open === 0 ||
+        host.confirm({
+          title: tr("pgsession.endTitle"),
+          message:
+            open === 1
+              ? tr("pgsession.endMessage")
+              : tr("pgsession.endMessageMany", { n: open }),
+          confirmLabel: tr("pgsession.endConfirm"),
+        })
+      );
+    },
+    sessionClosed: (connId) =>
+      update((s) => ({
+        ...s,
+        tabs: s.tabs.map((t) =>
+          t.kind === "query" && t.connId === connId && t.keep
+            ? { ...t, txn: undefined, opened: undefined }
+            : t,
+        ),
+      })),
     stopConnection: async (connId) => {
       await Promise.all(
         live.current.tabs
@@ -866,6 +983,8 @@ export function Workspace({
     pending: () => ({
       running: running.current.size,
       unapplied: dirty.current.size,
+      transactions: live.current.tabs.filter((t) => t.kind === "query" && t.txn)
+        .length,
     }),
     snapshot: () => {
       const s = live.current;
@@ -882,6 +1001,8 @@ export function Workspace({
             object: t.object,
             seq: t.seq,
             text: persistable(textOf(t.id, kind), kind),
+            schema: t.schema,
+            keep: t.keep,
           };
         }
         if (t.kind === "key") {
@@ -990,6 +1111,8 @@ export function Workspace({
       id,
       connId: s.connId,
       db: s.db,
+      schema: s.schema,
+      keep: s.keep,
       title: s.title,
       object: s.object,
       seq: s.seq,
@@ -1052,7 +1175,10 @@ export function Workspace({
     tab: Extract<Tab, { kind: "query" }>,
     c: Connection,
   ) => {
-    const copy = openQuery(tab.connId, tab.db, tab.title);
+    // The copy keeps its own session (opened by its first run) in the same schema.
+    const { schema, keep } = tab;
+    const copy = { ...openQuery(tab.connId, tab.db, tab.title), schema, keep };
+    update((s) => patchQuery(s, copy.id, { schema, keep }));
     setTextOf(copy.id, c.kind, textOf(tab.id, c.kind));
     // Next to the original, unless that sits among the pinned tabs.
     if (!tab.pinned) {
@@ -1536,6 +1662,9 @@ export function Workspace({
               onSize={onSize}
               onCount={onCount}
               onDb={onDb}
+              onSchema={onSchema}
+              onKeep={onKeep}
+              onFinish={onFinish}
               host={host}
             />
           );
@@ -1698,6 +1827,9 @@ const QueryPane = memo(function QueryPane({
   onSize,
   onCount,
   onDb,
+  onSchema,
+  onKeep,
+  onFinish,
   historyOpen,
   historyWidth,
   onHistoryWidth,
@@ -1736,6 +1868,12 @@ const QueryPane = memo(function QueryPane({
   onCount: (tabId: string) => Promise<void>;
   /** The header's database chip picked `db` for the tab. */
   onDb: (tabId: string, db: string) => void;
+  /** PostgreSQL: the schema chip picked `schema` (null: the server's) in `db`. */
+  onSchema: (tabId: string, db: string, schema: string | null) => void;
+  /** PostgreSQL: the Keep session toggle. */
+  onKeep: (tabId: string, keep: boolean) => void;
+  /** PostgreSQL kept session: Commit (`true`) or Rollback of its open transaction. */
+  onFinish: (tabId: string, commit: boolean) => void;
   /** The history panel beside the editor. */
   historyOpen: boolean;
   historyWidth: number;
@@ -1767,9 +1905,10 @@ const QueryPane = memo(function QueryPane({
       connId: conn.id,
       kind: conn.kind,
       db: db ?? null,
+      schema: tab.schema ?? null,
     });
     return () => setCompletionTarget(tab.id, null);
-  }, [tab.id, conn.id, conn.kind, db]);
+  }, [tab.id, conn.id, conn.kind, db, tab.schema]);
   // MongoDB collection and field names are written inside strings, so suggestions open there too.
   const options = useMemo(
     () =>
@@ -1805,6 +1944,29 @@ const QueryPane = memo(function QueryPane({
                     busy: run.running,
                     onPick: (name) => onDb(tab.id, name),
                   }
+            }
+            schema={
+              conn.kind === "postgres"
+                ? {
+                    host,
+                    busy: run.running,
+                    db: queryDbName(tab, conn),
+                    schema: tab.schema ?? null,
+                    onPick: (schema) =>
+                      onSchema(tab.id, queryDbName(tab, conn), schema),
+                  }
+                : undefined
+            }
+            session={
+              conn.kind === "postgres"
+                ? {
+                    keep: tab.keep === true,
+                    busy: run.running,
+                    txn: tab.txn === true,
+                    onKeep: (on) => onKeep(tab.id, on),
+                    onFinish: (commit) => onFinish(tab.id, commit),
+                  }
+                : undefined
             }
           >
             <RunButton
@@ -1982,7 +2144,7 @@ function ResultArea({
     // Running and cancelled are in the bar already; before the first run it would only say "Ready".
     return (
       <>
-        {(run.running || run.cancelled || run.rolledBack) && bar}
+        {(run.running || run.cancelled || run.rolledBack || run.lost) && bar}
         {!run.running && !run.cancelled && (
           <p className="placeholder">
             {keysOf(editorAction(conn.kind, "run"))

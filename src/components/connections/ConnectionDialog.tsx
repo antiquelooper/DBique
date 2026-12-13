@@ -87,6 +87,7 @@ export function ConnectionDialog({
   folderId,
   folders,
   onClose,
+  openTransactions,
   onSaved,
 }: {
   /** null = new connection, created in `folderId`. */
@@ -94,6 +95,8 @@ export function ConnectionDialog({
   folderId: string | null;
   folders: Folder[];
   onClose: () => void;
+  /** Tabs of the connection holding a transaction open: saving ends the connection's sessions, which rolls them back. */
+  openTransactions?: () => number;
   onSaved: (conn: Connection) => void;
 }) {
   const t = useT();
@@ -126,6 +129,8 @@ export function ConnectionDialog({
   const [error, setError] = useState<AppError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [trust, setTrust] = useState<Trust | null>(null);
+  // The warning about open transactions was shown: the next Save goes through.
+  const [warned, setWarned] = useState(false);
   // The user's choice for query history; null: never chose, so on. Production never records.
   const [history, setHistory] = useState<boolean | null>(null);
   // Statements recorded so far: saving as Production deletes them.
@@ -274,6 +279,20 @@ export function ConnectionDialog({
   };
 
   const save = async () => {
+    // Saving ends the connection's sessions and with them the transactions tabs keep open:
+    // say so once before it does.
+    const open = isNew || warned ? 0 : (openTransactions?.() ?? 0);
+    if (open > 0) {
+      setWarned(true);
+      setError({
+        kind: "invalid",
+        message:
+          open === 1
+            ? t("pgsession.saveEndsOne")
+            : t("pgsession.saveEnds", { n: open }),
+      });
+      return;
+    }
     setBusy("save");
     setError(null);
     setNotice(null);

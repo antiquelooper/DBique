@@ -5,7 +5,7 @@ import type { EngineRunner } from "./types";
 /** Already a plan: runs as it is. */
 const EXPLAINED = /^\s*explain\b/i;
 
-/** PostgreSQL: statements split as psql does, run one after another on one connection of the tab's database, in pages. */
+/** PostgreSQL: statements split as psql does, run one after another on one connection of the tab's database (the one the tab keeps, when it keeps its session), in pages. */
 export const postgresRunner: EngineRunner = {
   scripts: true,
   statementAt: postgresStatementAt,
@@ -13,9 +13,22 @@ export const postgresRunner: EngineRunner = {
   // Never `ANALYZE`: that runs the statement, which Explain must not do.
   explain: (statement) =>
     EXPLAINED.test(statement) ? statement : `EXPLAIN ${statement}`,
-  run: ({ connId, db }, requestId, statements, options) =>
-    api.executeScript(connId, requestId, statements, db, options),
+  run: (
+    { connId, db, schema, keep, resumed },
+    requestId,
+    statements,
+    options,
+  ) =>
+    api.postgresRunScript(connId, requestId, statements, db, options, {
+      schema: schema ?? null,
+      keep: keep ?? null,
+      resumed: resumed === true,
+    }),
   cancel: (connId, requestId) => api.cancelQuery(connId, requestId),
-  count: ({ connId, db }, statement) =>
-    api.postgresCountResult(connId, statement, db),
+  count: ({ connId, db, schema, keep, resumed }, statement) =>
+    api.postgresCountResult(connId, statement, db, {
+      schema: schema ?? null,
+      keep: keep ?? null,
+      resumed: resumed === true,
+    }),
 };

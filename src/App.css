@@ -4388,17 +4388,29 @@ code.about-path {
 /* Running queries: the editor card's header, result tabs, pager, log */
 
 /* The editor card's top row, one line above the code: where the tab runs on the left (the
-   connection, the database, the connection's badges), the tab's actions on the right. The
-   host and port are only in the connection chip's tooltip. */
+   connection, the database, for PostgreSQL the schema, the connection's badges), the tab's tools
+   (Keep session, the actions) on the right. The host and port are only in the connection chip's
+   tooltip. When both sides do not fit, the tools wrap to a row of their own: nothing overlaps,
+   and the chips only ellipsize once they are alone on their row and still too wide. */
 .editor-head {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  height: calc(var(--fs) * 38 / 13);
-  padding: 0 6px 0 8px;
+  gap: 2px 6px;
+  min-height: calc(var(--fs) * 38 / 13);
+  /* The 30px action icons and the 1px border make the one-row height. */
+  padding: calc(var(--fs) * 3.5 / 13) 6px calc(var(--fs) * 3.5 / 13) 8px;
   border-bottom: 1px solid var(--border);
   user-select: none;
+}
+
+.editor-id {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .editor-chip {
@@ -4408,7 +4420,10 @@ code.about-path {
   gap: 7px;
   min-width: 0;
   height: calc(var(--fs) * 26 / 13);
+  max-width: calc(var(--fs) * 16);
   padding: 0 9px 0 7px;
+  /* Never paints outside its box, whatever its content: a squeezed chip cuts, it does not overlap. */
+  overflow: hidden;
   border-radius: var(--radius);
   background: var(--hover);
   box-shadow: inset 0 0 0 1px var(--border);
@@ -4475,11 +4490,70 @@ button.editor-chip:hover:not(:disabled) {
     inset 0 -1px 0 var(--border);
 }
 
+/* With a third chip (PostgreSQL's schema) the database one is the middle: square on both sides. */
+.editor-chip + .editor-chip:has(+ .editor-chip) {
+  border-radius: 0;
+}
+
+/* Keep session and the actions: at the right end of the chips' row, or of a row below it. A card
+   too narrow for even those two wraps them apart. */
+.editor-tools {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px 6px;
+  max-width: 100%;
+  margin-left: auto;
+}
+
 .editor-actions {
   display: flex;
   flex: none;
   align-items: center;
   gap: 2px;
+}
+
+/* PostgreSQL's Keep session and, while it holds an open transaction, Commit and Rollback. */
+.editor-session {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.editor-txn {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.editor-txn-dot,
+.session-icon {
+  display: none;
+}
+
+/* A narrower card keeps the transaction as a dot... */
+@container editor-card (max-width: 720px) {
+  .editor-txn-dot {
+    display: inline;
+  }
+
+  .editor-txn-text {
+    display: none;
+  }
+}
+
+/* ...and Commit and Rollback as icons (their tooltips say which). */
+@container editor-card (max-width: 460px) {
+  .session-icon {
+    display: inline-flex;
+  }
+
+  .session-text {
+    display: none;
+  }
 }
 
 /* Run and Stop take the same room, so the icons beside them stay put when one becomes the other. */
@@ -4619,6 +4693,11 @@ button.editor-chip:hover:not(:disabled) {
 
 .run-log-error {
   color: var(--danger);
+  white-space: pre-wrap;
+}
+
+.run-log-notice {
+  color: var(--muted);
   white-space: pre-wrap;
 }
 
@@ -5096,6 +5175,11 @@ button.editor-chip:hover:not(:disabled) {
 .conn-badges {
   display: inline-flex;
   gap: 4px;
+}
+
+/* The badges keep their size; the chips give way. */
+.editor-head .conn-badges {
+  flex: none;
 }
 
 .conn-badge {

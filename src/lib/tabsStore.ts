@@ -63,6 +63,14 @@ export interface QueryTab {
   connId: string;
   /** Current database; unset follows the connection's default. */
   db?: string;
+  /** PostgreSQL: the schema put first in `search_path` for the tab's runs; unset follows the server. It belongs to `db`: another database clears it. */
+  schema?: string;
+  /** PostgreSQL: the tab runs on a connection of its own, which carries a transaction, `SET` and temporary tables from run to run. */
+  keep?: boolean;
+  /** PostgreSQL kept session: a transaction is open on it. Never saved. */
+  txn?: boolean;
+  /** PostgreSQL kept session: a run opened its connection, so finding it gone later is a loss. Never saved. */
+  opened?: boolean;
   /** Tabs opened from a table/collection are named after it; the others are "Query". */
   title: string | null;
   /** Which object `title` came from, so opening it again shows this tab. */
@@ -196,9 +204,17 @@ export const patchQuery = (
   patch: Partial<QueryTab>,
 ): State => ({
   ...s,
-  tabs: s.tabs.map((t) =>
-    t.id === id && t.kind === "query" ? { ...t, ...patch } : t,
-  ),
+  tabs: s.tabs.map((t) => {
+    if (t.id !== id || t.kind !== "query") return t;
+    // A schema belongs to its database. A tab on the default database has not named one, so
+    // naming it moves nothing.
+    const moved =
+      t.db !== undefined &&
+      patch.db !== undefined &&
+      patch.db !== t.db &&
+      !("schema" in patch);
+    return moved ? { ...t, ...patch, schema: undefined } : { ...t, ...patch };
+  }),
 });
 
 /** The number for a new unnamed query tab: one past the highest of any connection ("Query 3"). */
@@ -252,6 +268,8 @@ export type SavedTab = { pinned: boolean } & (
       object: string | null;
       seq: number;
       text: string;
+      schema?: string;
+      keep?: boolean;
     }
   | {
       kind: "key";
@@ -311,7 +329,8 @@ function parseTab(x: unknown): SavedTab | null {
         !nullStr(x.title) ||
         !nullStr(x.object) ||
         typeof x.seq !== "number" ||
-        !str(x.text)
+        !str(x.text) ||
+        !optStr(x.schema)
       ) {
         return null;
       }
@@ -324,6 +343,8 @@ function parseTab(x: unknown): SavedTab | null {
         object: x.object,
         seq: x.seq,
         text: x.text,
+        schema: x.schema,
+        keep: x.keep === true ? true : undefined,
       };
     case "key":
       if (

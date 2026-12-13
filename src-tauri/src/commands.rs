@@ -7,6 +7,7 @@ pub mod mongo_tools;
 pub mod mysql_tools;
 pub mod postgres_roles;
 pub mod postgres_server;
+pub mod postgres_session;
 pub mod postgres_table;
 pub mod redis_cli;
 pub mod redis_mem;
@@ -530,21 +531,24 @@ pub async fn mysql_count_result(
     .await
 }
 
-/// How many rows one SELECT, WITH … SELECT, VALUES or TABLE statement returns in all.
+/// How many rows one SELECT, WITH … SELECT, VALUES or TABLE statement returns in all. `setup`:
+/// the query tab's schema and kept session, when it has them.
 #[tauri::command]
 pub async fn postgres_count_result(
     state: State<'_, AppState>,
     id: String,
     query: String,
     database: Option<String>,
+    setup: Option<db::postgres::session::Setup>,
 ) -> Result<u64> {
     required(&query, "Query")?;
     let conn = state.connection(&id)?;
     let session = state.session(&conn).await?;
-    postgres_exec::count_rows(
+    postgres_exec::count_rows_with(
         session.postgres()?,
         db::target_db(&conn, database.as_deref()),
         &query,
+        &setup.unwrap_or_default(),
     )
     .await
 }

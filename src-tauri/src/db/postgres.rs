@@ -3,9 +3,11 @@
 //! database is first used, all through the session's one SSH tunnel. A script borrows one
 //! connection for all its statements, while the tree and completion borrow others, so a long
 //! query holds up neither. A connection that comes back is reset to how it started, so no
-//! setting, temporary table or prepared statement of one script reaches the next.
+//! setting, temporary table or prepared statement of one script reaches the next. A query tab
+//! that keeps its session has a connection of its own instead (`session`), which is not reset.
 
 pub mod exec;
+pub mod session;
 mod tls;
 pub mod tools;
 
@@ -20,11 +22,13 @@ use futures_util::StreamExt;
 use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_postgres::config::SslMode;
-use tokio_postgres::error::{ErrorPosition, SqlState};
+use tokio_postgres::error::{DbError, ErrorPosition, SqlState};
 use tokio_postgres::types::{FromSql, Kind as TypeKind, Type};
 use tokio_postgres::{AsyncMessage, Client, Config, Row, SimpleQueryMessage};
 
+use self::session::Kept;
 use self::tls::Tls;
+use super::mysql::exec::Notice;
 use super::mysql::schema_names::{Collect, ColumnName, MAX_COLUMNS, SchemaNames};
 use super::mysql::{
     ColumnInfo, ForeignKey, IndexInfo, SCHEMA_TABLE_LIMIT, SchemaSummary, TableDescription,
@@ -62,6 +66,60 @@ pub(crate) const RELATIONS: &str =
 /// `public` first, so the caps cut other schemas before it.
 pub(crate) const SCHEMA_ORDER: &str = "n.nspname <> 'public', n.nspname, c.relname";
 
+/// Notices one statement may report; the rest are dropped.
+const NOTICE_LIMIT: usize = 100;
+/// The longest message kept, with its DETAIL and HINT (bytes): one can quote a whole query.
+const NOTICE_BYTES: usize = 4096;
+
+/// The notices (NOTICE, WARNING, INFO …) a connection received since they were last taken. The
+/// task that reads the socket fills it, and hands a statement's reply to its caller only after
+/// the notices that came before it, so what `take` returns once a statement is done is that
+/// statement's.
+#[derive(Clone, Default)]
+pub(crate) struct Notices(Arc<Mutex<Pending>>);
+
+/// What `Notices` holds: the kept notices, and how many more came past the limit.
+#[derive(Default)]
+struct Pending {
+    kept: Vec<Notice>,
+    dropped: u64,
+}
+
+impl Notices {
+    fn push(&self, e: &DbError) {
+        let mut all = lock(&self.0);
+        if all.kept.len() >= NOTICE_LIMIT {
+            all.dropped += 1;
+        } else {
+            let mut message = e.message().to_owned();
+            if let Some(detail) = e.detail() {
+                let _ = write!(message, "\nDETAIL: {detail}");
+            }
+            if let Some(hint) = e.hint() {
+                let _ = write!(message, "\nHINT: {hint}");
+            }
+            if message.len() > NOTICE_BYTES {
+                let mut end = NOTICE_BYTES;
+                while !message.is_char_boundary(end) {
+                    end -= 1;
+                }
+                message.truncate(end);
+                message.push('…');
+            }
+            all.kept.push(Notice {
+                severity: e.severity().to_owned(),
+                message,
+            });
+        }
+    }
+
+    /// The notices since the last call, and how many more were dropped past the limit.
+    pub(crate) fn take(&self) -> (Vec<Notice>, u64) {
+        let taken = std::mem::take(&mut *lock(&self.0));
+        (taken.kept, taken.dropped)
+    }
+}
+
 /// The backend process ids of the connections this session has open: what the Activity panel
 /// calls its own. Another DBique on the same machine, or the same user's other tools, are not.
 #[derive(Clone, Default)]
@@ -79,9 +137,10 @@ impl Drop for BackendMark {
     }
 }
 
-/// A connection, with its place among the session's backends.
+/// A connection and its notices.
 pub(crate) struct Link {
     client: Client,
+    notices: Notices,
     _backend: BackendMark,
 }
 
@@ -96,6 +155,8 @@ struct Inner {
     /// The database a connection goes to when none is named.
     default_db: String,
     pools: Mutex<HashMap<String, Arc<Pool>>>,
+    /// The connections query tabs keep (`session`), by tab id.
+    kept: Mutex<HashMap<String, Arc<Kept>>>,
     backends: Backends,
 }
 
@@ -178,6 +239,7 @@ impl Db {
                 .unwrap_or(user)
                 .to_owned(),
             pools: Mutex::default(),
+            kept: Mutex::default(),
             backends: Backends::default(),
         })))
     }
@@ -214,15 +276,19 @@ impl Db {
         let idle = std::iter::from_fn(|| lock(&pool.idle).pop())
             .find(|(l, since)| !l.client.is_closed() && since.elapsed() < IDLE_MAX);
         let link = match idle {
-            Some((link, _)) => link,
+            Some((link, _)) => {
+                // What the reset on its way back reported (`ROLLBACK` warns of no transaction).
+                link.notices.take();
+                link
+            }
             None => self.connect(database, None).await?,
         };
         Ok(Pooled { link, pool, permit })
     }
 
     /// Connects to `database`, and reads and writes the socket in a task until the client is
-    /// dropped or the server goes away. With `forward` every message also goes there
-    /// (notifications of `LISTEN`).
+    /// dropped or the server goes away. The task keeps the connection's notices; with `forward`
+    /// every message also goes there (notifications of `LISTEN`).
     async fn connect(
         &self,
         database: &str,
@@ -236,10 +302,15 @@ impl Db {
                 .await
                 .map_err(|_| AppError::Connection("Timed out connecting to PostgreSQL".into()))?
                 .map_err(|e| AppError::Connection(error_text(&e, None)))?;
+        let notices = Notices::default();
+        let collect = notices.clone();
         tokio::spawn(async move {
             // Polling drives the socket, so it goes on after the receiver is gone.
             let mut messages = futures_util::stream::poll_fn(|cx| connection.poll_message(cx));
             while let Some(Ok(message)) = messages.next().await {
+                if let AsyncMessage::Notice(notice) = &message {
+                    collect.push(notice);
+                }
                 if let Some(tx) = &forward {
                     let _ = tx.send(message);
                 }
@@ -250,6 +321,7 @@ impl Db {
         lock(&self.0.backends.0).insert(pid);
         Ok(Link {
             client,
+            notices,
             _backend: BackendMark {
                 backends: self.0.backends.clone(),
                 pid,
@@ -263,7 +335,7 @@ impl Db {
         lock(&self.0.backends.0).contains(&pid)
     }
 
-    /// A connection of its own to `database`, outside the pools, with the server's
+    /// A connection of its own to `database`, outside the pools, with the server's notices and
     /// notifications (`LISTEN`) on the receiver. It closes when the link is dropped.
     pub(crate) async fn open_unpooled(
         &self,
@@ -286,9 +358,11 @@ impl Db {
         out
     }
 
-    /// Closes every pool: idle connections now, lent ones as they come back.
+    /// Closes every pool: idle connections now, lent ones as they come back. The connections
+    /// tabs keep close too, rolling back what they had open.
     pub fn close(&self) {
         lock(&self.0.pools).clear();
+        lock(&self.0.kept).clear();
     }
 
     /// What the server's cancel request is sent with: the same TLS as the connection.
@@ -311,6 +385,11 @@ impl Pooled {
             }
             drop(permit);
         });
+    }
+
+    /// What the server reported to this connection.
+    pub(crate) fn notices(&self) -> &Notices {
+        &self.link.notices
     }
 }
 

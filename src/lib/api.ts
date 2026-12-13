@@ -81,6 +81,7 @@ import type {
   PgRoles,
   PgServerInfo,
   PgTableDetails,
+  PostgresSetup,
   ProcessList,
   PubsubChannels,
   QueryResult,
@@ -264,9 +265,13 @@ export const api = {
   /** How many rows one SQLite read statement returns in all (stopped after 30 s). */
   sqliteCountResult: (id: string, query: string, database: string | null) =>
     invoke<number>("sqlite_count_result", { id, query, database }),
-  /** How many rows one PostgreSQL read statement returns in all (30 s limit on the server). */
-  postgresCountResult: (id: string, query: string, database: string | null) =>
-    invoke<number>("postgres_count_result", { id, query, database }),
+  /** How many rows one PostgreSQL read statement returns in all (30 s limit on the server). `setup`: the query tab's schema and kept session. */
+  postgresCountResult: (
+    id: string,
+    query: string,
+    database: string | null,
+    setup: PostgresSetup,
+  ) => invoke<number>("postgres_count_result", { id, query, database, setup }),
 
   // PostgreSQL table tools
   postgresTableDetails: (
@@ -412,6 +417,31 @@ export const api = {
     invoke<void>("postgres_create_extension", { id, database, name, schema }),
   postgresDropExtension: (id: string, database: string, name: string) =>
     invoke<void>("postgres_drop_extension", { id, database, name }),
+
+  // PostgreSQL session
+  /** Like `executeScript` for a PostgreSQL query tab: `setup` names its default schema and whether it keeps its session. */
+  postgresRunScript: (
+    id: string,
+    requestId: string,
+    statements: string[],
+    database: string | null,
+    options: ScriptOptions,
+    setup: PostgresSetup,
+  ) =>
+    invoke<ScriptResult>("postgres_run_script", {
+      id,
+      requestId,
+      statements,
+      database,
+      options,
+      setup,
+    }),
+  /** Closes the connection the tab keeps, rolling back what it had open. */
+  postgresEndSession: (id: string, tab: string) =>
+    invoke<void>("postgres_end_session", { id, tab }),
+  /** COMMIT or ROLLBACK on the connection the tab keeps; whether a transaction is still open. */
+  postgresFinishSession: (id: string, tab: string, commit: boolean) =>
+    invoke<boolean>("postgres_finish_session", { id, tab, commit }),
 
   // MySQL tools
 

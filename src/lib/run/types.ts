@@ -10,6 +10,12 @@ export interface Range {
 export interface RunTarget {
   connId: string;
   db: string | null;
+  /** PostgreSQL: the tab's default schema, put first in `search_path` for the run. */
+  schema?: string | null;
+  /** PostgreSQL: the id of the tab whose kept session the run uses. */
+  keep?: string | null;
+  /** PostgreSQL: that tab used the session before (it is open, or holds a transaction), so finding it gone is a loss. */
+  resumed?: boolean;
 }
 
 /**

@@ -81,8 +81,17 @@ impl Sessions {
     /// for it. Whether the tree's marks changed.
     fn close(&mut self, id: &str) -> bool {
         *self.epochs.entry(id.to_string()).or_default() += 1;
-        let had = self.open.remove(id).is_some();
-        self.failed.remove(id) || had
+        let open = self.open.remove(id);
+        // What PostgreSQL tabs keep rolls back and closes now, not when the last clone of the
+        // session (a run still going holds one) is gone.
+        if let Some(Open {
+            session: Session::Postgres(db),
+            ..
+        }) = &open
+        {
+            db.close();
+        }
+        self.failed.remove(id) || open.is_some()
     }
 
     /// A connect of `id` that began at `epoch` failed: marks it failed, unless the connection was
@@ -216,6 +225,13 @@ impl AppState {
         sessions.failed.remove(&conn.id);
         self.announce(&sessions);
         Ok(session)
+    }
+
+    /// The cached session of `id`, if one is open: never connects.
+    async fn open_session(&self, id: &str) -> Option<Session> {
+        let sessions = self.sessions.lock().await;
+        let open = sessions.open.get(id)?;
+        open.usable().then(|| open.session.clone())
     }
 
     fn announce(&self, sessions: &Sessions) {
@@ -445,6 +461,10 @@ pub fn run() {
             commands::postgres_roles::postgres_extensions,
             commands::postgres_roles::postgres_create_extension,
             commands::postgres_roles::postgres_drop_extension,
+            // PostgreSQL session
+            commands::postgres_session::postgres_run_script,
+            commands::postgres_session::postgres_end_session,
+            commands::postgres_session::postgres_finish_session,
             // MySQL tools
             commands::mysql_dump_plan,
             commands::mysql_dump,

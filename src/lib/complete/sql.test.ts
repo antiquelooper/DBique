@@ -334,6 +334,53 @@ test("PostgreSQL tables: public by name, others with their schema", () => {
   assert.equal(pgTableFor(tables, { db: "audit", table: "events" }), undefined);
 });
 
+test("PostgreSQL tables: the tab's schema goes first, by name", () => {
+  const tables = [
+    { name: "users", schema: "public" },
+    { name: "orders", schema: "public" },
+    { name: "events", schema: "analytics" },
+    { name: "users", schema: "audit" },
+  ];
+  const names = (home?: string) =>
+    pgTables(tables, undefined, home).map((t) => t.names.join("."));
+  // Its tables by name; a public table it hides needs its schema; the rest as before.
+  assert.deepEqual(names("audit"), [
+    "public.users",
+    "orders",
+    "analytics.events",
+    "users",
+  ]);
+  assert.deepEqual(names("Analytics"), [
+    "users",
+    "orders",
+    "events",
+    "audit.users",
+  ]);
+  assert.deepEqual(names("public"), names());
+  // After `schema.` it is that schema's tables whatever the tab's.
+  assert.deepEqual(
+    pgTables(tables, "public", "audit").map((t) => t.names.join(".")),
+    ["users", "orders"],
+  );
+  // A bare name is in the tab's schema first, then in public.
+  assert.equal(
+    pgTableFor(tables, { table: "users" }, "audit")?.schema,
+    "audit",
+  );
+  assert.equal(
+    pgTableFor(tables, { table: "orders" }, "audit")?.schema,
+    "public",
+  );
+  assert.equal(
+    pgTableFor(tables, { table: "events" }, "audit")?.schema,
+    "analytics",
+  );
+  assert.equal(
+    pgTableFor(tables, { db: "public", table: "users" }, "audit")?.schema,
+    "public",
+  );
+});
+
 test("the rest of the script does not change what a caret asks for", () => {
   const filler = "SELECT 'x;y' FROM a; -- note\n/* c */ DELETE FROM b;\n";
   const shifted = (c: SqlContext, by: number) =>
