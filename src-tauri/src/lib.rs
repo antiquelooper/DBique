@@ -346,6 +346,16 @@ pub fn run() {
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(800.0, 500.0)
                 .background_color(background);
+            // The app's first row is the title bar: it draws the window buttons on Windows and
+            // Linux, and leaves room for macOS's traffic lights.
+            #[cfg(not(target_os = "macos"))]
+            let window = window.decorations(false);
+            #[cfg(target_os = "macos")]
+            let window = window
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                // The buttons' top sits `y` below the window's top: centered in the 38px first row.
+                .traffic_light_position(tauri::LogicalPosition::new(14.0, 12.0));
             // WebKitGTK's prefers-color-scheme follows GTK's dark preference, which tao sets from
             // the settings portal. Without one (WSL) the page would paint light over the dark
             // background; with one, tao still applies the portal's later changes over this.

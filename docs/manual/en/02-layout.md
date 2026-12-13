@@ -2,13 +2,15 @@
 
 The DBique window consists of a sidebar on the left, a workspace in the middle (tabs, editor, results), and an AI panel on the right.
 
+The window has no separate title bar: the top row (the sidebar's `Connections` row, the tab bar, and the AI panel header) doubles as one. Drag an empty spot of that row to move the window, and double-click it to maximize or restore. On Windows and Linux the right end of that row has **Minimize**, **Maximize** (**Restore** while maximized), and **Close** buttons (at the end of the AI panel header when the panel is open, at the end of the tab bar when it is closed). On macOS the system's window buttons are at the top left. Drag a window edge to resize it.
+
 ![The whole DBique window: connection tree on the left, query tab and result grid in the middle, AI panel on the right](../images/layout.png)
 
 ## Sidebar
 
 On the left is the connection tree.
 
-- The `Connections` row at the top has three buttons: **New connection** (`+`), **New folder**, and **Refresh** (refresh everything).
+- The `Connections` row at the top starts with the DBique icon and has three buttons: **New connection** (`+`), **New folder**, and **Refresh** (refresh everything).
 - Folders and connections appear as a tree. Each connection carries its engine logo (MySQL, PostgreSQL, SQLite, MongoDB, Redis), and hovering over it shows `host:port` (for SQLite, the path of its database file). The dot at the bottom right of a connection's logo shows its state: **green** means connected, **red** means the connection failed (the server stopped or the network dropped), and hovering adds `· Connected` / `· Connection failed`. Connected servers are checked every 30 seconds, and right away when an action fails. Using a red connection again reconnects, and it turns green once that works. DBique connects the first time you expand a connection or run a query on it, so there is no dot before that.
 - A Production connection's row carries a soft red `PROD` tag ("Production protection" in [Getting started](01-start.md)).
 - A connection's context menu connects and disconnects it yourself. With no dot it shows **Connect**, with a red dot **Reconnect**, and with any dot **Disconnect**. Disconnecting clears the dot and the error, collapses the connection, and stops its Redis monitor and subscriptions; a query that is running still finishes. Expanding the connection or running a query connects again.
@@ -45,7 +47,7 @@ Tabs stack at the top right of the sidebar, like in a browser. Tabs of all conne
 - Deleting a connection also closes its tabs (including panel, key, and compare tabs).
 - A tab shows only its name (the key, the panel, a name you gave it, or `Query` when it has no name). Only while query tabs of several connections are open does a connection name come before a query tab's name; when room runs out, the connection name shrinks first. For the query tab or key tab you are looking at, the connection and DB appear in the chips of the card header under the tab strip; for other tabs, hover to see them in a tooltip. When several tabs share a name (the same table in two DBs, the same Redis key in two DBs), a dim DB (or connection) is added next to each to tell them apart. Unnamed tabs have different numbers, so they get nothing added. The tab list (`⌄`) shows the connection and DB for every entry.
 
-At the end of the tab bar (to the right of `+` and `▾`) is the **AI** button. It opens and closes the AI panel on the right, and its open state is remembered. The Run button is not in the tab bar but in the header of the query editor card (see "Editor" below).
+At the end of the tab bar (to the right of `+` and `▾`) is the **AI** button. It opens and closes the AI panel on the right (the panel has no close button of its own), and its open state is remembered. The Run button is not in the tab bar but in the header of the query editor card (see "Editor" below).
 
 ### Tab context menu
 

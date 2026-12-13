@@ -107,6 +107,7 @@ import { Pager, ResultStatus, ResultTabs, RunLog } from "../results/RunResults";
 import { type SplitSize, Splitter, useStored } from "../Splitter";
 import { trackStatement } from "../statementHighlight";
 import { TabList } from "../TabList";
+import { WindowControls } from "../WindowControls";
 import { useQueryRuns } from "./useQueryRuns";
 
 export interface WorkspaceHandle {
@@ -1309,7 +1310,7 @@ export function Workspace({
   return (
     <section className="workspace">
       <div className="workspace-main">
-        <header className="toolbar">
+        <header className="toolbar" data-tauri-drag-region="deep">
           <div
             className="tabs"
             role="tablist"
@@ -1387,6 +1388,7 @@ export function Workspace({
             <Icon name="sparkle" />
             AI
           </button>
+          {!aiOpen && <WindowControls />}
         </header>
         {/* Every tab stays mounted, hidden, so editors, results and key views survive switching. */}
         {state.tabs.map((t) => {
@@ -1569,7 +1571,6 @@ export function Workspace({
         onInsert={(query) => aiConn && putQuery(aiConn.id, query)}
         onRan={showRan}
         onOpenSettings={onOpenSettings}
-        onClose={() => setAiOpen(false)}
       />
       {tabMenu && menuTab && (
         <ContextMenu

@@ -369,6 +369,12 @@ samp {
   padding: 0 8px 0 16px;
 }
 
+.app-mark {
+  width: calc(var(--fs) * 16 / 13);
+  height: calc(var(--fs) * 16 / 13);
+  margin-right: 8px;
+}
+
 .sidebar-title {
   flex: 1;
   font-size: calc(var(--fs) * 12 / 13);
@@ -2092,7 +2098,7 @@ input[type="checkbox"].switch:checked::after {
 .settings-body {
   flex: 1;
   overflow: auto;
-  padding: calc(var(--fs) * 28 / 13) 24px calc(var(--fs) * 40 / 13);
+  padding: 0 24px calc(var(--fs) * 40 / 13);
 }
 
 /* One centered column, the width of a comfortable line of settings. */
@@ -3157,9 +3163,11 @@ code.about-path {
   text-overflow: ellipsis;
 }
 
-/* The ACP agent's model picker; a long model name is cut, the menu shows it whole. */
+/* The ACP agent's model picker; a long model name is cut, the menu shows it whole. It gives way
+   before the agent's name, down to a few letters. */
 .ai-model {
-  min-width: 0;
+  flex: 0 1000 auto;
+  min-width: calc(var(--fs) * 6);
 }
 
 .ai-model-name {
@@ -5524,4 +5532,64 @@ button.editor-chip:hover:not(:disabled) {
 .field textarea:focus {
   outline: 2px solid var(--ring);
   outline-offset: 0;
+}
+
+/* The app draws its own title bar: the first row drags the window. */
+
+/* macOS draws its traffic lights over the first row's left end. */
+.mac .sidebar-header,
+.mac .help-topbar {
+  padding-left: 78px;
+}
+
+.mac .settings-nav {
+  padding-top: calc(var(--fs) * 38 / 13);
+}
+
+/* Settings has no first row of its own: this one holds the window buttons and drags the window. */
+.settings-bar {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  height: calc(var(--fs) * 38 / 13);
+  padding-right: 8px;
+}
+
+/* The window's own buttons, drawn like Windows': full row height, flush with the right edge. */
+.window-controls {
+  display: flex;
+  flex: none;
+  align-self: stretch;
+  margin-right: -8px;
+}
+
+.toolbar .window-controls {
+  margin-right: -6px;
+}
+
+.wc {
+  display: grid;
+  width: 46px;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  background: none;
+  place-items: center;
+}
+
+.wc:hover {
+  background: var(--hover);
+}
+
+.wc.close:hover {
+  color: #fff;
+  background: #c42b1c;
+}
+
+.window-controls svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
 }

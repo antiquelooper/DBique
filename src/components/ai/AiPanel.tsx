@@ -20,6 +20,7 @@ import { ConnBadges } from "../connections/ConnBadges";
 import { Icon, IconButton } from "../Icon";
 import { ErrorBox } from "../Modal";
 import { setNoticeDock } from "../Notices";
+import { WindowControls } from "../WindowControls";
 import { AgentLogo, providerLabel } from "./AgentLogo";
 
 /** How an answer ended: `failed` keeps what came, with the error after it. */
@@ -86,7 +87,6 @@ export function AiPanel({
   onInsert,
   onRan,
   onOpenSettings,
-  onClose,
 }: {
   conn: Connection | null;
   db: string | null;
@@ -107,7 +107,6 @@ export function AiPanel({
     },
   ) => void;
   onOpenSettings: () => void;
-  onClose: () => void;
 }) {
   const t = useT();
   const [chats, setChats] = useState<Record<string, Chat>>({});
@@ -367,7 +366,7 @@ export function AiPanel({
       hidden={hidden}
       aria-label={t("ai.panel")}
     >
-      <header className="ai-header">
+      <header className="ai-header" data-tauri-drag-region="deep">
         {settings && (
           <span className="chip ai-provider" title={t("ai.activeProvider")}>
             <AgentLogo
@@ -423,7 +422,7 @@ export function AiPanel({
           label={t("ai.settings")}
           onClick={onOpenSettings}
         />
-        <IconButton icon="close" label={t("ai.closePanel")} onClick={onClose} />
+        <WindowControls />
       </header>
 
       <ol

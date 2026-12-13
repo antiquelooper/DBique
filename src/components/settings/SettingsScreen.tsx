@@ -9,6 +9,7 @@ import { useT } from "../../lib/i18n";
 import { pressed, tip } from "../../lib/keymap";
 import { queryWords, wordsRegex } from "../../lib/settingsSearch";
 import { Icon, IconButton } from "../Icon";
+import { WindowControls } from "../WindowControls";
 import { AboutSection } from "./AboutSection";
 import { AiSection } from "./AiSection";
 import { AppearanceSection } from "./AppearanceSection";
@@ -203,6 +204,9 @@ export function SettingsScreen({
         </nav>
       </aside>
       <main className="settings-main">
+        <header className="settings-bar" data-tauri-drag-region="deep">
+          <WindowControls />
+        </header>
         <div className="settings-body">
           <div className="settings-column">
             {active ? (

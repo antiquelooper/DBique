@@ -152,7 +152,7 @@ const GLYPH: Record<string, string> = {
   ArrowRight: "→",
 };
 
-const IS_MAC =
+export const IS_MAC =
   typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 
 /** The key that deletes the focused item: Delete, or Backspace on a Mac, whose keyboards have no Delete key. */

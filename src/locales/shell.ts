@@ -1,6 +1,10 @@
 // The app shell: sidebar, connection tree, folders, dump and restore notices.
 export const en = {
   "shell.connections": "Connections",
+  "shell.minimize": "Minimize",
+  "shell.maximize": "Maximize",
+  "shell.restore": "Restore",
+  "shell.closeWindow": "Close",
   "shell.newConnection": "New connection",
   "shell.newFolder": "New folder",
   "shell.editFolder": "Edit folder",
@@ -92,6 +96,10 @@ export const en = {
 
 export const ko: Record<keyof typeof en, string> = {
   "shell.connections": "커넥션",
+  "shell.minimize": "최소화",
+  "shell.maximize": "최대화",
+  "shell.restore": "이전 크기로 복원",
+  "shell.closeWindow": "닫기",
   "shell.newConnection": "새 커넥션",
   "shell.newFolder": "새 폴더",
   "shell.editFolder": "폴더 수정",

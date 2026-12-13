@@ -22,6 +22,7 @@ import {
   termsOf,
 } from "../lib/manualSearch";
 import { EngineIcon, Icon } from "./Icon";
+import { WindowControls } from "./WindowControls";
 
 // A heading counts as the one being read once its top passes this far below the scroll top.
 const SPY_OFFSET = 80;
@@ -186,7 +187,7 @@ export function HelpScreen({
 
   return (
     <div className="help-screen">
-      <header className="help-topbar">
+      <header className="help-topbar" data-tauri-drag-region="deep">
         <button type="button" className="help-back" onClick={onClose}>
           <Icon name="back" />
           {t("help.back")}
@@ -225,6 +226,7 @@ export function HelpScreen({
               ))}
           </span>
         </button>
+        <WindowControls />
       </header>
       <div className="help-layout">
         <aside className="sidebar help-sidebar" style={{ width: sidebarWidth }}>

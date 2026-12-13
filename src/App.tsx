@@ -1,6 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
+import appIcon from "../src-tauri/icons/128x128.png";
 import { forgetChat } from "./components/ai/AiPanel";
 import { ContextMenu } from "./components/ContextMenu";
 import { ConnectionDialog } from "./components/connections/ConnectionDialog";
@@ -43,7 +44,7 @@ import { fontVars, panelFont, useFonts } from "./lib/fonts";
 import type { ConfirmOptions, Host, PromptOptions } from "./lib/host";
 import { useT } from "./lib/i18n";
 import { cancelFailed, failedOutcome, settleNotice } from "./lib/jobNotice";
-import { pressed, tip, useKeymap } from "./lib/keymap";
+import { IS_MAC, pressed, tip, useKeymap } from "./lib/keymap";
 import { needsHostKey, trustHostKey } from "./lib/ssh";
 import {
   loadTabs,
@@ -744,11 +745,12 @@ export default function App() {
   };
 
   return (
-    <div className="app" style={fontVars(fonts)}>
+    <div className={IS_MAC ? "app mac" : "app"} style={fontVars(fonts)}>
       {/* Hidden, not unmounted, while Settings or Help is open: editor text, results, chats and the tree survive. */}
       <div className="shell" hidden={settings !== null || help !== null}>
         <aside className="sidebar" style={{ width: sidebarWidth }}>
-          <header className="sidebar-header">
+          <header className="sidebar-header" data-tauri-drag-region="deep">
+            <img className="app-mark" src={appIcon} alt="DBique" />
             <span className="sidebar-title">{t("shell.connections")}</span>
             <IconButton
               icon="plus"
