@@ -34,10 +34,6 @@ export const en = {
   "results.valueCopied": "Copied",
   "results.valueClose": "Close the value panel",
   "results.valueResize": "Resize the value panel",
-  "results.transpose": "Rows / Columns",
-  "results.transposeTitle":
-    "Show the selected row as a Column | Value table (and back)",
-  "results.column": "Column",
 } as const;
 
 export const ko: Record<keyof typeof en, string> = {
@@ -76,8 +72,4 @@ export const ko: Record<keyof typeof en, string> = {
   "results.valueCopied": "복사했습니다",
   "results.valueClose": "값 패널 닫기",
   "results.valueResize": "값 패널 크기 조절",
-  "results.transpose": "행 / 열",
-  "results.transposeTitle":
-    "선택한 행을 열 | 값 표로 바꿔 보여 줍니다 (다시 누르면 원래대로)",
-  "results.column": "열",
 };

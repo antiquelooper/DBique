@@ -7,6 +7,7 @@ import {
   type GridCell,
   GridCellKind,
   type GridColumn,
+  type GridMouseEventArgs,
   type GridSelection,
   getMiddleCenterBias,
   type Item,
@@ -20,6 +21,7 @@ import "@glideapps/glide-data-grid/dist/index.css";
 import {
   type ChangeEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   useCallback,
   useDeferredValue,
@@ -37,7 +39,8 @@ import {
   toggleDeleted,
 } from "../../lib/editing";
 import { familyList, type PanelFont } from "../../lib/fonts";
-import { useLang, useT } from "../../lib/i18n";
+import { dragSlice } from "../../lib/gridDrag";
+import { useT } from "../../lib/i18n";
 import { pressed, tip, useKeymap } from "../../lib/keymap";
 import { useDark } from "../../lib/theme";
 import type { QueryResult } from "../../lib/types";
@@ -102,6 +105,9 @@ function contains(sel: GridSelection, col: number, row: number): boolean {
       row < r.y + r.height)
   );
 }
+
+/** Glide grabs a column's edge for resizing within this many px; a header press that close is not a selection drag. */
+const RESIZE_EDGE = 6;
 
 /** Long values (binary hex, big documents) are cut for drawing; copy, Ctrl+C and the overlay keep the full text. */
 const MAX_DISPLAY = 500;
@@ -262,7 +268,7 @@ const cellSelection = (col: number, row: number): GridSelection => ({
 
 /**
  * Remount (key) per result so column widths reset. `font.family` is already resolved (blank = default).
- * The toolbar above the grid has Find, the value panel, Rows / Columns and Export.
+ * The toolbar above the grid has Find, the value panel and Export.
  */
 export function ResultGrid({
   result,
@@ -300,7 +306,6 @@ export function ResultGrid({
 }) {
   const t = useT();
   useKeymap();
-  const lang = useLang();
   const opensTest = opens?.test;
   const grid = useRef<DataEditorRef>(null);
   const [selection, setSelection] = useState<GridSelection>(NO_SELECTION);
@@ -346,40 +351,47 @@ export function ResultGrid({
   );
   const ncols = result.columns.length;
 
-  // Rows / Columns: one row as a Column | Value table. `null` follows the result (one row is shown
-  // that way, more are not); a number is the row the user picked, "off" is the user's no.
-  const [pick, setPick] = useState<number | "off" | null>(null);
-  const tRow =
-    typeof pick === "number" && pick < result.rows.length
-      ? pick
-      : pick === null && result.rows.length === 1
-        ? 0
-        : null;
-  const [tWidths, setTWidths] = useState<[number, number]>(() => {
-    const scale = font.size / 13;
-    const chars = Math.max(0, ...result.columns.map((c) => c.length));
-    return [
-      Math.round(Math.min(280, Math.max(100, chars * 7 + 24)) * scale),
-      Math.round(480 * scale),
-    ];
-  });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the headers follow the language.
-  const tColumns = useMemo<GridColumn[]>(
-    () => [
-      { id: "name", title: t("results.column"), width: tWidths[0] },
-      { id: "value", title: t("results.value"), width: tWidths[1] },
-    ],
-    [tWidths, lang, t],
-  );
-  // Selected cells mean other things in the other layout.
-  const layout = tRow === null ? "grid" : "columns";
-  const [seenLayout, setSeenLayout] = useState(layout);
-  if (seenLayout !== layout) {
-    setSeenLayout(layout);
-    setSelection(NO_SELECTION);
-  }
-  /** The result's cell behind a grid cell; in Column | Value layout the row is the shown one. */
-  const dataOf = ([c, r]: Item): Item => (tRow === null ? [c, r] : [r, tRow]);
+  // Dragging over column headers selects the columns between; `from` is where the press began.
+  // Glide selects only the pressed header, and selects rows by dragging down the row numbers itself.
+  const headerAt = useRef(-1);
+  const dragFrom = useRef<number | null>(null);
+  const onHover = (args: GridMouseEventArgs) => {
+    if (args.buttons === 0) {
+      dragFrom.current = null;
+      headerAt.current = args.kind === "header" ? args.location[0] : -1;
+    } else if (dragFrom.current !== null) {
+      // Over the row numbers, below the header or past an edge the pointer still counts as its
+      // nearest column; at a horizontal edge Glide scrolls and reports the edge column again.
+      setSelection({
+        rows: CompactSelection.empty(),
+        columns: CompactSelection.fromSingleSelection(
+          dragSlice(dragFrom.current, args.location[0], ncols),
+        ),
+      });
+    }
+  };
+  const startDrag = (e: MouseEvent<HTMLDivElement>) => {
+    dragFrom.current = null;
+    const col = headerAt.current;
+    const b = col >= 0 ? grid.current?.getBounds(col, -1) : undefined;
+    // Modified clicks keep Glide's add/extend meaning. The header's edge strips (Glide's resize
+    // handle is 5px) are left to Glide, as is any press that is not on the header just hovered.
+    if (!b || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey) return;
+    const inside =
+      e.clientY >= b.y &&
+      e.clientY < b.y + b.height &&
+      e.clientX - b.x > RESIZE_EDGE &&
+      b.x + b.width - e.clientX > RESIZE_EDGE;
+    if (!inside) return;
+    dragFrom.current = col;
+    window.addEventListener(
+      "mouseup",
+      () => {
+        dragFrom.current = null;
+      },
+      { once: true },
+    );
+  };
 
   const target = edit?.target;
   const pending = edit?.pending;
@@ -421,15 +433,14 @@ export function ResultGrid({
   const matches = useMemo(() => {
     const found: number[] = [];
     if (!needle) return found;
-    const rows = tRow === null ? span(0, result.rows.length) : [tRow];
-    for (const row of rows) {
+    for (let row = 0; row < result.rows.length; row++) {
       for (let col = 0; col < ncols; col++) {
         if (textAt(col, row).toLowerCase().includes(needle))
           found.push(row * ncols + col);
       }
     }
     return found;
-  }, [needle, tRow, result, ncols, textAt]);
+  }, [needle, result, ncols, textAt]);
   const matchSet = useMemo(() => new Set(matches), [matches]);
   const current = Math.min(find?.at ?? 0, Math.max(0, matches.length - 1));
   const currentKey = find && matches.length > 0 ? matches[current] : undefined;
@@ -438,9 +449,8 @@ export function ResultGrid({
   useEffect(() => {
     if (currentKey === undefined) return;
     const [col, row] = [currentKey % ncols, Math.floor(currentKey / ncols)];
-    const [gc, gr] = tRow === null ? [col, row] : [1, col];
-    grid.current?.scrollTo(gc, gr);
-    setSelection(cellSelection(gc, gr));
+    grid.current?.scrollTo(col, row);
+    setSelection(cellSelection(col, row));
   }, [currentKey]);
   const closeFind = () => {
     setFind(null);
@@ -457,10 +467,9 @@ export function ResultGrid({
     VALUE_PANEL.initial,
   );
   const focusCell = selection.current?.cell;
-  const focused = focusCell && dataOf(focusCell);
   const shown =
-    focused && focused[0] < ncols && focused[1] < result.rows.length
-      ? focused
+    focusCell && focusCell[0] < ncols && focusCell[1] < result.rows.length
+      ? focusCell
       : undefined;
 
   const dataCell = useCallback(
@@ -534,13 +543,12 @@ export function ResultGrid({
   const drawCell = useCallback<NonNullable<DataEditorProps["drawCell"]>>(
     (args, drawContent) => {
       const { ctx, rect, theme: th, col, row, cell } = args;
-      if (cell.kind !== GridCellKind.Text || (tRow !== null && col !== 1)) {
+      if (cell.kind !== GridCellKind.Text) {
         drawContent();
         return;
       }
-      const [c, r] = tRow === null ? [col, row] : [row, tRow];
-      const deleted = pending?.deleted.has(r) ?? false;
-      const changed = !deleted && valueAt(c, r).changed;
+      const deleted = pending?.deleted.has(row) ?? false;
+      const changed = !deleted && valueAt(col, row).changed;
       if (!deleted && !changed) {
         drawContent();
         return;
@@ -549,7 +557,7 @@ export function ResultGrid({
       const pad = th.cellHorizontalPadding;
       const right = cell.contentAlign === "right";
       const now = cell.displayData;
-      const stored = result.rows[r]?.[c];
+      const stored = result.rows[row]?.[col];
       const full =
         stored == null ? (stored === null ? "NULL" : "") : cellText(stored);
       const was =
@@ -602,26 +610,14 @@ export function ResultGrid({
         ctx.restore();
       }
     },
-    [tRow, pending, valueAt, result, marks],
+    [pending, valueAt, result, marks],
   );
   const getCellContent = useCallback(
-    ([c, r]: Item): GridCell => {
-      if (tRow === null) return dataCell(c, r);
-      if (c === 1) return { ...dataCell(r, tRow), contentAlign: "left" };
-      return {
-        kind: GridCellKind.Text,
-        data: result.columns[r],
-        displayData: result.columns[r],
-        allowOverlay: false,
-        readonly: true,
-        themeOverride: { bgCell: theme.bgCellMedium },
-      };
-    },
-    [tRow, dataCell, result, theme],
+    ([c, r]: Item): GridCell => dataCell(c, r),
+    [dataCell],
   );
 
-  const onCellEdited = (item: Item, cell: EditableGridCell) => {
-    const [col, row] = dataOf(item);
+  const onCellEdited = ([col, row]: Item, cell: EditableGridCell) => {
     const key = edit?.target.gridKey(col);
     if (!edit || key == null || cell.kind !== GridCellKind.Text) return;
     const original = result.rows[row]?.[col];
@@ -648,22 +644,12 @@ export function ResultGrid({
   // Delete marks the selected rows (or the focused cell's row) for deletion instead of clearing cells.
   const onDelete = (sel: GridSelection): boolean => {
     if (!edit) return false;
-    let rows = tRow === null ? selected(sel).rows : [tRow];
+    let rows = selected(sel).rows;
     const cell = sel.current?.cell;
     if (rows.length === 0 && cell) rows = [cell[1]];
     edit.onChange(toggleDeleted(edit.pending, rows));
     return false;
   };
-
-  const canTranspose =
-    tRow !== null ||
-    (result.rows.length > 0 && selected(selection).rows.length <= 1);
-  const toggleTranspose = () =>
-    setPick(
-      tRow !== null
-        ? "off"
-        : (focusCell?.[1] ?? selected(selection).rows[0] ?? 0),
-    );
 
   // Turning the page lands at the top of the next page, or the bottom of the previous one.
   const wrap = useRef<HTMLDivElement>(null);
@@ -678,7 +664,7 @@ export function ResultGrid({
     if (scroller) scroller.scrollTop = back ? scroller.scrollHeight : 0;
   }, [rowOffset]);
   const wheelPage = (e: WheelEvent<HTMLDivElement>) => {
-    if (!onWheelPage || tRow !== null) return;
+    if (!onWheelPage) return;
     const now = performance.now();
     const lastWheel = wheelAt.current;
     wheelAt.current = now;
@@ -694,9 +680,7 @@ export function ResultGrid({
     onWheelPage(down ? 1 : -1);
   };
   // Glide sizes the number column by the row count; later pages show longer numbers.
-  const markerDigits = String(
-    rowOffset + (tRow === null ? result.rows.length : ncols),
-  ).length;
+  const markerDigits = String(rowOffset + result.rows.length).length;
   const markerWidth = Math.max(
     32,
     Math.ceil(markerDigits * Math.round((font.size * 11) / 13) * 0.62) + 16,
@@ -754,33 +738,28 @@ export function ResultGrid({
         >
           {t("results.value")}
         </button>
-        <button
-          type="button"
-          className="btn compact ghost toggle"
-          aria-pressed={tRow !== null}
-          disabled={!canTranspose}
-          title={t("results.transposeTitle")}
-          onClick={toggleTranspose}
-        >
-          {t("results.transpose")}
-        </button>
         <span className="spacer" />
         {source && <ExportButton source={source} />}
         {status}
       </div>
       <div className="result-body">
-        <div className="grid-wrap" ref={wrap} onWheel={wheelPage}>
+        <div
+          className="grid-wrap"
+          ref={wrap}
+          onWheel={wheelPage}
+          onMouseDownCapture={startDrag}
+        >
           <DataEditor
             ref={grid}
-            columns={tRow === null ? columns : tColumns}
-            rows={tRow === null ? result.rows.length : ncols}
+            columns={columns}
+            rows={result.rows.length}
             getCellContent={getCellContent}
             getCellsForSelection
             gridSelection={selection}
             onGridSelectionChange={setSelection}
             onCellEdited={edit ? onCellEdited : undefined}
-            onCellActivated={(item) => {
-              const [col, row] = dataOf(item);
+            onItemHovered={onHover}
+            onCellActivated={([col, row]) => {
               const v = result.rows[row]?.[col];
               if (opens?.test(v)) opens.open(v);
               else if (worthPanel(v) && !editableAt(col, row))
@@ -799,16 +778,6 @@ export function ResultGrid({
               }
               const x = e.bounds.x + e.localEventX;
               const y = e.bounds.y + e.localEventY;
-              if (tRow !== null) {
-                openMenu(x, y, {
-                  row: tRow,
-                  col: r,
-                  rows: [tRow],
-                  cols: [r],
-                  range: false,
-                });
-                return;
-              }
               const { rows, cols } = selected(sel);
               openMenu(x, y, {
                 row: r,
@@ -820,7 +789,6 @@ export function ResultGrid({
             }}
             onHeaderContextMenu={(col, e) => {
               e.preventDefault();
-              if (tRow !== null) return;
               const cols = selection.columns.hasIndex(col)
                 ? selection.columns.toArray()
                 : [col];
@@ -833,15 +801,14 @@ export function ResultGrid({
               });
             }}
             onColumnResize={(_col, size, index) =>
-              tRow === null
-                ? setWidths((w) => ({ ...w, [index]: size }))
-                : setTWidths((w) => (index === 0 ? [size, w[1]] : [w[0], size]))
+              setWidths((w) => ({ ...w, [index]: size }))
             }
             theme={theme}
             drawCell={drawCell}
             drawHeader={drawHeader}
             rowMarkers={{
-              kind: "number",
+              // Clickable numbers select the row (and dragging down them the rows between).
+              kind: "clickable-number",
               startIndex: rowOffset + 1,
               width: markerWidth,
             }}

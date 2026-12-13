@@ -4,13 +4,13 @@ When you run a query, the result appears in the results area below the editor. M
 
 ## Grid (MySQL, Redis)
 
-| Feature           | How to use                                                                                                                                                                                                |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Row numbers       | Shown on the left starting from 1. Clicking a number selects that whole row.                                                                                                                              |
-| Column width      | Drag the border between column headers. The widths are kept when you run again with the same columns.                                                                                                     |
-| View a whole cell | Double-click a cell to show the full value in a popup. If the value is long or JSON, the value panel opens instead of the popup ([Result tools](#result-tools)).                                          |
-| Selection         | Click or drag cells to choose a range. Clicking a column header selects the whole column, and clicking the top of the row number column (the top-left corner) selects every row. Click it again to clear. |
-| Copy              | Select a cell or range and press `Ctrl+C`. Values are tab-separated; `NULL` is copied as `NULL` and an empty string as an empty field.                                                                    |
+| Feature           | How to use                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Row numbers       | Shown on the left starting from 1. Clicking a number selects that whole row, and dragging up or down the numbers selects the rows in between.                                                                                                                                                                                                                  |
+| Column width      | Drag the border between column headers. The widths are kept when you run again with the same columns.                                                                                                                                                                                                                                                          |
+| View a whole cell | Double-click a cell to show the full value in a popup. If the value is long or JSON, the value panel opens instead of the popup ([Result tools](#result-tools)).                                                                                                                                                                                               |
+| Selection         | Click or drag cells to choose a range. Clicking a column header selects the whole column, and clicking the top of the row number column (the top-left corner) selects every row. Click it again to clear. Press on a column header and drag sideways to select the columns you pass over (a press near the border between headers resizes the column instead). |
+| Copy              | Select a cell or range and press `Ctrl+C`. Values are tab-separated; `NULL` is copied as `NULL` and an empty string as an empty field.                                                                                                                                                                                                                         |
 
 - In the **JSON** copy format, columns with the same name get a suffix (`id`, `id_2`) so no value is lost.
 - A `NULL` value is shown as `NULL` in faded text. An empty string is simply empty.
@@ -117,7 +117,7 @@ A table whose columns are the documents' top-level keys. If documents have diffe
 
 ## Result tools
 
-These are the tools in the tool row above the grid (`🔍`, `Value`, `Rows / Columns`, `Export ▾`) and in the bar of the MongoDB document view. Redis results have no `Export ▾`. Screen text appears in English or Korean according to the language in Settings.
+These are the tools in the tool row above the grid (`🔍`, `Value`, `Export ▾`) and in the bar of the MongoDB document view. Redis results have no `Export ▾`. Screen text appears in English or Korean according to the language in Settings.
 
 ### Searching in results
 
@@ -142,12 +142,6 @@ The `Value` button opens a panel to the right of the grid that shows **the value
 If the number tokens of JSON text would change when indented (integers over 16 digits, `10.50`, `1.0`), the panel shows the original text, and `Copy` of a string value always copies the original.
 
 In a cell that cannot be edited, if the value is long (over 120 characters, or containing line breaks) or is an object, array, or JSON text, **double-clicking (or Enter) opens this panel instead of a popup**. Short values still show a popup as before, and editable cells open the editor.
-
-### Rows / Columns (vertical view)
-
-- If the result has **only one row**, it is shown from the start as a two-column `Column | Value` table. This is easier for reading a single row with many columns.
-- For a result with several rows, select one row (when the selection is one row or fewer) and click `Rows / Columns`, and that row becomes the same kind of table. With no selection, it is the first row. Click again to return to the original grid.
-- In the vertical view, editing value cells, deleting rows with `Delete`, the right-click menu, copy, search, and the value panel all work the same. Editing is possible only in the value column.
 
 ### Exporting the whole result
 
