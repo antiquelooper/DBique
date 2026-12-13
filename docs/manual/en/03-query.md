@@ -1,56 +1,48 @@
 # Running queries
 
-Type a query in the editor of a query tab and run it. The query format differs by engine.
-
 ## How to run
 
-The shortcuts in the table are the defaults and can be changed in **Settings → Keyboard** ([Settings](10-settings.md)). When you change one, the keys shown in button tooltips and menus change too.
+Shortcuts are defaults and can be changed in **Settings → Keyboard** ([Settings](10-settings.md)).
 
-| Action                     | How                                                                                                     |
-| -------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Run                        | `Ctrl+Enter` or the **Run** button at the right end of the editor card header                           |
-| Run only the selected part | Drag to select the part in the editor, then run                                                         |
-| Run all statements         | `Ctrl+Shift+Enter` or the **Run all** icon in the header                                                |
-| Show the execution plan    | `Ctrl+Shift+E` or the **Explain** icon in the header (puts `EXPLAIN` in front of the current statement) |
-| Keep going after errors    | Turn on the **Continue on errors** icon in the header. The setting is remembered                        |
-| Stop a running query       | The red **■ Stop** button that appears in place of **Run** while running, or `Ctrl+.`                   |
-| Format the query           | `Alt+Shift+F` or **Format query** in the editor's right-click menu                                      |
-| Open/close history         | The **History** icon in the header or `Ctrl+H` (see "Query history" below)                              |
+| Action                     | How                                                          |
+| -------------------------- | ------------------------------------------------------------ |
+| Run                        | `Ctrl+Enter` or the **Run** button                           |
+| Run only the selected part | Select it in the editor, then run                            |
+| Run all statements         | `Ctrl+Shift+Enter` or the **Run all** icon                   |
+| Show the execution plan    | `Ctrl+Shift+E` or the **Explain** icon                       |
+| Keep going after errors    | The **Continue on errors** icon. The setting is remembered   |
+| Stop a running query       | The red **■ Stop** button shown while running, or `Ctrl+.`   |
+| Format the query           | `Alt+Shift+F` or **Format query** in the right-click menu    |
+| Open/close history         | The **History** icon or `Ctrl+H` (see "Query history" below) |
 
-The icons in the header have no text; hover over one to see its name and shortcut.
-
-- **MySQL** runs the editor text one statement at a time, split on `;`. A `;` inside strings (`'…'`, `"…"`), backticks, and comments (`-- `, `#`, `/* */`) does not split statements, and you can change the delimiter with a line such as `DELIMITER $$`, so you can paste procedures as they are.
-  - `Ctrl+Enter` runs **only the statement under the cursor**. The statement that will run is lightly highlighted in the editor so you know in advance. With the cursor on a blank line or comment between statements, it is the statement just above; before the first statement, it is the first statement.
-  - If there is a selection, only that part runs. If the selection contains several statements, all of them run in order. **Run all** with a selection also runs only the statements inside the selection. A `DELIMITER` line above the selection still applies to it, so selecting the body of a procedure below `DELIMITER $$` runs it as one statement ending at `$$`.
-  - **Run all** runs the statements top to bottom on the same connection, so after `SET @x = 1;` you can use `@x` on the next line. Results appear in **Result 1, 2…** tabs, one per statement, and the execution record in the **Log** tab ([Viewing results](04-results.md)). By default it stops at the first error, and the rest are marked `Skipped`.
-  - **Explain current** runs the statement with `EXPLAIN` in front (it does not use `EXPLAIN ANALYZE`, because that actually executes the statement). If the statement already starts with `EXPLAIN` or `DESCRIBE`, it runs as is.
-  - **Stop** aborts the query running on the server (`KILL QUERY`). The aborted statement is recorded as `Cancelled` in the Log, and later statements do not run. The same connection can still be used.
-  - **Format query** lays out the selection, or the whole editor text when nothing is selected, for reading: upper-case keywords, 2-space indents, and a blank line between statements. Strings, comments, backtick names, and `?` placeholders stay as they are. One `Ctrl+Z` undoes it. Text it cannot parse (an unclosed quote, for example) and text with `DELIMITER` lines are left unchanged, and a notice says why. You can still select the statements between `DELIMITER` lines and format those.
-- **MongoDB** also runs statement by statement. Statements are separated by `;` or a **blank line** (a `;` or blank line inside brackets, strings, or comments does not separate). `Ctrl+Enter`, selection, `Run all`, `Continue on errors`, `Explain current`, `Stop`, and `Format query` work the same way as with MySQL. Details are in [MongoDB](#mongodb) below.
-  - In MongoDB, **Format query** lays out shell syntax: objects and arrays are expanded one key per line with 2-space indents. Blank lines between statements are kept (several fold into one) and no new ones are added, so statements split the same way as before. Text inside strings and shell commands such as `use` and `show` stay as they are, and half-written text is formatted as far as possible without an error.
-- **SQLite** runs like MySQL, statement by statement on one connection, with SQLite's own rules (no `#` comments, no `DELIMITER`; a `CREATE TRIGGER … BEGIN … END;` is one statement). **Explain current** shows `EXPLAIN QUERY PLAN`. Each run opens the database file anew, so see [SQLite](12-sqlite.md) for what does and does not carry over between runs.
-- **PostgreSQL** runs like MySQL, statement by statement on one connection, with PostgreSQL's own rules (a `;` inside a dollar quote such as `$$…$$` does not split, so function bodies can be pasted as they are). It connects to each database separately and resets the connection after each run, so see [PostgreSQL](13-postgres.md) for what carries over between runs.
-- **Redis** has no editor. The query tab is a command line (CLI) and there is no Run button. See the "Redis" section below.
-- While running, `Running…` appears at the right end of the result toolbar and the **Run** button turns into a red **Stop**. The Run all, Explain, and Continue on errors icons are disabled; the History icon stays usable.
-- Queries run in the current DB. The current DB is shown in the database chip of the editor card header, and changes when you click a database in the sidebar or pick one from the chip's list (`⌄`); the chip is disabled while a query runs. A tab opened from a table or collection is tied to that database: a sidebar click does not move it, only the chip, MySQL `USE`, or MongoDB `use` does. A tab moved to another database that way is no longer that table's tab: the sidebar highlight moves to the new database, and opening the table again opens a new tab. Tabs opened from a table are numbered like the others (`Query 2`) (for Redis it is set per tab; see [Redis key browser](05-redis.md)). If nothing has been chosen, the connection's default Database is used.
-- MySQL results are fetched from the server one page at a time (100 rows by default) and paged through ([Viewing results](04-results.md)). MongoDB `find` and `aggregate` are also fetched one page at a time (100 documents by default). Statements that cannot be paged (MySQL `SHOW`, `EXPLAIN`, `CALL`, etc.; other MongoDB commands such as `count`) and Redis fetch at most 1000 rows (1000 documents for MongoDB), and if there are more, the right end of the result toolbar shows `Truncated: only the first N rows are shown`. Use `LIMIT` or conditions to fetch only what you need.
+- **MySQL** runs statements split on `;`. A `;` inside strings, backticks, and comments does not split, and a `DELIMITER $$` line changes the delimiter, so procedures can be pasted as they are.
+  - `Ctrl+Enter` runs **only the statement under the cursor** (it is lightly highlighted). On a blank line or comment between statements it is the statement just above; before the first statement, the first one.
+  - With a selection, only the statements inside it run, in order (**Run all** too). A `DELIMITER` line above the selection still applies.
+  - **Run all** runs top to bottom on the same connection, so after `SET @x = 1;` you can use `@x` on the next line. Results appear in **Result 1, 2…** tabs, one per statement, and the record in the **Log** tab ([Viewing results](04-results.md)). By default it stops at the first error and the rest are marked `Skipped`.
+  - **Explain current** runs the statement with `EXPLAIN` in front (not `EXPLAIN ANALYZE`, which actually executes it). A statement already starting with `EXPLAIN` or `DESCRIBE` runs as is.
+  - **Stop** aborts the query on the server (`KILL QUERY`). The aborted statement is recorded as `Cancelled` in the Log and later statements do not run. The connection stays usable.
+  - **Format query** formats the selection, or everything when nothing is selected (upper-case keywords, 2-space indents, one blank line between statements). Strings, comments, backtick names, and `?` placeholders stay as they are. One `Ctrl+Z` undoes it. Text it cannot parse and text with `DELIMITER` lines are left unchanged, with a notice. You can still select the statements between `DELIMITER` lines and format those.
+- **MongoDB** also runs statement by statement. Statements are separated by `;` or a **blank line** (not inside brackets, strings, or comments). The actions above work as in MySQL. **Format query** expands objects and arrays one key per line; blank lines between statements are kept (several fold into one) and none are added. Strings and shell commands such as `use` and `show` stay as they are. Details are in [MongoDB](#mongodb).
+- **SQLite** runs like MySQL, with SQLite's own splitting rules (no `#` comments, no `DELIMITER`; a `CREATE TRIGGER … BEGIN … END;` is one statement). **Explain current** shows `EXPLAIN QUERY PLAN`. See [SQLite](12-sqlite.md) for what carries over between runs.
+- **PostgreSQL** is the same, with PostgreSQL's rules (a `;` inside a dollar quote such as `$$…$$` does not split). See [PostgreSQL](13-postgres.md) for what carries over between runs.
+- **Redis** has no editor or Run button; the query tab is a command line (CLI). See "Redis" below.
+- Queries run in the current DB, shown in the database chip of the editor header. It changes when you click a database in the sidebar or pick one from the chip's list (`⌄`); the chip is disabled while a query runs. A tab opened from a table or collection is tied to its database: a sidebar click does not move it, only the chip, MySQL `USE`, or MongoDB `use` does. A tab moved that way is no longer that table's tab: the sidebar highlight moves to the new database, and opening the table again opens a new tab. If nothing has been chosen, the connection's default Database is used.
+- MySQL and MongoDB (`find`, `aggregate`) fetch one page at a time (100 by default) ([Viewing results](04-results.md)). Statements that cannot be paged (MySQL `SHOW`, `EXPLAIN`, `CALL`, etc.; other MongoDB commands such as `count`) and Redis fetch at most 1000 rows (1000 documents for MongoDB); beyond that, `Truncated: only the first N rows are shown` appears. Use `LIMIT` or conditions.
 
 ## Double-clicking tables and collections
 
-Double-clicking a table (MySQL, PostgreSQL, SQLite) or collection (MongoDB) in the sidebar opens a query tab with that name, puts a read-only default query in the editor, and runs it right away. If a tab with the same name already exists, you are taken to it. If that tab's editor is empty or still holds the default query, the query runs again; if you have written your own, your query and its results are left as they are.
+Double-clicking a table (MySQL, PostgreSQL, SQLite) or collection (MongoDB) in the sidebar opens a query tab with that name and runs a read-only default query right away. If a tab with that name exists, you are taken to it. If its editor is empty or still holds the default query, it runs again; if you wrote your own query, the query and results are left as they are.
 
-| Engine     | Default query inserted                      |
+| Engine     | Default query                               |
 | ---------- | ------------------------------------------- |
 | MySQL      | ``SELECT * FROM `db`.`table` LIMIT 100;``   |
 | PostgreSQL | `SELECT * FROM "schema"."table" LIMIT 100;` |
 | SQLite     | `SELECT * FROM "table" LIMIT 100;`          |
 | MongoDB    | `db.collection.find({}).limit(100)`         |
 
-Double-clicking a Redis key opens a key tab instead of running a query. See [Redis key browser](05-redis.md).
+Double-clicking a Redis key opens a key tab ([Redis key browser](05-redis.md)).
 
 ## MySQL
-
-Type ordinary SQL.
 
 ```sql
 SELECT id, name, email
@@ -60,15 +52,13 @@ ORDER BY id DESC
 LIMIT 50;
 ```
 
-- You can write several statements at once and run them one at a time or all together using the methods above. With two or more statements, each gets its own result tab.
-- **`USE <db>` changes this tab's database.** When it succeeds, the name in the database chip changes, and later statements in the same script and later runs use that database. The name may be in backticks (`` `my db` ``). A result remembers the database it ran in, so paging and Count use that database even if a `USE` came later.
-- If a statement such as `SELECT` produces a result table, it is shown as a grid; statements such as `INSERT`, `UPDATE`, and `DELETE` show `Statement executed, N rows affected.`
-- Statements that change data run immediately without confirmation. Always check the condition (`WHERE`) before running.
-- How values are displayed is described in [Viewing results](04-results.md).
+- **`USE <db>` changes this tab's database.** The chip's name changes, and later statements and runs use that database. The name may be in backticks (`` `my db` ``). A result remembers the database it ran in, so paging and Count use it even if a `USE` came later.
+- Statements without a result table (`INSERT`, `UPDATE`, `DELETE`, etc.) show `Statement executed, N rows affected.`
+- Statements that change data run immediately without confirmation. Check the `WHERE` first.
 
 ## MongoDB
 
-Write with the same syntax as the mongo shell (mongosh).
+Same syntax as the mongo shell (mongosh).
 
 ```js
 db.users
@@ -77,12 +67,12 @@ db.users
   .limit(10);
 ```
 
-DBique **only reads the text and does not execute it.** So variables (`var x = 1`), functions, loops, and arithmetic (`1 + 2`) cannot be used; if you use them you get an error that tells you where the problem is, such as `line 3, column 9: …`. The older style of **JSON command documents** (`{"find": "users", …}`) also runs as is; if the text starts with `{` it is read as a JSON command document.
+DBique **only reads the text and does not execute it.** Variables (`var x = 1`), functions, loops, and arithmetic (`1 + 2`) cannot be used; they give an error with the position, such as `line 3, column 9: …`. Text starting with `{` is read as a **JSON command document** (`{"find": "users", …}`).
 
-- A database to run against is required. Choose one in the sidebar or set the connection's Database. Without one you get the error `Select a database to run the MongoDB command on`.
-- **Splitting statements**: a `;` or a blank line ends a statement. Writing a chain across several lines is fine (for example `.sort(…)` on the next line), but put a `;` or a blank line between statements. With neither, just a line break gives the error `separate statements with ; or a blank line`. A `{ … }` JSON command document is one statement up to its closing `}`.
-- **Comments** may use `//` and `/* */`, and trailing commas in objects and arrays, unquoted keys, and single-quoted strings are accepted too.
-- Write statements (`insertOne`, `updateMany`, `deleteMany`, etc.) run immediately without confirmation. However, Production connections ask first and Read-only connections refuse ([Getting started](01-start.md)). When you run several statements at once, it asks if any of them writes.
+- A database is required. Choose one in the sidebar or set the connection's Database. Without one you get `Select a database to run the MongoDB command on`.
+- **Splitting statements**: a `;` or a blank line ends a statement. A chain may span several lines, but statements need a `;` or blank line between them; otherwise you get `separate statements with ; or a blank line`. A `{ … }` command document is one statement up to its closing `}`.
+- `//` and `/* */` comments, trailing commas, unquoted keys, and single-quoted strings are accepted.
+- Write statements (`insertOne`, `updateMany`, `deleteMany`, etc.) run immediately without confirmation. Production connections ask first and Read-only connections refuse ([Getting started](01-start.md)). With several statements, it asks if any of them writes.
 
 ### Querying
 
@@ -98,9 +88,9 @@ db.users.estimatedDocumentCount();
 db.users.distinct("city", { age: { $gte: 18 } });
 ```
 
-After `find` you can chain `.sort()`, `.limit()`, `.skip()`, `.project()`, `.hint()`, `.collation()`, `.maxTimeMS()`, `.batchSize()`, `.min()`, and `.max()`; `.toArray()` and `.pretty()` are accepted but do nothing.
+After `find` you can chain `.sort()`, `.limit()`, `.skip()`, `.project()`, `.hint()`, `.collation()`, `.maxTimeMS()`, `.batchSize()`, `.min()`, and `.max()` (`.toArray()` and `.pretty()` do nothing).
 
-Use `aggregate` for aggregation (you can chain `.hint()`, `.collation()`, `.maxTimeMS()`, `.batchSize()`, and `.allowDiskUse()`).
+Use `aggregate` for aggregation (`.hint()`, `.collation()`, `.maxTimeMS()`, `.batchSize()`, and `.allowDiskUse()` can be chained).
 
 ```js
 db.orders.aggregate([
@@ -110,7 +100,7 @@ db.orders.aggregate([
 ]);
 ```
 
-If a collection name is not a valid identifier, write `db.getCollection("my-orders")` or `db["my-orders"]`. A name with a dot such as `db.system.users` is the collection `system.users`.
+If a collection name is not a valid identifier, write `db.getCollection("my-orders")` or `db["my-orders"]`. `db.system.users` is the collection `system.users`.
 
 ### Insert, update, delete
 
@@ -128,7 +118,7 @@ db.users.deleteOne({ name: "Kim" });
 db.users.deleteMany({ minor: true });
 ```
 
-The second argument of `updateOne`/`updateMany` must contain an operator such as `$set` (or an aggregation pipeline array). Writing `{ age: 32 }` without an operator would replace the whole document, so you get an error telling you to use `replaceOne`. Conversely, the new document of `replaceOne` must not contain operators. `deleteOne`/`deleteMany` require a filter (`{}` counts).
+The second argument of `updateOne`/`updateMany` must contain an operator such as `$set` (or be an aggregation pipeline array). Without one it would replace the whole document, so you get an error telling you to use `replaceOne`. Conversely, the new document of `replaceOne` must not contain operators. `deleteOne`/`deleteMany` require a filter (`{}` counts).
 
 The number of affected documents appears at the right end of the result toolbar as `N affected`.
 
@@ -145,10 +135,10 @@ show collections
 use shop
 ```
 
-- If you give no name, `createIndex` names the index like the shell does, in the form `email_1` or `a_1_b_-1`.
-- With `db.runCommand({ … })` you can send any other database command the server understands (a single string such as `db.runCommand("ping")` works too).
-- **`use <db>` changes this tab's database.** The name in the database chip changes, and later statements in the same script also run in that database. A result remembers the database it ran in, so even if another `use` came later, paging fetches from the same database.
-- `show dbs` shows the list of databases, and `show collections` the collections of the current database, as documents.
+- Without a name, `createIndex` names the index like the shell does: `email_1`, `a_1_b_-1`.
+- `db.runCommand({ … })` sends any other server command (`db.runCommand("ping")` works too).
+- **`use <db>` changes this tab's database.** The chip's name changes and later statements run in that database. A result remembers the database it ran in, so paging fetches from it even if another `use` came later.
+- `show dbs` lists databases, and `show collections` the collections of the current database.
 
 ### Writing values
 
@@ -163,13 +153,13 @@ use shop
 | Double, decimal         | `Double(1)`, `NumberDecimal("1.25")` (alias `Decimal128`)                                                       |
 | UUID, binary, others    | `UUID("123e4567-e89b-12d3-a456-426614174000")`, `BinData(0, "AQID")`, `Timestamp(1, 2)`, `MinKey()`, `MaxKey()` |
 
-- Date strings without a time zone are read as UTC (the same as `ISODate()`).
-- A whole number is stored as **Int32** (within `±2147483647`), as **Int64** if larger, and as **double** if larger still or if it has a decimal point or exponent. `1.0` is a double.
-- Extended JSON values such as `{"$oid": "…"}` and `{"$numberLong": "…"}` are read as they are.
+- Dates without a time zone are UTC.
+- A whole number is **Int32** within `±2147483647`, **Int64** if larger, and **double** if larger still or if it has a decimal point or exponent. `1.0` is a double.
+- Extended JSON such as `{"$oid": "…"}` and `{"$numberLong": "…"}` is read as is.
 
 ### JSON command documents
 
-A statement starting with `{` is read as one command document. **The first key is the command name** and its value is the collection name. It behaves like the same command in shell syntax.
+**The first key is the command name** and its value is the collection name.
 
 ```json
 {
@@ -184,26 +174,26 @@ A statement starting with `{` is read as one command document. **The first key i
 { "insert": "users", "documents": [{ "name": "Kim", "age": 31 }] }
 ```
 
-The `insert`, `update`, and `delete` commands show the affected count at the right end of the result toolbar. Other commands, such as `{ "create": "equipment" }` to create a collection, can be sent too. A response that is not a document (such as `{"ok": 1}`) is shown as a single document.
+`insert`, `update`, and `delete` show the affected count at the right end of the result toolbar. Other commands such as `{ "create": "equipment" }` can be sent too, and a response that is not a document (such as `{"ok": 1}`) is shown as a single document.
 
 ### Paging and the total document count
 
-`find` and `aggregate` results are fetched from the server **one page** at a time (50/100/200 documents, 100 by default). Choose the page size in the bar above the results (in List, JSON, and Table alike) and move with previous/next. Changing the size fetches again from the first page. Results with more than 1000 documents can be viewed to the end.
+`find` and `aggregate` results are fetched **one page** at a time (50/100/200 documents, 100 by default). Choose the page size in the bar above the results and move with previous/next; changing the size fetches again from the first page.
 
-- To keep pages from overlapping or skipping, documents are fetched in **`_id` order**. When you use `sort`, its order is used as is (sorting on a field with many equal values can make pages overlap at their edges). For aggregation, an `_id` sort is appended at the end. It is not appended when there is a stage where order matters (`$sort`, `$sortByCount`, `$setWindowFields`, `$fill`, `$densify`, `$geoNear`, `$search`, `$sample`, and so on) or a stage that reshapes documents (`$project`, `$unwind`, `$addFields`/`$set`, `$unset`, `$replaceRoot`/`$replaceWith`, `$unionWith`), because a sort after those would rerun the whole pipeline for every page. If the order matters there, add a `$sort` yourself.
-- For **views** and **time-series collections** no `_id` sort is appended and documents come in the server's order (a view's own pipeline order). A view has no `_id` index, so the sort would cover the whole view for every page, and a time-series collection has no `_id` index.
+- To keep pages from overlapping or skipping, documents come in **`_id` order**. With `sort`, its order is used (sorting on a field with many equal values can make pages overlap at their edges). Aggregation gets an `_id` sort appended, except when there is a stage where order matters (`$sort`, `$sortByCount`, `$setWindowFields`, `$fill`, `$densify`, `$geoNear`, `$search`, `$sample`, etc.) or a stage that reshapes documents (`$project`, `$unwind`, `$addFields`/`$set`, `$unset`, `$replaceRoot`/`$replaceWith`, `$unionWith`), because a sort after those would rerun the whole pipeline for every page. If order matters there, add a `$sort` yourself.
+- **Views** and **time-series collections** have no `_id` index, so no `_id` sort is appended and documents come in the server's order (a view's own pipeline order).
 - If `find` uses `.limit(250)` or `.skip(10)`, paging happens within that range.
-- The bar shows the total together with the first page, like `1 – 100 of ~1,234`. With no filter it is an estimate from collection metadata, so **`~`** is placed in front (hover for an explanation); with a filter it is actually counted and exact. If counting takes more than 5 seconds it is shown as **`1,234+`** (at least the number found so far). A view or a time-series collection is counted by reading its documents even without a filter, so the 5-second limit applies there too. Once you reach the last page the exact value is known. `aggregate` would have to run the pipeline once more to count, so it does not count the total, and tells you when you reach the last page.
-- If you page with unapplied changes, it first asks whether to discard them, like editing in [Viewing results](04-results.md).
+- The total appears like `1 – 100 of ~1,234`. With no filter it is an estimate from collection metadata, marked with **`~`**; with a filter it is counted and exact. If counting takes more than 5 seconds it is shown as **`1,234+`** (at least the number found so far). Views and time-series collections are counted by reading documents even without a filter, so the 5-second limit applies. Reaching the last page gives the exact value. `aggregate` does not count the total, and tells you when you reach the last page.
+- Paging with unapplied changes first asks whether to discard them, like editing in [Viewing results](04-results.md).
 
 ### Execution plans and stopping
 
 - **Explain current** appends `.explain("executionStats")` to the statement at the cursor and runs it (JSON commands are wrapped as `{"explain": …}`). Only `find`, `aggregate`, `countDocuments`, and `distinct` can be explained, and it does not change data.
-- **Stop** aborts the statement running on the server (`killOp`). The aborted statement is recorded as `Cancelled` in the Log, and later statements do not run. At the moment a write statement was sent, the server may already have processed it. It also stops an `EXPLAIN` and the count of the total. If you wrote a `comment` yourself, it is sent to the server wrapped as a `{dbique: …, comment: …}` document, so look for that shape when you search the server log or profiler by `comment`. MongoDB 4.4 or later is required.
+- **Stop** aborts the running statement on the server (`killOp`). The aborted statement is recorded as `Cancelled` in the Log and later statements do not run. A write statement may already have been processed when it was sent. It also stops an `EXPLAIN` and the total count. If you wrote a `comment` yourself, it is sent wrapped as a `{dbique: …, comment: …}` document, so search the server log or profiler for that shape. MongoDB 4.4 or later is required.
 
 ## Redis
 
-A Redis query tab is a **CLI** instead of an editor and a result grid. The commands you ran and their responses pile up at the top, and the `db0>` in front of the input line at the bottom is this tab's DB. There is no Run button; press `Enter` in the input line to run. Commands use the same format as `redis-cli`.
+A Redis query tab is a **CLI**. The `db0>` before the input line is this tab's DB. Commands use the `redis-cli` format.
 
 ```
 GET session:xyz
@@ -212,31 +202,26 @@ SCAN 0 MATCH user:* COUNT 100
 SET greeting "hello world"
 ```
 
-| Action                         | How                                                                                                                                                             |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Run                            | `Enter`. An `Enter` that only confirms a character during IME (e.g. Korean) composition does not run                                                            |
-| New line                       | `Shift+Enter`                                                                                                                                                   |
-| Previous/next command          | `↑` / `↓` (on the first/last line of the input). Going all the way down returns to what you were typing                                                         |
-| Search history                 | `Ctrl+R` → type a search term (case-insensitive). Press `Ctrl+R` again for older commands, `Enter` to bring it to the input line (does not run), `Esc` to close |
-| Complete command and key names | `Tab`                                                                                                                                                           |
-| Clear the screen               | `Ctrl+L`, type `clear`, or the **Clear** icon in the card header (does not go to the server)                                                                    |
-| Clear history                  | **Clear history** in the tool row                                                                                                                               |
-| Run several commands at once   | Paste several lines, or write several lines with `Shift+Enter`, then press `Enter`                                                                              |
+| Action                         | How                                                                                                                                                       |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Run                            | `Enter` (an `Enter` that only confirms an IME character, e.g. Korean, does not run)                                                                       |
+| New line                       | `Shift+Enter`                                                                                                                                             |
+| Previous/next command          | `↑` / `↓` (on the first/last line of the input). Going all the way down returns to what you were typing                                                   |
+| Search history                 | `Ctrl+R` → type a search term (case-insensitive). `Ctrl+R` again for older commands, `Enter` to bring it to the input line (does not run), `Esc` to close |
+| Complete command and key names | `Tab`                                                                                                                                                     |
+| Clear the screen               | `Ctrl+L`, type `clear`, or the **Clear** icon in the card header (does not go to the server)                                                              |
+| Clear history                  | **Clear history** in the tool row                                                                                                                         |
+| Run several commands at once   | Paste several lines, or write several with `Shift+Enter`, then press `Enter`                                                                              |
 
 ### Input rules
 
-- Arguments are separated by whitespace. Wrap values that contain spaces in quotes.
-- Inside double quotes you can use the escapes `\n`, `\r`, `\t`, `\\`, `\"`, and `\xHH` (one byte in hexadecimal).
-- Inside single quotes only `\'` is an escape; everything else is literal.
-- A backslash outside quotes is passed through as is, so a pattern such as `user\*` works unchanged.
-- If a quote is not closed you get `(error) Unterminated double quote` or `Unterminated single quote`.
-- Commands run in this tab's DB (`db0`, `db1`…). Running `SELECT 3` changes the prompt and the DB chip in the card header to `db3`, and later commands run in DB 3. You can also pick the DB from the chip. It moves independently of the sidebar's DB. A new query tab opens with the sidebar's DB ([Redis key browser](05-redis.md)).
-- When you paste several lines, each line runs in order and each response is shown. It **stops at the first error** and tells you how many lines did not run. A line break inside quotes is part of the string. Pasting a single command does not run it; it goes into the input line.
-- Server errors look like `redis-cli`'s: `(error) WRONGTYPE Operation against a key holding the wrong kind of value`.
+- Arguments are separated by whitespace. Quote values that contain spaces.
+- Inside double quotes the escapes `\n`, `\r`, `\t`, `\\`, `\"`, and `\xHH` (one hex byte) work. Inside single quotes only `\'` is an escape. A backslash outside quotes is passed through (`user\*`).
+- An unclosed quote gives `(error) Unterminated double quote` or `Unterminated single quote`.
+- Commands run in this tab's DB (`db0`, `db1`…). `SELECT 3` changes the prompt and DB chip to `db3`; you can also pick the DB from the chip. It moves independently of the sidebar's DB, and a new query tab opens with the sidebar's DB ([Redis key browser](05-redis.md)).
+- Pasting several lines runs each in order and shows each response. It **stops at the first error** and tells you how many lines did not run. A line break inside quotes is part of the string. Pasting a single command does not run it; it goes into the input line.
 
 ### Reading responses
-
-Responses are shown with their types visible, like `redis-cli`.
 
 | Response         | Appearance                                                                                               |
 | ---------------- | -------------------------------------------------------------------------------------------------------- |
@@ -248,51 +233,50 @@ Responses are shown with their types visible, like `redis-cli`.
 | Array            | `1) "a"`, `2) "b"` (nested arrays are indented under the number)                                         |
 | Hash (RESP3 map) | `1# "name" => "Kim"`                                                                                     |
 | Set (RESP3)      | `1~ "member"`                                                                                            |
-| Error            | `(error) …` (red)                                                                                        |
+| Error            | `(error) WRONGTYPE …` (red)                                                                              |
 
-- This app connects with RESP3, so `HGETALL` appears as `1# "field" => "value"` instead of `1) "field"`, `2) "value"`, and `SMEMBERS` appears with `1~`. Scores from `ZRANGE … WITHSCORES` appear as `(double) 1.5`.
-- If the command actually sent to the server differs from what you typed, it appears in small gray text below the command line, like `→ HSCAN user:1 0 COUNT 100`.
-- **Double-clicking** a string inside a response opens the key of that name in the preview tab (in this tab's DB). If it is not a key, you only get the notice `"…" is not a key in db0`.
-- With more than 100 items, only the first 100 are shown, with `… 150 more items` and **Show all**. **Show as table** turns the same response into a result table ([Viewing results](04-results.md)) (hashes get `key`/`value` columns). **Show as text** goes back.
-- For a response where the server returns more than 1000 items at once, only the first 1000 are shown and you are told `Only the first 1000 items were fetched`. If a single string exceeds 1 MiB, only the beginning is shown with `… [N bytes]` appended.
+- The app connects with RESP3, so `HGETALL` appears as `1# "field" => "value"` and `SMEMBERS` with `1~`. Scores from `ZRANGE … WITHSCORES` appear as `(double) 1.5`.
+- If the command actually sent differs from what you typed, it appears below the command line, like `→ HSCAN user:1 0 COUNT 100`.
+- **Double-clicking** a string in a response opens the key of that name in the preview tab (in this tab's DB). If it is not a key, you only get the notice `"…" is not a key in db0`.
+- With more than 100 items, only the first 100 are shown, with `… 150 more items` and **Show all**. **Show as table** turns the response into a result table ([Viewing results](04-results.md)) (hashes get `key`/`value` columns); **Show as text** goes back.
+- If the server returns more than 1000 items, only the first 1000 are shown with `Only the first 1000 items were fetched`. A single string over 1 MiB shows only its beginning with `… [N bytes]` appended.
 
 ### Fetching large collections in pages
 
-So that reading even a very large key does not freeze the server or the screen, commands that read a whole collection are turned into equivalent paged commands and fetched one page (about 100 items) at a time. Clicking **Load more** below the response appends the next page.
+Commands that read a whole collection are turned into equivalent paged commands and fetched about 100 items at a time. **Load more** below the response appends the next page.
 
-| You type                                              | What is actually sent                                                                                                                                                |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HGETALL key`                                         | Starting with `HSCAN key 0 COUNT 100` (100 fields/values at a time)                                                                                                  |
-| `SMEMBERS key`                                        | Starting with `SSCAN key 0 COUNT 100`                                                                                                                                |
-| `LRANGE key 0 -1` (a range that may exceed 100 items) | `LRANGE key 0 99`, `100 199`… in windows of 100                                                                                                                      |
-| `ZRANGE key 0 -1 [WITHSCORES]` (`REV` works too)      | `ZRANGE key 0 99 …` in windows of 100. Commands with `BYSCORE`/`BYLEX`, and `ZRANGEBYSCORE`/`ZRANGEBYLEX`, run with `LIMIT 0 1001` added (a smaller `LIMIT` is kept) |
-| `KEYS pattern`                                        | `SCAN 0 MATCH pattern COUNT 1000` until 100 have been collected (up to 2 seconds). `KEYS` is never sent to the server                                                |
-| `SCAN 0 …`, `HSCAN`, `SSCAN`, `ZSCAN`                 | Run as written, and the server response (including the cursor) is shown as is. **Load more** continues with the new cursor                                           |
+| You type                                              | What is actually sent                                                                                                                                           |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HGETALL key`                                         | Starting with `HSCAN key 0 COUNT 100` (100 fields/values at a time)                                                                                             |
+| `SMEMBERS key`                                        | Starting with `SSCAN key 0 COUNT 100`                                                                                                                           |
+| `LRANGE key 0 -1` (a range that may exceed 100 items) | `LRANGE key 0 99`, `100 199`… in windows of 100                                                                                                                 |
+| `ZRANGE key 0 -1 [WITHSCORES]` (`REV` works too)      | `ZRANGE key 0 99 …` in windows of 100. Commands with `BYSCORE`/`BYLEX`, and `ZRANGEBYSCORE`/`ZRANGEBYLEX`, get `LIMIT 0 1001` added (a smaller `LIMIT` is kept) |
+| `KEYS pattern`                                        | `SCAN 0 MATCH pattern COUNT 1000` until 100 are collected (up to 2 seconds). `KEYS` is never sent to the server                                                 |
+| `SCAN 0 …`, `HSCAN`, `SSCAN`, `ZSCAN`                 | Run as written, and the response (including the cursor) is shown as is. **Load more** continues with the new cursor                                             |
 
-- Ranges of 100 items or fewer (`LRANGE key 0 49`) and commands like `MGET` run as written. `XRANGE`/`XREVRANGE` get `COUNT 1001` added.
-- Other reads that have no pages are changed so the reply stays within 1000 items (the line that was sent is shown above the reply). `XREAD`/`XREADGROUP` get `COUNT 1001` before `STREAMS` (when `COUNT` is missing, 0, or above 1000), `SORT` gets `LIMIT 0 1001` (unless it has `STORE`), and `GEOSEARCH`/`GEORADIUS` get `COUNT 1001` (unless they store the result). The count of `SRANDMEMBER`/`ZRANDMEMBER`/`HRANDFIELD` is cut to ±1001, and the `COUNT` of `SCAN`/`HSCAN`/`SSCAN`/`ZSCAN` to 100,000. Nested replies (such as the entries `XREAD` returns) are also cut at 1000 items on every level.
-- `HKEYS`, `HVALS`, `SUNION`, `SINTER`, `SDIFF`, `ZUNION`, `ZINTER`, and `ZDIFF` first check the key size (`HLEN`/`SCARD`/`ZCARD`); if the result could exceed 100,000 items they are refused with a pointer to `HSCAN`/`SSCAN`.
-- `SCAN`-family commands can return the same element twice, so elements already present are dropped when appending.
-- If the collection changes between pages, the `LRANGE`/`ZRANGE` windows can shift.
+- Ranges of 100 items or fewer (`LRANGE key 0 49`) and commands like `MGET` run as written. `XRANGE`/`XREVRANGE` get `COUNT 1001`.
+- Other reads are changed so the reply stays within 1000 items (the line sent is shown above the reply). `XREAD`/`XREADGROUP`/`GEOSEARCH`/`GEORADIUS` get `COUNT 1001` (when `COUNT` is missing, 0, or above 1000; `GEO*` only without `STORE`), `SORT` gets `LIMIT 0 1001` (without `STORE`), the count of `SRANDMEMBER`/`ZRANDMEMBER`/`HRANDFIELD` is cut to ±1001, and the `COUNT` of `SCAN`-family commands to 100,000. Nested replies are also cut at 1000 items on every level.
+- `HKEYS`, `HVALS`, `SUNION`, `SINTER`, `SDIFF`, `ZUNION`, `ZINTER`, and `ZDIFF` are refused, with a pointer to `HSCAN`/`SSCAN`, if the key size (`HLEN`/`SCARD`/`ZCARD`) could exceed 100,000 items.
+- Duplicates returned by `SCAN`-family commands are dropped when appending. If the collection changes between pages, the `LRANGE`/`ZRANGE` windows can shift.
 
 ### History and completion
 
-- History keeps the last **500** commands per connection on this computer (the app's localStorage). Running the same command repeatedly keeps it only once. **Values inside commands (passwords, tokens, etc.) are stored exactly as typed.** If you do not want that, clear it with **Clear history** in the tool row (a confirmation appears). The screen (response log) is not saved and disappears when you close the tab; only the text in the input line comes back when tabs are restored.
-- `Tab` on the first word completes the **command name**. If you type in lowercase, it completes in lowercase. With a single candidate it completes it; with several it fills in the common part and lists the candidates above the input line. Pressing `Tab` more cycles through the candidates one by one. The command list is the core set built into the app, so commands of newer servers or modules may be missing (you can still type them).
-- Pressing `Tab` on the **first argument** of a command that takes a key (`GET`, `HGETALL`, `DEL`, etc.) completes the **key name**. It sends `SCAN MATCH prefix*` with the prefix you typed and uses the first 20 names in order as candidates. Keys containing spaces and the like are inserted wrapped in quotes.
+- History keeps the last **500** commands per connection on this computer (the app's localStorage); repeating a command keeps it once. **Values inside commands (passwords, tokens, etc.) are stored exactly as typed.** Clear them with **Clear history** (a confirmation appears). The screen (response log) disappears when you close the tab; only the input line's text comes back when tabs are restored.
+- `Tab` on the first word completes the **command name**. With several candidates it fills in the common part and lists them above the input line; more `Tab`s cycle through them. The command list contains only core commands, so commands of newer servers or modules may be missing (you can still type them).
+- `Tab` on the **first argument** of a command that takes a key (`GET`, `HGETALL`, `DEL`, etc.) completes the **key name** (the first 20 names of `SCAN MATCH prefix*`, in order). Keys containing spaces are quoted.
 
 ### Commands that cannot be used, and safeguards
 
 - `MONITOR`, `SUBSCRIBE`, and `PSUBSCRIBE` stream endlessly, so they do not run in the CLI. Use the **Monitor** and **Pub/Sub** panels from the connection menu ([Redis tools](08-redis-tools.md)).
-- Commands that would block or change the state of the connection shared by all tabs are also refused: `MULTI`/`EXEC`/`WATCH`, `HELLO`, `RESET`, `QUIT`, blocking commands such as `BLPOP`, `XREAD … BLOCK`, and `CLIENT REPLY`.
-- On a **Production** connection, if any command writes, you are asked once before running (only the writing lines are shown; lines that only read are not questioned). If you cancel, the input stays as it was. **Read-only** connections refuse writes before sending them to the server.
-- A command inserted from elsewhere (the AI panel's **Insert**) only goes into the input line, and you must press `Enter` to run it.
+- Commands that would block or change the state of the connection shared by all tabs are refused: `MULTI`/`EXEC`/`WATCH`, `HELLO`, `RESET`, `QUIT`, blocking commands such as `BLPOP`, `XREAD … BLOCK`, and `CLIENT REPLY`.
+- On a **Production** connection, if any command writes, you are asked once before running (only the writing lines are shown). If you cancel, the input stays as it was. **Read-only** connections refuse writes before sending them to the server.
+- A command inserted from the AI panel's **Insert** only goes into the input line; press `Enter` to run it.
 
-For viewing and editing a single key, a [key tab](05-redis.md) is more convenient than a query tab. The **Show command** button of a key tab copies the command that reads that key to the clipboard. Paste it into the CLI and run it.
+For viewing and editing a single key, a [key tab](05-redis.md) is more convenient. Its **Show command** button copies the command that reads that key to the clipboard.
 
 ## Autocomplete
 
-The editor suggests names from the schema. A list appears as you type, and what is suggested depends on the position. You can also invoke it manually with `Ctrl+Space`. Suggestions use names only; data values are neither read nor sent. The small text next to a suggestion is the column type, field type, or kind such as table/view.
+The editor suggests names from the schema. `Ctrl+Space` invokes it manually. Only names are used; data values are neither read nor sent.
 
 ### MySQL
 
@@ -305,8 +289,7 @@ The editor suggests names from the schema. A list appears as you type, and what 
 | Inside `INSERT INTO t (`                                          | `t`'s columns                                                                                                                            |
 | `SELECT`, `WHERE`, `ON`, `ORDER BY`, `GROUP BY`, `HAVING`, `SET`  | Columns of the tables in that statement's `FROM` clause, keywords, and functions (inserted in lowercase if you are writing in lowercase) |
 
-- The current DB is the database shown in the database chip. To pick tables from another DB, write `db.` in front.
-- Names with spaces or special characters, or reserved words, are inserted wrapped in backticks (`` ` ``).
+- To pick tables from another DB, write `db.` in front. Names with spaces, special characters, or reserved words are inserted in backticks.
 - No suggestions appear inside strings (`'…'`) or comments.
 
 ### MongoDB
@@ -322,31 +305,31 @@ The editor suggests names from the schema. A list appears as you type, and what 
 | `updateOne`'s second argument, `"u": {`                                                               | Update operators such as `$set`, `$inc`, and fields inside them                           |
 | A `"$` string inside an aggregation                                                                   | Field paths (`"$price"`)                                                                  |
 
-- The field list is built by picking 100 documents at random from the collection and collecting only paths and types (values are discarded). It is fetched once per collection, the first time it is needed.
-- In JSON command documents, keys are inserted wrapped in quotes; in shell form, names that can be identifiers are inserted as they are.
+- The field list is built from 100 random documents of the collection, keeping only paths and types (values are discarded).
+- In JSON command documents, keys are inserted in quotes.
 
 ### When are the name lists fetched again?
 
-Names are fetched once per connection and database and remembered. In the following cases they are cleared and fetched again at the next suggestion.
+Names are fetched once per connection and database and remembered. They are cleared and fetched again at the next suggestion:
 
-- When you refresh the sidebar (**Refresh** on a connection or database, or the refresh button at the top)
+- When you refresh the sidebar (**Refresh**)
 - After running `CREATE`, `ALTER`, `DROP`, `RENAME`, or `TRUNCATE` (for MongoDB, `create`, `drop`, etc.)
-- When 2 minutes have passed since the last fetch (to keep up with schemas changed in other tools)
+- When 2 minutes have passed since the last fetch
 
-For MySQL, at most 2000 tables and 50,000 columns per database are fetched. Beyond that, only the first ones are suggested.
+For MySQL, at most 2000 tables and 50,000 columns per database are fetched; beyond that, only the first ones are suggested.
 
 ## Query history
 
-Statements run in query tabs are recorded per connection. Open and close the history panel to the right of the editor with the **History** icon in the editor card header or `Ctrl+H` (it also works inside the editor). Drag the border to adjust its width.
+Executed statements are recorded per connection. Open and close the history panel to the right of the editor with the **History** icon or `Ctrl+H`.
 
 ![Query history panel: a list by date and a preview of the chosen statement](../images/query-history.png)
 
-- **What is recorded**: one entry per statement run (with Run all, each statement separately): the database it ran in, the start time, the elapsed time, success or not (for an error, the first line of the message), and the number of rows returned or affected. MySQL statements, MongoDB commands, and Redis commands are all recorded. Skipped statements, paging through results, **Count**, applying result edits, and the AI's Run card are not recorded.
-- **List**: grouped by today, yesterday, and earlier dates, most recent on top. Each row shows a success/failure mark, the time, the database, the elapsed time, and the statement shortened to one line. The search box at the top looks for text inside statements (case-insensitive), and the dropdown next to it narrows by database.
-- **A single click** shows the full statement and its result (row count, error message) at the bottom of the panel. **Copy** copies the statement to the clipboard.
-- **A double-click** (or the **Insert** button) **inserts the statement at the cursor position** in the editor, replacing the selected text if there is a selection. **It does not run it.** Check it and run with `Ctrl+Enter`. You can undo the insertion with `Ctrl+Z`.
+- **What is recorded**: one entry per statement run (with Run all, each statement separately): the database, start time, elapsed time, success or not (for an error, the first line of the message), and the number of rows returned or affected. MySQL statements, MongoDB commands, and Redis commands are all recorded. Skipped statements, paging through results, **Count**, applying result edits, and the AI's Run card are not.
+- **List**: grouped by date, most recent on top. The search box looks for text inside statements (case-insensitive), and the dropdown filters by database.
+- **A single click** shows the full statement and its result (row count, error message) below. **Copy** copies the statement to the clipboard.
+- **A double-click** (or **Insert**) **inserts the statement at the cursor** (replacing any selection) and **does not run it.** Check it and run with `Ctrl+Enter`. `Ctrl+Z` undoes the insertion.
 - **Clear history** deletes all of that connection's records after confirmation.
 
-Records are kept in the app's settings folder on this computer (`history/<connection id>.jsonl`), only the last 1000 per connection, and a single statement is stored up to 20000 bytes. Deleting a connection deletes its history too. The connection's password does not go into the history, and statements that set or send a password (`CREATE USER … IDENTIFIED BY`, MongoDB `createUser`, Redis `AUTH`, etc.) are not recorded. Other values written in statements (such as `WHERE email = '…'`) are stored as they are.
+Records are kept in the app's settings folder (`history/<connection id>.jsonl`), the last 1000 per connection, with each statement stored up to 20000 bytes. Deleting a connection deletes its history. The connection's password and statements that set or send a password (`CREATE USER … IDENTIFIED BY`, MongoDB `createUser`, Redis `AUTH`, etc.) are not recorded. Other values written in statements (such as `WHERE email = '…'`) are stored as they are.
 
-**Production** connections are never recorded, because production queries contain real data and the history is a plain-text file. For them, **Record query history** in the connection settings ([Getting started](01-start.md)) is off and locked. Saving a connection as Production also deletes what was recorded for it so far; when there is any, the settings dialog says how many statements will be deleted before you save. Other connections record by default, and you can turn it off in the same place. When it is off, the records already kept stay (clear them with **Clear history**), and only new statements are not recorded. The panel of a connection that does not record says so.
+**Production** connections are never recorded, because production queries contain real data and the history is a plain-text file. **Record query history** in the connection settings ([Getting started](01-start.md)) is off and locked for them. Saving a connection as Production also deletes what was recorded so far; when there is any, the settings dialog says how many statements will be deleted before you save. Other connections record by default and you can turn it off in the same place. When it is off, existing records stay (clear them with **Clear history**) and only new statements are not recorded.

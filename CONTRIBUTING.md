@@ -92,6 +92,7 @@ The backend is Rust (`src-tauri/`), the frontend React + TypeScript (`src/`).
 - TypeScript: strict mode, Biome defaults, function components and hooks only. State lives in React state and context; no state library until one is clearly needed.
 - Code, comments and commit messages are in English.
 - UI text is never written inline: it comes from `t("area.name")`, with English (`en`) and Korean (`ko`) side by side in `src/locales/<area>.ts`.
+- Keep UI text and the manual short. Add a description only when the label alone does not tell the reader, and keep it to one line: no restating the label, no "DBique …" subject, no internals. Keep safety and privacy facts, compressed. The manual may be long for procedures and tables, not for narrating what the screen shows.
 - Comments explain _why_, not _what_.
 - Before adding a dependency, check whether an existing one or the standard library covers it. If you add one, say why in the commit body.
 
