@@ -1034,11 +1034,18 @@ export function Workspace({
         },
       ],
     });
-    if (values) {
-      update((s) =>
-        patchQuery(s, tab.id, { title: values.title.trim() || null }),
-      );
-    }
+    if (!values) return;
+    const title = values.title.trim();
+    // OK on the shown "Query 2" keeps the tab unnamed, so it stays counted and follows the
+    // language; a cleared name takes the next free number rather than its old one.
+    if (title === queryLabel(tab)) return;
+    update((s) =>
+      patchQuery(
+        s,
+        tab.id,
+        title ? { title } : { title: null, seq: nextSeq(s) },
+      ),
+    );
   };
 
   const duplicateTab = (
@@ -1088,7 +1095,13 @@ export function Workspace({
       // A query tab gets a new editor, since the old one went with the tab.
       const next: Tab =
         tab.kind === "query"
-          ? { ...tab, id: `q${++nextTab}`, pinned: undefined }
+          ? {
+              ...tab,
+              id: `q${++nextTab}`,
+              pinned: undefined,
+              // Its old number may have gone to a newer tab meanwhile.
+              ...(tab.title === null ? { seq: nextSeq(live.current) } : {}),
+            }
           : { ...tab, pinned: undefined };
       if (next.kind === "query") {
         const c = connById(next.connId);
