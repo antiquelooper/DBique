@@ -23,9 +23,9 @@ The connection fields (host, port, user, password, TLS, SSH) and running SQL are
 - Expanding a database lists its schemas. System schemas (`pg_catalog`, `information_schema`, `pg_toast`, and temporary ones) are left out.
 - Expanding a schema lists its tables, views, materialized views, and foreign tables in name order. A partitioned table shows only the parent.
 - The name filter matches at every level (database, schema, table), ignoring case (only lists you have expanded once are searched).
-- Clicking a database moves the connection's query tab to it, as with MySQL. Clicking a schema only expands or collapses it. Names in a query follow the server's `search_path` (usually `public`), so write tables of other schemas as `schema.table`.
+- Clicking a database moves the shown query tab to it, as with MySQL. Clicking a schema also sets the tab's schema ([Tab schema](#tab-schema)).
 - Double-clicking a table or view opens a query tab with `SELECT * FROM "schema"."table" LIMIT 100;` and runs it (the schema is written even for `public`). That tab runs in the table's database.
-- The right-click menus have only the items every engine has: **New query tab**, **Edit**, **Duplicate**, **Delete**, and **Refresh** on the connection, **New query tab** and **Refresh** on a database, **Refresh** on a schema, **Open in tab** and **Copy name** on tables and views. There are no MySQL tools yet (server tools, table info, export, import, result editing). Results are read-only.
+- The right-click menus are listed in [Menus at a glance](#menus-at-a-glance).
 
 ## Running SQL
 
@@ -35,7 +35,8 @@ Running works as in [Running queries](03-query.md). Results come in **Result 1, 
 - `SELECT` (and statements with `RETURNING`) shows a grid; other statements show how many rows they changed.
 - A server error shows its SQLSTATE code and message, plus `DETAIL`, `HINT`, and position when there are any.
 - psql commands (lines starting with `\`, such as `\dt`, `\d table`, `\c db`, `\l`) are not SQL and do not run. The error says what to use instead; for example, instead of `\c`, choose the database in the sidebar.
-- `COPY … FROM STDIN` and `COPY … TO STDOUT` are not supported.
+- `COPY … FROM STDIN` and `COPY … TO STDOUT` do not run in a query tab (**Restore…** reads `COPY … FROM stdin` blocks).
+- Server notices such as `RAISE NOTICE` (NOTICE, WARNING, INFO) appear under their statement in the **Log** tab (up to 100 per statement).
 - **Explain current** runs the statement with `EXPLAIN` in front and shows the plan as a grid (`QUERY PLAN`). `ANALYZE` is not added, so the statement itself does not run. A statement that already starts with `EXPLAIN` runs as it is, so your own `EXPLAIN ANALYZE` does run the statement.
 - **Stop** sends the server a cancel request (it works over an SSH tunnel too). The statement is logged as `Cancelled`, and the statements after it do not run, even with **Continue on errors**.
 - **Format query** (`Alt+Shift+F` by default) lays out the text by PostgreSQL's rules.
@@ -55,16 +56,29 @@ Running works as in [Running queries](03-query.md). Results come in **Result 1, 
 - Writing statements (`INSERT … RETURNING`, a `WITH` that writes, and the like) are not paged, since running them again would write again: up to 1000 rows are shown, and `Truncated: only the first N rows are shown` tells you if there were more.
 - **Count** counts all rows of a reading statement with `SELECT count(*) FROM (…)`. After 30 seconds the server stops it with an error.
 
-### One set of connections per database
+### What carries over between runs
 
-DBique connects to a database the first time it is used.
+- A run uses one connection. Within that run, `BEGIN … COMMIT`, temporary tables, and `SET` carry through.
+- When the run ends, the connection is reset. `SET`, temporary tables, and prepared statements do not carry over, and a transaction still open is **rolled back** (`Transaction rolled back` in the result bar). Turn on [Keep session](#keep-session) to keep them.
+- Paging and **Count** run the statement again on its own.
+- Each database gets its own connections (up to 4 per database). **Disconnect** closes them all.
 
-- Each database gets up to 4 connections; when all are busy, the next task waits. Expanding many databases opens that many more server connections (databases × up to 4). A connection unused for more than 5 minutes is closed, and an idle one sends a TCP keepalive every 30 seconds so a connection a firewall dropped is noticed.
-- A run keeps one connection from start to end, so `BEGIN … COMMIT`, temporary tables, and `SET` carry through one run. A long query does not block the sidebar, which uses another connection.
-- When a run ends, its connection is reset (`DISCARD ALL`), so `SET`, temporary tables, and prepared statements (`PREPARE`) do not carry over. To use them together, select the statements and run the selection, or use **Run all**.
-- A transaction still open when the run ends (a `BEGIN` with no `COMMIT`, or one stopped by an error) is **rolled back**. The Log says so, and the right end of the result toolbar shows `Transaction rolled back`. Run `BEGIN` through `COMMIT` in one run to keep the changes. A run you **Stop** is rolled back too.
-- Paging and **Count** run the statement again on their own, so they cannot see a temporary table made by an earlier statement.
-- A connection dropped by a server restart or network failure is replaced the next time it is needed. **Disconnect** closes the connections of every database. There is one SSH tunnel per connection; all its database connections go through it.
+## Tab schema
+
+The card header chip of a PostgreSQL tab has three parts: **connection | database | schema**.
+
+- The schema part defaults to the server's setting (`search_path`). Picking a schema puts it first in `search_path` for the tab's runs, so its tables work by bare name.
+- Clicking a schema in the sidebar sets it too. Changing the database goes back to the default.
+- Paging, Count, result export, and completion follow the schema. Restored tabs keep it.
+
+## Keep session
+
+Turning on **Keep session** in the card header gives the tab a connection of its own. A transaction, `SET`, and temporary tables carry over between runs.
+
+- While a transaction is open, the header shows `Transaction open` with **Commit** and **Rollback**.
+- While it is open, result editing and result export are off (they would run on another connection).
+- Turning it off, closing the tab, moving it to another database, disconnecting, or quitting closes the connection and rolls back. With a transaction open, DBique asks first.
+- **Stop** closes the connection. If the server dropped it, the next run opens a new one and shows `Session lost`.
 
 ## Production and Read-only
 
@@ -72,6 +86,82 @@ The switches work as for the other engines ([Getting started](01-start.md)).
 
 - **Production**: a confirmation appears before a statement that writes. Reading statements are `SELECT` (without `INTO`, `FOR UPDATE`, or `FOR SHARE`), a `WITH` that does not write, `VALUES`, `TABLE`, `SHOW`, and `EXPLAIN` (`EXPLAIN ANALYZE` counts as the statement it explains). `SET`, `RESET`, `DO`, `CALL`, `COPY`, `LISTEN`, `NOTIFY`, `VACUUM`, `ANALYZE`, `LOCK`, `PREPARE`, `EXECUTE`, and anything unrecognized count as writes. Query history is not recorded.
 - **Read-only**: writing statements are refused before they run. The connections are also opened read-only (`default_transaction_read_only=on`), so the server refuses a write that gets past the check (a `SELECT` calling a function that changes data, for example). This guards against mistakes, not intent: changing the setting within a run, as in `SELECT set_config('default_transaction_read_only', 'off', false)`, lifts it for the rest of that run (it is back on for the next). If writes must be impossible, connect as a user that can only read.
+
+## Menus at a glance
+
+| Row                     | Menu                                                                                                                   |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Connection              | **Server info**, **Activity**, **Roles**                                                                               |
+| Database                | **Dump…**, **Restore…**, **Notifications**, **Extensions**                                                             |
+| Schema                  | **Compare with…**                                                                                                      |
+| Table                   | **Table info**, **Generate**, **Count rows**, **Export**, **Import CSV…**, **Rename…**, **Truncate table…**, **Drop…** |
+| View, materialized view | **Table info**, **Generate**, **Count rows**, **Export**, **Rename…**, **Drop…**, **Refresh materialized view…**       |
+| Foreign table           | **Table info**, **Generate**, **Count rows**, **Export**, **Import CSV…**, **Rename…**, **Drop…**                      |
+
+- Actions that change something ask first on a **Production** connection and are off on a **Read-only** one. **Drop** and **Truncate table** ask you to type the name.
+- An action that waits more than 10 seconds for a lock fails with the server's reason (another transaction holds the table).
+
+## Table tools
+
+- **Table info**: columns (type, NOT NULL, default, identity, generated), indexes, constraints, triggers, partitions, foreign keys that point at the table, estimated rows and size, and the DDL. **Count rows** is an exact `count(*)` (30 s limit).
+- **Generate**: puts a SELECT, INSERT, UPDATE, DELETE, or CREATE statement in the editor, without running it. Values are `?`.
+- **Drop…** runs without `CASCADE`, so the server refuses and names the objects that depend on it.
+- **Refresh materialized view…** runs its query again and replaces the rows. The view cannot be read meanwhile; you can cancel.
+
+## Result editing and the grid menu
+
+- A plain `SELECT` from one table that includes the whole primary key (or, without one, a NOT NULL unique key) can be edited. Editing and applying work as for MySQL ([Viewing results](04-results.md)). Apply is one transaction: if anything fails, nothing changes.
+- Views, joins, subqueries, `WITH`, `UNION`, and results missing the key are read-only, with the reason shown. Generated columns and `GENERATED ALWAYS` identity columns cannot be edited.
+- The grid's right-click menu matches MySQL's: Copy (TSV, CSV, JSON, Markdown, SQL INSERT/UPDATE/DELETE), **Filter**, **Follow foreign key**, **Referencing rows** ([MySQL tools](06-mysql-tools.md#result-grid-right-click-menu)). Names are case-sensitive.
+- A join that uses the same table twice (a self join) cannot tell which side a column is from, so it is not editable, Copy as UPDATE/DELETE is not offered, and Follow foreign key is not offered on a column that appears twice.
+
+## Export and CSV import
+
+- Table menu **Export**: CSV, JSON, SQL INSERT. SQL is schema-qualified `INSERT`s of 500 rows; generated columns are left out and `GENERATED ALWAYS` identity uses `OVERRIDING SYSTEM VALUE`.
+- The result's **Export ▾** (CSV, JSON, Excel, up to 1,000,000 rows) runs the statement again in a read-only transaction. A writing statement cannot be exported.
+- **Import CSV…**: the steps are MySQL's ([MySQL tools](06-mysql-tools.md#import-csv)). The server converts values to the column types, and a value too long fails instead of being cut. The whole import is one transaction: one bad line rolls everything back, and the error names the line.
+
+## Server info and activity
+
+- **Server info**: version, uptime, connections, key settings (`shared_buffers`, `work_mem`, and so on), and all settings. Database sizes load in the **Databases** view.
+- **Activity**: connections from `pg_stat_activity` (up to 1000). **Cancel query** stops the statement only (`pg_cancel_backend`); **Terminate** ends the connection (`pg_terminate_backend`). Both ask first. DBique's own connections are marked and cannot be clicked.
+
+## Roles
+
+The connection menu's **Roles** shows the roles and, for the one you pick, its attributes, memberships, and privileges (databases, and schemas and tables of the current database). Privileges include those inherited and those of `PUBLIC`.
+
+- **New role…**: name, login, password, attributes, member of. The SQL is shown before it runs (password as `***`). The password is sent as a SCRAM hash, as psql's `\password` does, so it never reaches the server log.
+- **Drop role…**: you type the name.
+
+## Extensions
+
+The database menu's **Extensions** shows installed extensions (name, version, schema) and those you can install. **Create…** can pick a schema; **Drop…** asks you to type the name (no `CASCADE`).
+
+## Notifications (LISTEN/NOTIFY)
+
+In the database menu's **Notifications**, type channels separated by commas and click **Listen** to `LISTEN` on a connection of its own.
+
+- Received notifications (time, channel, sender pid, payload) are kept, newest 1000.
+- Below, type a channel and payload and click **Notify** to send `pg_notify`.
+- Listening stops on **Stop**, when the tab is hidden or closed, or after 10 minutes.
+
+## Schema compare and sync
+
+From a schema's **Compare with…**, pick another PostgreSQL connection, database, and schema to compare the two schemas' `CREATE` statements side by side. It compares tables (columns, constraints, indexes), views, materialized views, and sequences.
+
+- **Sync** lists, item by item, the script that makes B (right) like A (left). Items that delete something or can lose values (drops, shortening a type) are red and start unticked.
+- Apply is one transaction: if anything fails, nothing changes. If B changed since the comparison, the apply is refused and you compare again.
+- Not synced: comments, triggers, privileges, owners, enum and domain types, partitioned and foreign tables, and column order. A view that is recreated loses the privileges granted on it in B.
+
+## Dump and restore
+
+DBique builds these itself, without PostgreSQL's `pg_dump`.
+
+- **Dump…**: pick schemas, content (structure and data, structure only, data only), `DROP … IF EXISTS`, triggers, and procedures and functions, then save a `.sql` file. Rows are read from one snapshot and written as `INSERT`s. The file restores with DBique's **Restore…** and with `psql -f`.
+- For a data-only dump, **Skip triggers and foreign key checks while loading** (`session_replication_role = replica`, on by default) lets the rows load into tables whose foreign keys form a cycle. Restoring it needs a superuser.
+- Not dumped: owners, privileges, range and base types, aggregates, rules, policies, foreign tables.
+- **Restore…**: after you pick a `.sql` file, it shows the statement count and the objects the file creates, drops, and loads rows into. Restore into the current database or a new one; you can choose **Continue on errors**. `COPY … FROM stdin` blocks from `pg_dump` are read too. Statements such as `\connect`, `CREATE DATABASE`, roles, and tablespaces do not run.
+- On a **Production** connection, a file that drops something restores only after you type the database name.
 
 ## Completion and AI
 
