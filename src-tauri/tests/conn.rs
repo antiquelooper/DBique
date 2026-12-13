@@ -577,3 +577,19 @@ fn export_seals_the_secrets_and_import_restores_them_with_the_passphrase() {
         secrets.delete(&Secrets::ssh_account(id)).unwrap();
     }
 }
+
+#[tokio::test]
+async fn a_mysql_login_without_a_user_name_says_so() {
+    if !enabled() {
+        return;
+    }
+    let anonymous = Connection {
+        username: None,
+        ..mysql_conn()
+    };
+    let error = Session::connect_tunneled(&anonymous, Some(PASSWORD), None)
+        .await
+        .err()
+        .expect("MySQL has no anonymous account");
+    assert!(error.to_string().contains("No user name"), "{error}");
+}
