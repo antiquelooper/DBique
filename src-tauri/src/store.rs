@@ -141,7 +141,7 @@ impl AcpAgent {
     /// `npx` runs the release that was tried, not whatever is published next; bump them together
     /// with `AGENTS` in AgentLogo.tsx.
     const PRESETS: [(Self, &str); 4] = [
-        (Self::Codex, "npx -y @agentclientprotocol/codex-acp@2.13.0"),
+        (Self::Codex, "npx -y @agentclientprotocol/codex-acp@2.14.1"),
         (
             Self::Claude,
             "npx -y @agentclientprotocol/claude-agent-acp@0.115.1",
