@@ -2243,9 +2243,13 @@ input[type="checkbox"].switch:checked::after {
   line-height: 1.45;
 }
 
-.settings-warn .icon {
+/* Sized by the text, not fixed at 16px, and centered on the first line (line-height 1.45). */
+.settings-warn .icon,
+.ai-run-data .icon {
   flex: none;
-  margin-top: 2px;
+  width: 1.15em;
+  height: 1.15em;
+  margin-top: 0.15em;
 }
 
 .settings-row-control {
@@ -3334,8 +3338,14 @@ code.about-path {
 .ai-run-icon {
   display: inline-flex;
   flex: none;
-  margin-top: 1px;
+  /* Centered on the title's first line (line-height 1.4). */
+  margin-top: 0.125em;
   color: var(--muted);
+}
+
+.ai-run-icon .icon {
+  width: 1.15em;
+  height: 1.15em;
 }
 
 .ai-run-icon.warn {
@@ -3379,10 +3389,6 @@ code.about-path {
   border-color: color-mix(in srgb, var(--warn) 35%, transparent);
   background: color-mix(in srgb, var(--warn) 12%, transparent);
   color: var(--warn);
-}
-
-.ai-run-data .icon {
-  margin-top: 1px;
 }
 
 .ai-code {
