@@ -2232,7 +2232,7 @@ input[type="checkbox"].switch:checked::after {
 .settings-warn {
   display: flex;
   gap: 8px;
-  align-items: flex-start;
+  align-items: baseline;
   margin: 0;
   padding: 8px 12px;
   border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
@@ -2243,13 +2243,17 @@ input[type="checkbox"].switch:checked::after {
   line-height: 1.45;
 }
 
-/* Sized by the text, not fixed at 16px, and centered on the first line (line-height 1.45). */
+/* Sized by the text, not fixed at 16px. Baseline-aligned (an icon's baseline is its bottom), then
+   lowered so its middle meets the middle of the capitals: what the eye takes as the line's center,
+   lower than the line box's, whatever the font size or a badge on the line. */
 .settings-warn .icon,
-.ai-run-data .icon {
+.ai-run-data .icon,
+.ai-run-icon .icon {
+  position: relative;
+  top: calc((1.15em - 1cap) / 2);
   flex: none;
   width: 1.15em;
   height: 1.15em;
-  margin-top: 0.15em;
 }
 
 .settings-row-control {
@@ -3327,7 +3331,7 @@ code.about-path {
 
 .ai-run-head {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   gap: 8px;
   padding: 10px 12px 8px;
   color: var(--text-strong);
@@ -3338,14 +3342,7 @@ code.about-path {
 .ai-run-icon {
   display: inline-flex;
   flex: none;
-  /* Centered on the title's first line (line-height 1.4). */
-  margin-top: 0.125em;
   color: var(--muted);
-}
-
-.ai-run-icon .icon {
-  width: 1.15em;
-  height: 1.15em;
 }
 
 .ai-run-icon.warn {
@@ -3374,7 +3371,7 @@ code.about-path {
 .ai-run-data {
   display: flex;
   gap: 8px;
-  align-items: flex-start;
+  align-items: baseline;
   margin: 0 8px 8px;
   padding: 8px 12px;
   border: 1px solid var(--border);
@@ -3924,9 +3921,11 @@ code.about-path {
 
 /* In a Run card's header the ring is a little smaller and lines up with the title. */
 .ai-run-head .notice-spin {
+  position: relative;
+  top: calc((14px - 1cap) / 2);
   width: 14px;
   height: 14px;
-  margin: 2px 1px 0;
+  margin: 0 1px;
 }
 
 /* The footer's update item while it downloads. */
