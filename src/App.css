@@ -1955,12 +1955,12 @@ input[type="checkbox"].switch:checked::after {
   text-overflow: ellipsis;
 }
 
-/* A newer release: the one footer item that asks for attention, with a dot like an unread badge.
-   Found, it is a plain action; downloaded, it turns the "done" green (downloaded and verified). */
+/* A newer release: the one footer item that asks for attention, in green through every state
+   (download, downloading, restart) so it reads as one item, with a dot like an unread badge. */
 .sidebar-footer .update-item {
   position: relative;
   margin-left: auto;
-  color: var(--primary);
+  color: var(--ok);
   animation: update-in 280ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -1981,11 +1981,7 @@ input[type="checkbox"].switch:checked::after {
   display: none;
 }
 
-.sidebar-footer .update-item.ready {
-  color: var(--ok);
-}
-
-.sidebar-footer .update-item.ready:hover {
+.sidebar-footer .update-item:hover {
   background: var(--ok-soft);
   color: var(--ok);
 }
