@@ -111,7 +111,7 @@ export function AiSection({ pick, onPick }: SectionProps) {
           sendResults ? (
             <p className="settings-warn" role="note">
               <Icon name="alert" />
-              <strong>{t("ai.sendResultsOn")}</strong>
+              <span>{t("ai.sendResultsOn")}</span>
             </p>
           ) : (
             <p className="settings-row-hint">{t("ai.sendResultsOff")}</p>

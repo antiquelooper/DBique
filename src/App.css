@@ -2227,17 +2227,19 @@ input[type="checkbox"].switch:checked::after {
   line-height: 1.45;
 }
 
-/* Where user data leaves the machine: read before flipping the switch. */
+/* Where user data leaves the machine: read before flipping the switch. Emphasis comes from the
+   color, box and bar, not bold: bold Hangul at small sizes breaks up on a 100% display. */
 .settings-warn {
   display: flex;
   gap: 8px;
   align-items: flex-start;
   margin: 0;
   padding: 8px 10px;
+  border-left: 3px solid var(--warn);
   border-radius: 6px;
   background: color-mix(in srgb, var(--warn) 12%, transparent);
   color: var(--warn);
-  font-size: calc(var(--fs) * 12.5 / 13);
+  font-size: var(--fs);
   line-height: 1.45;
 }
 

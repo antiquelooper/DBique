@@ -642,10 +642,7 @@ function RunHead({
           {conn?.production || !sendResults ? (
             <span className="ai-run-note"> · {t("ai.resultKept")}</span>
           ) : (
-            <span className="ai-run-note warn">
-              {" · "}
-              <strong>{t("ai.resultSent")}</strong>
-            </span>
+            <span className="ai-run-note warn"> · {t("ai.resultSent")}</span>
           )}
         </span>
       </div>
