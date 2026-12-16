@@ -3329,11 +3329,13 @@ code.about-path {
   background: var(--raise);
 }
 
+/* One left line for the header's icon, the result box's icon and the query text (8px margin +
+   12px inset = 20px), and one for the header's and the box's text: staggered, they jarred. */
 .ai-run-head {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding: 10px 12px 8px;
+  padding: 10px 20px 8px;
   color: var(--text-strong);
   font-weight: 600;
   line-height: 1.4;
@@ -3373,13 +3375,20 @@ code.about-path {
   gap: 8px;
   align-items: baseline;
   margin: 0 8px 8px;
-  padding: 8px 12px;
+  padding: 8px 11px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--hover);
   color: var(--muted);
   font-size: calc(var(--fs) * 12 / 13);
   line-height: 1.45;
+}
+
+/* The header icon's size, so the two texts start at the same x. */
+.ai-run-data .icon {
+  top: calc((var(--fs) * 1.15 - 1cap) / 2);
+  width: calc(var(--fs) * 1.15);
+  height: calc(var(--fs) * 1.15);
 }
 
 .ai-run-data.warn {
