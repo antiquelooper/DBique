@@ -2227,16 +2227,16 @@ input[type="checkbox"].switch:checked::after {
   line-height: 1.45;
 }
 
-/* Where user data leaves the machine: read before flipping the switch. Emphasis comes from the
-   color, box and bar, not bold: bold Hangul at small sizes breaks up on a 100% display. */
+/* Where user data leaves the machine: read before flipping the switch. The Run card's box
+   (`.ai-run-data.warn`) in the settings' size; not bold: small bold Hangul breaks up at 100%. */
 .settings-warn {
   display: flex;
   gap: 8px;
   align-items: flex-start;
   margin: 0;
-  padding: 8px 10px;
-  border-left: 3px solid var(--warn);
-  border-radius: 6px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--warn) 12%, transparent);
   color: var(--warn);
   font-size: var(--fs);
@@ -3360,14 +3360,29 @@ code.about-path {
   vertical-align: 1px;
 }
 
-.ai-run-note {
+/* Whether Run sends the result to the AI: a box of its own, edges in line with the query's. */
+.ai-run-data {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0 8px 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--hover);
   color: var(--muted);
   font-size: calc(var(--fs) * 12 / 13);
-  font-weight: 400;
+  line-height: 1.45;
 }
 
-.ai-run-note.warn {
+.ai-run-data.warn {
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
   color: var(--warn);
+}
+
+.ai-run-data .icon {
+  margin-top: 1px;
 }
 
 .ai-code {

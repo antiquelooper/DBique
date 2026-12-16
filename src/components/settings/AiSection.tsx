@@ -110,7 +110,7 @@ export function AiSection({ pick, onPick }: SectionProps) {
         note={
           sendResults ? (
             <p className="settings-warn" role="note">
-              <Icon name="alert" />
+              <Icon name="alertCircle" />
               <span>{t("ai.sendResultsOn")}</span>
             </p>
           ) : (

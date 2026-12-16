@@ -18,6 +18,9 @@ const PATHS = {
   update:
     "M8 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM8 4.5v6M5.5 8.5 8 11l2.5-2.5",
   info: "M8 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM8 7.2v4.3M8 4.8v.1",
+  // A bang in a circle: user data leaves the machine.
+  alertCircle:
+    "M8 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM8 4.8v4.3M8 11.2v.1",
   // A triangle with a bang: the destructive confirm's tile.
   alert: "M8 2.3 14.4 13.3H1.6zM8 6.4v3.2M8 11.4v.1",
   edit: "M10.5 2.5l3 3L6 13H3v-3zM9 4l3 3",

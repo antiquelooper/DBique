@@ -624,29 +624,32 @@ function RunHead({
         <span className="ai-run-title">{t("ai.rejected")}</span>
       </div>
     );
-  if (!status)
+  if (!status) {
+    const kept = conn?.production || !sendResults;
     return (
-      <div className="ai-run-head">
-        <span className="ai-run-icon warn">
-          <Icon name="alert" />
-        </span>
-        <span className="ai-run-title">
-          {t("ai.runOnPre")}
-          <strong>{target ?? t("ai.defaultDb")}</strong>
-          {t("ai.runOnPost")}
-          {conn?.production && (
-            <span className="ai-run-badge">
-              <ConnBadges conn={conn} prodOnly />
-            </span>
-          )}
-          {conn?.production || !sendResults ? (
-            <span className="ai-run-note"> · {t("ai.resultKept")}</span>
-          ) : (
-            <span className="ai-run-note warn"> · {t("ai.resultSent")}</span>
-          )}
-        </span>
-      </div>
+      <>
+        <div className="ai-run-head">
+          <span className="ai-run-icon warn">
+            <Icon name="alert" />
+          </span>
+          <span className="ai-run-title">
+            {t("ai.runOnPre")}
+            <strong>{target ?? t("ai.defaultDb")}</strong>
+            {t("ai.runOnPost")}
+            {conn?.production && (
+              <span className="ai-run-badge">
+                <ConnBadges conn={conn} prodOnly />
+              </span>
+            )}
+          </span>
+        </div>
+        <div className={kept ? "ai-run-data" : "ai-run-data warn"}>
+          <Icon name={kept ? "info" : "alertCircle"} />
+          <span>{t(kept ? "ai.resultKept" : "ai.resultSent")}</span>
+        </div>
+      </>
     );
+  }
   if (status.state === "running")
     return (
       <div className="ai-run-head">

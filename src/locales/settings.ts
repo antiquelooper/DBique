@@ -85,12 +85,12 @@ export const en = {
   "ai.empty":
     "Ask about this {engine} database. Nothing runs by itself: insert a query into the editor, or press Run.",
   "ai.emptyNoConn": "Select a connection to ask for queries.",
-  // "Run on <db>, the result is sent to the AI": the database name sits between the two parts.
+  // "Run on <db>": the database name sits between the two parts.
   "ai.runOnPre": "Run on ",
   "ai.runOnPost": "",
   "ai.defaultDb": "the default database",
-  "ai.resultSent": "the result is sent to the AI",
-  "ai.resultKept": "the result is not sent to the AI",
+  "ai.resultSent": "The result is sent to the AI.",
+  "ai.resultKept": "The result is not sent to the AI.",
   "ai.runTip": "Run once",
   "ai.runCancelledTip": "Stopped. The AI is told with your next message.",
   "ai.insert": "Insert",
@@ -196,8 +196,8 @@ export const ko: Record<keyof typeof en, string> = {
   "ai.runOnPre": "",
   "ai.runOnPost": "에서 실행",
   "ai.defaultDb": "기본 데이터베이스",
-  "ai.resultSent": "결과가 AI에 전달됩니다",
-  "ai.resultKept": "결과는 AI에 보내지 않습니다",
+  "ai.resultSent": "결과가 AI에 전달됩니다.",
+  "ai.resultKept": "결과는 AI에 보내지 않습니다.",
   "ai.runTip": "한 번 실행",
   "ai.runCancelledTip": "중지했습니다. 다음 메시지에서 AI에 알립니다.",
   "ai.insert": "넣기",
