@@ -428,11 +428,15 @@ export default function App() {
     }
   };
 
-  // A newer release, downloaded and verified: one notice when it arrives, then the footer item.
+  // A newer release: one notice when it is found, then the footer item. Downloading and
+  // installing each wait for the user.
+  const [updateAvailable, setUpdateAvailable] = useState<string | null>(null);
+  const [updateDownloading, setUpdateDownloading] = useState(false);
   const [updateReady, setUpdateReady] = useState<string | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the handlers only call state setters and installUpdate, which reads refs and the host at click time.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the handlers only call state setters and downloadUpdate, which reads refs and the host at click time.
   useEffect(() => {
     api.updateStatus().then((s) => {
+      setUpdateAvailable(s.available);
       setUpdateReady(s.ready);
       // After an update the new version says so, once.
       const last = localStorage.getItem(LAST_VERSION);
@@ -454,19 +458,19 @@ export default function App() {
       }
     });
     const unlisten = api.onUpdate((version) => {
-      setUpdateReady(version);
+      setUpdateAvailable(version);
       const id = nextNotice++;
       setNotices((n) => [
         ...n,
         {
           id,
           tone: "ok",
-          text: t("shell.updateDownloaded", { version }),
+          text: t("shell.updateAvailable", { version }),
           action: {
-            label: t("shell.updateRestart"),
+            label: t("shell.updateDownload"),
             onClick: () => {
               setNotices((n) => n.filter((x) => x.id !== id));
-              installUpdate(version);
+              downloadUpdate(version);
             },
           },
         },
@@ -567,6 +571,25 @@ export default function App() {
       },
     };
   }, [tree.connections]);
+
+  /** Downloads the release a check found; the footer item then offers the restart. */
+  const downloadUpdate = (version: string) => {
+    setUpdateDownloading(true);
+    background(
+      t("shell.updateDownloading", { version }),
+      t("shell.updateFailed"),
+      async () => {
+        try {
+          const s = await api.updateDownload();
+          setUpdateAvailable(s.available);
+          setUpdateReady(s.ready);
+          return t("shell.updateDownloaded", { version: s.ready ?? version });
+        } finally {
+          setUpdateDownloading(false);
+        }
+      },
+    );
+  };
 
   /** Restarts into the downloaded release, after asking when that would end work in progress. */
   const installUpdate = async (version: string) => {
@@ -932,18 +955,45 @@ export default function App() {
               label={tip(t("keymap.tipHelp"), "common.help")}
               onClick={() => setHelp("")}
             />
-            {updateReady && (
+            {updateReady ? (
               <button
                 type="button"
-                className="icon-btn update-ready"
+                className="icon-btn update-item ready"
                 aria-label={t("shell.updateRestartTitle", {
                   version: updateReady,
                 })}
                 title={t("shell.updateRestartTitle", { version: updateReady })}
                 onClick={() => installUpdate(updateReady)}
               >
-                <Icon name="update" />
+                <Icon name="refresh" />
               </button>
+            ) : (
+              updateAvailable && (
+                <button
+                  type="button"
+                  className="icon-btn update-item"
+                  disabled={updateDownloading}
+                  aria-label={t(
+                    updateDownloading
+                      ? "shell.updateDownloading"
+                      : "shell.updateDownloadTitle",
+                    { version: updateAvailable },
+                  )}
+                  title={t(
+                    updateDownloading
+                      ? "shell.updateDownloading"
+                      : "shell.updateDownloadTitle",
+                    { version: updateAvailable },
+                  )}
+                  onClick={() => downloadUpdate(updateAvailable)}
+                >
+                  {updateDownloading ? (
+                    <span className="notice-spin" aria-hidden="true" />
+                  ) : (
+                    <Icon name="update" />
+                  )}
+                </button>
+              )
             )}
           </footer>
         </aside>
@@ -978,7 +1028,13 @@ export default function App() {
           onSection={setSettings}
           onClose={closeSettings}
           sidebarWidth={sidebarWidth}
-          update={{ ready: updateReady, onInstall: installUpdate }}
+          update={{
+            available: updateAvailable,
+            downloading: updateDownloading,
+            ready: updateReady,
+            onDownload: downloadUpdate,
+            onInstall: installUpdate,
+          }}
         />
       )}
       {help !== null && !settings && (

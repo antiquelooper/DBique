@@ -1,9 +1,9 @@
 //! Auto-update from the GitHub release's latest.json. The plugin checks the download's signature
 //! against the public key in tauri.conf.json before it installs anything.
 //!
-//! Release builds look a moment after start and then every hour. A newer release is downloaded
-//! and verified in the background, then the app offers to restart into it: installing takes no
-//! download, and the installer shows no window (`installMode: quiet` in tauri.conf.json).
+//! Release builds look a moment after start and then every hour, and only announce a newer
+//! release: the user chooses to download it (in the background, verified), then to restart into
+//! it. The installer shows no window (`installMode: quiet` in tauri.conf.json).
 
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -24,6 +24,8 @@ pub struct Updates {
 
 #[derive(Default)]
 struct State {
+    /// A newer release found by a check, not downloaded yet.
+    available: Option<Update>,
     /// A newer release, downloaded and verified.
     ready: Option<(Update, Vec<u8>)>,
     /// When a check last reached the server, in Unix milliseconds.
@@ -42,6 +44,8 @@ impl Updates {
 pub struct UpdateStatus {
     /// The running version.
     pub current: String,
+    /// A newer release that is not downloaded yet.
+    pub available: Option<String>,
     /// A newer release that is downloaded and ready to install.
     pub ready: Option<String>,
     /// When a check last reached the server, in Unix milliseconds.
@@ -53,13 +57,13 @@ fn status(app: &AppHandle) -> UpdateStatus {
     let state = state.state();
     UpdateStatus {
         current: app.package_info().version.to_string(),
+        available: state.available.as_ref().map(|u| u.version.clone()),
         ready: state.ready.as_ref().map(|(u, _)| u.version.clone()),
         checked_at: state.checked_at,
     }
 }
 
-/// Asks for a newer release and downloads it if there is one, announcing it as an `update`
-/// event once it is ready.
+/// Asks for a newer release, announcing one not seen before as an `update` event.
 async fn refresh(app: &AppHandle) -> Result<UpdateStatus> {
     let updates = app.state::<Updates>();
     let _one = updates.busy.lock().await;
@@ -72,28 +76,35 @@ async fn refresh(app: &AppHandle) -> Result<UpdateStatus> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
-    updates.state().checked_at = Some(now);
-    if let Some(update) = found {
-        let have = updates
-            .state()
-            .ready
-            .as_ref()
-            .is_some_and(|(u, _)| u.version == update.version);
-        if !have {
-            let bytes = update
-                .download(|_, _| {}, || {})
-                .await
-                .map_err(AppError::connection)?;
-            let version = update.version.clone();
-            updates.state().ready = Some((update, bytes));
-            let _ = app.emit("update", version);
-        }
+    let new = {
+        let mut state = updates.state();
+        state.checked_at = Some(now);
+        // The hourly check announces a version once, not every hour.
+        found
+            .filter(|u| {
+                !state
+                    .ready
+                    .as_ref()
+                    .is_some_and(|(r, _)| r.version == u.version)
+                    && !state
+                        .available
+                        .as_ref()
+                        .is_some_and(|a| a.version == u.version)
+            })
+            .map(|u| {
+                let version = u.version.clone();
+                state.available = Some(u);
+                version
+            })
+    };
+    if let Some(version) = new {
+        let _ = app.emit("update", version);
     }
     Ok(status(app))
 }
 
 /// Release builds check a moment after start, so the check does not compete with startup, then
-/// hourly until a release is ready. Failing (offline, GitHub down) is not worth a notice: the
+/// hourly until a release is downloaded. Failing (offline, GitHub down) is not worth a notice: the
 /// next hour tries again, and Settings > About can check now.
 #[cfg(not(debug_assertions))]
 pub async fn watch(app: AppHandle) {
@@ -112,10 +123,32 @@ pub fn update_status(app: AppHandle) -> UpdateStatus {
     status(&app)
 }
 
-/// Checks now, and downloads a newer release if there is one.
+/// Checks now; downloading is `update_download`.
 #[tauri::command]
 pub async fn update_check(app: AppHandle) -> Result<UpdateStatus> {
     refresh(&app).await
+}
+
+/// Downloads and verifies the release the last check found.
+#[tauri::command]
+pub async fn update_download(app: AppHandle) -> Result<UpdateStatus> {
+    let updates = app.state::<Updates>();
+    let _one = updates.busy.lock().await;
+    let update = updates
+        .state()
+        .available
+        .clone()
+        .ok_or_else(|| AppError::NotFound("No update is available".into()))?;
+    let bytes = update
+        .download(|_, _| {}, || {})
+        .await
+        .map_err(AppError::connection)?;
+    {
+        let mut state = updates.state();
+        state.available = None;
+        state.ready = Some((update, bytes));
+    }
+    Ok(status(&app))
 }
 
 /// Installs the downloaded release and restarts into it. On Windows the installer takes over

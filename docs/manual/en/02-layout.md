@@ -21,7 +21,7 @@ There is no title bar: the top row (the sidebar's `Connections` row, the tab bar
   - `Ctrl+P` (default) jumps to the box; `Esc` in the box clears it and returns to the tree. **Reveal in sidebar** in a tab's menu clears the filter and shows its row.
 - The ▶ button on a table, collection, or Redis key does the same as a double-click. A MySQL table or MongoDB collection opens a read-only default query and runs it; a Redis key opens a pinned key tab (a single click opens the preview tab). See [Running queries](03-query.md) and [Redis key browser](05-redis.md).
 - A Redis connection shows a key browser instead of the usual tree. See [Redis key browser](05-redis.md).
-- At the bottom left are **Settings** ([Settings](10-settings.md)) and **Help** (`F1`). See [Shortcuts and tips](11-tips.md). When a new version is downloaded, an **Update** button appears at the bottom right; click it to update and restart. See Updates in [Getting started](01-start.md).
+- At the bottom left are **Settings** ([Settings](10-settings.md)) and **Help** (`F1`). See [Shortcuts and tips](11-tips.md). When a new version is out, an **Update** button appears at the bottom right. Click it to download; once downloaded it turns into a **Restart** icon that updates and restarts. See Updates in [Getting started](01-start.md).
 
 ## Tab bar
 

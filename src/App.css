@@ -1955,16 +1955,16 @@ input[type="checkbox"].switch:checked::after {
   text-overflow: ellipsis;
 }
 
-/* A downloaded release: the one footer item that asks for attention, in the "done" green (it is
-   downloaded and verified) rather than the neutral of actions, with a dot like an unread badge. */
-.sidebar-footer .update-ready {
+/* A newer release: the one footer item that asks for attention, with a dot like an unread badge.
+   Found, it is a plain action; downloaded, it turns the "done" green (downloaded and verified). */
+.sidebar-footer .update-item {
   position: relative;
   margin-left: auto;
-  color: var(--ok);
+  color: var(--primary);
   animation: update-in 280ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.sidebar-footer .update-ready::after {
+.sidebar-footer .update-item::after {
   content: "";
   position: absolute;
   top: 4px;
@@ -1972,10 +1972,20 @@ input[type="checkbox"].switch:checked::after {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--ok);
+  background: currentColor;
 }
 
-.sidebar-footer .update-ready:hover {
+/* Downloading, the ring says enough; ready, the dot would sit on the restart arrow's head. */
+.sidebar-footer .update-item:disabled::after,
+.sidebar-footer .update-item.ready::after {
+  display: none;
+}
+
+.sidebar-footer .update-item.ready {
+  color: var(--ok);
+}
+
+.sidebar-footer .update-item.ready:hover {
   background: var(--ok-soft);
   color: var(--ok);
 }
@@ -1988,7 +1998,7 @@ input[type="checkbox"].switch:checked::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-footer .update-ready {
+  .sidebar-footer .update-item {
     animation: none;
   }
 }
@@ -3871,6 +3881,13 @@ code.about-path {
   width: 14px;
   height: 14px;
   margin: 2px 1px 0;
+}
+
+/* The footer's update item while it downloads. */
+.sidebar-footer .update-item .notice-spin {
+  width: 14px;
+  height: 14px;
+  margin: 0;
 }
 
 /* Work still running: a thin neutral bar runs along the row's bottom edge. */

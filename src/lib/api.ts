@@ -1324,13 +1324,15 @@ export const api = {
   /** Picks the ACP agent's model ("" = its default); open chats switch to it. */
   aiSetModel: (model: string) => invoke<void>("ai_set_model", { model }),
 
-  /** The running version and a downloaded newer release, if any. */
+  /** The running version and a newer release found or downloaded, if any. */
   updateStatus: () => invoke<UpdateStatus>("update_status"),
-  /** Checks now and downloads a newer release if there is one; resolves once it is ready. */
+  /** Checks now; it does not download. */
   updateCheck: () => invoke<UpdateStatus>("update_check"),
+  /** Downloads and verifies the release a check found; resolves once it is ready to install. */
+  updateDownload: () => invoke<UpdateStatus>("update_download"),
   /** Installs the downloaded release and restarts the app: it settles only on failure. */
   updateInstall: () => invoke<void>("update_install"),
-  /** Release builds check after start and hourly; this hears a newer release once it is downloaded. */
+  /** Release builds check after start and hourly; this hears a newer release once, when it is found. */
   onUpdate: (handler: (version: string) => void) =>
     listen<string>("update", (e) => handler(e.payload)),
 

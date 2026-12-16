@@ -37,6 +37,10 @@ export const en = {
     "Cancelled at statement {n} of the file. What ran before it stays in the database; it and the statements after it did not run.",
 
   "shell.updateRestartTitle": "Restart DBique to install {version}",
+  "shell.updateAvailable": "DBique {version} is available",
+  "shell.updateDownload": "Download",
+  "shell.updateDownloadTitle": "Download DBique {version}",
+  "shell.updateDownloading": "Downloading DBique {version}…",
   "shell.updateInstalling": "Installing DBique {version}…",
   "shell.updateFailed": "Update failed",
   "shell.updateDownloaded": "DBique {version} is ready to install",
@@ -135,6 +139,10 @@ export const ko: Record<keyof typeof en, string> = {
     "파일의 {n}번째 문장에서 취소했습니다. 그 앞에서 실행한 것은 데이터베이스에 남고, 그 문장과 뒤의 문장은 실행하지 않았습니다.",
 
   "shell.updateRestartTitle": "DBique를 다시 시작해 {version}을(를) 설치합니다",
+  "shell.updateAvailable": "DBique {version} 새 버전이 나왔습니다",
+  "shell.updateDownload": "내려받기",
+  "shell.updateDownloadTitle": "DBique {version} 내려받기",
+  "shell.updateDownloading": "DBique {version} 내려받는 중…",
   "shell.updateInstalling": "DBique {version} 설치 중…",
   "shell.updateFailed": "업데이트 실패",
   "shell.updateDownloaded": "DBique {version}을(를) 설치할 준비가 됐습니다",

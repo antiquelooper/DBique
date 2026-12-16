@@ -23,8 +23,9 @@ Download the file for your operating system from the GitHub Releases page.
 
 ## Updates
 
-- DBique checks GitHub Releases 5 seconds after it starts, then every hour until it finds a newer version. If the check fails, nothing is shown.
-- A newer version is downloaded in the background and its signature is verified. When it is ready, a `DBique X.Y.Z is ready to install` notification with a **Restart** button appears once, and an **Update** button appears at the bottom right of the sidebar. The button stays after you close the notification. Either one installs the update and restarts. If a query is running or a tab has unapplied edits, DBique asks first. If the install fails, an `Update failed` notification appears and the current version stays. Open tabs come back unless **Restore tabs on startup** in [Settings](10-settings.md) is **Never**. On the first start of the new version, an `Updated to DBique X.Y.Z` notification appears; **What's new** opens the release notes.
+- DBique checks GitHub Releases 5 seconds after it starts, then every hour until it has downloaded a newer version. If the check fails, nothing is shown.
+- A newer version is only announced, not downloaded: a `DBique X.Y.Z is available` notification with a **Download** button appears once, and an **Update** button (a download arrow) appears at the bottom right of the sidebar. The button stays after you close the notification. If you don't want the update, don't click either.
+- Either one downloads the update in the background and verifies its signature. While it downloads, the button shows a spinner; when it is done, it turns into a green **Restart** icon. Click it to install the update and restart. If a query is running or a tab has unapplied edits, DBique asks first. If the install fails, an `Update failed` notification appears and the current version stays. Open tabs come back unless **Restore tabs on startup** in [Settings](10-settings.md) is **Never**. On the first start of the new version, an `Updated to DBique X.Y.Z` notification appears; **What's new** opens the release notes.
 - To check yourself, click **Check for updates** in the **About** section of [Settings](10-settings.md). If you have the newest version, it says `Up to date`.
 - On Windows the installer runs quietly, with no window. `.deb`/`.rpm` installs on Linux may ask for an administrator password.
 

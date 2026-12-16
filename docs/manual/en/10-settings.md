@@ -117,7 +117,7 @@ Choose the AI and check the connection. For login, API keys, **Test**, and **Sav
 
 ## About section
 
-- **Updates**: **Check for updates** checks now and downloads a newer version if there is one. Once downloaded, the button becomes **Restart to update**, which installs the update and restarts DBique. For automatic checks, see Updates in [Getting started](01-start.md).
+- **Updates**: **Check for updates** only checks. If there is a newer version, the button becomes **Download**; once downloaded, it becomes **Restart to update**, which installs the update and restarts DBique. For automatic checks, see Updates in [Getting started](01-start.md).
 - **Links**: **GitHub**, **Release notes**, **Report a bug**, **User manual**. They open in your default browser.
 - **Troubleshooting**: **Data folder** holds connections, settings, and query history; **Open** shows it in the file manager. Passwords and API keys are in the OS keyring, not there. **System info › Copy** copies version information only (DBique, OS, WebView, AI agent), with no connections, commands, addresses, or keys. Paste it into a bug report.
 - **License**: MIT OR Apache-2.0 (choose either).

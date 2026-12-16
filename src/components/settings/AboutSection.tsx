@@ -34,6 +34,7 @@ export function AboutSection({ update }: SectionProps) {
     api.updateStatus().then(setStatus);
   }, []);
   const ready = update.ready ?? status?.ready ?? null;
+  const available = update.available ?? status?.available ?? null;
 
   const check = async () => {
     setChecking(true);
@@ -100,11 +101,20 @@ export function AboutSection({ update }: SectionProps) {
           label={
             ready
               ? t("about.ready", { version: ready })
-              : checking
-                ? t("about.checking")
-                : status?.checkedAt
-                  ? t("about.upToDate")
-                  : t("about.notChecked")
+              : available
+                ? t(
+                    update.downloading
+                      ? "about.downloading"
+                      : "about.available",
+                    {
+                      version: available,
+                    },
+                  )
+                : checking
+                  ? t("about.checking")
+                  : status?.checkedAt
+                    ? t("about.upToDate")
+                    : t("about.notChecked")
           }
           description={
             status?.checkedAt
@@ -122,6 +132,15 @@ export function AboutSection({ update }: SectionProps) {
               onClick={() => update.onInstall(ready)}
             >
               {t("about.restart")}
+            </button>
+          ) : available ? (
+            <button
+              type="button"
+              className="btn primary"
+              disabled={update.downloading}
+              onClick={() => update.onDownload(available)}
+            >
+              {t("about.download")}
             </button>
           ) : (
             <button

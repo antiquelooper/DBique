@@ -10,8 +10,14 @@ import type { SectionId } from "./SettingsScreen";
 
 /** What SettingsScreen passes every section; each takes the ones it needs. */
 export interface SectionProps {
-  /** The release the app can restart into, if any. */
-  update: { ready: string | null; onInstall: (version: string) => void };
+  /** A newer release: found (`available`), being downloaded, or ready to restart into. */
+  update: {
+    available: string | null;
+    downloading: boolean;
+    ready: string | null;
+    onDownload: (version: string) => void;
+    onInstall: (version: string) => void;
+  };
   /** What a search result asked the section to show first (AI: a provider). */
   pick: string | null;
   /** Leaves the search for `section`, showing `pick` there first. */

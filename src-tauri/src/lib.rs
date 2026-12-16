@@ -610,6 +610,7 @@ pub fn run() {
             // Auto-update
             commands::update::update_status,
             commands::update::update_check,
+            commands::update::update_download,
             commands::update::update_install,
             // Settings > About
             commands::about::app_info,

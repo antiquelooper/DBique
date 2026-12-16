@@ -128,9 +128,11 @@ export interface SessionStatus {
   failed: string[];
 }
 
-/** `update_status`/`update_check`: `ready` is a newer release, downloaded and ready to install. */
+/** `update_status`/`update_check`/`update_download`: `available` is a newer release not downloaded
+ * yet, `ready` one downloaded and ready to install. */
 export interface UpdateStatus {
   current: string;
+  available: string | null;
   ready: string | null;
   /** When a check last reached the server (Unix ms); null before the first one. */
   checkedAt: number | null;
