@@ -112,6 +112,7 @@ These are refused with an explanation. You can press another key in the same box
 Choose the AI and check the connection. For login, API keys, **Test**, and **Save**, see [AI assistant](09-ai.md).
 
 - The saved one is marked **In use**, and the OpenAI-compatible API shows `Key stored` when a key is stored.
+- **Data sent to the AI > Send query results to the AI** (on by default): whether the result of a query you run from a Run card (up to 50 rows) goes to the AI. It applies to every AI and takes effect at once (no **Save** needed). **While it is on, real data is sent to the AI provider.** When off, only column names and row counts go. Production connections never send results, whatever this is set to. See [AI assistant](09-ai.md).
 - It is saved only when you click **Save**. When the form differs from what is saved, `Unsaved changes` appears; moving to another section or closing the screen without saving discards what you entered.
 - With the saved coding agent picked, **Models** appears. An agent that is not saved must be saved before you can choose its models.
 

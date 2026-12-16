@@ -279,12 +279,22 @@ impl Chat {
     }
 }
 
+/// Why the values of an approved run stay out of the AI's note.
+#[derive(Debug, Clone, Copy)]
+pub enum Withheld {
+    Production,
+    /// The user turned sending results off in Settings > AI.
+    Setting,
+}
+
 /// What the AI is told about a query the user approved and ran (`None`: the user stopped it).
-/// Capped, because unlike everything else sent to the AI this carries row values.
+/// Capped, because unlike everything else sent to the AI this carries row values; with
+/// `withheld`, only the shape of the result.
 pub fn result_note(
     query: &str,
     database: Option<&str>,
     result: &Result<Option<QueryResult>>,
+    withheld: Option<Withheld>,
 ) -> String {
     let target = database.map_or(String::new(), |db| format!(" on database {db}"));
     let mut note =
@@ -298,6 +308,18 @@ pub fn result_note(
                 note.push_str(&format!(": {n} rows affected"));
             }
             note.push('.');
+        }
+        Ok(Some(r)) if withheld.is_some() => {
+            let more = if r.truncated { ", more exist" } else { "" };
+            let why = match withheld {
+                Some(Withheld::Production) => "this is a Production connection",
+                _ => "the user turned off sending query results to the AI",
+            };
+            note.push_str(&format!(
+                "It returned {} rows{more} with the columns: {}.\nThe values are not shared with you because {why}. The user sees them in DBique; do not guess them, ask the user if you need them.",
+                r.rows.len(),
+                r.columns.join(", ")
+            ));
         }
         Ok(Some(r)) => {
             let more = if r.truncated { ", more exist" } else { "" };
@@ -735,7 +757,7 @@ mod tests {
             rows,
             ..Default::default()
         }));
-        let note = result_note("SELECT *", Some("shop"), &result);
+        let note = result_note("SELECT *", Some("shop"), &result, None);
         assert!(note.starts_with("[DBique] The user approved this query and it ran on database shop:\n```\nSELECT *\n```\nIt returned 60 rows:\nid\tblob\tnote\n0\t"));
         // 200 characters per cell, then the 8000-character total cap.
         assert!(note.contains(&format!("{}…\tNULL", "x".repeat(200))));
@@ -748,7 +770,7 @@ mod tests {
             rows: (0..55).map(|i| vec![json!(i)]).collect(),
             ..Default::default()
         }));
-        let note = result_note("q", None, &small);
+        let note = result_note("q", None, &small, None);
         assert!(note.contains("\n49\n… 5 more rows not shown"));
         assert!(!note.contains("\n50\n"));
 
@@ -756,12 +778,39 @@ mod tests {
             affected: Some(3),
             ..Default::default()
         }));
-        assert!(result_note("q", None, &done).ends_with("It succeeded: 3 rows affected."));
+        assert!(result_note("q", None, &done, None).ends_with("It succeeded: 3 rows affected."));
         let failed = Err(AppError::Query("Unknown table 'x'".into()));
-        assert!(result_note("q", None, &failed).ends_with("It failed: Unknown table 'x'"));
+        assert!(result_note("q", None, &failed, None).ends_with("It failed: Unknown table 'x'"));
         assert!(
-            result_note("q", None, &Ok(None)).ends_with("The user stopped it before it finished.")
+            result_note("q", None, &Ok(None), None)
+                .ends_with("The user stopped it before it finished.")
         );
+    }
+
+    #[test]
+    fn withheld_results_keep_their_shape_but_not_their_values() {
+        let result = Ok(Some(QueryResult {
+            columns: vec!["email".into(), "plan".into()],
+            rows: vec![vec![json!("a@b.c"), json!("tier-77")]],
+            truncated: true,
+            ..Default::default()
+        }));
+        for (why, reason) in [
+            (Withheld::Production, "Production connection"),
+            (Withheld::Setting, "turned off sending query results"),
+        ] {
+            let note = result_note("SELECT email, plan FROM users", None, &result, Some(why));
+            assert!(note.contains("It returned 1 rows, more exist with the columns: email, plan."));
+            assert!(note.contains(reason), "{note}");
+            assert!(
+                !note.contains("a@b.c") && !note.contains("tier-77"),
+                "{note}"
+            );
+        }
+        // Errors still go: the AI needs them to fix the query.
+        let failed = Err(AppError::Query("Unknown table 'x'".into()));
+        let note = result_note("q", None, &failed, Some(Withheld::Production));
+        assert!(note.ends_with("It failed: Unknown table 'x'"));
     }
 
     #[test]

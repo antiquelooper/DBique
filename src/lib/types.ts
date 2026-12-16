@@ -1431,6 +1431,8 @@ export interface AiSettings {
   acpModel: string;
   /** Read-only: whether an API key is stored in the keyring. Ignored on save. */
   hasApiKey: boolean;
+  /** Whether a Run card's result values go to the AI; Production connections never send them. Set with `api.aiSetSendResults`, kept as is by `saveAiSettings`. */
+  sendResults: boolean;
 }
 
 /** Streamed by `api.aiChat` while an answer comes in. `clear`: drop the text so far (a preamble before a tool call). */

@@ -472,6 +472,7 @@ export function AiPanel({
                               target={target}
                               status={status}
                               rejected={rejected}
+                              sendResults={settings?.sendResults ?? true}
                             />
                           )}
                           <pre className="ai-code">
@@ -597,17 +598,21 @@ export function AiPanel({
   );
 }
 
-/** A Run card's header: the question before the run (with PROD on a Production connection), then how the run went. */
+/** A Run card's header: the question before the run (with PROD on a Production connection, and
+ * whether the result goes to the AI), then how the run went. */
 function RunHead({
   conn,
   target,
   status,
   rejected,
+  sendResults,
 }: {
   conn: Connection | null;
   target: string | null;
   status: RunState | undefined;
   rejected: boolean;
+  /** The setting; the backend decides the same way when it runs. */
+  sendResults: boolean;
 }) {
   const t = useT();
   if (rejected)
@@ -634,7 +639,14 @@ function RunHead({
               <ConnBadges conn={conn} prodOnly />
             </span>
           )}
-          <span className="ai-run-note"> · {t("ai.resultSent")}</span>
+          {conn?.production || !sendResults ? (
+            <span className="ai-run-note"> · {t("ai.resultKept")}</span>
+          ) : (
+            <span className="ai-run-note warn">
+              {" · "}
+              <strong>{t("ai.resultSent")}</strong>
+            </span>
+          )}
         </span>
       </div>
     );

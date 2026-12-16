@@ -147,7 +147,12 @@ async fn real_agent_answers_follow_ups_in_one_chat() {
         Err(e) => panic!("{query}: {e}"),
     };
     let mut turn = ai::Chat::default();
-    turn.attach_result(ai::result_note(&query, Some("shop"), &result.map(Some)));
+    turn.attach_result(ai::result_note(
+        &query,
+        Some("shop"),
+        &result.map(Some),
+        None,
+    ));
     let text = turn.turn_text("", None).unwrap();
     let answer = chat(&agent, &command, preset, "", "it", &system, &history, &text).await;
     println!("{answer}");

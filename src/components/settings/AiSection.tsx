@@ -70,6 +70,7 @@ export function AiSection({ pick, onPick }: SectionProps) {
         acpAgent: "custom",
         acpModel: "",
         hasApiKey: false,
+        sendResults: true,
       });
     });
   }, [pick]);
@@ -88,24 +89,68 @@ export function AiSection({ pick, onPick }: SectionProps) {
   const keyNote = (c: Choice) =>
     c === "openai" && saved?.hasApiKey ? t("ai.keyStoredShort") : undefined;
 
+  const sendResults = saved?.sendResults ?? true;
+  // Saved at once, apart from the provider form and its Save.
+  const setSendResults = (send: boolean) =>
+    api.aiSetSendResults(send).then(
+      () => {
+        setSaved((s) => s && { ...s, sendResults: send });
+        setSettings((s) => s && { ...s, sendResults: send });
+      },
+      (e) => setError(toAppError(e)),
+    );
+  const dataGroup = (
+    <SettingGroup label={t("ai.dataGroup")}>
+      <SettingRow
+        label={t("ai.sendResults")}
+        description={t("ai.sendResultsDesc")}
+        keywords={t("ai.sendResultsKeywords")}
+        modified={!sendResults}
+        onReset={() => setSendResults(true)}
+        note={
+          sendResults ? (
+            <p className="settings-warn" role="note">
+              <Icon name="alert" />
+              <strong>{t("ai.sendResultsOn")}</strong>
+            </p>
+          ) : (
+            <p className="settings-row-hint">{t("ai.sendResultsOff")}</p>
+          )
+        }
+      >
+        <input
+          type="checkbox"
+          className="switch"
+          aria-label={t("ai.sendResults")}
+          checked={sendResults}
+          disabled={!saved}
+          onChange={(e) => setSendResults(e.target.checked)}
+        />
+      </SettingRow>
+    </SettingGroup>
+  );
+
   if (active) {
     return (
-      <SettingGroup label={t("ai.provider")}>
-        {CHOICES.map((c) => (
-          <SettingRow
-            key={c}
-            label={nameOf(c)}
-            description={keyNote(c)}
-            icon={<AgentLogo agent={c} />}
-            onClick={() => onPick("ai", c)}
-          >
-            {inUse(c) && (
-              <span className="provider-in-use">{t("ai.inUse")}</span>
-            )}
-            <Icon name="chevron" />
-          </SettingRow>
-        ))}
-      </SettingGroup>
+      <>
+        <SettingGroup label={t("ai.provider")}>
+          {CHOICES.map((c) => (
+            <SettingRow
+              key={c}
+              label={nameOf(c)}
+              description={keyNote(c)}
+              icon={<AgentLogo agent={c} />}
+              onClick={() => onPick("ai", c)}
+            >
+              {inUse(c) && (
+                <span className="provider-in-use">{t("ai.inUse")}</span>
+              )}
+              <Icon name="chevron" />
+            </SettingRow>
+          ))}
+        </SettingGroup>
+        {dataGroup}
+      </>
     );
   }
 
@@ -322,7 +367,7 @@ export function AiSection({ pick, onPick }: SectionProps) {
                     <p className="provider-note">{t("ai.agentNote")}</p>
                     {/* Only Claude's built-in tools can be switched off (`disableBuiltInTools`). */}
                     {choice !== "claude" && (
-                      <p className="provider-note">{t("ai.toolsNote")}</p>
+                      <p className="provider-note warn">{t("ai.toolsNote")}</p>
                     )}
                   </>
                 )}
@@ -371,6 +416,7 @@ export function AiSection({ pick, onPick }: SectionProps) {
           </footer>
         </div>
       </div>
+      {dataGroup}
     </>
   );
 }

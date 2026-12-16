@@ -204,6 +204,9 @@ pub struct AiSettings {
     pub acp_model: String,
     /// Read-only, filled from the keyring; ignored on save and never written to settings.json.
     pub has_api_key: bool,
+    /// Whether the values of a Run card's result go to the AI. Production connections never
+    /// send them. Set with its own switch, not the provider form.
+    pub send_results: bool,
 }
 
 impl Default for AiSettings {
@@ -216,6 +219,7 @@ impl Default for AiSettings {
             acp_agent: AcpAgent::Custom,
             acp_model: String::new(),
             has_api_key: false,
+            send_results: true,
         }
     }
 }
@@ -551,6 +555,16 @@ impl Store {
         } else {
             String::new()
         };
+        // A form opened before the switch was flipped must not flip it back.
+        ai.send_results = self.ai.send_results;
+        self.write_ai(ai)
+    }
+
+    pub fn set_send_results(&mut self, send: bool) -> Result<()> {
+        let ai = AiSettings {
+            send_results: send,
+            ..self.ai.clone()
+        };
         self.write_ai(ai)
     }
 
@@ -572,6 +586,7 @@ impl Store {
             "acpCommand": ai.acp_command,
             "acpAgent": ai.acp_agent,
             "acpModel": ai.acp_model,
+            "sendResults": ai.send_results,
         });
         write_json(&self.dir.join(SETTINGS_FILE), &file)?;
         self.ai = ai;
@@ -1649,9 +1664,27 @@ mod tests {
                 "acpCommand": "",
                 "acpAgent": "custom",
                 "acpModel": "",
+                "sendResults": true,
             })
         );
         let reloaded = Store::load(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reloaded.ai_settings().model, "llama3");
+    }
+
+    #[test]
+    fn sending_results_is_its_own_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::load(dir.path().to_path_buf()).unwrap();
+        store.set_send_results(false).unwrap();
+        // The provider form carries the value it loaded; saving it keeps the switch as set.
+        store
+            .save_ai_settings(AiSettings {
+                model: "llama3".into(),
+                ..AiSettings::default()
+            })
+            .unwrap();
+        let reloaded = Store::load(dir.path().to_path_buf()).unwrap();
+        assert!(!reloaded.ai_settings().send_results);
         assert_eq!(reloaded.ai_settings().model, "llama3");
     }
 

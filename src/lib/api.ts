@@ -1323,6 +1323,9 @@ export const api = {
   aiModels: () => invoke<AcpModelChoice | null>("ai_models"),
   /** Picks the ACP agent's model ("" = its default); open chats switch to it. */
   aiSetModel: (model: string) => invoke<void>("ai_set_model", { model }),
+  /** Whether a Run card's result values go to the AI (Production connections never send them). */
+  aiSetSendResults: (send: boolean) =>
+    invoke<void>("ai_set_send_results", { send }),
 
   /** The running version and a newer release found or downloaded, if any. */
   updateStatus: () => invoke<UpdateStatus>("update_status"),

@@ -1010,6 +1010,12 @@ pub async fn ai_models(state: State<'_, AppState>) -> Result<Option<ai::acp::Mod
         .await
 }
 
+/// Whether a Run card's result values go to the AI (Production connections never send them).
+#[tauri::command]
+pub async fn ai_set_send_results(state: State<'_, AppState>, send: bool) -> Result<()> {
+    state.store()?.set_send_results(send)
+}
+
 /// Picks the ACP agent's model; empty is the agent's default. Open chats switch to it.
 #[tauri::command]
 pub async fn ai_set_model(state: State<'_, AppState>, model: String) -> Result<()> {
@@ -1019,7 +1025,8 @@ pub async fn ai_set_model(state: State<'_, AppState>, model: String) -> Result<(
 
 /// Runs a query the user approved on an AI Run card the way the editor runs one statement, so
 /// `cancel_query(id, request_id)` can stop it (Redis commands cannot be stopped). `None`: Stop
-/// ended it. The outcome also goes to the AI with the next chat turn, capped.
+/// ended it. The outcome also goes to the AI with the next chat turn, capped, and without the
+/// values on a Production connection or when the user turned sending results off.
 #[tauri::command]
 pub async fn ai_run(
     state: State<'_, AppState>,
@@ -1031,12 +1038,19 @@ pub async fn ai_run(
     required(&request_id, "Request id")?;
     required(&query, "Query")?;
     let conn = state.connection(&id)?;
+    let withheld = if conn.production {
+        Some(ai::Withheld::Production)
+    } else if !state.store()?.ai_settings().send_results {
+        Some(ai::Withheld::Setting)
+    } else {
+        None
+    };
     let db = db::target_db(&conn, database.as_deref());
     let result = match state.session(&conn).await {
         Ok(session) => run_approved(&state, &session, &conn, &request_id, &query, db).await,
         Err(e) => Err(e),
     };
-    let note = ai::result_note(&query, db, &result);
+    let note = ai::result_note(&query, db, &result, withheld);
     state
         .chats
         .lock()

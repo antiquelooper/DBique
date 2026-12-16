@@ -605,6 +605,7 @@ pub fn run() {
             commands::ai_agent_info,
             commands::ai_models,
             commands::ai_set_model,
+            commands::ai_set_send_results,
             commands::ai_run,
             commands::ai_test,
             // Auto-update

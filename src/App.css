@@ -2227,6 +2227,25 @@ input[type="checkbox"].switch:checked::after {
   line-height: 1.45;
 }
 
+/* Where user data leaves the machine: read before flipping the switch. */
+.settings-warn {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--warn);
+  font-size: calc(var(--fs) * 12.5 / 13);
+  line-height: 1.45;
+}
+
+.settings-warn .icon {
+  flex: none;
+  margin-top: 2px;
+}
+
 .settings-row-control {
   display: flex;
   flex: none;
@@ -3028,6 +3047,10 @@ input[type="checkbox"].switch:checked::after {
   font-size: calc(var(--fs) * 12 / 13);
 }
 
+.provider-note.warn {
+  color: var(--warn);
+}
+
 .provider-foot {
   display: flex;
   align-items: center;
@@ -3339,6 +3362,10 @@ code.about-path {
   color: var(--muted);
   font-size: calc(var(--fs) * 12 / 13);
   font-weight: 400;
+}
+
+.ai-run-note.warn {
+  color: var(--warn);
 }
 
 .ai-code {

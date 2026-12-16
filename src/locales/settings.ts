@@ -50,7 +50,16 @@ export const en = {
   "ai.agentNote":
     "Agents run locally and sign in via their own CLI. DBique never sees, stores or sends your login tokens.",
   "ai.toolsNote":
-    "Non-Claude agents may run built-in tools in an empty workspace. DBique uses their read-only or plan mode when available.",
+    "Non-Claude agents may run built-in tools in an empty workspace. DBique uses their read-only or plan mode when available. Query results sent to them can leave your computer through those tools.",
+  "ai.dataGroup": "Data sent to the AI",
+  "ai.sendResults": "Send query results to the AI",
+  "ai.sendResultsDesc":
+    "Results of queries you run from a Run card. Applies at once.",
+  "ai.sendResultsKeywords": "privacy rows values production",
+  "ai.sendResultsOn":
+    "Up to 50 rows of each result you run from a Run card go to the AI provider in use. Production connections never send them, even with this on.",
+  "ai.sendResultsOff":
+    "Only column names and row counts go to the AI, never the values.",
   "ai.testTip": "Start the agent or reach the API, no prompt sent",
   "ai.saved": "Settings saved.",
 
@@ -81,6 +90,7 @@ export const en = {
   "ai.runOnPost": "",
   "ai.defaultDb": "the default database",
   "ai.resultSent": "the result is sent to the AI",
+  "ai.resultKept": "the result is not sent to the AI",
   "ai.runTip": "Run once",
   "ai.runCancelledTip": "Stopped. The AI is told with your next message.",
   "ai.insert": "Insert",
@@ -151,7 +161,14 @@ export const ko: Record<keyof typeof en, string> = {
   "ai.agentNote":
     "에이전트는 로컬에서 실행되며 각자의 CLI로 로그인합니다. DBique는 로그인 토큰을 보거나 저장하거나 넘기지 않습니다.",
   "ai.toolsNote":
-    "Claude 외 에이전트는 빈 작업 폴더에서 내장 도구를 실행할 수 있습니다. 읽기 전용·계획 모드가 있으면 그 모드를 씁니다.",
+    "Claude 외 에이전트는 빈 작업 폴더에서 내장 도구를 실행할 수 있습니다. 읽기 전용·계획 모드가 있으면 그 모드를 씁니다. AI에 보낸 쿼리 결과가 그 도구를 통해 밖으로 나갈 수 있습니다.",
+  "ai.dataGroup": "AI에 보내는 데이터",
+  "ai.sendResults": "쿼리 결과를 AI에 보내기",
+  "ai.sendResultsDesc": "Run 카드로 실행한 쿼리의 결과. 바로 적용됩니다.",
+  "ai.sendResultsKeywords": "개인정보 행 값 데이터 production",
+  "ai.sendResultsOn":
+    "Run 카드로 실행한 결과가 최대 50행까지 지금 쓰는 AI 제공자에게 전송됩니다. Production 커넥션의 결과는 켜 둬도 보내지 않습니다.",
+  "ai.sendResultsOff": "AI에는 열 이름과 행 수만 가고 값은 가지 않습니다.",
   "ai.testTip": "프롬프트 없이 에이전트 시작 또는 API 연결",
   "ai.saved": "설정을 저장했습니다.",
 
@@ -180,6 +197,7 @@ export const ko: Record<keyof typeof en, string> = {
   "ai.runOnPost": "에서 실행",
   "ai.defaultDb": "기본 데이터베이스",
   "ai.resultSent": "결과가 AI에 전달됩니다",
+  "ai.resultKept": "결과는 AI에 보내지 않습니다",
   "ai.runTip": "한 번 실행",
   "ai.runCancelledTip": "중지했습니다. 다음 메시지에서 AI에 알립니다.",
   "ai.insert": "넣기",
