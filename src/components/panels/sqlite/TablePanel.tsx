@@ -1,10 +1,27 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../../lib/api";
 import type { PanelProps } from "../../../lib/host";
 import { type TextKey, useT } from "../../../lib/i18n";
-import type { SqliteTableColumn, SqliteTableDetails } from "../../../lib/types";
+import { pressed, shortcutFree, tip, useKeymap } from "../../../lib/keymap";
+import { confirmProduction } from "../../../lib/protect";
+import type {
+  MysqlTableDef,
+  SqliteTableColumn,
+  SqliteTableDef,
+  SqliteTableDetails,
+} from "../../../lib/types";
+import { toAppError } from "../../../lib/util";
 import { ErrorBox } from "../../Modal";
+import {
+  buildDesired,
+  describeChanges,
+  type EditState,
+  isDirty,
+  startEdit,
+} from "../mysql/alter";
 import { ExactCount, panelStyle, useLoad } from "../mysql/common";
+import { ColumnsEditor, IndexesEditor } from "../mysql/TableEditor";
+import { fromEditable, toEditable } from "./alter";
 
 const KIND: Record<SqliteTableDetails["kind"], TextKey> = {
   table: "panels.table.badgeTable",
@@ -17,11 +34,28 @@ function None({ text }: { text: string }) {
   return <p className="my-note">{text}</p>;
 }
 
+/** The table as the edit mode works on it: what was loaded, in SQLite's form and the editor's. */
+interface Editing {
+  def: SqliteTableDef;
+  loaded: MysqlTableDef;
+  initial: EditState;
+  state: EditState;
+}
+
 /**
  * Table info of a SQLite table or view: columns, indexes, foreign keys, triggers and the DDL as
- * the file stores it. A view or virtual table has only columns and DDL. Read only.
+ * the file stores it. A view or virtual table has only columns and DDL. Edit turns a table's
+ * columns and indexes into inputs and applies them in one transaction.
  */
-export function TablePanel({ conn, props, host, font }: PanelProps) {
+export function TablePanel({
+  conn,
+  db,
+  props,
+  host,
+  font,
+  active,
+  onDirty,
+}: PanelProps) {
   const t = useT();
   const table = typeof props.table === "string" ? props.table : "";
   const load = useCallback(
@@ -30,6 +64,121 @@ export function TablePanel({ conn, props, host, font }: PanelProps) {
     [conn.id, table],
   );
   const { data, error, loading, reload } = useLoad(load);
+  const [edit, setEdit] = useState<Editing | null>(null);
+  const [busy, setBusy] = useState(false);
+  useKeymap();
+
+  const dirty = edit !== null && isDirty(edit.state, edit.loaded);
+  const dirtyRef = useRef(onDirty);
+  dirtyRef.current = onDirty;
+  useEffect(() => dirtyRef.current?.(dirty), [dirty]);
+  useEffect(() => () => dirtyRef.current?.(false), []);
+
+  const update = useCallback(
+    (change: (s: EditState) => EditState) =>
+      setEdit((e) => e && { ...e, state: change(e.state) }),
+    [],
+  );
+
+  const startEditing = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const def = await api.sqliteTableDef(conn.id, table);
+      const loaded = toEditable(def);
+      const state = startEdit(loaded);
+      setEdit({ def, loaded, initial: state, state });
+    } catch (e) {
+      host.notify(
+        t("panels.table.cannotEdit", { table, error: toAppError(e).message }),
+        "error",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const leave = async () => {
+    if (
+      dirty &&
+      !(await host.confirm({
+        title: t("panels.table.discardTitle"),
+        message: t("panels.table.discardText", { table }),
+        confirmLabel: t("panels.table.discardLeave"),
+      }))
+    ) {
+      return;
+    }
+    setEdit(null);
+  };
+
+  const review = async () => {
+    if (!edit || busy || !dirty) return;
+    setBusy(true);
+    try {
+      const desired = fromEditable(
+        buildDesired(edit.state, edit.loaded),
+        edit.def.options,
+      );
+      const preview = await api.sqliteAlterPreview(
+        conn.id,
+        table,
+        edit.def,
+        desired,
+      );
+      if (!preview.sql) {
+        host.notify(t("panels.table.nothing"));
+        return;
+      }
+      const ok = await host.confirm({
+        title: t("panels.table.alterTitle", { table }),
+        message: (
+          <>
+            {t("sqlitetable.alterText")}
+            <pre className="edit-preview">{preview.sql}</pre>
+          </>
+        ),
+        confirmLabel: t("common.apply"),
+        danger: preview.destructive,
+        typed: preview.destructive ? table : undefined,
+      });
+      if (!ok) return;
+      if (
+        !(await confirmProduction(host, conn, t("conn.write.alter", { table })))
+      ) {
+        return;
+      }
+      await api.sqliteAlterApply(conn.id, table, edit.def, desired);
+      setEdit(null);
+      host.notify(t("sqlitetable.altered", { table }));
+      if (db) host.refresh(conn.id, db);
+      await reload();
+    } catch (e) {
+      host.notify(
+        t("panels.table.notApplied", { error: toAppError(e).message }),
+        "error",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  const reviewRef = useRef(review);
+  reviewRef.current = review;
+
+  const editing = edit !== null;
+  useEffect(() => {
+    if (!active || !editing || !dirty) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (shortcutFree(e) && pressed(e, "common.applyEdits", "sqlite")) {
+        e.preventDefault();
+        void reviewRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, editing, dirty]);
+
+  const changes = edit ? describeChanges(edit.state, edit.loaded) : [];
 
   return (
     <div className="my-panel" style={panelStyle(font)}>
@@ -41,6 +190,11 @@ export function TablePanel({ conn, props, host, font }: PanelProps) {
             <span className="my-badge">WITHOUT ROWID</span>
           )}
           {data?.strict && <span className="my-badge">STRICT</span>}
+          {editing && (
+            <span className="my-badge key">
+              {t("panels.table.badgeEditing")}
+            </span>
+          )}
           {data && (
             <ExactCount
               data={data}
@@ -60,28 +214,104 @@ export function TablePanel({ conn, props, host, font }: PanelProps) {
           <button
             type="button"
             className="btn compact ghost"
-            disabled={loading}
+            disabled={loading || editing}
             onClick={() => void reload()}
           >
             {t("common.refresh")}
           </button>
+          {data?.kind === "table" && !editing && (
+            <button
+              type="button"
+              className="btn compact ghost"
+              disabled={busy || conn.readOnly}
+              title={t(
+                conn.readOnly ? "conn.badge.roTitle" : "sqlitetable.editTitle",
+              )}
+              onClick={() => void startEditing()}
+            >
+              {t("panels.table.edit")}
+            </button>
+          )}
+          {editing && (
+            <button
+              type="button"
+              className="btn compact ghost"
+              disabled={busy}
+              onClick={() => void leave()}
+            >
+              {t("panels.table.exitEdit")}
+            </button>
+          )}
         </div>
+        {edit && (
+          <div className="edit-bar" role="status">
+            <span>
+              {changes.length > 0
+                ? changes.join(" · ")
+                : t("panels.table.noChanges")}
+            </span>
+            <span className="spacer" />
+            <button
+              type="button"
+              className="btn compact ghost"
+              disabled={busy || !dirty}
+              onClick={() => setEdit({ ...edit, state: edit.initial })}
+            >
+              {t("common.discard")}
+            </button>
+            <button
+              type="button"
+              className="btn compact primary"
+              disabled={busy || !dirty}
+              title={tip(t("keymap.tipReview"), "common.applyEdits")}
+              onClick={() => void review()}
+            >
+              {t("panels.table.review")}
+            </button>
+          </div>
+        )}
       </div>
       {error && <ErrorBox error={error} />}
       {data && (
         <div className="my-body">
           <section className="my-section">
-            <h3>{t("panels.table.columnsHead", { n: data.columns.length })}</h3>
-            <Columns columns={data.columns} />
+            <h3>
+              {t("panels.table.columnsHead", {
+                n: edit
+                  ? edit.state.columns.filter((c) => !c.dropped).length
+                  : data.columns.length,
+              })}
+            </h3>
+            {edit ? (
+              <ColumnsEditor
+                state={edit.state}
+                initial={edit.initial}
+                update={update}
+                sqlite
+              />
+            ) : (
+              <Columns columns={data.columns} />
+            )}
           </section>
 
           {data.kind === "table" && (
             <>
               <section className="my-section">
                 <h3>
-                  {t("panels.table.indexesHead", { n: data.indexes.length })}
+                  {t("panels.table.indexesHead", {
+                    n: edit ? edit.state.indexes.length : data.indexes.length,
+                  })}
                 </h3>
-                <Indexes data={data} />
+                {edit ? (
+                  <IndexesEditor
+                    state={edit.state}
+                    initial={edit.initial}
+                    update={update}
+                    sqlite
+                  />
+                ) : (
+                  <Indexes data={data} />
+                )}
               </section>
 
               <section className="my-section">

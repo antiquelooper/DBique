@@ -308,6 +308,7 @@ function freshName(s: EditState): string {
 export function addColumn(
   s: EditState,
   where: "first" | number | null,
+  columnType = "varchar(255)",
 ): EditState {
   const column: EditColumn = {
     uid: s.next,
@@ -316,7 +317,7 @@ export function addColumn(
     pk: false,
     def: {
       name: freshName(s),
-      columnType: "varchar(255)",
+      columnType,
       nullable: true,
       default: { kind: "null" },
       autoIncrement: false,
