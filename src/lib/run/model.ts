@@ -67,7 +67,7 @@ export interface Run {
   cancelled?: boolean;
   /** SQLite or PostgreSQL rolled back a transaction the script left open (or that a failed or stopped statement ended). */
   rolledBack?: boolean;
-  /** PostgreSQL: the tab's kept connection is gone (lost, or ended by Stop), so what it carried is too. */
+  /** The tab's kept connection is gone (lost, closed, or ended by PostgreSQL's Stop), so what it carried is too. */
   lost?: boolean;
 }
 

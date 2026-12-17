@@ -10,12 +10,7 @@ import type { Host } from "../../lib/host";
 import { t } from "../../lib/i18n";
 import { confirmProduction, confirmWrite } from "../../lib/protect";
 import { requestCli } from "../../lib/redisCli/store";
-import {
-  type EngineRunner,
-  type Range,
-  RUNNERS,
-  type RunTarget,
-} from "../../lib/run";
+import { type EngineRunner, type Range, RUNNERS } from "../../lib/run";
 import {
   buildRun,
   IDLE,
@@ -32,41 +27,16 @@ import {
   type QueryTab,
   recentQuery,
   type State,
+  sessionOf,
   show,
+  targetOf,
 } from "../../lib/tabsStore";
-import type {
-  AppError,
-  Connection,
-  QueryResult,
-  ScriptResult,
-} from "../../lib/types";
+import type { AppError, Connection, QueryResult } from "../../lib/types";
 import { redisDb, toAppError } from "../../lib/util";
 
 /** The text of each statement `runner` finds in `text`. */
 const slices = (text: string, runner: EngineRunner, delimiter?: string) =>
   runner.split(text, delimiter).map((r: Range) => text.slice(r.start, r.end));
-
-/**
- * Where `tab`'s statements run in database `db`: PostgreSQL adds the schema (the tab's, or the
- * one a result remembers) and the tab's kept session.
- */
-const targetOf = (
-  tab: QueryTab,
-  c: Connection,
-  db: string | null,
-  schema: string | null | undefined = tab.schema,
-): RunTarget => ({
-  connId: c.id,
-  db,
-  schema: schema ?? null,
-  keep: tab.keep ? tab.id : null,
-  // Finding its connection gone is then a loss to report, not a first use.
-  resumed: tab.keep === true && (tab.opened === true || tab.txn === true),
-});
-
-/** What a run on a tab's kept session says about it: whether a transaction is open, and whether its connection is. */
-const sessionOf = (tab: QueryTab, res: ScriptResult): Partial<QueryTab> =>
-  tab.keep ? { txn: res.transaction === true, opened: res.ended !== true } : {};
 
 /** The run commands of the workspace's query tabs; `running` holds the tabs with a request out. */
 export function useQueryRuns({
@@ -444,7 +414,8 @@ export function useQueryRuns({
   const endSession = async (tabId: string, ask = true) => {
     const tab = find(live.current, tabId);
     const c = tab?.kind === "query" ? connById(tab.connId) : undefined;
-    if (tab?.kind !== "query" || !tab.keep || !c) return true;
+    const session = c && RUNNERS[c.kind].session;
+    if (tab?.kind !== "query" || !tab.keep || !c || !session) return true;
     if (
       ask &&
       tab.txn &&
@@ -457,7 +428,7 @@ export function useQueryRuns({
       return false;
     }
     try {
-      await api.postgresEndSession(c.id, tabId);
+      await session.end(c.id, tabId);
     } catch (e) {
       host.notify(toAppError(e).message, "error");
     }
@@ -477,7 +448,8 @@ export function useQueryRuns({
   const finishSession = async (tabId: string, commit: boolean) => {
     const tab = find(live.current, tabId);
     const c = tab?.kind === "query" ? connById(tab.connId) : undefined;
-    if (!c || running.current.has(tabId)) return;
+    const session = c && RUNNERS[c.kind].session;
+    if (!c || !session || running.current.has(tabId)) return;
     if (
       commit &&
       !(await confirmProduction(host, c, t("pgsession.commitWhat")))
@@ -485,7 +457,7 @@ export function useQueryRuns({
       return;
     }
     try {
-      const open = await api.postgresFinishSession(c.id, tabId, commit);
+      const open = await session.finish(c.id, tabId, commit);
       update((s) => patchQuery(s, tabId, { txn: open }));
     } catch (e) {
       host.notify(toAppError(e).message, "error");

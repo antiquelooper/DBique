@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
 import type { Label } from "./i18n";
 import { LOG, type Run } from "./run/model.ts";
+import type { RunTarget } from "./run/types.ts";
+import type { Connection, ScriptResult } from "./types.ts";
 
 // Workspace tab logic that needs no React: the open tabs and which one shows, which tabs a bulk
 // close removes and where a pinned tab goes, and the tabs kept for the next start.
@@ -65,11 +67,11 @@ export interface QueryTab {
   db?: string;
   /** PostgreSQL: the schema put first in `search_path` for the tab's runs; unset follows the server. It belongs to `db`: another database clears it. */
   schema?: string;
-  /** PostgreSQL: the tab runs on a connection of its own, which carries a transaction, `SET` and temporary tables from run to run. */
+  /** PostgreSQL, SQLite: the tab runs on a connection of its own, which carries a transaction, settings and temporary tables from run to run. */
   keep?: boolean;
-  /** PostgreSQL kept session: a transaction is open on it. Never saved. */
+  /** Kept session: a transaction is open on it. Never saved. */
   txn?: boolean;
-  /** PostgreSQL kept session: a run opened its connection, so finding it gone later is a loss. Never saved. */
+  /** Kept session: a run opened its connection, so finding it gone later is a loss. Never saved. */
   opened?: boolean;
   /** Tabs opened from a table/collection are named after it; the others are "Query". */
   title: string | null;
@@ -237,6 +239,31 @@ export const moveDb = (s: State, id: string, db: string): State => {
   const leaves = tab.object !== null && tab.object.split("\0")[1] !== db;
   return patchQuery(s, id, leaves ? { db, object: null } : { db });
 };
+
+/**
+ * Where `tab`'s statements run in database `db`: PostgreSQL adds the schema (the tab's, or the
+ * one a result remembers), and a tab that keeps its session names itself.
+ */
+export const targetOf = (
+  tab: QueryTab,
+  c: Connection,
+  db: string | null,
+  schema: string | null | undefined = tab.schema,
+): RunTarget => ({
+  connId: c.id,
+  db,
+  schema: schema ?? null,
+  keep: tab.keep ? tab.id : null,
+  // Finding its connection gone is then a loss to report, not a first use.
+  resumed: tab.keep === true && (tab.opened === true || tab.txn === true),
+});
+
+/** What a run on a tab's kept session says about it: whether a transaction is open, and whether its connection is. */
+export const sessionOf = (
+  tab: QueryTab,
+  res: ScriptResult,
+): Partial<QueryTab> =>
+  tab.keep ? { txn: res.transaction === true, opened: res.ended !== true } : {};
 
 /** The connection's query tab shown last. */
 export function recentQuery(s: State, connId: string): QueryTab | undefined {

@@ -14,11 +14,14 @@ import {
   recentQuery,
   remove,
   type State,
+  sessionOf,
   show,
   showKey,
   shownOf,
   type Tab,
+  targetOf,
 } from "./tabsStore.ts";
+import type { Connection, ScriptResult } from "./types.ts";
 
 const panel = (title: unknown) => ({
   kind: "panel",
@@ -250,4 +253,70 @@ test("a saved query tab brings its schema and kept session back", () => {
     undefined,
     undefined,
   ]);
+});
+
+const sqlite: Connection = {
+  id: "s1",
+  name: "app.db",
+  folderId: null,
+  kind: "sqlite",
+  host: "",
+  port: 0,
+  username: null,
+  database: null,
+  tls: false,
+  srv: false,
+  production: false,
+  readOnly: false,
+  ssh: null,
+  authDatabase: null,
+  file: "C:\\data\\app.db",
+};
+
+test("a tab that keeps its session names it, and resumes it once it opened or holds a transaction", () => {
+  const tab = { ...query("q", "s1"), keep: true };
+  const target = (patch: Partial<QueryTab>) =>
+    targetOf({ ...tab, ...patch }, sqlite, null);
+  assert.deepEqual(target({}), {
+    connId: "s1",
+    db: null,
+    schema: null,
+    keep: "q",
+    resumed: false,
+  });
+  assert.equal(target({ opened: true }).resumed, true);
+  assert.equal(target({ txn: true }).resumed, true);
+  // Off: a connection of its own per run, never a loss.
+  assert.deepEqual(
+    [
+      target({ keep: false, opened: true }).keep,
+      target({ keep: false, opened: true }).resumed,
+    ],
+    [null, false],
+  );
+});
+
+test("a run on a kept session sets the transaction from what the connection reports", () => {
+  const kept = { ...query("q", "s1"), keep: true, txn: true };
+  const ran = (res: Partial<ScriptResult>) =>
+    sessionOf(kept, { outcomes: [], cancelled: false, ...res });
+  assert.deepEqual(ran({ transaction: true }), { txn: true, opened: true });
+  // Stop took the transaction back with it: none is open, the connection still is.
+  assert.deepEqual(ran({ cancelled: true, rolledBack: true }), {
+    txn: false,
+    opened: true,
+  });
+  assert.deepEqual(ran({ ended: true, lost: true }), {
+    txn: false,
+    opened: false,
+  });
+  // A tab without a kept session has no such state.
+  assert.deepEqual(
+    sessionOf(query("p", "s1"), {
+      outcomes: [],
+      cancelled: false,
+      transaction: true,
+    }),
+    {},
+  );
 });
