@@ -92,7 +92,6 @@ import type {
   PgSyncPlan,
   PgSyncReport,
   PgTableDetails,
-  PostgresSetup,
   ProcessList,
   PubsubChannels,
   QueryResult,
@@ -111,6 +110,7 @@ import type {
   ScriptOptions,
   ScriptResult,
   ServerInfo,
+  SessionSetup,
   SessionStatus,
   SlowlogPage,
   SqliteBackupReport,
@@ -277,15 +277,19 @@ export const api = {
   /** How many rows one MySQL SELECT returns in all (30 s limit on the server). */
   mysqlCountResult: (id: string, query: string, database: string | null) =>
     invoke<number>("mysql_count_result", { id, query, database }),
-  /** How many rows one SQLite read statement returns in all (stopped after 30 s). */
-  sqliteCountResult: (id: string, query: string, database: string | null) =>
-    invoke<number>("sqlite_count_result", { id, query, database }),
+  /** How many rows one SQLite read statement returns in all (stopped after 30 s). `setup`: the query tab's kept session. */
+  sqliteCountResult: (
+    id: string,
+    query: string,
+    database: string | null,
+    setup: SessionSetup,
+  ) => invoke<number>("sqlite_count_result", { id, query, database, setup }),
   /** How many rows one PostgreSQL read statement returns in all (30 s limit on the server). `setup`: the query tab's schema and kept session. */
   postgresCountResult: (
     id: string,
     query: string,
     database: string | null,
-    setup: PostgresSetup,
+    setup: SessionSetup,
   ) => invoke<number>("postgres_count_result", { id, query, database, setup }),
 
   // SQLite transfer. `schema` is `main` or an attached database, here and in the tools below.
@@ -305,12 +309,13 @@ export const api = {
       format,
       title: t("common.dialog.exportTable"),
     }),
-  /** Runs a read statement again and writes its whole result (up to a million rows) to a file the user picks (null if they cancel). */
+  /** Runs a read statement again and writes its whole result (up to a million rows) to a file the user picks (null if they cancel). `setup`: on the query tab's kept session. */
   sqliteExportQuery: (
     id: string,
     requestId: string,
     query: string,
     format: ResultFormat,
+    setup: SessionSetup,
   ) =>
     invoke<ResultExportReport | null>("sqlite_export_query", {
       id,
@@ -318,6 +323,7 @@ export const api = {
       query,
       format,
       title: t("common.dialog.exportResult", { format: FORMAT_NAME[format] }),
+      setup,
     }),
   /** Step one of a CSV import: the user picks the file; null if they cancel. */
   sqliteImportPick: (id: string, schema: string, table: string) =>
@@ -644,7 +650,7 @@ export const api = {
     statements: string[],
     database: string | null,
     options: ScriptOptions,
-    setup: PostgresSetup,
+    setup: SessionSetup,
   ) =>
     invoke<ScriptResult>("postgres_run_script", {
       id,
@@ -660,6 +666,29 @@ export const api = {
   /** COMMIT or ROLLBACK on the connection the tab keeps; whether a transaction is still open. */
   postgresFinishSession: (id: string, tab: string, commit: boolean) =>
     invoke<boolean>("postgres_finish_session", { id, tab, commit }),
+
+  // SQLite session
+  /** Like `executeScript` for a SQLite query tab: `setup` says whether it keeps its session. */
+  sqliteRunScript: (
+    id: string,
+    requestId: string,
+    statements: string[],
+    options: ScriptOptions,
+    setup: SessionSetup,
+  ) =>
+    invoke<ScriptResult>("sqlite_run_script", {
+      id,
+      requestId,
+      statements,
+      options,
+      setup,
+    }),
+  /** Closes the connection the tab keeps, rolling back what it had open. */
+  sqliteEndSession: (id: string, tab: string) =>
+    invoke<void>("sqlite_end_session", { id, tab }),
+  /** COMMIT or ROLLBACK on the connection the tab keeps; whether a transaction is still open. */
+  sqliteFinishSession: (id: string, tab: string, commit: boolean) =>
+    invoke<boolean>("sqlite_finish_session", { id, tab, commit }),
 
   // PostgreSQL schema sync
 

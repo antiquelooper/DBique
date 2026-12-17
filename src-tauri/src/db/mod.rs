@@ -262,6 +262,7 @@ impl Session {
                 let _ = pool.disconnect().await;
             }
             Self::Postgres(db) => db.close(),
+            Self::Sqlite(db) => db.close(),
             _ => {}
         }
     }

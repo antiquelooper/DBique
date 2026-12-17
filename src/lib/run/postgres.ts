@@ -31,4 +31,8 @@ export const postgresRunner: EngineRunner = {
       keep: keep ?? null,
       resumed: resumed === true,
     }),
+  session: {
+    end: api.postgresEndSession,
+    finish: api.postgresFinishSession,
+  },
 };

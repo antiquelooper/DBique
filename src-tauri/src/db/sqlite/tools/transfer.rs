@@ -25,6 +25,7 @@ use crate::db::mysql::tools::query_export::unique_keys;
 use crate::db::mysql::tools::transfer::{
     ExportFormat, ExportReport, ImportColumn, ImportOptions, ImportPick, ImportReport, SAMPLE_ROWS,
 };
+use crate::db::postgres::session::Setup;
 use crate::db::protect;
 use crate::db::result_export::{
     Cell, ResultExportReport, ResultFormat, ResultWriter, WRITE_BUFFER, number, part_path,
@@ -174,6 +175,8 @@ fn rows_to_file(
 
 /// Writes the whole result of `query`, a statement that only reads, to `path`, at most `cap`
 /// rows. Nothing is written to `path` unless every row got through; cancelling `job` stops it.
+/// `setup`: on the connection a query tab keeps, so it reads what that one's transaction and
+/// temporary tables hold.
 pub async fn export_query(
     db: &Db,
     query: &str,
@@ -181,6 +184,7 @@ pub async fn export_query(
     path: &Path,
     cap: u64,
     job: &Job,
+    setup: &Setup,
 ) -> Result<ResultExportReport> {
     ensure_read_only(query)?;
     // Cancelled while the save dialog was open.
@@ -188,7 +192,7 @@ pub async fn export_query(
     let started = Instant::now();
     let (sql, path, run) = (query.to_owned(), path.to_owned(), job.clone());
     let outcome = db
-        .with(move |c| {
+        .with_tab(setup, move |c| {
             run.on_sqlite(c);
             rows_to_file(c, &sql, format, &path, cap, started)
         })
