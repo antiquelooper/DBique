@@ -97,8 +97,9 @@ const sameUse = (s: ColumnSource, here: Origin) =>
   s.alias === here.alias;
 
 /**
- * A column with no alias (PostgreSQL names none) that the result holds twice: the two sides of
- * a self join look like one use of the table, so no row of the result can be tied to one row.
+ * A column with no alias (PostgreSQL and SQLite name none) that the result holds twice: the two
+ * sides of a self join look like one use of the table, so no row of the result can be tied to one
+ * row.
  */
 const repeatsUnaliased = (sources: ColumnSource[]) => {
   const seen = new Set<string>();

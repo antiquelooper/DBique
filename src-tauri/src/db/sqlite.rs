@@ -285,7 +285,9 @@ pub(crate) fn value(v: ValueRef<'_>) -> Value {
     }
 }
 
-/// Where each result column comes from; a computed one has no table and no column.
+/// Where each result column comes from; a computed one has no table and no column. SQLite does
+/// not say which use of a table a column is, so `alias` stays empty and a self join's two sides
+/// look alike.
 pub(crate) fn sources(stmt: &Statement<'_>) -> Vec<ColumnSource> {
     (0..stmt.column_count())
         .map(|i| {
@@ -296,7 +298,7 @@ pub(crate) fn sources(stmt: &Statement<'_>) -> Vec<ColumnSource> {
                     db: text(db),
                     schema: None,
                     table: text(table),
-                    alias: text(table),
+                    alias: None,
                     column: text(column),
                     kind: column_kind(
                         declared

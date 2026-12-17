@@ -453,6 +453,13 @@ pub fn run() {
             commands::sqlite_table::sqlite_empty_table,
             commands::sqlite_table::sqlite_drop_table,
             commands::sqlite_table::sqlite_rename_table,
+            // SQLite result tools
+            commands::sqlite_edit::sqlite_table_keys,
+            commands::sqlite_edit::sqlite_row_sql,
+            commands::sqlite_edit::sqlite_where_sql,
+            commands::sqlite_edit::sqlite_edit_info,
+            commands::sqlite_edit::sqlite_edit_preview,
+            commands::sqlite_edit::sqlite_apply_edits,
             // PostgreSQL table tools
             commands::postgres_table::postgres_table_details,
             commands::postgres_table::postgres_generate,

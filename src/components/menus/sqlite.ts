@@ -1,5 +1,6 @@
 import { type EngineMenus, joinGroups } from ".";
 import { sqliteDatabaseMenus } from "./sqlite-database";
+import { sqliteGridMenu } from "./sqlite-grid";
 import { sqliteTableMenus } from "./sqlite-table";
 import { sqliteTransferMenus } from "./sqlite-transfer";
 
@@ -13,4 +14,5 @@ export const sqliteMenus: EngineMenus = {
     joinGroups(...AREAS.map((a) => a.database(conn, db, host))),
   object: (conn, node, host) =>
     joinGroups(...AREAS.map((a) => a.object(conn, node, host))),
+  grid: sqliteGridMenu,
 };

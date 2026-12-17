@@ -439,7 +439,7 @@ mod tests {
         let sources = result.sources.as_ref().unwrap();
         assert_eq!(sources[0].db.as_deref(), Some("main"));
         assert_eq!(sources[0].table.as_deref(), Some("s"));
-        assert_eq!(sources[0].alias.as_deref(), Some("s"));
+        assert_eq!(sources[0].alias, None);
         assert_eq!(sources[0].kind, ColumnKind::Number);
         assert_eq!(sources[1].column.as_deref(), Some("t"));
         assert_eq!(sources[1].kind, ColumnKind::Text);

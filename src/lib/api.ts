@@ -115,6 +115,7 @@ import type {
   SlowlogPage,
   SqliteBackupReport,
   SqliteDatabaseInfo,
+  SqliteEditInfo,
   SqliteTableDetails,
   SqlTemplate,
   SshTunnel,
@@ -760,6 +761,35 @@ export const api = {
     invoke<void>("sqlite_drop_table", { id, table }),
   sqliteRenameTable: (id: string, table: string, newName: string) =>
     invoke<void>("sqlite_rename_table", { id, table, newName }),
+  // SQLite result tools
+  /** The row key and both directions of foreign keys of a SQLite table, for the grid menu. */
+  sqliteTableKeys: (id: string, table: string) =>
+    invoke<TableKeys>("sqlite_table_keys", { id, table }),
+  /**
+   * INSERT/UPDATE/DELETE statements for result rows, with SQLite literals. `table` is the
+   * result's one origin table, else null (INSERT then uses a placeholder table name; UPDATE and
+   * DELETE reject).
+   */
+  sqliteRowSql: (
+    id: string,
+    statement: RowStatement,
+    table: string | null,
+    columns: RowColumn[],
+    rows: unknown[][],
+  ) =>
+    invoke<string>("sqlite_row_sql", { id, statement, table, columns, rows }),
+  /** `SELECT * FROM "table" WHERE … LIMIT n;` for filters and foreign key lookups. */
+  sqliteWhereSql: (table: string, conditions: Condition[], limit: number) =>
+    invoke<string>("sqlite_where_sql", { table, conditions, limit }),
+  /** Whether the result of `query` can be edited as `table`, and what its columns allow. */
+  sqliteEditInfo: (id: string, table: string, query: string) =>
+    invoke<SqliteEditInfo>("sqlite_edit_info", { id, table, query }),
+  /** The UPDATE/DELETE statements `sqliteApplyEdits` runs, as text to review. Needs no connection. */
+  sqliteEditPreview: (table: string, edits: MysqlRowEdit[]) =>
+    invoke<string>("sqlite_edit_preview", { table, edits }),
+  /** Applies edits of a result grid in one transaction; rejects, changing nothing, naming the failed row. */
+  sqliteApplyEdits: (id: string, table: string, edits: MysqlRowEdit[]) =>
+    invoke<MysqlEditReport>("sqlite_apply_edits", { id, table, edits }),
 
   // MySQL tools
 

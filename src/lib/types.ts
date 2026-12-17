@@ -2056,3 +2056,22 @@ export interface SqliteTableDetails {
   /** The stored CREATE text, then the indexes and triggers of the table. */
   ddl: string;
 }
+
+// --- SQLite result tools ---
+
+/** Why a SQLite result cannot be edited: not a plain one-table SELECT, not a table of the file (gone, temporary or attached), or read through a view. */
+export type SqliteReadOnly = "query" | "missing" | "view";
+
+/** What editing a result as one SQLite table needs from the schema. */
+export interface SqliteEditInfo {
+  /** Null: the result can be edited. */
+  readOnly: SqliteReadOnly | null;
+  /** The columns that find a row again: the primary key, else `rowid`. */
+  key: string[];
+  /** `key` is the rowid: the table has no primary key. */
+  rowid: boolean;
+  /** Columns that accept NULL. */
+  nullable: string[];
+  /** Generated columns: no value can be written to them. */
+  locked: string[];
+}

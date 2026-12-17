@@ -7,7 +7,7 @@ export const en = {
     "{name} is a materialized view: its rows cannot be edited",
   "pgresults.foreign": "{name} is a foreign table: its rows cannot be edited",
   "pgresults.ambiguousColumn":
-    "{column} is in the result twice, and PostgreSQL does not say which use of the table each is (a self join?)",
+    "{column} is in the result twice, and the database does not say which use of the table each is (a self join?)",
 } as const;
 
 export const ko: Record<keyof typeof en, string> = {
@@ -17,5 +17,5 @@ export const ko: Record<keyof typeof en, string> = {
   "pgresults.matview": "구체화된 뷰({name})는 편집할 수 없습니다",
   "pgresults.foreign": "외부 테이블({name})은 편집할 수 없습니다",
   "pgresults.ambiguousColumn":
-    "{column}이(가) 결과에 두 번 있는데, PostgreSQL은 각각 테이블의 어느 쓰임인지 알려 주지 않습니다(자기 JOIN인가요?)",
+    "{column}이(가) 결과에 두 번 있는데, 데이터베이스가 각각 테이블의 어느 쓰임인지 알려 주지 않습니다(자기 JOIN인가요?)",
 };
