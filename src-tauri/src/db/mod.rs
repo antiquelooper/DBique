@@ -185,7 +185,7 @@ impl Session {
         match conn.kind {
             Kind::Mysql => mysql::connect(conn, password).await.map(Self::MySql),
             Kind::Postgres => postgres::connect(conn, password).await.map(Self::Postgres),
-            Kind::Mongodb => mongo::connect(conn, password).await.map(Self::Mongo),
+            Kind::Mongodb => mongo::connect(conn, password, None).await.map(Self::Mongo),
             Kind::Redis => redis::connect(conn, password).await.map(Self::Redis),
             Kind::Sqlite => sqlite::connect(conn).await.map(Self::Sqlite),
         }
@@ -201,6 +201,13 @@ impl Session {
         let Some(ssh) = &conn.ssh else {
             return Ok((Self::connect(conn, password).await?, None));
         };
+        // The driver checks the certificate against the host it dials, and has no separate name
+        // for it: through a SOCKS proxy it dials the real host instead of the tunnel's local end.
+        if conn.kind == Kind::Mongodb && conn.tls {
+            let tunnel = Tunnel::open_socks(ssh, ssh_secret, &conn.host, conn.port).await?;
+            let client = mongo::connect(conn, password, Some(tunnel.port())).await?;
+            return Ok((Self::Mongo(client), Some(tunnel)));
+        }
         let tunnel = Tunnel::open(ssh, ssh_secret, &conn.host, conn.port).await?;
         let session = Self::connect(&tunnel.routed(conn), password).await?;
         Ok((session, Some(tunnel)))
