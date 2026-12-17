@@ -1,0 +1,512 @@
+//! SQLite table structure edits on temporary database files: the rebuild keeps rows, CHECK,
+//! STRICT, AUTOINCREMENT and its counter, generated columns, indexes, triggers, views and the
+//! foreign keys of other tables; direct changes; a failing change leaves the file as it was; a
+//! definition changed since it was read, and a read-only connection, are refused; a created table
+//! reads back as it was described. No server needed.
+
+use std::path::{Path, PathBuf};
+
+use dbique_lib::db::sqlite::Db;
+use dbique_lib::db::sqlite::tools::alter::apply::{
+    apply, create, create_preview, preview, table_def,
+};
+use dbique_lib::db::sqlite::tools::alter::{
+    ColumnDef, ColumnDefault, IndexColumn, IndexDef, TableDef, TableOptions,
+};
+use dbique_lib::error::AppError;
+use dbique_lib::store::{Connection, Kind};
+use rusqlite::types::Value as V;
+
+fn conn(file: &Path, read_only: bool) -> Connection {
+    Connection {
+        id: String::new(),
+        name: "it-sqlite-alter".into(),
+        folder_id: None,
+        kind: Kind::Sqlite,
+        host: String::new(),
+        port: 0,
+        username: None,
+        database: None,
+        tls: false,
+        tls_ca_file: None,
+        tls_skip_verify: false,
+        srv: false,
+        production: false,
+        read_only,
+        auth_database: None,
+        file: Some(file.display().to_string()),
+        ssh: None,
+    }
+}
+
+fn db(path: &Path, read_only: bool) -> Db {
+    Db::new(&conn(path, read_only)).unwrap()
+}
+
+const SCHEMA: &str = "
+    CREATE TABLE parent (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL CHECK (length(name) > 0) COLLATE NOCASE,
+      qty INTEGER DEFAULT 1,
+      doubled INTEGER GENERATED ALWAYS AS (qty * 2) VIRTUAL,
+      note TEXT,
+      UNIQUE (name, qty)
+    ) STRICT;
+    CREATE INDEX parent_qty ON parent (qty DESC) WHERE qty > 0;
+    CREATE TABLE child (id INTEGER PRIMARY KEY,
+                        parent_id INTEGER REFERENCES parent (id) ON DELETE CASCADE);
+    CREATE TABLE log (msg TEXT);
+    CREATE TRIGGER parent_ai AFTER INSERT ON parent
+      BEGIN INSERT INTO log VALUES ('added ' || new.name); END;
+    CREATE VIEW parent_notes AS SELECT id, name, note FROM parent;
+    INSERT INTO parent (name, qty, note) VALUES ('a', 1, NULL), ('b', 2, 'x'), ('c', 3, NULL);
+    DELETE FROM parent WHERE id = 3;
+    INSERT INTO child VALUES (1, 1), (2, 2);
+    DELETE FROM log;";
+
+/// A database file in `dir` that `SCHEMA` set up.
+fn create_file(dir: &Path) -> PathBuf {
+    let path = dir.join("t.db");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(SCHEMA)
+        .unwrap();
+    path
+}
+
+fn open(path: &Path) -> rusqlite::Connection {
+    let c = rusqlite::Connection::open(path).unwrap();
+    c.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+    c
+}
+
+fn rows<T: rusqlite::types::FromSql>(c: &rusqlite::Connection, sql: &str) -> Vec<Vec<T>> {
+    let mut stmt = c.prepare(sql).unwrap();
+    let n = stmt.column_count();
+    stmt.query_map([], |row| (0..n).map(|i| row.get(i)).collect())
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+fn one<T: rusqlite::types::FromSql>(c: &rusqlite::Connection, sql: &str) -> T {
+    c.query_row(sql, [], |row| row.get(0)).unwrap()
+}
+
+/// Everything the file holds that an edit could touch.
+fn snapshot(path: &Path) -> (Vec<Vec<Option<String>>>, Vec<Vec<V>>) {
+    let c = open(path);
+    (
+        rows(
+            &c,
+            "SELECT type, name, sql FROM sqlite_schema ORDER BY name",
+        ),
+        rows(&c, "SELECT * FROM parent ORDER BY id"),
+    )
+}
+
+fn column<'a>(def: &'a mut TableDef, name: &str) -> &'a mut ColumnDef {
+    def.columns.iter_mut().find(|c| c.name == name).unwrap()
+}
+
+#[tokio::test]
+async fn a_rebuild_keeps_data_constraints_counter_indexes_triggers_views_and_foreign_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = create_file(dir.path());
+    let db = db(&path, false);
+    let current = table_def(&db, "parent").await.unwrap();
+    assert!(current.options.strict);
+    assert_eq!(current.indexes[0].where_clause.as_deref(), Some("qty > 0"));
+    assert_eq!(current.triggers.len(), 1);
+    assert_eq!(
+        current.columns[3]
+            .generated
+            .as_ref()
+            .map(|g| g.expression.as_str()),
+        Some("qty * 2")
+    );
+
+    // NOT NULL with a default rebuilds; the rename runs after it.
+    let mut desired = current.clone();
+    let note = column(&mut desired, "note");
+    note.nullable = false;
+    note.default = ColumnDefault::Literal(String::new());
+    let qty = column(&mut desired, "qty");
+    qty.renamed_from = Some("qty".into());
+    qty.name = "amount".into();
+    desired.indexes[0].columns[0].name = Some("amount".into());
+
+    let review = preview(&db, "parent", current.clone(), desired.clone())
+        .await
+        .unwrap();
+    assert!(review.destructive, "NULLs get the default");
+    assert!(
+        review.sql.contains("replaces NULL in 1 rows"),
+        "{}",
+        review.sql
+    );
+    assert!(
+        review.sql.contains("PRAGMA foreign_keys = OFF;"),
+        "{}",
+        review.sql
+    );
+    assert!(
+        review.sql.contains("RENAME COLUMN \"qty\" TO \"amount\""),
+        "{}",
+        review.sql
+    );
+
+    apply(&db, "parent", current, desired).await.unwrap();
+
+    let c = open(&path);
+    let text = |s: &str| V::Text(s.into());
+    assert_eq!(
+        rows::<V>(
+            &c,
+            "SELECT id, name, amount, doubled, note FROM parent ORDER BY id"
+        ),
+        [
+            vec![
+                V::Integer(1),
+                text("a"),
+                V::Integer(1),
+                V::Integer(2),
+                text("")
+            ],
+            vec![
+                V::Integer(2),
+                text("b"),
+                V::Integer(2),
+                V::Integer(4),
+                text("x")
+            ],
+        ]
+    );
+    // AUTOINCREMENT goes on from where it was, not from the largest id copied.
+    assert_eq!(
+        one::<i64>(&c, "SELECT seq FROM sqlite_sequence WHERE name = 'parent'"),
+        3
+    );
+    c.execute("INSERT INTO parent (name, amount) VALUES ('d', 5)", [])
+        .unwrap();
+    assert_eq!(one::<i64>(&c, "SELECT max(id) FROM parent"), 4);
+    // The trigger came back, and still fires.
+    assert_eq!(one::<String>(&c, "SELECT msg FROM log"), "added d");
+    // CHECK, COLLATE, UNIQUE and STRICT hold.
+    assert!(
+        c.execute("INSERT INTO parent (name) VALUES ('')", [])
+            .is_err()
+    );
+    assert_eq!(
+        one::<i64>(&c, "SELECT count(*) FROM parent WHERE name = 'A'"),
+        1
+    );
+    assert!(
+        c.execute("INSERT INTO parent (name, amount) VALUES ('A', 1)", [])
+            .is_err()
+    );
+    assert!(
+        c.execute("INSERT INTO parent (name, amount) VALUES ('e', 'many')", [])
+            .is_err()
+    );
+    assert_eq!(
+        one::<i64>(&c, "SELECT strict FROM pragma_table_list('parent')"),
+        1
+    );
+    // The partial DESC index followed the rename.
+    assert_eq!(
+        one::<String>(
+            &c,
+            "SELECT sql FROM sqlite_schema WHERE name = 'parent_qty'"
+        ),
+        "CREATE INDEX parent_qty ON parent (\"amount\" DESC) WHERE \"amount\" > 0"
+    );
+    // The view reads the new table, and the other table's foreign key still points at it.
+    assert_eq!(one::<i64>(&c, "SELECT count(*) FROM parent_notes"), 3);
+    assert!(rows::<String>(&c, "PRAGMA foreign_key_check").is_empty());
+    assert_eq!(
+        one::<String>(&c, "SELECT sql FROM sqlite_schema WHERE name = 'child'"),
+        "CREATE TABLE child (id INTEGER PRIMARY KEY,\n                        \
+         parent_id INTEGER REFERENCES parent (id) ON DELETE CASCADE)"
+    );
+    c.execute("DELETE FROM parent WHERE id = 1", []).unwrap();
+    assert_eq!(one::<i64>(&c, "SELECT count(*) FROM child"), 1);
+    assert_eq!(one::<String>(&c, "PRAGMA integrity_check"), "ok");
+    // Nothing of the rebuild is left behind, and the edit reads back as made.
+    assert_eq!(
+        one::<i64>(
+            &c,
+            "SELECT count(*) FROM sqlite_schema WHERE name LIKE '%dbique%'"
+        ),
+        0
+    );
+    let after = table_def(&db, "parent").await.unwrap();
+    assert!(
+        after.sql.contains("note TEXT NOT NULL DEFAULT ''"),
+        "{}",
+        after.sql
+    );
+    assert!(
+        after.sql.contains("UNIQUE (name, \"amount\")"),
+        "{}",
+        after.sql
+    );
+    assert!(
+        after.sql.contains("AS (\"amount\" * 2) VIRTUAL"),
+        "{}",
+        after.sql
+    );
+}
+
+#[tokio::test]
+async fn direct_changes_run_as_they_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = create_file(dir.path());
+    let db = db(&path, false);
+    let current = table_def(&db, "parent").await.unwrap();
+    let mut desired = current.clone();
+    let name = column(&mut desired, "note");
+    name.renamed_from = Some("note".into());
+    name.name = "remark".into();
+    desired.columns.push(ColumnDef {
+        name: "score".into(),
+        renamed_from: None,
+        column_type: "REAL".into(),
+        nullable: false,
+        default: ColumnDefault::Expr("0.5".into()),
+        generated: None,
+    });
+    desired.indexes.push(IndexDef {
+        name: "parent_score".into(),
+        unique: false,
+        columns: vec![IndexColumn {
+            name: Some("score".into()),
+            desc: false,
+        }],
+        where_clause: None,
+        sql: None,
+    });
+    let review = preview(&db, "parent", current.clone(), desired.clone())
+        .await
+        .unwrap();
+    assert!(!review.destructive);
+    assert!(!review.sql.contains("CREATE TABLE"), "{}", review.sql);
+    apply(&db, "parent", current, desired).await.unwrap();
+
+    let c = open(&path);
+    // The view followed the rename.
+    assert_eq!(
+        rows::<V>(&c, "SELECT id, remark FROM parent_notes ORDER BY id"),
+        [
+            vec![V::Integer(1), V::Null],
+            vec![V::Integer(2), V::Text("x".into())]
+        ]
+    );
+    assert_eq!(one::<f64>(&c, "SELECT sum(score) FROM parent"), 1.0);
+    assert_eq!(
+        one::<i64>(
+            &c,
+            "SELECT count(*) FROM pragma_index_list('parent') WHERE name = 'parent_score'"
+        ),
+        1
+    );
+    // Dropping a plain column is DROP COLUMN.
+    let current = table_def(&db, "parent").await.unwrap();
+    let mut desired = current.clone();
+    desired.columns.retain(|c| c.name != "score");
+    desired.indexes.retain(|i| i.name != "parent_score");
+    let review = preview(&db, "parent", current.clone(), desired.clone())
+        .await
+        .unwrap();
+    assert!(review.destructive);
+    assert!(
+        review.sql.contains("DROP COLUMN \"score\""),
+        "{}",
+        review.sql
+    );
+    apply(&db, "parent", current, desired).await.unwrap();
+    assert_eq!(
+        one::<i64>(
+            &open(&path),
+            "SELECT count(*) FROM pragma_table_info('parent') WHERE name = 'score'"
+        ),
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_failing_change_leaves_the_file_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = create_file(dir.path());
+    let db = db(&path, false);
+    let before = std::fs::read(&path).unwrap();
+    let current = table_def(&db, "parent").await.unwrap();
+
+    // NOT NULL on a column holding NULLs, with no default: the copy fails half way.
+    let mut desired = current.clone();
+    column(&mut desired, "note").nullable = false;
+    let review = preview(&db, "parent", current.clone(), desired.clone())
+        .await
+        .unwrap();
+    assert!(review.destructive);
+    assert!(review.sql.contains("1 rows hold NULL"), "{}", review.sql);
+    let Err(AppError::Query(message)) = apply(&db, "parent", current.clone(), desired).await else {
+        panic!("the copy must fail");
+    };
+    assert!(message.contains("NOT NULL"), "{message}");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    // Dropping a column a view reads: the rebuild would leave the view broken.
+    let mut desired = current.clone();
+    desired.columns.retain(|c| c.name != "note");
+    column(&mut desired, "qty").column_type = "INT".into();
+    let Err(AppError::Invalid(message)) = apply(&db, "parent", current, desired).await else {
+        panic!("a broken view must refuse the change");
+    };
+    assert!(message.contains("parent_notes"), "{message}");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[tokio::test]
+async fn a_table_changed_since_it_was_read_and_a_read_only_connection_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = create_file(dir.path());
+    let current = table_def(&db(&path, false), "parent").await.unwrap();
+    let mut desired = current.clone();
+    column(&mut desired, "qty").column_type = "INT".into();
+
+    let read_only = db(&path, true);
+    let snap = snapshot(&path);
+    assert!(
+        apply(&read_only, "parent", current.clone(), desired.clone())
+            .await
+            .is_err()
+    );
+    let fresh = TableDef {
+        columns: vec![ColumnDef {
+            name: "a".into(),
+            renamed_from: None,
+            column_type: "TEXT".into(),
+            nullable: true,
+            default: ColumnDefault::Absent,
+            generated: None,
+        }],
+        primary_key: Vec::new(),
+        indexes: Vec::new(),
+        options: TableOptions::default(),
+        sql: String::new(),
+        triggers: Vec::new(),
+    };
+    let Err(AppError::Query(message)) = create(&read_only, "fresh", fresh).await else {
+        panic!("a read-only file must refuse CREATE TABLE");
+    };
+    assert!(message.contains("readonly"), "{message}");
+    assert_eq!(snapshot(&path), snap);
+
+    // Someone else adds a CHECK meanwhile.
+    open(&path)
+        .execute_batch("ALTER TABLE parent ADD COLUMN extra TEXT CHECK (extra <> '')")
+        .unwrap();
+    let snap = snapshot(&path);
+    let db = db(&path, false);
+    for result in [
+        preview(&db, "parent", current.clone(), desired.clone())
+            .await
+            .map(drop),
+        apply(&db, "parent", current, desired).await,
+    ] {
+        let Err(AppError::Invalid(message)) = result else {
+            panic!("a stale definition must be refused");
+        };
+        assert!(message.contains("changed by someone else"), "{message}");
+    }
+    assert_eq!(snapshot(&path), snap);
+}
+
+#[tokio::test]
+async fn a_created_table_reads_back_as_described() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new.db");
+    std::fs::File::create(&path).unwrap();
+    let db = db(&path, false);
+    let column =
+        |name: &str, column_type: &str, nullable: bool, default: ColumnDefault| ColumnDef {
+            name: name.into(),
+            renamed_from: None,
+            column_type: column_type.into(),
+            nullable,
+            default,
+            generated: None,
+        };
+    let def = TableDef {
+        columns: vec![
+            column("id", "INTEGER", false, ColumnDefault::Absent),
+            column("name", "TEXT", false, ColumnDefault::Literal("it's".into())),
+            column("score", "REAL", true, ColumnDefault::Expr("0".into())),
+            column(
+                "at",
+                "TEXT",
+                true,
+                ColumnDefault::Expr("CURRENT_TIMESTAMP".into()),
+            ),
+            // SQLite reports a parenthesized default without its parentheses.
+            column(
+                "odd \"one\"",
+                "ANY",
+                true,
+                ColumnDefault::Expr("1 + 2".into()),
+            ),
+        ],
+        primary_key: vec!["id".into()],
+        indexes: vec![IndexDef {
+            name: "by name".into(),
+            unique: true,
+            columns: vec![
+                IndexColumn {
+                    name: Some("name".into()),
+                    desc: true,
+                },
+                IndexColumn {
+                    name: Some("score".into()),
+                    desc: false,
+                },
+            ],
+            where_clause: None,
+            sql: None,
+        }],
+        options: TableOptions {
+            strict: true,
+            without_rowid: true,
+        },
+        sql: String::new(),
+        triggers: Vec::new(),
+    };
+    let sql = create_preview("new table", &def).unwrap();
+    assert!(
+        sql.ends_with("ON \"new table\" (\"name\" DESC, \"score\");"),
+        "{sql}"
+    );
+    create(&db, "new table", def.clone()).await.unwrap();
+
+    let read = table_def(&db, "new table").await.unwrap();
+    assert_eq!(read.columns, def.columns);
+    assert_eq!(read.primary_key, def.primary_key);
+    assert_eq!(read.options, def.options);
+    let indexes: Vec<IndexDef> = read
+        .indexes
+        .into_iter()
+        .map(|i| IndexDef { sql: None, ..i })
+        .collect();
+    assert_eq!(indexes, def.indexes);
+    // Editing it as read changes nothing.
+    let unchanged = preview(&db, "new table", read_back(&db).await, read_back(&db).await)
+        .await
+        .unwrap();
+    assert!(unchanged.sql.is_empty());
+    // A second table of the same name is SQLite's error.
+    assert!(create(&db, "new table", def).await.is_err());
+}
+
+async fn read_back(db: &Db) -> TableDef {
+    table_def(db, "new table").await.unwrap()
+}

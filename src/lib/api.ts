@@ -116,6 +116,7 @@ import type {
   SqliteBackupReport,
   SqliteDatabaseInfo,
   SqliteEditInfo,
+  SqliteTableDef,
   SqliteTableDetails,
   SqlTemplate,
   SshTunnel,
@@ -761,6 +762,35 @@ export const api = {
     invoke<void>("sqlite_drop_table", { id, table }),
   sqliteRenameTable: (id: string, table: string, newName: string) =>
     invoke<void>("sqlite_rename_table", { id, table, newName }),
+  /** The table's structure for the edit mode of Table info, with the stored SQL a rebuild needs. */
+  sqliteTableDef: (id: string, table: string) =>
+    invoke<SqliteTableDef>("sqlite_table_def", { id, table }),
+  /** The statements that turn `current` into `desired`, warnings as SQL comments; nothing runs. */
+  sqliteAlterPreview: (
+    id: string,
+    table: string,
+    current: SqliteTableDef,
+    desired: SqliteTableDef,
+  ) =>
+    invoke<MysqlAlterPreview>("sqlite_alter_preview", {
+      id,
+      table,
+      current,
+      desired,
+    }),
+  /** Runs them in one transaction; refused if the table changed since `current` was read. Confirm with the user first. */
+  sqliteAlterApply: (
+    id: string,
+    table: string,
+    current: SqliteTableDef,
+    desired: SqliteTableDef,
+  ) => invoke<void>("sqlite_alter_apply", { id, table, current, desired }),
+  /** The CREATE TABLE and CREATE INDEX statements of a new table; nothing runs. */
+  sqliteCreateTablePreview: (id: string, table: string, def: SqliteTableDef) =>
+    invoke<string>("sqlite_create_table_preview", { id, table, def }),
+  /** Creates the table. Confirm with the user first. */
+  sqliteCreateTable: (id: string, table: string, def: SqliteTableDef) =>
+    invoke<void>("sqlite_create_table", { id, table, def }),
   // SQLite result tools
   /** The row key and both directions of foreign keys of a SQLite table, for the grid menu. */
   sqliteTableKeys: (id: string, table: string) =>

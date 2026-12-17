@@ -74,7 +74,7 @@ fn stored(value: &Value, kind: ColumnKind) -> Sql {
 }
 
 /// A string literal: `''` inside, a backslash is itself.
-fn quote_str(s: &str) -> String {
+pub(super) fn quote_str(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
