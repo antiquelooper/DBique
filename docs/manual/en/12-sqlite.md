@@ -153,7 +153,7 @@ Right-click `main` or an attached database and choose **Compare with…**. Pick 
 - Adding a column at the end and dropping a column use SQLite's `ALTER TABLE`; any other table change rebuilds the table the way [Editing the table structure](#editing-the-table-structure) does, with A's definition for the ticked items and B's for the rest. B's rows, indexes, triggers, and `AUTOINCREMENT` counter stay. Changed views and triggers are dropped and created again from A.
 - Apply is one transaction on B: if anything fails, nothing changes. If B changed since the comparison, the apply is refused and you compare again. A sync after which a view no longer reads, or more rows lack their parent row, is refused too.
 - Applied to an attached database, every statement names that database, so `main` does not change.
-- A Read-only B cannot be synced; a Production B asks you to type its name, then confirm once more. **Open in query tab** and **Copy SQL** run nothing.
+- A Read-only B cannot be synced; a Production B, or a sync that deletes something, needs its name typed (the connection name for `main`, the database name for an attached one). **Open in query tab** and **Copy SQL** run nothing.
 - Not synced: row data and virtual tables. A table whose definition cannot be read on either side is left out on both, with a note.
 
 ## Result editing and the grid menu
