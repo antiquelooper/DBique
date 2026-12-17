@@ -5,17 +5,18 @@ use rusqlite::{Connection, OptionalExtension};
 
 use super::{
     ColumnDef, ColumnDefault, Generated, IndexColumn, IndexDef, TableDef, TableOptions,
-    create_statements, diff, invalid, parse, script,
+    create_statements, diff, invalid, parse, prefix, script,
 };
 pub use crate::db::mysql::tools::alter::apply::AlterPreview;
 use crate::db::postgres::quote_ident;
-use crate::db::sqlite::{Db, exec, query_error};
+use crate::db::sqlite::{Db, exec, query_error, quote_schema};
 use crate::error::Result;
 
-/// The table as the editor works on it, with the stored SQL a rebuild needs.
-pub async fn table_def(db: &Db, table: &str) -> Result<TableDef> {
-    let table = table.to_string();
-    db.with(move |c| load(c, &table)).await
+/// The table of `schema` (`main` or an attached database) as the editor works on it, with the
+/// stored SQL a rebuild needs.
+pub async fn table_def(db: &Db, schema: &str, table: &str) -> Result<TableDef> {
+    let (schema, table) = (schema.to_string(), table.to_string());
+    db.with(move |c| load(c, &schema, &table)).await
 }
 
 /// A default as `table_info` reports it: the text after `DEFAULT`.
@@ -34,11 +35,12 @@ fn read_default(text: Option<String>) -> ColumnDefault {
     }
 }
 
-pub(crate) fn load(c: &Connection, table: &str) -> Result<TableDef> {
+pub(crate) fn load(c: &Connection, schema: &str, table: &str) -> Result<TableDef> {
+    let stored = format!("{}.sqlite_schema", quote_schema(schema));
     let (kind, without_rowid, strict) = c
         .query_row(
-            "SELECT type, wr, strict FROM pragma_table_list(?1) WHERE schema = 'main'",
-            [table],
+            "SELECT type, wr, strict FROM pragma_table_list(?1) WHERE schema = ?2 COLLATE NOCASE",
+            [table, schema],
             |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()
@@ -51,7 +53,7 @@ pub(crate) fn load(c: &Connection, table: &str) -> Result<TableDef> {
     }
     let sql: String = c
         .query_row(
-            "SELECT sql FROM main.sqlite_schema WHERE type = 'table' AND name = ?1 COLLATE NOCASE",
+            &format!("SELECT sql FROM {stored} WHERE type = 'table' AND name = ?1 COLLATE NOCASE"),
             [table],
             |row| row.get(0),
         )
@@ -61,11 +63,11 @@ pub(crate) fn load(c: &Connection, table: &str) -> Result<TableDef> {
     let mut stmt = c
         .prepare(
             "SELECT name, type, \"notnull\", dflt_value, pk, hidden \
-             FROM pragma_table_xinfo(?1, 'main') ORDER BY cid",
+             FROM pragma_table_xinfo(?1, ?2) ORDER BY cid",
         )
         .map_err(query_error)?;
     let rows = stmt
-        .query_map([table], |row| {
+        .query_map([table, schema], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -102,15 +104,15 @@ pub(crate) fn load(c: &Connection, table: &str) -> Result<TableDef> {
     key.sort();
 
     let mut stmt = c
-        .prepare(
+        .prepare(&format!(
             "SELECT il.name, il.\"unique\", il.partial, s.sql \
-             FROM pragma_index_list(?1, 'main') il \
-             JOIN main.sqlite_schema s ON s.type = 'index' AND s.name = il.name \
-             WHERE il.origin = 'c' ORDER BY il.name",
-        )
+             FROM pragma_index_list(?1, ?2) il \
+             JOIN {stored} s ON s.type = 'index' AND s.name = il.name \
+             WHERE il.origin = 'c' ORDER BY il.name"
+        ))
         .map_err(query_error)?;
     let found = stmt
-        .query_map([table], |row| {
+        .query_map([table, schema], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, bool>(1)?,
@@ -121,14 +123,12 @@ pub(crate) fn load(c: &Connection, table: &str) -> Result<TableDef> {
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
         .map_err(query_error)?;
     let mut parts = c
-        .prepare(
-            "SELECT name, \"desc\" FROM pragma_index_xinfo(?1, 'main') WHERE key ORDER BY seqno",
-        )
+        .prepare("SELECT name, \"desc\" FROM pragma_index_xinfo(?1, ?2) WHERE key ORDER BY seqno")
         .map_err(query_error)?;
     let mut indexes = Vec::with_capacity(found.len());
     for (name, unique, partial, sql) in found {
         let columns = parts
-            .query_map([&name], |row| {
+            .query_map([name.as_str(), schema], |row| {
                 Ok(IndexColumn {
                     name: row.get(0)?,
                     desc: row.get(1)?,
@@ -150,10 +150,10 @@ pub(crate) fn load(c: &Connection, table: &str) -> Result<TableDef> {
     }
 
     let mut stmt = c
-        .prepare(
-            "SELECT sql FROM main.sqlite_schema \
-             WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE ORDER BY rowid",
-        )
+        .prepare(&format!(
+            "SELECT sql FROM {stored} \
+             WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE ORDER BY rowid"
+        ))
         .map_err(query_error)?;
     let triggers = stmt
         .query_map([table], |row| row.get(0))
@@ -175,8 +175,8 @@ pub(crate) fn load(c: &Connection, table: &str) -> Result<TableDef> {
 
 /// Refuses a change planned on a definition someone has changed since: the plan would rebuild
 /// the table from text that is no longer there.
-fn refuse_stale(c: &Connection, table: &str, current: &TableDef) -> Result<()> {
-    if load(c, table)? != *current {
+fn refuse_stale(c: &Connection, schema: &str, table: &str, current: &TableDef) -> Result<()> {
+    if load(c, schema, table)? != *current {
         return Err(invalid(
             "The table was changed by someone else after it was loaded. \
              Refresh the panel and make the changes again.",
@@ -185,10 +185,13 @@ fn refuse_stale(c: &Connection, table: &str, current: &TableDef) -> Result<()> {
     Ok(())
 }
 
-/// A name for the rebuild's new table that nothing in the file has.
-fn temp_name(c: &Connection) -> Result<String> {
+/// A name for the rebuild's new table that nothing in the database has.
+fn temp_name(c: &Connection, schema: &str) -> Result<String> {
     let mut stmt = c
-        .prepare("SELECT 1 FROM main.sqlite_schema WHERE name = ?1 COLLATE NOCASE")
+        .prepare(&format!(
+            "SELECT 1 FROM {}.sqlite_schema WHERE name = ?1 COLLATE NOCASE",
+            quote_schema(schema)
+        ))
         .map_err(query_error)?;
     let mut n = 1u64;
     loop {
@@ -209,15 +212,16 @@ fn foreign_keys(c: &Connection) -> Result<bool> {
 /// become NOT NULL.
 pub async fn preview(
     db: &Db,
+    schema: &str,
     table: &str,
     current: TableDef,
     desired: TableDef,
 ) -> Result<AlterPreview> {
-    let name = table.to_string();
+    let (within, name) = (schema.to_string(), table.to_string());
     let (plan, foreign_keys) = db
         .with(move |c| {
-            refuse_stale(c, &name, &current)?;
-            let plan = diff(&name, &current, &desired, &temp_name(c)?)?;
+            refuse_stale(c, &within, &name, &current)?;
+            let plan = diff(&within, &name, &current, &desired, &temp_name(c, &within)?)?;
             Ok((plan, foreign_keys(c)?))
         })
         .await?;
@@ -233,7 +237,8 @@ pub async fn preview(
         let nulls = exec::count_rows(
             db,
             &format!(
-                "SELECT 1 FROM {} WHERE {} IS NULL",
+                "SELECT 1 FROM {}{} WHERE {} IS NULL",
+                prefix(schema),
                 quote_ident(table),
                 quote_ident(column)
             ),
@@ -258,15 +263,19 @@ pub async fn preview(
         }
     }
     Ok(AlterPreview {
-        sql: script(&warnings, &plan.script(foreign_keys)),
+        sql: script(&warnings, &plan.script(schema, foreign_keys)),
         destructive,
     })
 }
 
-/// Views that read fine now, by name: a rebuild must leave them that way.
-fn working_views(c: &Connection) -> Result<Vec<String>> {
+/// Views of `schema` that read fine now, by name: a rebuild must leave them that way. Only views
+/// of the table's own database can name it.
+fn working_views(c: &Connection, schema: &str) -> Result<Vec<String>> {
     let mut stmt = c
-        .prepare("SELECT name FROM main.sqlite_schema WHERE type = 'view'")
+        .prepare(&format!(
+            "SELECT name FROM {}.sqlite_schema WHERE type = 'view'",
+            quote_schema(schema)
+        ))
         .map_err(query_error)?;
     let names = stmt
         .query_map([], |row| row.get::<_, String>(0))
@@ -274,20 +283,28 @@ fn working_views(c: &Connection) -> Result<Vec<String>> {
         .map_err(query_error)?;
     Ok(names
         .into_iter()
-        .filter(|v| view_reads(c, v).is_ok())
+        .filter(|v| view_reads(c, schema, v).is_ok())
         .collect())
 }
 
 /// Preparing a SELECT over a view resolves every table and column it names.
-fn view_reads(c: &Connection, view: &str) -> rusqlite::Result<()> {
-    c.prepare(&format!("SELECT * FROM main.{} LIMIT 0", quote_ident(view)))
-        .map(drop)
+fn view_reads(c: &Connection, schema: &str, view: &str) -> rusqlite::Result<()> {
+    c.prepare(&format!(
+        "SELECT * FROM {}.{} LIMIT 0",
+        quote_schema(schema),
+        quote_ident(view)
+    ))
+    .map(drop)
 }
 
-fn broken_foreign_keys(c: &Connection) -> Result<i64> {
-    c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
-        row.get(0)
-    })
+/// Rows of `schema` whose parent row is missing.
+fn broken_foreign_keys(c: &Connection, schema: &str) -> Result<i64> {
+    c.query_row(
+        // A NULL table checks them all; `WHERE schema = ?` would not pick the database.
+        "SELECT count(*) FROM pragma_foreign_key_check(NULL, ?1)",
+        [schema],
+        |row| row.get(0),
+    )
     .map_err(query_error)
 }
 
@@ -295,10 +312,16 @@ fn broken_foreign_keys(c: &Connection) -> Result<i64> {
 /// again inside the transaction, and a change by someone else since `current` was read refuses
 /// it. A rebuild runs with foreign keys off, as SQLite prescribes, and must not leave more rows
 /// with a missing parent, or a view that no longer reads.
-pub async fn apply(db: &Db, table: &str, current: TableDef, desired: TableDef) -> Result<()> {
-    let table = table.to_string();
+pub async fn apply(
+    db: &Db,
+    schema: &str,
+    table: &str,
+    current: TableDef,
+    desired: TableDef,
+) -> Result<()> {
+    let (schema, table) = (schema.to_string(), table.to_string());
     db.with(move |c| {
-        let plan = diff(&table, &current, &desired, &temp_name(c)?)?;
+        let plan = diff(&schema, &table, &current, &desired, &temp_name(c, &schema)?)?;
         if plan.statements.is_empty() {
             return Err(invalid("There are no changes to apply"));
         }
@@ -309,9 +332,9 @@ pub async fn apply(db: &Db, table: &str, current: TableDef, desired: TableDef) -
         }
         c.execute_batch("BEGIN IMMEDIATE").map_err(query_error)?;
         let done = (|| {
-            refuse_stale(c, &table, &current)?;
+            refuse_stale(c, &schema, &table, &current)?;
             let (views, broken) = if plan.rebuild {
-                (working_views(c)?, broken_foreign_keys(c)?)
+                (working_views(c, &schema)?, broken_foreign_keys(c, &schema)?)
             } else {
                 (Vec::new(), 0)
             };
@@ -319,7 +342,7 @@ pub async fn apply(db: &Db, table: &str, current: TableDef, desired: TableDef) -
                 c.execute_batch(statement).map_err(query_error)?;
             }
             if plan.rebuild {
-                let now = broken_foreign_keys(c)?;
+                let now = broken_foreign_keys(c, &schema)?;
                 if now > broken {
                     return Err(invalid(format!(
                         "PRAGMA foreign_key_check finds {} more rows whose parent row is missing; \
@@ -328,7 +351,7 @@ pub async fn apply(db: &Db, table: &str, current: TableDef, desired: TableDef) -
                     )));
                 }
                 for view in &views {
-                    view_reads(c, view).map_err(|e| {
+                    view_reads(c, &schema, view).map_err(|e| {
                         invalid(format!(
                             "View {view} would no longer read ({}); nothing was changed.",
                             query_error(e)
@@ -349,15 +372,15 @@ pub async fn apply(db: &Db, table: &str, current: TableDef, desired: TableDef) -
     .await
 }
 
-/// The review of a new table: its `CREATE TABLE` and `CREATE INDEX` statements.
-pub fn create_preview(table: &str, def: &TableDef) -> Result<String> {
-    Ok(create_statements(table, def)?.join("\n\n"))
+/// The review of a new table of `schema`: its `CREATE TABLE` and `CREATE INDEX` statements.
+pub fn create_preview(schema: &str, table: &str, def: &TableDef) -> Result<String> {
+    Ok(create_statements(schema, table, def)?.join("\n\n"))
 }
 
-/// Creates the table and its indexes in one transaction. An existing table of that name is
-/// SQLite's error.
-pub async fn create(db: &Db, table: &str, def: TableDef) -> Result<()> {
-    let statements = create_statements(table, &def)?;
+/// Creates the table and its indexes in `schema`, in one transaction. An existing table of that
+/// name is SQLite's error.
+pub async fn create(db: &Db, schema: &str, table: &str, def: TableDef) -> Result<()> {
+    let statements = create_statements(schema, table, &def)?;
     db.with(move |c| {
         let tx = c.unchecked_transaction().map_err(query_error)?;
         for statement in &statements {

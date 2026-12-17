@@ -337,6 +337,21 @@ pub(crate) fn create_table(sql: &str) -> Result<CreateTable> {
     })
 }
 
+/// Where the name of the object a stored `CREATE [UNIQUE] INDEX` or `CREATE TRIGGER` makes
+/// starts, after `IF NOT EXISTS`.
+pub(crate) fn created_name(sql: &str) -> Option<usize> {
+    let t = tokens(sql);
+    let mut at = 1 + usize::from(t.get(1)?.is("unique"));
+    if !(t.get(at)?.is("index") || t.get(at)?.is("trigger")) {
+        return None;
+    }
+    at += 1;
+    if t.get(at)?.is("if") && t.get(at + 1)?.is("not") && t.get(at + 2)?.is("exists") {
+        at += 3;
+    }
+    Some(t.get(at)?.span.start)
+}
+
 /// The `WHERE` of a stored `CREATE INDEX` text, without the keyword: the partial index's
 /// condition.
 pub(crate) fn index_where(sql: &str) -> Option<String> {
@@ -354,6 +369,25 @@ mod tests {
 
     fn text<'a>(sql: &'a str, r: &Range<usize>) -> &'a str {
         &sql[r.clone()]
+    }
+
+    #[test]
+    fn finds_the_name_a_stored_create_makes() {
+        fn at(sql: &str) -> Option<&str> {
+            created_name(sql).map(|i| &sql[i..])
+        }
+        assert_eq!(at("CREATE INDEX i ON t (x)"), Some("i ON t (x)"));
+        assert_eq!(
+            at("CREATE UNIQUE INDEX IF NOT EXISTS \"u i\" ON t (x)"),
+            Some("\"u i\" ON t (x)")
+        );
+        // `if` alone is a name.
+        assert_eq!(at("CREATE INDEX if ON t (x)"), Some("if ON t (x)"));
+        assert_eq!(
+            at("CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END"),
+            Some("tr AFTER INSERT ON t BEGIN SELECT 1; END")
+        );
+        assert_eq!(at("CREATE TABLE t (x)"), None);
     }
 
     #[test]

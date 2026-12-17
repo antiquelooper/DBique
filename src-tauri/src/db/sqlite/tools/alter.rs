@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use super::edit::quote_str;
 pub use crate::db::mysql::tools::alter::{ColumnDefault, Generated};
 use crate::db::postgres::quote_ident;
+use crate::db::sqlite::{MAIN, quote_schema};
 use crate::error::{AppError, Result};
 
 // --- Model ---
@@ -329,8 +330,19 @@ fn quoted_list(names: &[&str]) -> String {
         .join(", ")
 }
 
-/// `CREATE [UNIQUE] INDEX` for an index the editor made: named columns only, no `WHERE`.
-fn index_sql(table: &str, i: &IndexDef) -> Result<String> {
+/// What goes before a name of `schema` in a statement: nothing for `main`, as before files could
+/// be attached, else `"schema".`, since a bare name is looked up in every database.
+pub(crate) fn prefix(schema: &str) -> String {
+    if schema.eq_ignore_ascii_case(MAIN) {
+        String::new()
+    } else {
+        format!("{}.", quote_schema(schema))
+    }
+}
+
+/// `CREATE [UNIQUE] INDEX` for an index the editor made: named columns only, no `WHERE`. The
+/// index goes in the table's database, `prefix`; its `ON` table takes none.
+fn index_sql(prefix: &str, table: &str, i: &IndexDef) -> Result<String> {
     if i.where_clause.is_some() {
         return Err(invalid(format!(
             "Index {}: a partial index can only be kept or dropped here",
@@ -355,7 +367,7 @@ fn index_sql(table: &str, i: &IndexDef) -> Result<String> {
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(format!(
-        "CREATE {}INDEX {} ON {} ({});",
+        "CREATE {}INDEX {prefix}{} ON {} ({});",
         if i.unique { "UNIQUE " } else { "" },
         quote_ident(&i.name),
         quote_ident(table),
@@ -431,9 +443,9 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// Every statement `apply` runs, the transaction and the foreign key switch included, for
-    /// the review. `foreign_keys`: enforcement is on in the connection.
-    pub fn script(&self, foreign_keys: bool) -> Vec<String> {
+    /// Every statement `apply` runs on a table of `schema`, the transaction and the foreign key
+    /// switch included, for the review. `foreign_keys`: enforcement is on in the connection.
+    pub fn script(&self, schema: &str, foreign_keys: bool) -> Vec<String> {
         let switch = self.rebuild && foreign_keys;
         let mut out = Vec::new();
         if switch {
@@ -442,7 +454,7 @@ impl Plan {
         out.push("BEGIN IMMEDIATE;".into());
         out.extend(self.statements.iter().cloned());
         if self.rebuild {
-            out.push("PRAGMA foreign_key_check;".into());
+            out.push(format!("PRAGMA {}foreign_key_check;", prefix(schema)));
         }
         out.push("COMMIT;".into());
         if switch {
@@ -504,12 +516,13 @@ fn spare(taken: &HashSet<String>) -> String {
         .unwrap_or_default()
 }
 
-/// `RENAME COLUMN` statements that move each column of `pending` from its first name to its
-/// second. `taken` holds the table's column names at the start. Where every target is still
+/// `RENAME COLUMN` statements on `target`, the table as statements name it, that move each column
+/// of `pending` from its first name to its second. `taken` holds the table's column names at the
+/// start. Where every target is still
 /// held, as when two columns swap names or only the case changes, a column steps aside through a
 /// spare name first.
 fn renames(
-    table: &str,
+    target: &str,
     mut pending: Vec<(String, String)>,
     mut taken: HashSet<String>,
 ) -> Vec<String> {
@@ -518,8 +531,7 @@ fn renames(
         taken.remove(&key(from));
         taken.insert(key(to));
         out.push(format!(
-            "ALTER TABLE {} RENAME COLUMN {} TO {};",
-            quote_ident(table),
+            "ALTER TABLE {target} RENAME COLUMN {} TO {};",
             quote_ident(from),
             quote_ident(to)
         ));
@@ -553,10 +565,18 @@ fn same_index(a: &IndexDef, b: &IndexDef, renamed: &HashMap<String, String>) -> 
             .all(|(x, y)| x.desc == y.desc && mapped(&x.name) == y.name.as_deref().map(key))
 }
 
-/// The statements that turn `current` (with its stored SQL) into `desired`; none when they are
-/// the same. `temp` names the new table of a rebuild and must be free.
-pub fn diff(table: &str, current: &TableDef, desired: &TableDef, temp: &str) -> Result<Plan> {
+/// The statements that turn `current` (with its stored SQL), a table of `schema`, into `desired`;
+/// none when they are the same. `temp` names the new table of a rebuild and must be free.
+pub fn diff(
+    schema: &str,
+    table: &str,
+    current: &TableDef,
+    desired: &TableDef,
+    temp: &str,
+) -> Result<Plan> {
     check(desired)?;
+    let schema = prefix(schema);
+    let target = format!("{schema}{}", quote_ident(table));
     if desired.options != current.options {
         return Err(invalid(
             "STRICT and WITHOUT ROWID are set when a table is created and cannot change here",
@@ -699,13 +719,12 @@ pub fn diff(table: &str, current: &TableDef, desired: &TableDef, temp: &str) -> 
         for i in &current.indexes {
             if !kept_index(i) {
                 plan.statements
-                    .push(format!("DROP INDEX {};", quote_ident(&i.name)));
+                    .push(format!("DROP INDEX {schema}{};", quote_ident(&i.name)));
             }
         }
         for &ci in &dropped {
             plan.statements.push(format!(
-                "ALTER TABLE {} DROP COLUMN {};",
-                quote_ident(table),
+                "ALTER TABLE {target} DROP COLUMN {};",
                 quote_ident(&current.columns[ci].name)
             ));
         }
@@ -713,18 +732,17 @@ pub fn diff(table: &str, current: &TableDef, desired: &TableDef, temp: &str) -> 
             .iter()
             .map(|&ci| key(&current.columns[ci].name))
             .collect();
-        plan.statements.extend(renames(table, pending, taken));
+        plan.statements.extend(renames(&target, pending, taken));
         for (di, d) in desired.columns.iter().enumerate() {
             if origin[di].is_none() {
                 plan.statements.push(format!(
-                    "ALTER TABLE {} ADD COLUMN {};",
-                    quote_ident(table),
+                    "ALTER TABLE {target} ADD COLUMN {};",
                     column_sql(&d.name, d)?
                 ));
             }
         }
         for i in new_indexes {
-            plan.statements.push(index_sql(table, i)?);
+            plan.statements.push(index_sql(&schema, table, i)?);
         }
         return Ok(plan);
     }
@@ -837,7 +855,7 @@ pub fn diff(table: &str, current: &TableDef, desired: &TableDef, temp: &str) -> 
         }
     }
     let create = format!(
-        "CREATE TABLE {} (\n  {}\n){};",
+        "CREATE TABLE {schema}{} (\n  {}\n){};",
         quote_ident(temp),
         lines.join(",\n  "),
         sql[parsed.tail.clone()].trim_end()
@@ -868,33 +886,32 @@ pub fn diff(table: &str, current: &TableDef, desired: &TableDef, temp: &str) -> 
     }
     if !into.is_empty() {
         plan.statements.push(format!(
-            "INSERT INTO {} ({})\n  SELECT {} FROM {};",
+            "INSERT INTO {schema}{} ({})\n  SELECT {} FROM {target};",
             quote_ident(temp),
             into.join(", "),
             from.join(", "),
-            quote_ident(table)
         ));
     }
     if autoincrement {
         // The copy set the new table's counter to its largest key; the old one may be past it.
         plan.statements.push(format!(
-            "DELETE FROM sqlite_sequence WHERE name = {};",
+            "DELETE FROM {schema}sqlite_sequence WHERE name = {};",
             quote_str(temp)
         ));
         plan.statements.push(format!(
-            "INSERT INTO sqlite_sequence (name, seq)\n  SELECT {}, seq FROM sqlite_sequence WHERE name = {};",
+            "INSERT INTO {schema}sqlite_sequence (name, seq)\n  \
+             SELECT {}, seq FROM {schema}sqlite_sequence WHERE name = {};",
             quote_str(temp),
             quote_str(table)
         ));
     }
-    plan.statements
-        .push(format!("DROP TABLE {};", quote_ident(table)));
+    plan.statements.push(format!("DROP TABLE {target};"));
     // Views and triggers elsewhere name the table, which does not exist for a moment: the legacy
     // rename neither checks nor rewrites them, and they find the new table under the old name.
     plan.statements
         .push("PRAGMA legacy_alter_table = ON;".into());
     plan.statements.push(format!(
-        "ALTER TABLE {} RENAME TO {};",
+        "ALTER TABLE {schema}{} RENAME TO {};",
         quote_ident(temp),
         quote_ident(table)
     ));
@@ -906,21 +923,34 @@ pub fn diff(table: &str, current: &TableDef, desired: &TableDef, temp: &str) -> 
                 .sql
                 .as_deref()
                 .ok_or_else(|| invalid(format!("Index {} has no stored definition", i.name)))?;
-            plan.statements.push(format!("{stored};"));
+            plan.statements
+                .push(format!("{};", in_schema(stored, &schema)?));
         }
     }
     for t in &current.triggers {
-        plan.statements.push(format!("{t};"));
+        plan.statements.push(format!("{};", in_schema(t, &schema)?));
     }
-    plan.statements.extend(renames(table, pending, taken));
+    plan.statements.extend(renames(&target, pending, taken));
     for i in new_indexes {
-        plan.statements.push(index_sql(table, i)?);
+        plan.statements.push(index_sql(&schema, table, i)?);
     }
     Ok(plan)
 }
 
-/// `CREATE TABLE` for a new table with this structure, then a `CREATE INDEX` for each index.
-pub fn create_statements(table: &str, def: &TableDef) -> Result<Vec<String>> {
+/// A stored `CREATE INDEX` or `CREATE TRIGGER` that runs in the database `prefix` names: SQLite
+/// stores the text without it.
+fn in_schema(sql: &str, prefix: &str) -> Result<String> {
+    if prefix.is_empty() {
+        return Ok(sql.to_string());
+    }
+    let at = parse::created_name(sql)
+        .ok_or_else(|| invalid(format!("Cannot find the name in {sql}")))?;
+    Ok(format!("{}{prefix}{}", &sql[..at], &sql[at..]))
+}
+
+/// `CREATE TABLE` for a new table of `schema` with this structure, then a `CREATE INDEX` for each
+/// index.
+pub fn create_statements(schema: &str, table: &str, def: &TableDef) -> Result<Vec<String>> {
     check_table_name(table)?;
     check(def)?;
     if def.columns.iter().any(|c| c.renamed_from.is_some()) {
@@ -945,8 +975,9 @@ pub fn create_statements(table: &str, def: &TableDef) -> Result<Vec<String>> {
     .into_iter()
     .filter_map(|(on, word)| on.then_some(word))
     .collect();
+    let schema = prefix(schema);
     let mut out = vec![format!(
-        "CREATE TABLE {} (\n  {}\n){};",
+        "CREATE TABLE {schema}{} (\n  {}\n){};",
         quote_ident(table),
         lines.join(",\n  "),
         if options.is_empty() {
@@ -956,7 +987,7 @@ pub fn create_statements(table: &str, def: &TableDef) -> Result<Vec<String>> {
         }
     )];
     for i in &def.indexes {
-        out.push(index_sql(table, i)?);
+        out.push(index_sql(&schema, table, i)?);
     }
     Ok(out)
 }
@@ -1014,7 +1045,7 @@ mod tests {
     }
 
     fn plan(desired: &TableDef) -> Plan {
-        diff("t", &table(), desired, "_new").unwrap()
+        diff("main", "t", &table(), desired, "_new").unwrap()
     }
 
     #[test]
@@ -1056,7 +1087,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            p.script(true),
+            p.script("main", true),
             [
                 vec!["BEGIN IMMEDIATE;".to_string()],
                 p.statements.clone(),
@@ -1193,7 +1224,7 @@ mod tests {
                 "ALTER TABLE \"t\" RENAME COLUMN \"_dbique_tmp1\" TO \"b\";",
             ]
         );
-        let script = p.script(true);
+        let script = p.script("main", true);
         assert_eq!(
             script.first().map(String::as_str),
             Some("PRAGMA foreign_keys = OFF;")
@@ -1239,7 +1270,7 @@ mod tests {
             let mut d = cur.clone();
             d.columns.remove(gone);
             d.indexes.clear();
-            let p = diff("t", &cur, &d, "_new").unwrap();
+            let p = diff("main", "t", &cur, &d, "_new").unwrap();
             assert!(p.rebuild && p.destructive);
         }
         // Without such a constraint it is a plain DROP COLUMN.
@@ -1277,7 +1308,7 @@ mod tests {
         };
         let mut d = cur.clone();
         d.columns[0].nullable = false;
-        let p = diff("t", &cur, &d, "_new").unwrap();
+        let p = diff("main", "t", &cur, &d, "_new").unwrap();
         assert_eq!(
             &p.statements[..2],
             [
@@ -1289,10 +1320,10 @@ mod tests {
         );
         let mut d = cur.clone();
         d.columns[1].generated = None;
-        assert!(diff("t", &cur, &d, "_new").is_err());
+        assert!(diff("main", "t", &cur, &d, "_new").is_err());
         let mut d = cur.clone();
         d.options.strict = false;
-        assert!(diff("t", &cur, &d, "_new").is_err());
+        assert!(diff("main", "t", &cur, &d, "_new").is_err());
     }
 
     #[test]
@@ -1331,7 +1362,7 @@ mod tests {
         for (n, change) in bad.into_iter().enumerate() {
             let mut d = table();
             change(&mut d);
-            assert!(diff("t", &table(), &d, "_new").is_err(), "case {n}");
+            assert!(diff("main", "t", &table(), &d, "_new").is_err(), "case {n}");
         }
         for ok in ["DECIMAL(10, 2)", "UNSIGNED BIG INT", "varchar(255)", ""] {
             assert!(check_type(ok).is_ok(), "{ok}");
@@ -1370,19 +1401,19 @@ mod tests {
             triggers: vec![],
         };
         assert_eq!(
-            create_statements("my t", &def).unwrap(),
+            create_statements("main", "my t", &def).unwrap(),
             [
                 "CREATE TABLE \"my t\" (\n  \"id\" INTEGER NOT NULL,\n  \"name\" TEXT DEFAULT '',\n  \
                  PRIMARY KEY (\"id\")\n) STRICT, WITHOUT ROWID;",
                 "CREATE INDEX \"ix_name\" ON \"my t\" (\"name\");",
             ]
         );
-        assert!(create_statements("sqlite_x", &def).is_err());
+        assert!(create_statements("main", "sqlite_x", &def).is_err());
         let mut keyless = def.clone();
         keyless.primary_key.clear();
-        assert!(create_statements("t", &keyless).is_err());
+        assert!(create_statements("main", "t", &keyless).is_err());
         let mut renamed = def;
         renamed.columns[0].renamed_from = Some("x".into());
-        assert!(create_statements("t", &renamed).is_err());
+        assert!(create_statements("main", "t", &renamed).is_err());
     }
 }

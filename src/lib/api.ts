@@ -806,17 +806,19 @@ export const api = {
     newName: string,
   ) => invoke<void>("sqlite_rename_table", { id, schema, table, newName }),
   /** The table's structure for the edit mode of Table info, with the stored SQL a rebuild needs. */
-  sqliteTableDef: (id: string, table: string) =>
-    invoke<SqliteTableDef>("sqlite_table_def", { id, table }),
+  sqliteTableDef: (id: string, schema: string, table: string) =>
+    invoke<SqliteTableDef>("sqlite_table_def", { id, schema, table }),
   /** The statements that turn `current` into `desired`, warnings as SQL comments; nothing runs. */
   sqliteAlterPreview: (
     id: string,
+    schema: string,
     table: string,
     current: SqliteTableDef,
     desired: SqliteTableDef,
   ) =>
     invoke<MysqlAlterPreview>("sqlite_alter_preview", {
       id,
+      schema,
       table,
       current,
       desired,
@@ -824,16 +826,33 @@ export const api = {
   /** Runs them in one transaction; refused if the table changed since `current` was read. Confirm with the user first. */
   sqliteAlterApply: (
     id: string,
+    schema: string,
     table: string,
     current: SqliteTableDef,
     desired: SqliteTableDef,
-  ) => invoke<void>("sqlite_alter_apply", { id, table, current, desired }),
+  ) =>
+    invoke<void>("sqlite_alter_apply", {
+      id,
+      schema,
+      table,
+      current,
+      desired,
+    }),
   /** The CREATE TABLE and CREATE INDEX statements of a new table; nothing runs. */
-  sqliteCreateTablePreview: (id: string, table: string, def: SqliteTableDef) =>
-    invoke<string>("sqlite_create_table_preview", { id, table, def }),
+  sqliteCreateTablePreview: (
+    id: string,
+    schema: string,
+    table: string,
+    def: SqliteTableDef,
+  ) =>
+    invoke<string>("sqlite_create_table_preview", { id, schema, table, def }),
   /** Creates the table. Confirm with the user first. */
-  sqliteCreateTable: (id: string, table: string, def: SqliteTableDef) =>
-    invoke<void>("sqlite_create_table", { id, table, def }),
+  sqliteCreateTable: (
+    id: string,
+    schema: string,
+    table: string,
+    def: SqliteTableDef,
+  ) => invoke<void>("sqlite_create_table", { id, schema, table, def }),
   // SQLite result tools
   /** The row key and both directions of foreign keys of a SQLite table, for the grid menu. */
   sqliteTableKeys: (id: string, table: string) =>

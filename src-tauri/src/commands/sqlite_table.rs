@@ -103,10 +103,12 @@ pub async fn sqlite_rename_table(
 pub async fn sqlite_table_def(
     state: State<'_, AppState>,
     id: String,
+    schema: String,
     table: String,
 ) -> Result<TableDef> {
+    required(&schema, "Database")?;
     required(&table, "Table")?;
-    alter::table_def(&file(&state, &id).await?, &table).await
+    alter::table_def(&file(&state, &id).await?, &schema, &table).await
 }
 
 /// The statements that turn `current` into `desired`, with warnings; nothing runs.
@@ -114,12 +116,14 @@ pub async fn sqlite_table_def(
 pub async fn sqlite_alter_preview(
     state: State<'_, AppState>,
     id: String,
+    schema: String,
     table: String,
     current: TableDef,
     desired: TableDef,
 ) -> Result<AlterPreview> {
+    required(&schema, "Database")?;
     required(&table, "Table")?;
-    alter::preview(&file(&state, &id).await?, &table, current, desired).await
+    alter::preview(&file(&state, &id).await?, &schema, &table, current, desired).await
 }
 
 /// Runs those statements in one transaction. The frontend shows `sqlite_alter_preview` and asks
@@ -128,13 +132,15 @@ pub async fn sqlite_alter_preview(
 pub async fn sqlite_alter_apply(
     state: State<'_, AppState>,
     id: String,
+    schema: String,
     table: String,
     current: TableDef,
     desired: TableDef,
 ) -> Result<()> {
     state.writable(&id)?;
+    required(&schema, "Database")?;
     required(&table, "Table")?;
-    alter::apply(&file(&state, &id).await?, &table, current, desired).await
+    alter::apply(&file(&state, &id).await?, &schema, &table, current, desired).await
 }
 
 /// The `CREATE TABLE` and `CREATE INDEX` statements of a new table; nothing runs.
@@ -142,13 +148,15 @@ pub async fn sqlite_alter_apply(
 pub async fn sqlite_create_table_preview(
     state: State<'_, AppState>,
     id: String,
+    schema: String,
     table: String,
     def: TableDef,
 ) -> Result<String> {
+    required(&schema, "Database")?;
     required(&table, "Table")?;
     // The file is not used, but an unknown id is still an error.
     file(&state, &id).await?;
-    alter::create_preview(&table, &def)
+    alter::create_preview(&schema, &table, &def)
 }
 
 /// Creates the table; the frontend shows `sqlite_create_table_preview` and asks first.
@@ -156,10 +164,12 @@ pub async fn sqlite_create_table_preview(
 pub async fn sqlite_create_table(
     state: State<'_, AppState>,
     id: String,
+    schema: String,
     table: String,
     def: TableDef,
 ) -> Result<()> {
     state.writable(&id)?;
+    required(&schema, "Database")?;
     required(&table, "Table")?;
-    alter::create(&file(&state, &id).await?, &table, def).await
+    alter::create(&file(&state, &id).await?, &schema, &table, def).await
 }

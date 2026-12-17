@@ -52,7 +52,7 @@ const NO_OPTIONS: SqliteTableOptions = { strict: false, withoutRowid: false };
  */
 export function NewTablePanel({
   conn,
-  db,
+  db = "main",
   host,
   font,
   active,
@@ -88,7 +88,7 @@ export function NewTablePanel({
     setBusy(true);
     try {
       const def = fromEditable(edited, options);
-      const sql = await api.sqliteCreateTablePreview(conn.id, table, def);
+      const sql = await api.sqliteCreateTablePreview(conn.id, db, table, def);
       const ok = await host.confirm({
         title: t("panels.newTable.confirmTitle", { table }),
         message: (
@@ -110,16 +110,17 @@ export function NewTablePanel({
       ) {
         return;
       }
-      await api.sqliteCreateTable(conn.id, table, def);
+      await api.sqliteCreateTable(conn.id, db, table, def);
       host.notify(t("sqlitetable.created", { table }));
-      if (db) host.refresh(conn.id, db);
+      host.refresh(conn.id, db);
       // Same tab as the table menu's Table info. This tab stays, as a blank form.
+      const shown = db === "main" ? table : `${db}.${table}`;
       host.openPanel({
         connId: conn.id,
         db,
         panel: "sqlite.table",
-        title: table,
-        key: table,
+        title: shown,
+        key: shown,
         props: { table },
       });
       reset();
@@ -154,7 +155,9 @@ export function NewTablePanel({
       <div className="my-head">
         <div className="my-bar">
           <span className="my-title">
-            {t("panels.newTable.title", { db: conn.name })}
+            {t("panels.newTable.title", {
+              db: db === "main" ? conn.name : `${conn.name}.${db}`,
+            })}
           </span>
         </div>
         <div className="edit-bar" role="status">

@@ -86,7 +86,7 @@ export function TablePanel({
     if (busy) return;
     setBusy(true);
     try {
-      const def = await api.sqliteTableDef(conn.id, table);
+      const def = await api.sqliteTableDef(conn.id, db, table);
       const loaded = toEditable(def);
       const state = startEdit(loaded);
       setEdit({ def, loaded, initial: state, state });
@@ -124,6 +124,7 @@ export function TablePanel({
       );
       const preview = await api.sqliteAlterPreview(
         conn.id,
+        db,
         table,
         edit.def,
         desired,
@@ -150,7 +151,7 @@ export function TablePanel({
       ) {
         return;
       }
-      await api.sqliteAlterApply(conn.id, table, edit.def, desired);
+      await api.sqliteAlterApply(conn.id, db, table, edit.def, desired);
       setEdit(null);
       host.notify(t("sqlitetable.altered", { table }));
       host.refresh(conn.id, db);
