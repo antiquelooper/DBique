@@ -58,6 +58,9 @@ test("the backend's own cancelled messages map to localized texts, others stay",
   assert.deepEqual(cancelledText("Cancelled. The file was not written."), {
     key: "shell.cancelledNotWritten",
   });
+  assert.deepEqual(cancelledText("Cancelled. Nothing was changed."), {
+    key: "shell.cancelledNothingChanged",
+  });
   assert.deepEqual(
     cancelledText(
       "Cancelled at statement 42 of the file. What ran before it stays in the database; it and the statements after it did not run.",

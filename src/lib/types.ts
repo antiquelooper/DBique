@@ -2021,6 +2021,15 @@ export interface SqliteBackupReport {
   bytes: number;
 }
 
+// --- SQLite dump and restore ---
+
+/** What the SQLite Dump dialog sends to `sqliteDump`. */
+export interface SqliteDumpOptions {
+  content: DumpContent;
+  /** Only these tables, with their indexes and triggers; null is every table and the views. */
+  tables: string[] | null;
+}
+
 // --- SQLite table tools ---
 
 export interface SqliteTableColumn {

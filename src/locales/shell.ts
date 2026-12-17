@@ -33,6 +33,7 @@ export const en = {
   "shell.cancelled": "Cancelled",
   "shell.cancelledNotWritten": "Cancelled. The file was not written.",
   "shell.cancelledNothingImported": "Cancelled. Nothing was imported.",
+  "shell.cancelledNothingChanged": "Cancelled. Nothing was changed.",
   "shell.cancelledAt":
     "Cancelled at statement {n} of the file. What ran before it stays in the database; it and the statements after it did not run.",
 
@@ -135,6 +136,7 @@ export const ko: Record<keyof typeof en, string> = {
   "shell.cancelledNotWritten": "취소했습니다. 파일을 쓰지 않았습니다.",
   "shell.cancelledNothingImported":
     "취소했습니다. 아무것도 가져오지 않았습니다.",
+  "shell.cancelledNothingChanged": "취소했습니다. 아무것도 바뀌지 않았습니다.",
   "shell.cancelledAt":
     "파일의 {n}번째 문장에서 취소했습니다. 그 앞에서 실행한 것은 데이터베이스에 남고, 그 문장과 뒤의 문장은 실행하지 않았습니다.",
 

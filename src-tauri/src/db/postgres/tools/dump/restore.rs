@@ -35,7 +35,7 @@ const COPY_CHUNK: usize = 64 << 10;
 /// Editors on Windows like to start UTF-8 files with a byte order mark.
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 
-fn push(list: &mut NameList, name: String) {
+pub(crate) fn push(list: &mut NameList, name: String) {
     list.total += 1;
     if list.names.len() < SCAN_NAMES {
         list.names.push(name);
@@ -43,7 +43,7 @@ fn push(list: &mut NameList, name: String) {
 }
 
 /// `push`, but only the first time `seen` meets `name`.
-fn push_once(list: &mut NameList, seen: &mut HashSet<String>, name: String) {
+pub(crate) fn push_once(list: &mut NameList, seen: &mut HashSet<String>, name: String) {
     if !seen.contains(&name) {
         seen.insert(name.clone());
         push(list, name);
@@ -522,7 +522,8 @@ fn copy_probe(sql: &str) -> Option<String> {
         .then(|| format!("SELECT {columns} FROM {table} LIMIT 0"))
 }
 
-fn preview(sql: &str) -> String {
+/// The start of a failed statement, for its error.
+pub(crate) fn preview(sql: &str) -> String {
     let head: String = sql.chars().take(STATEMENT_PREVIEW).collect();
     if sql.chars().nth(STATEMENT_PREVIEW).is_some() {
         format!("{head}…")

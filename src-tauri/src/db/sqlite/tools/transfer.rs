@@ -44,7 +44,7 @@ const INSERT_BYTES: usize = 1 << 20;
 static PICKS: Picks = Picks::new();
 
 /// A name in `"…"`, an inner `"` doubled.
-fn quote_name(name: &str) -> String {
+pub(super) fn quote_name(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
@@ -203,8 +203,8 @@ pub async fn export_query(
 // --- Table export ---
 
 /// A column of a table or view.
-struct Column {
-    name: String,
+pub(super) struct Column {
+    pub(super) name: String,
     /// The declared type (`VARCHAR(20)`, or empty), which sets the column's affinity.
     declared: String,
     /// Generated, or a hidden column of a virtual table: an INSERT cannot set it.
@@ -233,7 +233,11 @@ fn columns(c: &rusqlite::Connection, schema: &str, table: &str) -> Result<Vec<Co
 }
 
 /// The columns an INSERT can set, in table order.
-fn writable_columns(c: &rusqlite::Connection, schema: &str, table: &str) -> Result<Vec<Column>> {
+pub(super) fn writable_columns(
+    c: &rusqlite::Connection,
+    schema: &str,
+    table: &str,
+) -> Result<Vec<Column>> {
     let mut columns = columns(c, schema, table)?;
     columns.retain(|c| !c.hidden);
     Ok(columns)
@@ -248,7 +252,7 @@ fn hex(out: &mut String, bytes: &[u8]) {
 /// A cell as a SQLite literal: numbers bare, text `'…'` (`'` doubled, a backslash plain), a BLOB
 /// `X'…'`. Text that is not UTF-8 or holds a NUL (which would end the statement) goes as hex
 /// cast to text, which keeps its bytes.
-fn literal(out: &mut String, v: ValueRef<'_>) {
+pub(super) fn literal(out: &mut String, v: ValueRef<'_>) {
     match v {
         ValueRef::Null => out.push_str("NULL"),
         ValueRef::Integer(i) => {
