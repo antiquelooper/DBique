@@ -26,7 +26,7 @@ test("turning the tunnel on moves the server address to the SSH host", () => {
   const c = withSshRoute(conn(), true);
   assert.equal(c.ssh?.host, "10.70.211.24");
   assert.equal(c.host, "127.0.0.1");
-  assert.equal(c.tls, false);
+  assert.equal(c.tls, true, "TLS goes through the tunnel");
 });
 
 test("a loopback host stays: there is no server address to move", () => {

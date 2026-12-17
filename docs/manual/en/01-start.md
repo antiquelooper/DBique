@@ -116,7 +116,7 @@ If Host already holds an address when you turn the tunnel on, it moves to SSH ho
 
 - The tunnel opens on the first connection and closes when you close or edit the connection. **Test** goes through the tunnel too.
 - The SSH password and key passphrase are stored only in the operating system keyring.
-- TLS and SRV (mongodb+srv) cannot be used with a tunnel.
+- TLS works through the tunnel too: the server certificate is checked against the DB host name as entered, not the tunnel's local address. SRV (mongodb+srv) cannot be used with a tunnel.
 - The `The SSH host key of … changed` error means the server was reinstalled or someone is intercepting the connection. Clear the key with **Forget** and trust it again only when you are sure.
 - If the SSH server does not answer the login within 10 seconds after the key exchange, you get `Timed out logging in to the SSH server …`.
 

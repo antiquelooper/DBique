@@ -106,8 +106,7 @@ export const en = {
   "conn.ssh.verifyHint":
     "Asks you to trust the fingerprint on first connect. A changed key is refused.",
   "conn.ssh.forget": "Forget",
-  "conn.ssh.noTls":
-    "The tunnel encrypts the way to the SSH server, so TLS and SRV are off.",
+  "conn.ssh.noSrv": "An SRV address cannot go through the SSH tunnel.",
   "conn.ssh.trustText":
     "{host} presents this host key. Trust it? If unsure, compare it with the server's.",
   "conn.ssh.trust": "Trust",
@@ -261,7 +260,7 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.ssh.verifyHint":
     "처음 접속할 때 지문을 확인받습니다. 키가 바뀌면 접속을 거부합니다.",
   "conn.ssh.forget": "지우기",
-  "conn.ssh.noTls": "SSH 서버까지는 터널이 암호화하므로 TLS와 SRV는 꺼집니다.",
+  "conn.ssh.noSrv": "SRV 주소는 SSH 터널로 접속할 수 없습니다.",
   "conn.ssh.trustText":
     "{host}의 호스트 키입니다. 신뢰할까요? 확실하지 않으면 서버의 키와 비교하세요.",
   "conn.ssh.trust": "신뢰",

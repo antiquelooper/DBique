@@ -658,12 +658,6 @@ pub fn validate_connection(conn: &mut Connection) -> Result<()> {
                 "An SSH tunnel cannot be used with a mongodb+srv connection".into(),
             ));
         }
-        // The driver would check the certificate against the tunnel's 127.0.0.1, which never matches.
-        if conn.tls {
-            return Err(AppError::Invalid(
-                "TLS cannot be combined with an SSH tunnel: turn TLS off, the tunnel already encrypts the way to the SSH server".into(),
-            ));
-        }
     }
     Ok(())
 }
@@ -1949,10 +1943,7 @@ mod tests {
         assert!(invalid(&|c| c.ssh.as_mut().unwrap().auth = SshAuth::Key));
         assert!(invalid(&|c| c.ssh.as_mut().unwrap().port = 0));
         assert!(invalid(&|c| c.ssh.as_mut().unwrap().username = " ".into()));
-        assert!(
-            invalid(&|c| c.tls = true),
-            "TLS cannot go through the tunnel"
-        );
+        assert!(!invalid(&|c| c.tls = true), "TLS goes through the tunnel");
         assert!(invalid(&|c| {
             c.kind = Kind::Mongodb;
             c.srv = true;

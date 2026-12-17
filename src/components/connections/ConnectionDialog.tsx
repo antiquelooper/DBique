@@ -364,7 +364,6 @@ export function ConnectionDialog({
     : secrets === null || secrets.password
       ? t("conn.password.keep")
       : t("conn.password.unset");
-  const noTlsTitle = ssh ? t("conn.ssh.noTls") : undefined;
   // The dot tells a section has something on while another one is open.
   const tabs: [Tab, TextKey, IconName, boolean][] = [
     ["general", "conn.tab.general", "database", false],
@@ -623,17 +622,19 @@ export function ConnectionDialog({
                   </label>
                 )}
                 <div className="checks c6">
-                  <label className="check" title={noTlsTitle}>
+                  <label className="check">
                     <input
                       type="checkbox"
                       checked={form.tls}
-                      disabled={ssh !== null}
                       onChange={(e) => set("tls", e.target.checked)}
                     />
                     {t("conn.tls")}
                   </label>
                   {form.kind === "mongodb" && (
-                    <label className="check" title={noTlsTitle}>
+                    <label
+                      className="check"
+                      title={ssh ? t("conn.ssh.noSrv") : undefined}
+                    >
                       <input
                         type="checkbox"
                         checked={form.srv}
@@ -644,7 +645,7 @@ export function ConnectionDialog({
                     </label>
                   )}
                 </div>
-                {form.tls && !ssh && (
+                {form.tls && (
                   <>
                     <div className="fl c6">
                       <span>{t("conn.tls.ca")}</span>

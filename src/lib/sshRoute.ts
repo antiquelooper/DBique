@@ -16,7 +16,7 @@ const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|::1)$/i;
  * Switches a connection between direct and SSH tunnel. The database usually runs on the SSH
  * server, so the address typed so far becomes the SSH host and the database is reached on the
  * server's loopback; switching back restores it. `last` is the tunnel switched off before, so
- * its user, key and trusted host key come back. TLS and SRV cannot go through the tunnel.
+ * its user, key and trusted host key come back. TLS stays as set; SRV cannot go through the tunnel.
  */
 export function withSshRoute(
   c: Connection,
@@ -42,7 +42,6 @@ export function withSshRoute(
       hostKey: sshHost === base.host ? base.hostKey : null,
     },
     host: local || !host ? c.host : "127.0.0.1",
-    tls: false,
     srv: false,
   };
 }
