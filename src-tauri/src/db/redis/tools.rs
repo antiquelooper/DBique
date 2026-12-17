@@ -1073,6 +1073,10 @@ pub async fn copy_to(
         Err(e) if e.to_string().contains("BUSYKEY") => Err(AppError::Invalid(format!(
             "A key named {to:?} already exists in db{target_db}"
         ))),
+        // A newer server writes a DUMP format an older one cannot read.
+        Err(e) if e.to_string().contains("DUMP payload version") => Err(AppError::Invalid(
+            "The target server cannot read this key: it is probably an older Redis version than the source. Nothing was copied".into(),
+        )),
         Err(e) => Err(AppError::query(e)),
     }
 }
