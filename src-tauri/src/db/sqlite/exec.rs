@@ -8,8 +8,11 @@ use rusqlite::types::ValueRef;
 use rusqlite::{ErrorCode, Rows};
 use serde_json::Value;
 
+use super::session::on_kept;
 use super::{Db, query_error, sources, value};
 use crate::db::mysql::exec::{Job, Runs, ScriptOptions, ScriptResult, StatementOutcome, Status};
+use crate::db::postgres::exec::Ran;
+use crate::db::postgres::session::Setup;
 use crate::db::{
     Paging, QueryResult, RESULT_BYTE_LIMIT, ROW_LIMIT, TotalKind, elapsed_ms, protect,
 };
@@ -48,6 +51,23 @@ pub async fn run_script(
     statements: Vec<String>,
     options: ScriptOptions,
 ) -> Result<ScriptResult> {
+    let setup = Setup::default();
+    let ran = run_with(db, runs, conn, request_id, statements, options, &setup).await?;
+    Ok(ran.script)
+}
+
+/// `run_script` for a tab: on the connection kept for it when it keeps its session. That
+/// connection stays open, and a transaction the script leaves open stays open
+/// (`Ran::transaction`, read from the connection, so one that `Stop` rolled back is not).
+pub async fn run_with(
+    db: &Db,
+    runs: &Runs,
+    conn: &Connection,
+    request_id: &str,
+    statements: Vec<String>,
+    options: ScriptOptions,
+    setup: &Setup,
+) -> Result<Ran> {
     if conn.read_only
         && statements
             .iter()
@@ -58,17 +78,57 @@ pub async fn run_script(
     // Registered before the file opens, so a `Stop` pressed early is not lost.
     let registered = runs.start(request_id);
     let job = (*registered).clone();
-    db.with(move |c| {
+    let Some(tab) = &setup.keep else {
+        let script = db
+            .with(move |c| {
+                job.on_sqlite(c);
+                Ok(run_statements(c, &job, &statements, options))
+            })
+            .await?;
+        return Ok(Ran {
+            script,
+            transaction: false,
+            lost: false,
+            ended: false,
+        });
+    };
+    let (kept, lost) = db.kept(tab, setup.resumed).await?;
+    let (script, transaction) = on_kept(kept, move |c| {
         job.on_sqlite(c);
-        Ok(run_statements(c, &job, &statements, options))
+        let script = run_open(c, &job, &statements, options);
+        Ok((script, !c.is_autocommit()))
     })
-    .await
+    .await?;
+    Ok(Ran {
+        script,
+        transaction,
+        lost,
+        ended: false,
+    })
 }
 
 /// Runs `statements` in order on `c`, stopping at the first failure unless `continue_on_error`,
 /// and at `Stop` whatever it says. Failures of single statements are outcomes. The script leaves
 /// no transaction open: one still open at its end is rolled back, and the result says so.
 pub fn run_statements(
+    c: &rusqlite::Connection,
+    job: &Job,
+    statements: &[String],
+    options: ScriptOptions,
+) -> ScriptResult {
+    let mut script = run_open(c, job, statements, options);
+    if !c.is_autocommit() {
+        // Closing the connection would roll it back as well; doing it here is what lets the run
+        // say so instead of dropping the changes silently.
+        let _ = c.execute_batch("ROLLBACK");
+        script.rolled_back = true;
+    }
+    script
+}
+
+/// `run_statements`, leaving a transaction the script opened open. `rolled_back`: a failed or
+/// stopped statement took the open transaction back with it.
+fn run_open(
     c: &rusqlite::Connection,
     job: &Job,
     statements: &[String],
@@ -115,12 +175,6 @@ pub fn run_statements(
         if !go_on {
             break;
         }
-    }
-    if !c.is_autocommit() {
-        // Closing the connection would roll it back as well; doing it here is what lets the run
-        // say so instead of dropping the changes silently.
-        let _ = c.execute_batch("ROLLBACK");
-        rolled_back = true;
     }
     ScriptResult {
         outcomes,
@@ -274,6 +328,11 @@ pub fn cancel(runs: &Runs, request_id: &str) -> bool {
 /// How many rows a SELECT, WITH or VALUES statement returns in all, by `SELECT COUNT(*)` over
 /// it, given up after 30 s.
 pub async fn count_rows(db: &Db, sql: &str) -> Result<u64> {
+    count_rows_with(db, sql, &Setup::default()).await
+}
+
+/// `count_rows` for a tab: on the connection kept for it when it keeps its session.
+pub async fn count_rows_with(db: &Db, sql: &str, setup: &Setup) -> Result<u64> {
     let countable = matches!(
         protect::sqlite_statements(sql).as_slice(),
         [words] if matches!(words.first().map(String::as_str), Some("select" | "with" | "values"))
@@ -298,7 +357,7 @@ pub async fn count_rows(db: &Db, sql: &str) -> Result<u64> {
     };
     let counting = job.clone();
     let counted = db
-        .with(move |c| {
+        .with_tab(setup, move |c| {
             counting.on_sqlite(c);
             c.query_row(&query, [], |row| row.get::<_, i64>(0))
                 .map_err(query_error)

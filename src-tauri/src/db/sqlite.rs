@@ -2,15 +2,16 @@
 //! (a script, a tree listing, a schema read) opens its own connection on a blocking thread and
 //! closes it when done, so a long script never holds up the tree, and the statements of one
 //! script share one connection (temporary tables, `ATTACH` and transactions carry over within it,
-//! never past it).
+//! never past it). The one exception is a query tab that keeps its session (`session`).
 
 pub mod exec;
+pub mod session;
 pub mod tools;
 
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rusqlite::config::DbConfig;
@@ -45,6 +46,8 @@ const USER_OBJECTS: &str = "FROM main.sqlite_schema \
 pub struct Db {
     path: Arc<str>,
     read_only: bool,
+    /// The connections query tabs keep, by tab id.
+    kept: Arc<Mutex<HashMap<String, session::Kept>>>,
 }
 
 impl Db {
@@ -57,6 +60,7 @@ impl Db {
         Ok(Self {
             path: path.into(),
             read_only: conn.read_only,
+            kept: Arc::default(),
         })
     }
 
@@ -496,6 +500,7 @@ pub(crate) mod tests {
         Db {
             path: path.display().to_string().into(),
             read_only,
+            kept: Arc::default(),
         }
     }
 
