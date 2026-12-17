@@ -24,6 +24,7 @@ fn enabled() -> bool {
 
 fn conn(port: u16, database: Option<&str>) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it-pg".into(),
         folder_id: None,

@@ -288,17 +288,19 @@ export const api = {
     setup: PostgresSetup,
   ) => invoke<number>("postgres_count_result", { id, query, database, setup }),
 
-  // SQLite transfer
+  // SQLite transfer. `schema` is `main` or an attached database, here and in the tools below.
   /** Writes a table or view to a file the user picks (null if they cancel). `cancelQuery(id, requestId)` stops it. */
   sqliteExportTable: (
     id: string,
     requestId: string,
+    schema: string,
     table: string,
     format: ExportFormat,
   ) =>
     invoke<MysqlExportReport | null>("sqlite_export_table", {
       id,
       requestId,
+      schema,
       table,
       format,
       title: t("common.dialog.exportTable"),
@@ -318,9 +320,10 @@ export const api = {
       title: t("common.dialog.exportResult", { format: FORMAT_NAME[format] }),
     }),
   /** Step one of a CSV import: the user picks the file; null if they cancel. */
-  sqliteImportPick: (id: string, table: string) =>
+  sqliteImportPick: (id: string, schema: string, table: string) =>
     invoke<ImportPick | null>("sqlite_import_pick", {
       id,
+      schema,
       table,
       title: t("common.dialog.chooseCsv"),
     }),
@@ -328,6 +331,7 @@ export const api = {
   sqliteImportRun: (
     id: string,
     requestId: string,
+    schema: string,
     table: string,
     token: string,
     options: ImportOptions,
@@ -335,6 +339,7 @@ export const api = {
     invoke<MysqlImportReport>("sqlite_import_run", {
       id,
       requestId,
+      schema,
       table,
       token,
       options,
@@ -726,41 +731,50 @@ export const api = {
     }),
 
   // SQLite database
-  sqliteDatabaseInfo: (id: string) =>
-    invoke<SqliteDatabaseInfo>("sqlite_database_info", { id }),
+  sqliteDatabaseInfo: (id: string, schema: string) =>
+    invoke<SqliteDatabaseInfo>("sqlite_database_info", { id, schema }),
   /** `PRAGMA integrity_check`: ["ok"], or up to 100 problems. `cancelQuery(id, requestId)` stops it. */
-  sqliteIntegrityCheck: (id: string, requestId: string) =>
-    invoke<string[]>("sqlite_integrity_check", { id, requestId }),
+  sqliteIntegrityCheck: (id: string, requestId: string, schema: string) =>
+    invoke<string[]>("sqlite_integrity_check", { id, requestId, schema }),
   /** Confirm with the user first. `cancelQuery(id, requestId)` stops it; the file stays as it was. */
-  sqliteVacuum: (id: string, requestId: string) =>
-    invoke<void>("sqlite_vacuum", { id, requestId }),
+  sqliteVacuum: (id: string, requestId: string, schema: string) =>
+    invoke<void>("sqlite_vacuum", { id, requestId, schema }),
   /** `PRAGMA optimize` over every table. Confirm with the user first. */
-  sqliteOptimize: (id: string, requestId: string) =>
-    invoke<void>("sqlite_optimize", { id, requestId }),
-  /** Opens a native save dialog and copies the database there by VACUUM INTO; null when the user cancels. An existing file is replaced only when the copy is complete. `cancelQuery(id, requestId)` stops it. */
-  sqliteBackup: (id: string, requestId: string) =>
+  sqliteOptimize: (id: string, requestId: string, schema: string) =>
+    invoke<void>("sqlite_optimize", { id, requestId, schema }),
+  /** Opens a native save dialog and copies the database's file there by VACUUM INTO; null when the user cancels. An existing file is replaced only when the copy is complete. `cancelQuery(id, requestId)` stops it. */
+  sqliteBackup: (id: string, requestId: string, schema: string) =>
     invoke<SqliteBackupReport | null>("sqlite_backup", {
       id,
       requestId,
+      schema,
       title: t("sqlitedb.backupDialog"),
     }),
   // SQLite table tools
-  sqliteTableDetails: (id: string, table: string) =>
-    invoke<SqliteTableDetails>("sqlite_table_details", { id, table }),
+  sqliteTableDetails: (id: string, schema: string, table: string) =>
+    invoke<SqliteTableDetails>("sqlite_table_details", { id, schema, table }),
   /** SQL for the editor: a template or the CREATE; nothing runs. */
-  sqliteGenerate: (id: string, table: string, what: SqlTemplate) =>
-    invoke<string>("sqlite_generate", { id, table, what }),
+  sqliteGenerate: (
+    id: string,
+    schema: string,
+    table: string,
+    what: SqlTemplate,
+  ) => invoke<string>("sqlite_generate", { id, schema, table, what }),
   /** Exact COUNT(*), stopped after 30 s. */
-  sqliteCountRows: (id: string, table: string) =>
-    invoke<number>("sqlite_count_rows", { id, table }),
+  sqliteCountRows: (id: string, schema: string, table: string) =>
+    invoke<number>("sqlite_count_rows", { id, schema, table }),
   /** DELETE FROM the table. Confirm with the user (typed name) first. */
-  sqliteEmptyTable: (id: string, table: string) =>
-    invoke<void>("sqlite_empty_table", { id, table }),
+  sqliteEmptyTable: (id: string, schema: string, table: string) =>
+    invoke<void>("sqlite_empty_table", { id, schema, table }),
   /** Drops a table or view. Confirm with the user (typed name) first. */
-  sqliteDropTable: (id: string, table: string) =>
-    invoke<void>("sqlite_drop_table", { id, table }),
-  sqliteRenameTable: (id: string, table: string, newName: string) =>
-    invoke<void>("sqlite_rename_table", { id, table, newName }),
+  sqliteDropTable: (id: string, schema: string, table: string) =>
+    invoke<void>("sqlite_drop_table", { id, schema, table }),
+  sqliteRenameTable: (
+    id: string,
+    schema: string,
+    table: string,
+    newName: string,
+  ) => invoke<void>("sqlite_rename_table", { id, schema, table, newName }),
   // SQLite result tools
   /** The row key and both directions of foreign keys of a SQLite table, for the grid menu. */
   sqliteTableKeys: (id: string, table: string) =>

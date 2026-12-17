@@ -9,6 +9,7 @@ import { importCsv } from "./mysql-import";
 
 function exportAs(
   conn: Connection,
+  schema: string,
   table: string,
   host: Host,
   format: ExportFormat,
@@ -25,6 +26,7 @@ function exportAs(
           const r = await api.sqliteExportTable(
             conn.id,
             requestId,
+            schema,
             table,
             format,
           );
@@ -52,9 +54,9 @@ export const sqliteTransferMenus = {
       {
         label: t("menus.export"),
         items: [
-          exportAs(conn, table, host, "csv", "CSV…"),
-          exportAs(conn, table, host, "json", "JSON…"),
-          exportAs(conn, table, host, "sql", "SQL INSERTs…"),
+          exportAs(conn, db, table, host, "csv", "CSV…"),
+          exportAs(conn, db, table, host, "json", "JSON…"),
+          exportAs(conn, db, table, host, "sql", "SQL INSERTs…"),
         ],
       },
       // A view has no rows to insert into.

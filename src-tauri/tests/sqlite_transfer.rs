@@ -33,6 +33,7 @@ const ROWS: &str = "INSERT INTO t (id, name, big, price, data) VALUES
 
 fn connection(file: &Path, read_only: bool) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: "c".into(),
         name: "t".into(),
         folder_id: None,
@@ -81,7 +82,7 @@ impl Ctx {
 
     async fn export(&self, format: ExportFormat, name: &str) -> String {
         let path = self.file(name);
-        let report = export_table(&self.db, "t", format, &path, &Job::default())
+        let report = export_table(&self.db, "main", "t", format, &path, &Job::default())
             .await
             .unwrap();
         assert_eq!(report.rows, 3);
@@ -100,16 +101,18 @@ impl Ctx {
     ) -> dbique_lib::error::Result<u64> {
         let path = self.file("in.csv");
         std::fs::write(&path, csv).unwrap();
-        let pick = import_pick(db, table, path).await?;
+        let pick = import_pick(db, "main", table, path).await?;
         let options = ImportOptions {
             delimiter: pick.delimiter,
             has_header: true,
             mapping: mapping.iter().map(|m| m.map(str::to_owned)).collect(),
             empty_as_null: true,
         };
-        Ok(import_csv(db, table, &pick.token, options, &Job::default())
-            .await?
-            .rows)
+        Ok(
+            import_csv(db, "main", table, &pick.token, options, &Job::default())
+                .await?
+                .rows,
+        )
     }
 }
 
@@ -171,8 +174,15 @@ async fn exports_a_table_as_csv_json_and_sql() {
 
     // A missing table writes nothing, and an earlier file stays as it was.
     let kept = ctx.file("t.csv");
-    let Err(AppError::Query(message)) =
-        export_table(&ctx.db, "nope", ExportFormat::Csv, &kept, &Job::default()).await
+    let Err(AppError::Query(message)) = export_table(
+        &ctx.db,
+        "main",
+        "nope",
+        ExportFormat::Csv,
+        &kept,
+        &Job::default(),
+    )
+    .await
     else {
         panic!("a missing table must not export");
     };

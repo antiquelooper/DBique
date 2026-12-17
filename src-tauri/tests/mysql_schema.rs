@@ -20,6 +20,7 @@ fn enabled() -> bool {
 
 fn conn(kind: Kind, port: u16, username: Option<&str>, database: &str) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it".into(),
         folder_id: None,

@@ -19,10 +19,12 @@ async fn file(state: &State<'_, AppState>, id: &str) -> Result<Db> {
 pub async fn sqlite_table_details(
     state: State<'_, AppState>,
     id: String,
+    schema: String,
     table: String,
 ) -> Result<TableDetails> {
+    required(&schema, "Database")?;
     required(&table, "Table")?;
-    table::table_details(&file(&state, &id).await?, &table).await
+    table::table_details(&file(&state, &id).await?, &schema, &table).await
 }
 
 /// A statement for the editor; nothing runs.
@@ -30,11 +32,13 @@ pub async fn sqlite_table_details(
 pub async fn sqlite_generate(
     state: State<'_, AppState>,
     id: String,
+    schema: String,
     table: String,
     what: Generate,
 ) -> Result<String> {
+    required(&schema, "Database")?;
     required(&table, "Table")?;
-    table::generate(&file(&state, &id).await?, &table, what).await
+    table::generate(&file(&state, &id).await?, &schema, &table, what).await
 }
 
 /// Exact `COUNT(*)`, stopped after 30 s.
@@ -42,10 +46,12 @@ pub async fn sqlite_generate(
 pub async fn sqlite_count_rows(
     state: State<'_, AppState>,
     id: String,
+    schema: String,
     table: String,
 ) -> Result<u64> {
+    required(&schema, "Database")?;
     required(&table, "Table")?;
-    table::count_rows(&file(&state, &id).await?, &table).await
+    table::count_rows(&file(&state, &id).await?, &schema, &table).await
 }
 
 /// `DELETE FROM` the table. The frontend makes the user type the table name first.
@@ -53,11 +59,13 @@ pub async fn sqlite_count_rows(
 pub async fn sqlite_empty_table(
     state: State<'_, AppState>,
     id: String,
+    schema: String,
     table: String,
 ) -> Result<()> {
     state.writable(&id)?;
+    required(&schema, "Database")?;
     required(&table, "Table")?;
-    table::empty_table(&file(&state, &id).await?, &table).await
+    table::empty_table(&file(&state, &id).await?, &schema, &table).await
 }
 
 /// `DROP TABLE` or `DROP VIEW`. The frontend makes the user type the name first.
@@ -65,21 +73,25 @@ pub async fn sqlite_empty_table(
 pub async fn sqlite_drop_table(
     state: State<'_, AppState>,
     id: String,
+    schema: String,
     table: String,
 ) -> Result<()> {
     state.writable(&id)?;
+    required(&schema, "Database")?;
     required(&table, "Table")?;
-    table::drop_table(&file(&state, &id).await?, &table).await
+    table::drop_table(&file(&state, &id).await?, &schema, &table).await
 }
 
 #[tauri::command]
 pub async fn sqlite_rename_table(
     state: State<'_, AppState>,
     id: String,
+    schema: String,
     table: String,
     new_name: String,
 ) -> Result<()> {
     state.writable(&id)?;
+    required(&schema, "Database")?;
     required(&table, "Table")?;
-    table::rename_table(&file(&state, &id).await?, &table, &new_name).await
+    table::rename_table(&file(&state, &id).await?, &schema, &table, &new_name).await
 }

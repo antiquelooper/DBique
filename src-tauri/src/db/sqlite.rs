@@ -27,16 +27,17 @@ use super::{
     hex_value, int_value, protect, single_level,
 };
 use crate::error::{AppError, Result};
-use crate::store::{Connection, Kind};
+use crate::store::{Attached, Connection, Kind};
 
-/// The one database a connection has: attached ones last only as long as the script's connection.
+/// The connection's own file. Others are attached as the connection says, or by a script for as
+/// long as its connection lasts.
 pub const MAIN: &str = "main";
 /// How long a statement waits for another program's lock before failing with `database is locked`.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// Tables described to the AI at most, to keep the prompt bounded.
 const SCHEMA_TABLE_LIMIT: usize = 200;
-/// The user's tables and views; SQLite's own `sqlite_…` tables are internal.
-const USER_OBJECTS: &str = "FROM main.sqlite_schema \
+/// The user's tables and views; SQLite's own `sqlite_…` tables are internal. After `FROM <schema>`.
+const USER_OBJECTS: &str = ".sqlite_schema \
      WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
      ORDER BY name COLLATE NOCASE, name";
 
@@ -45,6 +46,12 @@ const USER_OBJECTS: &str = "FROM main.sqlite_schema \
 pub struct Db {
     path: Arc<str>,
     read_only: bool,
+    attached: Arc<[Attached]>,
+}
+
+/// A schema name in `"…"`, for SQL that names it (`"logs".sqlite_schema`).
+pub(crate) fn quote_schema(schema: &str) -> String {
+    format!("\"{}\"", schema.replace('"', "\"\""))
 }
 
 impl Db {
@@ -57,12 +64,32 @@ impl Db {
         Ok(Self {
             path: path.into(),
             read_only: conn.read_only,
+            attached: conn.attached.clone().into(),
         })
+    }
+
+    /// `main`, then the attached databases in the order they attach.
+    pub fn schemas(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(MAIN).chain(self.attached.iter().map(|a| a.schema.as_str()))
+    }
+
+    /// The file of `schema`, `main` or one the connection attaches (ASCII case ignored, as SQLite
+    /// does).
+    pub fn file(&self, schema: &str) -> Result<&str> {
+        if schema.eq_ignore_ascii_case(MAIN) {
+            return Ok(&self.path);
+        }
+        self.attached
+            .iter()
+            .find(|a| a.schema.eq_ignore_ascii_case(schema))
+            .map(|a| a.file.as_str())
+            .ok_or_else(|| AppError::NotFound(format!("No database {schema} on this connection")))
     }
 
     /// A new connection to the file, which must exist: a mistyped path must not leave an empty
     /// database behind. A read-only connection opens the file read-only, so SQLite itself refuses
-    /// what the statement check let through, and so does every file it attaches.
+    /// what the statement check let through, and so does every file it attaches. Then the files
+    /// the connection attaches, in order.
     pub fn open(&self) -> Result<rusqlite::Connection> {
         let mode = if self.read_only {
             OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -88,6 +115,23 @@ impl Db {
             .and_then(|_| c.busy_timeout(BUSY_TIMEOUT))
             .map_err(AppError::connection)?;
         utf8_schema(&c, "main").map_err(|e| AppError::Connection(format!("{}: {e}", self.path)))?;
+        for a in self.attached.iter() {
+            // ATTACH opens with the connection's flags: read-only stays read-only, and without
+            // SQLITE_OPEN_CREATE a missing file is an error rather than a new empty database.
+            c.execute("ATTACH DATABASE ?1 AS ?2", [&a.file, &a.schema])
+                .map_err(|e| {
+                    if Path::new(&a.file).exists() {
+                        AppError::Connection(format!("Cannot attach {}: {e}", a.file))
+                    } else {
+                        AppError::Connection(format!(
+                            "The attached database file {} does not exist",
+                            a.file
+                        ))
+                    }
+                })?;
+            utf8_schema(&c, &a.schema)
+                .map_err(|e| AppError::Connection(format!("{}: {e}", a.file)))?;
+        }
         Ok(c)
     }
 }
@@ -99,8 +143,8 @@ impl Db {
 pub(crate) fn utf8_schema(c: &rusqlite::Connection, schema: &str) -> Result<()> {
     let mut stmt = c
         .prepare(&format!(
-            "SELECT name, sql FROM \"{}\".sqlite_schema",
-            schema.replace('"', "\"\"")
+            "SELECT name, sql FROM {}.sqlite_schema",
+            quote_schema(schema)
         ))
         .map_err(AppError::connection)?;
     let mut rows = stmt.query([]).map_err(AppError::connection)?;
@@ -162,28 +206,29 @@ pub(crate) fn query_error(e: rusqlite::Error) -> AppError {
     }
 }
 
-/// `[]`: the one database. `["main"]`: its tables and views by name, views marked like MySQL's.
+/// `[]`: `main`, then the attached databases. `["main"]`: its tables and views by name, views
+/// marked like MySQL's.
 pub async fn list_objects(db: &Db, path: &[String]) -> Result<Vec<ObjectNode>> {
     let Some(name) = single_level(path)? else {
-        return Ok(vec![ObjectNode {
-            name: MAIN.into(),
-            path: vec![MAIN.into()],
-            kind: ObjectKind::Database,
-            leaf: false,
-            meta: None,
-        }]);
+        return Ok(db
+            .schemas()
+            .map(|s| ObjectNode {
+                name: s.into(),
+                path: vec![s.into()],
+                kind: ObjectKind::Database,
+                leaf: false,
+                meta: None,
+            })
+            .collect());
     };
-    if name != MAIN {
-        return Err(AppError::NotFound(format!(
-            "No database {name}: a SQLite connection has only main"
-        )));
-    }
-    let objects = db.with(|c| objects(c, usize::MAX)).await?;
+    db.file(name)?;
+    let schema = name.to_string();
+    let objects = db.with(move |c| objects(c, &schema, usize::MAX)).await?;
     Ok(objects
         .into_iter()
-        .map(|(name, view)| ObjectNode {
-            path: vec![MAIN.into(), name.clone()],
-            name,
+        .map(|(table, view)| ObjectNode {
+            path: vec![name.into(), table.clone()],
+            name: table,
             kind: ObjectKind::Table,
             leaf: true,
             meta: view.then(|| "view".to_string()),
@@ -191,12 +236,13 @@ pub async fn list_objects(db: &Db, path: &[String]) -> Result<Vec<ObjectNode>> {
         .collect())
 }
 
-/// Up to `limit` tables and views of `main` as (name, is a view).
-fn objects(c: &rusqlite::Connection, limit: usize) -> Result<Vec<(String, bool)>> {
+/// Up to `limit` tables and views of `schema` as (name, is a view).
+fn objects(c: &rusqlite::Connection, schema: &str, limit: usize) -> Result<Vec<(String, bool)>> {
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut stmt = c
         .prepare(&format!(
-            "SELECT name, type = 'view' {USER_OBJECTS} LIMIT ?1"
+            "SELECT name, type = 'view' FROM {}{USER_OBJECTS} LIMIT ?1",
+            quote_schema(schema)
         ))
         .map_err(query_error)?;
     let rows = stmt
@@ -205,20 +251,23 @@ fn objects(c: &rusqlite::Connection, limit: usize) -> Result<Vec<(String, bool)>
     rows.collect::<rusqlite::Result<_>>().map_err(query_error)
 }
 
-/// Tables, views and their declared column types, for completion. Names only, no values.
-pub async fn schema_names(db: &Db) -> Result<SchemaNames> {
-    db.with(|c| {
-        let objects = objects(c, MAX_TABLES + 1)?;
+/// Tables, views and their declared column types of `schema` (`main` or an attached one), for
+/// completion. Names only, no values.
+pub async fn schema_names(db: &Db, schema: &str) -> Result<SchemaNames> {
+    db.file(schema)?;
+    let schema = schema.to_string();
+    db.with(move |c| {
+        let objects = objects(c, &schema, MAX_TABLES + 1)?;
         let mut truncated = objects.len() > MAX_TABLES;
         let mut tables = Vec::new();
         let mut budget = MAX_COLUMNS;
         let mut stmt = c
-            .prepare("SELECT name, type FROM pragma_table_info(?1, 'main')")
+            .prepare("SELECT name, type FROM pragma_table_info(?1, ?2)")
             .map_err(query_error)?;
         for (name, view) in objects.into_iter().take(MAX_TABLES) {
             // A view over a dropped table cannot report its columns; it still completes by name.
             let mut cols: Vec<(String, String)> = stmt
-                .query_map([&name], |row| Ok((row.get(0)?, row.get(1)?)))
+                .query_map([&name, &schema], |row| Ok((row.get(0)?, row.get(1)?)))
                 .and_then(Iterator::collect)
                 .unwrap_or_default();
             if cols.len() > budget {
@@ -244,25 +293,35 @@ pub async fn schema_names(db: &Db) -> Result<SchemaNames> {
     .await
 }
 
-/// `table(column type, ...)` lines for the AI prompt, at most `SCHEMA_TABLE_LIMIT` tables and a
-/// closing line that counts the ones left out.
+/// `table(column type, ...)` lines for the AI prompt (`schema.table` for an attached database),
+/// at most `SCHEMA_TABLE_LIMIT` tables and a closing line that counts the ones left out.
 pub async fn schema_summary(db: &Db) -> Result<String> {
-    let names = schema_names(db).await?;
     let mut out = String::new();
-    for table in names.tables.iter().take(SCHEMA_TABLE_LIMIT) {
-        let columns: Vec<String> = table
-            .columns
-            .iter()
-            .map(|c| {
-                format!("{} {}", c.name, c.column_type)
-                    .trim_end()
-                    .to_string()
-            })
-            .collect();
-        let _ = writeln!(out, "{}({})", table.name, columns.join(", "));
+    let mut left = SCHEMA_TABLE_LIMIT;
+    let mut omitted = false;
+    for schema in db.schemas() {
+        let names = schema_names(db, schema).await?;
+        let prefix = if schema == MAIN {
+            String::new()
+        } else {
+            format!("{schema}.")
+        };
+        omitted |= names.truncated || names.tables.len() > left;
+        for table in names.tables.iter().take(left) {
+            let columns: Vec<String> = table
+                .columns
+                .iter()
+                .map(|c| {
+                    format!("{} {}", c.name, c.column_type)
+                        .trim_end()
+                        .to_string()
+                })
+                .collect();
+            let _ = writeln!(out, "{prefix}{}({})", table.name, columns.join(", "));
+        }
+        left = left.saturating_sub(names.tables.len());
     }
-    let omitted = names.tables.len().saturating_sub(SCHEMA_TABLE_LIMIT);
-    if omitted > 0 || names.truncated {
+    if omitted {
         let _ = writeln!(out, "… more tables not listed");
     }
     Ok(out)
@@ -342,7 +401,7 @@ fn column_kind(declared: &str) -> ColumnKind {
 // --- MCP schema tools: names, types and counts only ---
 
 pub async fn list_tables(db: &Db) -> Result<Capped<TableInfo>> {
-    let objects = db.with(|c| objects(c, LIST_LIMIT + 1)).await?;
+    let objects = db.with(|c| objects(c, MAIN, LIST_LIMIT + 1)).await?;
     let tables = objects
         .into_iter()
         .map(|(name, view)| TableInfo {
@@ -496,6 +555,7 @@ pub(crate) mod tests {
         Db {
             path: path.display().to_string().into(),
             read_only,
+            attached: Arc::new([]),
         }
     }
 
@@ -512,6 +572,7 @@ pub(crate) mod tests {
 
     pub(crate) fn connection(file: &Path, read_only: bool) -> Connection {
         Connection {
+            attached: Vec::new(),
             id: "c".into(),
             name: "t".into(),
             folder_id: None,
@@ -612,7 +673,7 @@ pub(crate) mod tests {
         assert!(nodes.iter().all(|n| n.kind == ObjectKind::Table && n.leaf));
         assert!(list_objects(&db, &["temp".into()]).await.is_err());
 
-        let names = schema_names(&db).await.unwrap();
+        let names = schema_names(&db, "main").await.unwrap();
         assert!(!names.truncated);
         let users = names.tables.iter().find(|t| t.name == "users").unwrap();
         let columns: Vec<_> = users

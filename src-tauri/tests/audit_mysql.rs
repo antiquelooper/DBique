@@ -37,6 +37,7 @@ fn mariadb() -> Option<(String, u16)> {
 
 fn connection(host: &str, port: u16) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it".into(),
         folder_id: None,

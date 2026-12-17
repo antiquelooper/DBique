@@ -51,8 +51,8 @@ pub async fn history_set_enabled(
     history::set_preference(&state.config_dir, &id, enabled)
 }
 
-/// Tables, views and column types of a MySQL or PostgreSQL database or a SQLite file, for
-/// completion.
+/// Tables, views and column types of a MySQL or PostgreSQL database or a SQLite schema (`main`
+/// or an attached file), for completion.
 #[tauri::command]
 pub async fn schema_names(
     state: State<'_, AppState>,
@@ -62,7 +62,7 @@ pub async fn schema_names(
     required(&db, "Database")?;
     let conn = state.connection(&id)?;
     match state.session(&conn).await? {
-        Session::Sqlite(file) => sqlite::schema_names(&file).await,
+        Session::Sqlite(file) => sqlite::schema_names(&file, &db).await,
         Session::Postgres(pg) => postgres::schema_names(&pg, &db).await,
         session => schema_names::mysql(session.mysql()?, &db).await,
     }

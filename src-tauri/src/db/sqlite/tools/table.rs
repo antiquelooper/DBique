@@ -8,7 +8,7 @@ use serde::Serialize;
 // SQLite quotes names like PostgreSQL and standard SQL, and its menu offers the same statements.
 use crate::db::postgres::quote_ident;
 use crate::db::postgres::tools::table::Generate;
-use crate::db::sqlite::{Db, exec, query_error};
+use crate::db::sqlite::{Db, MAIN, exec, query_error, quote_schema};
 use crate::error::{AppError, Result};
 
 /// Rows a generated SELECT asks for.
@@ -89,15 +89,15 @@ pub struct TableDetails {
     pub ddl: String,
 }
 
-/// The rows `sql` gives for its one parameter, `name`.
+/// The rows `sql` gives for `params`.
 fn rows<T>(
     c: &Connection,
     sql: &str,
-    name: &str,
+    params: impl rusqlite::Params,
     row: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
 ) -> Result<Vec<T>> {
     let mut stmt = c.prepare(sql).map_err(query_error)?;
-    stmt.query_map([name], row)
+    stmt.query_map(params, row)
         .and_then(Iterator::collect)
         .map_err(query_error)
 }
@@ -106,17 +106,31 @@ fn not_found(name: &str) -> AppError {
     AppError::NotFound(format!("{name} not found"))
 }
 
-/// Everything the Table info panel shows about a table or view of `main`.
-pub async fn table_details(db: &Db, name: &str) -> Result<TableDetails> {
-    let name = name.to_string();
-    db.with(move |c| details(c, &name)).await
+/// `"schema"."table"`: a bare name would be looked up in every attached database too.
+fn in_schema(schema: &str, table: &str) -> String {
+    format!("{}.{}", quote_schema(schema), quote_ident(table))
 }
 
-fn details(c: &Connection, name: &str) -> Result<TableDetails> {
+/// As the editor gets it: a table of `main` by its bare name, as before databases were attached.
+fn qualified(schema: &str, table: &str) -> String {
+    if schema.eq_ignore_ascii_case(MAIN) {
+        quote_ident(table)
+    } else {
+        in_schema(schema, table)
+    }
+}
+
+/// Everything the Table info panel shows about a table or view of `schema`.
+pub async fn table_details(db: &Db, schema: &str, name: &str) -> Result<TableDetails> {
+    let (schema, name) = (schema.to_string(), name.to_string());
+    db.with(move |c| details(c, &schema, &name)).await
+}
+
+fn details(c: &Connection, schema: &str, name: &str) -> Result<TableDetails> {
     let (kind, without_rowid, strict) = c
         .query_row(
-            "SELECT type, wr, strict FROM pragma_table_list(?1) WHERE schema = 'main'",
-            [name],
+            "SELECT type, wr, strict FROM pragma_table_list(?1) WHERE schema = ?2 COLLATE NOCASE",
+            [name, schema],
             |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()
@@ -126,8 +140,8 @@ fn details(c: &Connection, name: &str) -> Result<TableDetails> {
     let columns = rows(
         c,
         "SELECT name, type, \"notnull\", dflt_value, pk, hidden \
-         FROM pragma_table_xinfo(?1, 'main') ORDER BY cid",
-        name,
+         FROM pragma_table_xinfo(?1, ?2) ORDER BY cid",
+        [name, schema],
         |row| {
             let hidden: i64 = row.get(5)?;
             Ok(ColumnDetail {
@@ -149,9 +163,9 @@ fn details(c: &Connection, name: &str) -> Result<TableDetails> {
     let parts = rows(
         c,
         "SELECT il.name, il.\"unique\", il.origin, il.partial, ii.name, ii.\"desc\" \
-         FROM pragma_index_list(?1, 'main') il JOIN pragma_index_xinfo(il.name, 'main') ii \
+         FROM pragma_index_list(?1, ?2) il JOIN pragma_index_xinfo(il.name, ?2) ii \
          WHERE ii.key ORDER BY il.origin <> 'pk', il.name, ii.seqno",
-        name,
+        [name, schema],
         |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -182,8 +196,8 @@ fn details(c: &Connection, name: &str) -> Result<TableDetails> {
     let parts = rows(
         c,
         "SELECT id, \"table\", \"from\", \"to\", on_update, on_delete \
-         FROM pragma_foreign_key_list(?1, 'main') ORDER BY id, seq",
-        name,
+         FROM pragma_foreign_key_list(?1, ?2) ORDER BY id, seq",
+        [name, schema],
         |row| {
             Ok((
                 row.get::<_, i64>(0)?,
@@ -217,9 +231,12 @@ fn details(c: &Connection, name: &str) -> Result<TableDetails> {
 
     let triggers = rows(
         c,
-        "SELECT name, sql FROM main.sqlite_schema \
-         WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE ORDER BY name",
-        name,
+        &format!(
+            "SELECT name, sql FROM {}.sqlite_schema \
+             WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE ORDER BY name",
+            quote_schema(schema)
+        ),
+        [name],
         |row| {
             Ok(TriggerDetail {
                 name: row.get(0)?,
@@ -242,18 +259,22 @@ fn details(c: &Connection, name: &str) -> Result<TableDetails> {
         indexes,
         foreign_keys: keys.into_iter().map(|(_, key)| key).collect(),
         triggers,
-        ddl: ddl(c, name)?,
+        ddl: ddl(c, schema, name)?,
     })
 }
 
 /// The stored `CREATE` of the table or view, then its indexes and triggers, each ended by `;`.
 /// The indexes SQLite makes for `PRIMARY KEY` and `UNIQUE` have no text: the table's covers them.
-fn ddl(c: &Connection, name: &str) -> Result<String> {
+fn ddl(c: &Connection, schema: &str, name: &str) -> Result<String> {
     let statements: Vec<String> = rows(
         c,
-        "SELECT sql FROM main.sqlite_schema WHERE tbl_name = ?1 COLLATE NOCASE AND sql IS NOT NULL \
-         ORDER BY CASE type WHEN 'index' THEN 1 WHEN 'trigger' THEN 2 ELSE 0 END, name",
-        name,
+        &format!(
+            "SELECT sql FROM {}.sqlite_schema \
+             WHERE tbl_name = ?1 COLLATE NOCASE AND sql IS NOT NULL \
+             ORDER BY CASE type WHEN 'index' THEN 1 WHEN 'trigger' THEN 2 ELSE 0 END, name",
+            quote_schema(schema)
+        ),
+        [name],
         |row| row.get(0),
     )?;
     if statements.is_empty() {
@@ -277,17 +298,18 @@ struct TemplateColumn {
     pk: i64,
 }
 
-/// A statement for the table or view, to go in an editor: a template, or its `CREATE`.
-pub async fn generate(db: &Db, name: &str, what: Generate) -> Result<String> {
-    let name = name.to_string();
+/// A statement for the table or view of `schema`, to go in an editor: a template, or its
+/// `CREATE`.
+pub async fn generate(db: &Db, schema: &str, name: &str, what: Generate) -> Result<String> {
+    let (schema, name) = (schema.to_string(), name.to_string());
     db.with(move |c| {
         if what == Generate::Create {
-            return ddl(c, &name);
+            return ddl(c, &schema, &name);
         }
         let columns = rows(
             c,
-            "SELECT name, hidden, pk FROM pragma_table_xinfo(?1, 'main') ORDER BY cid",
-            &name,
+            "SELECT name, hidden, pk FROM pragma_table_xinfo(?1, ?2) ORDER BY cid",
+            [&name, &schema],
             |row| {
                 Ok(TemplateColumn {
                     name: row.get(0)?,
@@ -299,14 +321,13 @@ pub async fn generate(db: &Db, name: &str, what: Generate) -> Result<String> {
         if columns.is_empty() {
             return Err(not_found(&name));
         }
-        template_sql(what, &name, &columns)
+        template_sql(what, &qualified(&schema, &name), &columns)
     })
     .await
 }
 
-/// A skeleton for the table: `VALUE` stands where a value goes.
-fn template_sql(what: Generate, table: &str, columns: &[TemplateColumn]) -> Result<String> {
-    let target = quote_ident(table);
+/// A skeleton for `target`, the quoted table: `VALUE` stands where a value goes.
+fn template_sql(what: Generate, target: &str, columns: &[TemplateColumn]) -> Result<String> {
     // A virtual table's hidden columns stay out, as they do from `SELECT *`.
     let shown: Vec<&TemplateColumn> = columns.iter().filter(|c| c.hidden != 1).collect();
     if what == Generate::Select {
@@ -377,8 +398,8 @@ fn template_sql(what: Generate, table: &str, columns: &[TemplateColumn]) -> Resu
 // --- Changes ---
 
 /// Exact `COUNT(*)`, given up after 30 s.
-pub async fn count_rows(db: &Db, name: &str) -> Result<u64> {
-    exec::count_rows(db, &format!("SELECT * FROM {}", quote_ident(name))).await
+pub async fn count_rows(db: &Db, schema: &str, name: &str) -> Result<u64> {
+    exec::count_rows(db, &format!("SELECT * FROM {}", in_schema(schema, name))).await
 }
 
 /// Runs one statement that changes the file.
@@ -388,18 +409,21 @@ async fn change(db: &Db, sql: String) -> Result<()> {
 }
 
 /// `DELETE FROM`, as SQLite has no `TRUNCATE`; delete triggers fire for every row.
-pub async fn empty_table(db: &Db, name: &str) -> Result<()> {
-    change(db, format!("DELETE FROM {}", quote_ident(name))).await
+pub async fn empty_table(db: &Db, schema: &str, name: &str) -> Result<()> {
+    change(db, format!("DELETE FROM {}", in_schema(schema, name))).await
 }
 
 /// `DROP TABLE` or `DROP VIEW`, by what `name` is.
-pub async fn drop_table(db: &Db, name: &str) -> Result<()> {
-    let name = name.to_string();
+pub async fn drop_table(db: &Db, schema: &str, name: &str) -> Result<()> {
+    let (schema, name) = (schema.to_string(), name.to_string());
     db.with(move |c| {
         let view = c
             .query_row(
-                "SELECT type = 'view' FROM main.sqlite_schema \
-                 WHERE type IN ('table', 'view') AND name = ?1 COLLATE NOCASE",
+                &format!(
+                    "SELECT type = 'view' FROM {}.sqlite_schema \
+                     WHERE type IN ('table', 'view') AND name = ?1 COLLATE NOCASE",
+                    quote_schema(&schema)
+                ),
                 [&name],
                 |row| row.get::<_, bool>(0),
             )
@@ -407,7 +431,7 @@ pub async fn drop_table(db: &Db, name: &str) -> Result<()> {
             .map_err(query_error)?
             .ok_or_else(|| not_found(&name))?;
         let noun = if view { "VIEW" } else { "TABLE" };
-        c.execute(&format!("DROP {noun} {}", quote_ident(&name)), [])
+        c.execute(&format!("DROP {noun} {}", in_schema(&schema, &name)), [])
             .map(drop)
             .map_err(query_error)
     })
@@ -416,7 +440,7 @@ pub async fn drop_table(db: &Db, name: &str) -> Result<()> {
 
 /// `ALTER TABLE … RENAME TO`. SQLite renames the table in its indexes and triggers and in the
 /// views, triggers and foreign keys that name it. A view cannot be renamed.
-pub async fn rename_table(db: &Db, from: &str, to: &str) -> Result<()> {
+pub async fn rename_table(db: &Db, schema: &str, from: &str, to: &str) -> Result<()> {
     let to = to.trim();
     if to.is_empty() {
         return Err(AppError::Invalid("The new name is required".into()));
@@ -430,7 +454,7 @@ pub async fn rename_table(db: &Db, from: &str, to: &str) -> Result<()> {
         db,
         format!(
             "ALTER TABLE {} RENAME TO {}",
-            quote_ident(from),
+            in_schema(schema, from),
             quote_ident(to)
         ),
     )

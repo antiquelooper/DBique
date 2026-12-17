@@ -25,6 +25,7 @@ fn enabled() -> bool {
 /// `host:port` as the bastion sees it, over TLS with the test CA.
 fn behind_bastion(kind: Kind, host: &str, port: u16, username: &str) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it-ssh-tls".into(),
         folder_id: None,

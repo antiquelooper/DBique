@@ -19,6 +19,7 @@ fn enabled() -> bool {
 
 fn conn(user: &str) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it-pg-roles".into(),
         folder_id: None,

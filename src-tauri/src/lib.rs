@@ -704,6 +704,7 @@ mod tests {
     #[test]
     fn a_tunneled_connection_closed_before_its_endpoint_is_read_is_refused() {
         let mut conn = Connection {
+            attached: Vec::new(),
             id: "a".into(),
             name: "a".into(),
             folder_id: None,

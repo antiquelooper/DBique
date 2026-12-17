@@ -13,6 +13,7 @@ import type {
   SshTunnel,
 } from "../../lib/types";
 import {
+  attachName,
   DEFAULT_PORT,
   folderOptions,
   KIND_LABEL,
@@ -216,6 +217,9 @@ export function ConnectionDialog({
     authDatabase:
       form.kind === "mongodb" ? form.authDatabase?.trim() || null : null,
     file: sqlite ? form.file?.trim() || null : null,
+    attached: sqlite
+      ? (form.attached ?? []).map((a) => ({ ...a, schema: a.schema.trim() }))
+      : [],
     // A file has no tunnel: none to test, trust or save.
     ssh:
       form.ssh && !sqlite
@@ -344,6 +348,25 @@ export function ConnectionDialog({
     try {
       const path = await api.pickSqliteFile(create);
       if (path) takeFile(path);
+    } catch (e) {
+      setError(toAppError(e));
+    }
+  };
+
+  const attached = form.attached ?? [];
+
+  const attachFile = async () => {
+    try {
+      const path = await api.pickSqliteFile(false);
+      if (!path) return;
+      setForm((f) => {
+        const list = f.attached ?? [];
+        const schema = attachName(
+          path,
+          list.map((a) => a.schema),
+        );
+        return { ...f, attached: [...list, { file: path, schema }] };
+      });
     } catch (e) {
       setError(toAppError(e));
     }
@@ -494,42 +517,103 @@ export function ConnectionDialog({
               </select>
             </label>
             {form.kind === "sqlite" ? (
-              <div className="fl c6">
-                <label htmlFor={fileId}>{t("conn.field.file")}</label>
-                <div className="field-row">
-                  <input
-                    id={fileId}
-                    type="text"
-                    required
-                    spellCheck={false}
-                    value={form.file ?? ""}
-                    placeholder={t("conn.hint.file")}
-                    title={form.file ?? undefined}
-                    onChange={(e) => set("file", e.target.value)}
-                    // A typed or pasted path names the connection too, once it is complete.
-                    onBlur={(e) => {
-                      const path = e.target.value.trim();
-                      if (path) takeFile(path);
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="btn"
-                    title={t("conn.file.openTip")}
-                    onClick={() => chooseFile(false)}
-                  >
-                    {t("conn.file.open")}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    title={t("conn.file.newTip")}
-                    onClick={() => chooseFile(true)}
-                  >
-                    {t("conn.file.new")}
-                  </button>
+              <>
+                <div className="fl c6">
+                  <label htmlFor={fileId}>{t("conn.field.file")}</label>
+                  <div className="field-row">
+                    <input
+                      id={fileId}
+                      type="text"
+                      required
+                      spellCheck={false}
+                      value={form.file ?? ""}
+                      placeholder={t("conn.hint.file")}
+                      title={form.file ?? undefined}
+                      onChange={(e) => set("file", e.target.value)}
+                      // A typed or pasted path names the connection too, once it is complete.
+                      onBlur={(e) => {
+                        const path = e.target.value.trim();
+                        if (path) takeFile(path);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn"
+                      title={t("conn.file.openTip")}
+                      onClick={() => chooseFile(false)}
+                    >
+                      {t("conn.file.open")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      title={t("conn.file.newTip")}
+                      onClick={() => chooseFile(true)}
+                    >
+                      {t("conn.file.new")}
+                    </button>
+                  </div>
                 </div>
-              </div>
+                <div className="fl c6">
+                  <span>{t("conn.attach.title")}</span>
+                  {attached.map((a, i) => (
+                    <div
+                      className="field-row"
+                      // The same file may be attached twice; rows are controlled, so the position is the key.
+                      // biome-ignore lint/suspicious/noArrayIndexKey: see above.
+                      key={i}
+                    >
+                      <input
+                        type="text"
+                        readOnly
+                        value={a.file}
+                        aria-label={t("conn.attach.file")}
+                        title={a.file}
+                      />
+                      <input
+                        type="text"
+                        className="attach-schema"
+                        required
+                        spellCheck={false}
+                        value={a.schema}
+                        aria-label={t("conn.attach.schema")}
+                        placeholder={t("conn.attach.schema")}
+                        onChange={(e) =>
+                          set(
+                            "attached",
+                            attached.map((b, j) =>
+                              j === i ? { ...b, schema: e.target.value } : b,
+                            ),
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() =>
+                          set(
+                            "attached",
+                            attached.filter((_, j) => j !== i),
+                          )
+                        }
+                      >
+                        {t("conn.attach.remove")}
+                      </button>
+                    </div>
+                  ))}
+                  <div className="field-row">
+                    <button
+                      type="button"
+                      className="btn"
+                      title={t("conn.attach.addTip")}
+                      onClick={attachFile}
+                    >
+                      {t("conn.attach.add")}
+                    </button>
+                  </div>
+                </div>
+                <p className="hint c6">{t("conn.attach.hint")}</p>
+              </>
             ) : (
               <>
                 <div className="fl c5">
