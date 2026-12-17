@@ -37,8 +37,8 @@ Download the file for your OS from [Releases](https://github.com/antiquelooper/D
 
 - **Connections**: nested folders, SSH tunnels, TLS with your own CA, a production guard that confirms every write, encrypted export and import, live status dots
 - **MySQL**: SQL editor with autocomplete, paged result grid with in-place editing, dump and restore, schema compare and sync, table tools
-- **PostgreSQL**: browse databases, schemas and tables, and run SQL in the same editor (dollar-quoted function bodies included), with paging, Count, Explain, Stop, autocomplete and the production guard
-- **SQLite**: open a database file (or create a new one) and run SQL in the same editor, with paging, Stop, autocomplete and the production guard
+- **PostgreSQL**: same SQL editor and paged result grid with in-place editing, table tools, export and CSV import, schema compare and sync, dump and restore, roles, LISTEN/NOTIFY, extensions
+- **SQLite**: open or create a database file, same SQL editor and paged result grid with in-place editing, table tools, export and CSV import, integrity check, vacuum and backup
 - **MongoDB**: `db.users.find({})`-style statements (JSON command documents work too), document view, schema view, export and import
 - **Redis**: CLI console, key tree grouped by `:` and built with `SCAN` (never `KEYS`), key tabs for every type, bulk operations by pattern
 - **AI assistant**: turns plain language into queries through a local coding agent (Codex, Claude, Grok, OMP, or any ACP command; no API key) or an OpenAI-compatible API (OpenAI, Ollama, LM Studio, OpenRouter). Nothing runs on its own: you insert a query into the editor or approve each Run

@@ -134,20 +134,20 @@ Right-clicking a sidebar tree item opens DBique's own menu at the cursor. Choose
 
 ![Right-click menu of a MySQL table with a submenu](../images/tree-menu-mysql.png)
 
-Common items come first, then below a separator the **engine-specific items** (MySQL, MongoDB, and Redis only; SQLite and PostgreSQL have just the common items).
+Common items come first, then below a separator the **engine-specific items**.
 
 | Target                                  | Common items                                                                                                  | Engine-specific items                                                                                                                                                              |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Empty area                              | **New connection**, **New folder** (at the top level)                                                         | None                                                                                                                                                                               |
 | Folder                                  | **New connection**, **New folder**, **Rename**, **Delete**                                                    | None                                                                                                                                                                               |
-| Connection                              | **New query tab**, **Connect**/**Reconnect**/**Disconnect**, **Edit**, **Duplicate**, **Delete**, **Refresh** | Server status panel, create database                                                                                                                                               |
-| Database                                | **New query tab**, **Refresh**                                                                                | MySQL: **Dump…**, **Restore…**, **Compare schema…**, **Database info**, **Drop database…**, etc. / MongoDB: **Create collection…**, **Database stats**, **Export database…**, etc. |
-| Schema (PostgreSQL)                     | **Refresh**                                                                                                   | None                                                                                                                                                                               |
+| Connection                              | **New query tab**, **Connect**/**Reconnect**/**Disconnect**, **Edit**, **Duplicate**, **Delete**, **Refresh** | Server status panel, create database, PostgreSQL **Roles**, etc. (none for SQLite)                                                                                                 |
+| Database                                | **New query tab**, **Refresh**                                                                                | MySQL: **Dump…**, **Restore…**, **Compare schema…**, **Database info**, **Drop database…**, etc. / PostgreSQL: **Dump…**, **Restore…**, **Notifications**, **Extensions** / SQLite: **Database info**, **Integrity check**, **Vacuum…**, **Optimize…**, **Backup…** / MongoDB: **Create collection…**, **Database stats**, **Export database…**, etc. |
+| Schema (PostgreSQL)                     | **Refresh**                                                                                                   | **Compare with…**                                                                                                                                                                  |
 | Table, collection, Redis key            | **Open in tab**, **Copy name**                                                                                | Varies by engine                                                                                                                                                                   |
 | Redis DB selector row, Redis key folder | None                                                                                                          | Redis-only items                                                                                                                                                                   |
 
 - **New query tab**: opens on that connection (or on that database, if you right-clicked one). **Open in tab** is the same as a double-click.
-- Engine-specific items are in [MySQL tools](06-mysql-tools.md), [MongoDB tools](07-mongodb-tools.md), and [Redis tools](08-redis-tools.md).
+- Engine-specific items are in [MySQL tools](06-mysql-tools.md), [MongoDB tools](07-mongodb-tools.md), [Redis tools](08-redis-tools.md), [PostgreSQL](13-postgres.md#menus-at-a-glance), and [SQLite](12-sqlite.md#sidebar).
 
 ### Submenus
 
@@ -155,7 +155,7 @@ An item with `›` is a submenu (for example **Generate** ›, **Copy** › **Ro
 
 ### Right-click menus in the results area
 
-- Cells and column headers of a **MySQL result grid**: copy formats, filter by value, follow a foreign key, copy SQL statements, and so on ([MySQL tools](06-mysql-tools.md))
+- Cells and column headers of a **MySQL, PostgreSQL, or SQLite result grid**: copy formats, filter by value, follow a foreign key, copy SQL statements, and so on ([MySQL tools](06-mysql-tools.md))
 - Documents and fields of a **MongoDB result**: copy, filter and sort by field, generate queries ([MongoDB tools](07-mongodb-tools.md))
 - Table rows of a **Redis key tab**: copy, edit, delete, command templates ([Redis tools](08-redis-tools.md))
 
