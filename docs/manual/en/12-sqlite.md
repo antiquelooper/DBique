@@ -26,7 +26,7 @@ The path is checked when DBique opens the file, not when you save. If there is n
 - Expanding the connection also expands `main`; its tables and views follow in name order. SQLite's internal tables (`sqlite_…`) are left out.
 - Hovering over the connection shows the file's full path where other connections show `host:port`. The connection chip in the editor card header shows the file's name; hover for the full path.
 - Double-clicking a table or view opens a query tab with `SELECT * FROM "table" LIMIT 100;` and runs it.
-- Right-click menus: `main` has the database tools (see [Database info and upkeep](#database-info-and-upkeep)); tables and views have the table tools, export and import.
+- Right-click menus: `main` has the database tools (see [Database info and upkeep](#database-info-and-upkeep) and [Dump and restore](#dump-and-restore)); tables and views have the table tools, export and import.
 
 ## Running SQL
 
@@ -85,6 +85,20 @@ Right-click `main`.
 - **Backup…**: pick where to save, and `VACUUM INTO` writes a consistent copy as of that moment, even while another program writes. The copy goes to a `.dbique-part` file and is renamed when complete, so a cancelled or failed backup leaves an existing file of that name as it was. It works on Read-only connections. The database file itself cannot be the target, nor a file with a `-wal` or `-journal` file beside it (another program has it open or it was not closed cleanly).
 
 Vacuum and Optimize are writes: Production connections warn first, and Read-only connections turn them off.
+
+## Dump and restore
+
+Right-click `main`.
+
+- **Dump…**: pick the content (structure and data, structure only, data only) and the tables (all by default), then save a `.sql` file. Everything is read in one read transaction, so the file is one moment of the database even while another program writes. It works on Read-only connections.
+- The file has the shape of the sqlite3 shell's `.dump`: `PRAGMA foreign_keys=OFF;`, `BEGIN TRANSACTION;`, each table's `CREATE TABLE` and rows (`INSERT INTO "t" VALUES(…)`), the `AUTOINCREMENT` counters (`sqlite_sequence`), indexes, views, triggers, `COMMIT;`. BLOBs are `X'…'`, and reals read back as the same value. `sqlite3 new.db < dump.sql` loads it too.
+- With selected tables, only their indexes and triggers go in, and no views. Load a data-only file into tables that exist; their triggers run.
+- Not dumped: SQLite's internal tables (`sqlite_stat1` and the like), the tables a virtual table keeps its data in (creating the virtual table makes them), and the `rowid` of a table without an integer primary key.
+- **Restore…**: after you pick a `.sql` file, it is scanned without running and shows the statement count, what it creates, what it drops or empties (`DROP`, `DELETE` without `WHERE`), the tables it adds rows to, what it changes (`UPDATE`, `ALTER TABLE`, `DELETE` with `WHERE`, `PRAGMA`s that set something), and what is not run.
+- The whole file runs in one transaction. If a statement fails or you cancel, nothing changes; a failure names the statement's number and start.
+- Not run: the file's own `BEGIN`, `COMMIT`, `END`, `ROLLBACK` (the restore is one transaction already), `ATTACH` and `DETACH` (other files), and `VACUUM` (not possible in a transaction). A `PRAGMA foreign_keys` at the top runs before the transaction, so a `.dump` file loads even when its rows break foreign keys on the way.
+- Statements that write `sqlite_schema` directly through `PRAGMA writable_schema` (how sqlite3's `.dump` writes virtual tables) are blocked by defensive mode, so such a file does not restore.
+- Read-only connections turn it off. Production connections warn first, and a file that drops or empties something needs the connection name typed.
 
 ## Result editing and the grid menu
 
