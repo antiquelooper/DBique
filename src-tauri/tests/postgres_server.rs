@@ -369,6 +369,47 @@ async fn listener_reports_why_it_ended() {
     listen_stop(&start.stream).await;
 }
 
+/// Over ten minutes: `DBIQUE_IT=1 cargo test --test postgres_server -- --ignored`.
+#[tokio::test]
+#[ignore = "waits out the ten-minute listen limit"]
+async fn a_listener_ends_after_ten_minutes_and_closes_its_connection() {
+    if !enabled() {
+        return;
+    }
+    let db = db().await;
+    let started = Instant::now();
+    let start = listen_start(&db, CONN, Some("dbique"), &["it_pg_server_limit".into()])
+        .await
+        .unwrap();
+    let listening = async || {
+        activity(&db).await.unwrap().rows.iter().any(|b| {
+            b.query
+                .as_deref()
+                .is_some_and(|q| q.starts_with("LISTEN \"it_pg_server_limit\""))
+        })
+    };
+    assert!(listening().await);
+    // Read every second like the panel, so it does not end as idle.
+    let reason = loop {
+        if let Some(reason) = listen_poll(&start.stream, 0).unwrap().stopped {
+            break reason;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(602),
+            "still listening"
+        );
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
+    assert_eq!(reason, StopReason::TimeLimit { seconds: 600 });
+    assert!(started.elapsed() >= Duration::from_secs(600));
+    let until = Instant::now() + Duration::from_secs(5);
+    while listening().await {
+        assert!(Instant::now() < until, "the connection stayed open");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    listen_stop(&start.stream).await;
+}
+
 #[tokio::test]
 async fn listen_refuses_empty_names() {
     if !enabled() {

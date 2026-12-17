@@ -494,6 +494,54 @@ mod tests {
         assert!(plan.outcomes[0].result.as_ref().unwrap().paging.is_some());
     }
 
+    #[test]
+    fn results_stop_at_the_byte_budget_with_whole_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = file_db(dir.path(), false);
+        let c = db.open().unwrap();
+        // 100 rows of 1,000,000 bytes of text and 10,000 of blob: the budget runs out inside
+        // row 67, which is kept (counting the text alone, it would be row 68).
+        const TEXT: usize = 1_000_000;
+        const BLOB: usize = 10_000;
+        let whole = RESULT_BYTE_LIMIT.div_ceil(TEXT + BLOB);
+        let series =
+            "WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM s WHERE x < 100)";
+        let cells = format!("hex(zeroblob({})), zeroblob({BLOB})", TEXT / 2);
+        let read = format!("{series} SELECT {cells} FROM s");
+        let write = format!("{series} INSERT INTO big SELECT {cells} FROM s RETURNING t, b");
+        let script = run(
+            &c,
+            &[&read, "CREATE TEMP TABLE big (t TEXT, b BLOB)", &write],
+            OPTIONS,
+        );
+        let whole_rows = |q: &QueryResult| {
+            q.rows.len() == whole
+                && q.rows.iter().all(|r| {
+                    r[0].as_str().unwrap().len() == TEXT
+                        && r[1].as_str().unwrap().len() == 2 + 2 * BLOB
+                })
+        };
+
+        // A page the budget cut short: no next page reaches the rows past it.
+        let read = script.outcomes[0].result.as_ref().unwrap();
+        assert!(
+            whole_rows(read) && read.truncated,
+            "{} rows",
+            read.rows.len()
+        );
+        let paging = read.paging.as_ref().unwrap();
+        assert!(!paging.has_more && paging.total.is_none());
+
+        let write = script.outcomes[2].result.as_ref().unwrap();
+        assert!(
+            whole_rows(write) && write.truncated && write.paging.is_none(),
+            "{} rows",
+            write.rows.len()
+        );
+        let written = run(&c, &["SELECT count(*) FROM big"], OPTIONS);
+        assert_eq!(rows(&written.outcomes[0]), [[json!(100)]]);
+    }
+
     #[tokio::test]
     async fn counts_the_rows_of_a_read_statement() {
         let dir = tempfile::tempdir().unwrap();
