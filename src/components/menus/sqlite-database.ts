@@ -9,7 +9,7 @@ import { joinGroups } from ".";
 import { attempt } from "./attempt";
 
 interface Task {
-  run: (id: string, requestId: string) => Promise<void>;
+  run: (id: string, requestId: string, db: string) => Promise<void>;
   label: TextKey;
   title: TextKey;
   text: TextKey;
@@ -20,7 +20,7 @@ interface Task {
 
 /** The writes that rebuild or analyze the file; each asks first. */
 const VACUUM: Task = {
-  run: (id, requestId) => api.sqliteVacuum(id, requestId),
+  run: (id, requestId, db) => api.sqliteVacuum(id, requestId, db),
   label: "sqlitedb.vacuum",
   title: "sqlitedb.vacuumTitle",
   text: "sqlitedb.vacuumText",
@@ -30,7 +30,7 @@ const VACUUM: Task = {
 };
 
 const OPTIMIZE: Task = {
-  run: (id, requestId) => api.sqliteOptimize(id, requestId),
+  run: (id, requestId, db) => api.sqliteOptimize(id, requestId, db),
   label: "sqlitedb.optimize",
   title: "sqlitedb.optimizeTitle",
   text: "sqlitedb.optimizeText",
@@ -39,7 +39,11 @@ const OPTIMIZE: Task = {
   failed: "sqlitedb.optimizeFailed",
 };
 
-/** SQLite database items, on the `main` row: info, integrity check, backup, vacuum, optimize. */
+/** What notices call a database: the connection for `main`, which every connection has, else the attached one. */
+const dbName = (conn: Connection, db: string) =>
+  db === "main" ? conn.name : `${conn.name}.${db}`;
+
+/** SQLite database items, on the `main` row and each attached one: info, integrity check, backup, vacuum, optimize. */
 export const sqliteDatabaseMenus = {
   connection: (_conn: Connection, _host: Host): MenuEntry[] => [],
   database: (conn: Connection, db: string, host: Host): MenuEntry[] =>
@@ -53,22 +57,32 @@ export const sqliteDatabaseMenus = {
               db,
               panel: "sqlite.database",
               // Every SQLite connection's database is `main`: name the connection instead.
-              title: { key: "sqlitedb.infoTab", params: { conn: conn.name } },
+              title: {
+                key: "sqlitedb.infoTab",
+                params: { conn: dbName(conn, db) },
+              },
+              // `main` keeps the key it had before files could be attached.
+              key: db === "main" ? "" : db,
             }),
         },
         {
           label: t("sqlitedb.integrityCheck"),
-          onSelect: () => integrityCheck(conn, host),
+          onSelect: () => integrityCheck(conn, db, host),
         },
       ],
-      [{ label: t("sqlitedb.backup"), onSelect: () => backup(conn, host) }],
+      [
+        {
+          label: t("sqlitedb.backup"),
+          onSelect: () => backup(conn, db, host),
+        },
+      ],
       [VACUUM, OPTIMIZE].map((task) => ({
         label: t(task.label),
         disabled: conn.readOnly,
         onSelect: attempt(
           host,
-          () => maintain(conn, host, task),
-          t(task.failed, { name: conn.name }),
+          () => maintain(conn, db, host, task),
+          t(task.failed, { name: dbName(conn, db) }),
         ),
       })),
     ),
@@ -79,14 +93,14 @@ export const sqliteDatabaseMenus = {
   ): MenuEntry[] => [],
 };
 
-function integrityCheck(conn: Connection, host: Host) {
-  const name = conn.name;
+function integrityCheck(conn: Connection, db: string, host: Host) {
+  const name = dbName(conn, db);
   const requestId = crypto.randomUUID();
   void host.background(
     t("sqlitedb.checking", { name }),
     t("sqlitedb.checkFailed", { name }),
     async () => {
-      const rows = await api.sqliteIntegrityCheck(conn.id, requestId);
+      const rows = await api.sqliteIntegrityCheck(conn.id, requestId, db);
       if (rows.length === 1 && rows[0] === "ok") {
         return t("sqlitedb.checkOk", { name });
       }
@@ -97,14 +111,14 @@ function integrityCheck(conn: Connection, host: Host) {
   );
 }
 
-function backup(conn: Connection, host: Host) {
-  const name = conn.name;
+function backup(conn: Connection, db: string, host: Host) {
+  const name = dbName(conn, db);
   const requestId = crypto.randomUUID();
   void host.background(
     t("sqlitedb.backingUp", { name }),
     t("sqlitedb.backupFailed", { name }),
     async () => {
-      const r = await api.sqliteBackup(conn.id, requestId);
+      const r = await api.sqliteBackup(conn.id, requestId, db);
       return (
         r &&
         t("sqlitedb.backedUp", {
@@ -118,8 +132,8 @@ function backup(conn: Connection, host: Host) {
   );
 }
 
-async function maintain(conn: Connection, host: Host, task: Task) {
-  const name = conn.name;
+async function maintain(conn: Connection, db: string, host: Host, task: Task) {
+  const name = dbName(conn, db);
   const ok = await confirmAction(host, conn, {
     title: t(task.title),
     message: t(task.text, { name }),
@@ -132,7 +146,7 @@ async function maintain(conn: Connection, host: Host, task: Task) {
     t(task.busy, { name }),
     t(task.failed, { name }),
     async () => {
-      await task.run(conn.id, requestId);
+      await task.run(conn.id, requestId, db);
       return t(task.done, { name });
     },
     () => api.cancelQuery(conn.id, requestId),

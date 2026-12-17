@@ -17,6 +17,7 @@ fn it_enabled() -> bool {
 
 fn conn(production: bool) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it-history".into(),
         folder_id: None,

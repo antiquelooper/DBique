@@ -16,6 +16,7 @@ fn enabled() -> bool {
 
 fn conn(username: &str, database: &str) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it".into(),
         folder_id: None,

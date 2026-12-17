@@ -22,7 +22,7 @@ use crate::db::elapsed_ms;
 use crate::db::mysql::dump::{DumpContent, DumpReport, NOT_WRITTEN, write_error};
 use crate::db::mysql::exec::Job;
 use crate::db::result_export::{WRITE_BUFFER, part_path, settle_part};
-use crate::db::sqlite::{Db, query_error};
+use crate::db::sqlite::{Db, MAIN, query_error};
 use crate::error::{AppError, Result};
 
 /// What the file starts with, as `.dump` does: rows load whatever order their foreign keys need.
@@ -59,11 +59,11 @@ struct Object {
 }
 
 /// `<file name>-<YYYYMMDD-HHMMSS>.sql` for the save dialog.
-pub fn dump_file_name(db: &Db) -> String {
-    let stem = Path::new(&*db.path)
+pub fn dump_file_name(db: &Db) -> Result<String> {
+    let stem = Path::new(db.file(MAIN)?)
         .file_stem()
         .map_or("database".into(), |s| s.to_string_lossy());
-    crate::db::mysql::dump::dump_file_name(&stem)
+    Ok(crate::db::mysql::dump::dump_file_name(&stem))
 }
 
 /// Writes the database to `path` as `options` say. A failure, or cancelling `job`, leaves any
@@ -202,7 +202,7 @@ fn statement(w: &mut BufWriter<File>, sql: &str) -> Result<()> {
 /// Generated columns are left out: SQLite computes them, and a `VALUES` without a column list
 /// has none of them.
 fn write_rows(c: &Connection, table: &str, w: &mut BufWriter<File>) -> Result<u64> {
-    let columns: Vec<String> = writable_columns(c, table)?
+    let columns: Vec<String> = writable_columns(c, MAIN, table)?
         .iter()
         .map(|c| quote_name(&c.name))
         .collect();

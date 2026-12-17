@@ -587,6 +587,7 @@ mod tests {
         // Port 1 refuses connections: tests that wrongly reach the network fail fast.
         Server::new(
             Connection {
+                attached: Vec::new(),
                 id: "c".into(),
                 name: "t".into(),
                 folder_id: None,

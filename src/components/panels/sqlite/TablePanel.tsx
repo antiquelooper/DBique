@@ -21,13 +21,21 @@ function None({ text }: { text: string }) {
  * Table info of a SQLite table or view: columns, indexes, foreign keys, triggers and the DDL as
  * the file stores it. A view or virtual table has only columns and DDL. Read only.
  */
-export function TablePanel({ conn, props, host, font }: PanelProps) {
+export function TablePanel({
+  conn,
+  db = "main",
+  props,
+  host,
+  font,
+}: PanelProps) {
   const t = useT();
   const table = typeof props.table === "string" ? props.table : "";
   const load = useCallback(
     () =>
-      table ? api.sqliteTableDetails(conn.id, table) : Promise.resolve(null),
-    [conn.id, table],
+      table
+        ? api.sqliteTableDetails(conn.id, db, table)
+        : Promise.resolve(null),
+    [conn.id, db, table],
   );
   const { data, error, loading, reload } = useLoad(load);
 
@@ -44,7 +52,7 @@ export function TablePanel({ conn, props, host, font }: PanelProps) {
           {data && (
             <ExactCount
               data={data}
-              count={() => api.sqliteCountRows(conn.id, table)}
+              count={() => api.sqliteCountRows(conn.id, db, table)}
               host={host}
             />
           )}

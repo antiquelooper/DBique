@@ -98,8 +98,11 @@ export function starterQuery(kind: Kind, node: ObjectNode): string {
           return `TYPE ${key}`;
       }
     }
-    case "sqlite":
-      return `SELECT * FROM ${sqlIdent(node.name)} LIMIT 100;`;
+    case "sqlite": {
+      // A bare name would find a table of `main` first; an attached one needs its schema.
+      const db = node.path[0] === "main" ? "" : `${sqlIdent(node.path[0])}.`;
+      return `SELECT * FROM ${db}${sqlIdent(node.name)} LIMIT 100;`;
+    }
     // Always schema-qualified (`public` too): the server's search_path may not list it.
     case "postgres":
       return `SELECT * FROM ${sqlIdent(node.path[1])}.${sqlIdent(node.name)} LIMIT 100;`;
@@ -129,6 +132,17 @@ export const connAddress = (
   c.kind === "sqlite"
     ? (c.file ?? "").replace(/^.*[\\/]/, "")
     : `${c.host}:${c.port}`;
+
+/** The schema name a SQLite file attaches under at first: its name without the extension as a plain identifier, other than `main`, `temp` and `taken` (case ignored). */
+export function attachName(path: string, taken: string[]): string {
+  const stem = path.replace(/^.*[\\/]/, "").replace(/\.[^.]*$/, "");
+  let base = stem.replace(/[^\p{L}\p{N}_]+/gu, "_") || "db";
+  if (/^\p{N}/u.test(base)) base = `_${base}`;
+  const used = new Set(["main", "temp", ...taken].map((s) => s.toLowerCase()));
+  let name = base;
+  for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}${n}`;
+  return name;
+}
 
 /** 1536 -> "1.5 KB"; a missing size is "–". */
 export function formatBytes(n: number | null | undefined): string {

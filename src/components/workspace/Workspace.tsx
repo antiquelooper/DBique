@@ -28,7 +28,7 @@ import {
   useKeymap,
 } from "../../lib/keymap";
 import { cliInput, forgetCli, setCliInput } from "../../lib/redisCli/store";
-import { RUNNERS } from "../../lib/run";
+import { RUNNERS, type RunTarget } from "../../lib/run";
 import { IDLE, LOG, type ResultSet, type Run } from "../../lib/run/model";
 import { tellApart, where } from "../../lib/tabNames";
 import {
@@ -57,6 +57,7 @@ import {
   type Tab,
   type TabInfo,
   tabConnIds,
+  targetOf,
 } from "../../lib/tabsStore";
 import { useDark } from "../../lib/theme";
 import type {
@@ -115,11 +116,11 @@ export interface WorkspaceHandle {
   focusConnection: (connId: string, newDb?: string) => void;
   /** Picks `db` in the tree. The shown query tab of the connection stays shown and moves to `db`, unless it was opened from a table or collection (it keeps its database). From another connection's tab: its most recent plain query tab moves to `db` and is shown, else a new one opens in `db`. PostgreSQL: `schema` (a schema picked in the tree) is the tab's default schema in `db`. */
   setDb: (connId: string, db: string, schema?: string) => void;
-  /** Before a connection is closed: asks when a PostgreSQL tab of it has a transaction open, which closing rolls back. False: the user chose to stay connected. */
+  /** Before a connection is closed: asks when a tab of it has a transaction open on its kept session, which closing rolls back. False: the user chose to stay connected. */
   confirmDisconnect: (connId: string) => Promise<boolean>;
   /** The connection's session was closed: its tabs no longer hold an open transaction or connection. */
   sessionClosed: (connId: string) => void;
-  /** PostgreSQL tabs of the connection with a transaction open: what saving it (which ends its sessions) would roll back. */
+  /** Tabs of the connection with a transaction open: what saving it (which ends its sessions) would roll back. */
   openTransactions: (connId: string) => number;
   /** Stops what the tabs of a connection run. Resolves once the stops are sent, so the connection can be deleted after. */
   stopConnection: (connId: string) => Promise<void>;
@@ -476,7 +477,7 @@ export function Workspace({
     host,
   });
 
-  /** PostgreSQL tabs of a connection with a transaction open on their kept session. */
+  /** Tabs of a connection with a transaction open on their kept session. */
   const txnCount = (connId: string) =>
     live.current.tabs.filter(
       (t) => t.kind === "query" && t.connId === connId && t.txn,
@@ -484,7 +485,8 @@ export function Workspace({
 
   /**
    * A kept PostgreSQL session cannot follow its tab to another database: it ends first, asking
-   * when a transaction is open. False: the user kept it, so the tab stays where it is.
+   * when a transaction is open. False: the user kept it, so the tab stays where it is. A SQLite
+   * file is one database, so its session stays.
    */
   const endMovedSession = async (tabId: string, db: string) => {
     const tab = find(live.current, tabId);
@@ -493,6 +495,7 @@ export function Workspace({
       tab?.kind !== "query" ||
       !tab.keep ||
       !c ||
+      c.kind === "sqlite" ||
       (tab.db ?? homeDb(c)) === db
     ) {
       return true;
@@ -1870,9 +1873,9 @@ const QueryPane = memo(function QueryPane({
   onDb: (tabId: string, db: string) => void;
   /** PostgreSQL: the schema chip picked `schema` (null: the server's) in `db`. */
   onSchema: (tabId: string, db: string, schema: string | null) => void;
-  /** PostgreSQL: the Keep session toggle. */
+  /** The Keep session toggle (PostgreSQL, SQLite). */
   onKeep: (tabId: string, keep: boolean) => void;
-  /** PostgreSQL kept session: Commit (`true`) or Rollback of its open transaction. */
+  /** Kept session: Commit (`true`) or Rollback of its open transaction. */
   onFinish: (tabId: string, commit: boolean) => void;
   /** The history panel beside the editor. */
   historyOpen: boolean;
@@ -1965,7 +1968,7 @@ const QueryPane = memo(function QueryPane({
                 : undefined
             }
             session={
-              conn.kind === "postgres"
+              RUNNERS[conn.kind].session
                 ? {
                     keep: tab.keep === true,
                     busy: run.running,
@@ -2022,6 +2025,7 @@ const QueryPane = memo(function QueryPane({
             db={db}
             host={host}
             inTransaction={held}
+            target={targetOf(tab, conn, db ?? null)}
             editing={editing}
             readOnly={
               support && "readOnly" in support ? support.readOnly : undefined
@@ -2094,6 +2098,7 @@ function ResultArea({
   db,
   host,
   inTransaction,
+  target,
   editing,
   readOnly,
   onShow,
@@ -2107,6 +2112,8 @@ function ResultArea({
   host: Host;
   /** A transaction is open on the tab's kept session: its uncommitted rows are visible there only. */
   inTransaction: boolean;
+  /** Where the tab runs: a SQLite export runs on its kept session. */
+  target: RunTarget;
   /** Present when the result can be edited in place. */
   editing: Editing | null;
   /** Why the shown result cannot be edited. */
@@ -2231,13 +2238,21 @@ function ResultArea({
           grid?.({ ...at, conn, db: origin.db, query, result, host }) ?? [],
         )
       }
-      // Export reruns the statement through the engine's exporter, but not while a kept session
-      // holds a transaction: the export reads on another connection, which does not see what the
-      // transaction changed.
+      // Export reruns the statement through the engine's exporter. SQLite's runs on the tab's
+      // kept session; PostgreSQL's reads on another connection, which does not see what a kept
+      // transaction changed, so it waits for that to end.
       source={
-        set.sessionBound || inTransaction
+        set.sessionBound || (inTransaction && conn.kind !== "sqlite")
           ? undefined
-          : { conn, db: origin.db, schema: set.schema, query, host }
+          : {
+              conn,
+              db: origin.db,
+              schema: set.schema,
+              query,
+              host,
+              keep: target.keep,
+              resumed: target.resumed,
+            }
       }
     />
   );

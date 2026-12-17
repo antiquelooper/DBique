@@ -34,7 +34,7 @@ pub async fn sqlite_dump(
     let db = sqlite(&state, &id).await?;
     // Before the dialog: the busy notice offers Cancel from the start.
     let job = state.runs.start(&request_id);
-    let name = dump::dump_file_name(&db);
+    let name = dump::dump_file_name(&db)?;
     let Some(path) = pick_path(&window, &title, SQL_FILES, Some(name)).await? else {
         return Ok(None);
     };

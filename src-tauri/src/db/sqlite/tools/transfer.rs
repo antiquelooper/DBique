@@ -25,12 +25,13 @@ use crate::db::mysql::tools::query_export::unique_keys;
 use crate::db::mysql::tools::transfer::{
     ExportFormat, ExportReport, ImportColumn, ImportOptions, ImportPick, ImportReport, SAMPLE_ROWS,
 };
+use crate::db::postgres::session::Setup;
 use crate::db::protect;
 use crate::db::result_export::{
     Cell, ResultExportReport, ResultFormat, ResultWriter, WRITE_BUFFER, number, part_path,
     settle_part,
 };
-use crate::db::sqlite::{Db, MAIN, column_kind, query_error, value};
+use crate::db::sqlite::{Db, column_kind, query_error, value};
 use crate::error::{AppError, Result};
 use crate::store::Kind;
 
@@ -174,6 +175,8 @@ fn rows_to_file(
 
 /// Writes the whole result of `query`, a statement that only reads, to `path`, at most `cap`
 /// rows. Nothing is written to `path` unless every row got through; cancelling `job` stops it.
+/// `setup`: on the connection a query tab keeps, so it reads what that one's transaction and
+/// temporary tables hold.
 pub async fn export_query(
     db: &Db,
     query: &str,
@@ -181,6 +184,7 @@ pub async fn export_query(
     path: &Path,
     cap: u64,
     job: &Job,
+    setup: &Setup,
 ) -> Result<ResultExportReport> {
     ensure_read_only(query)?;
     // Cancelled while the save dialog was open.
@@ -188,7 +192,7 @@ pub async fn export_query(
     let started = Instant::now();
     let (sql, path, run) = (query.to_owned(), path.to_owned(), job.clone());
     let outcome = db
-        .with(move |c| {
+        .with_tab(setup, move |c| {
             run.on_sqlite(c);
             rows_to_file(c, &sql, format, &path, cap, started)
         })
@@ -207,13 +211,13 @@ pub(super) struct Column {
     hidden: bool,
 }
 
-/// The columns of `table` (a table or view), in order.
-fn columns(c: &rusqlite::Connection, table: &str) -> Result<Vec<Column>> {
+/// The columns of `table` (a table or view) of `schema`, in order.
+fn columns(c: &rusqlite::Connection, schema: &str, table: &str) -> Result<Vec<Column>> {
     let mut stmt = c
-        .prepare("SELECT name, type, hidden FROM pragma_table_xinfo(?1, 'main') ORDER BY cid")
+        .prepare("SELECT name, type, hidden FROM pragma_table_xinfo(?1, ?2) ORDER BY cid")
         .map_err(query_error)?;
     let columns = stmt
-        .query_map([table], |row| {
+        .query_map([table, schema], |row| {
             Ok(Column {
                 name: row.get(0)?,
                 declared: row.get(1)?,
@@ -229,8 +233,12 @@ fn columns(c: &rusqlite::Connection, table: &str) -> Result<Vec<Column>> {
 }
 
 /// The columns an INSERT can set, in table order.
-pub(super) fn writable_columns(c: &rusqlite::Connection, table: &str) -> Result<Vec<Column>> {
-    let mut columns = columns(c, table)?;
+pub(super) fn writable_columns(
+    c: &rusqlite::Connection,
+    schema: &str,
+    table: &str,
+) -> Result<Vec<Column>> {
+    let mut columns = columns(c, schema, table)?;
     columns.retain(|c| !c.hidden);
     Ok(columns)
 }
@@ -310,10 +318,10 @@ fn insert_statements(
     Ok(count)
 }
 
-/// The rows of `table` as INSERT statements. Generated columns are left out: SQLite computes
-/// them and refuses a value.
-fn write_sql(c: &rusqlite::Connection, table: &str, path: &Path) -> Result<u64> {
-    let names: Vec<String> = writable_columns(c, table)?
+/// The rows of `table` as INSERT statements into the bare table name, so the file loads into
+/// any database. Generated columns are left out: SQLite computes them and refuses a value.
+fn write_sql(c: &rusqlite::Connection, schema: &str, table: &str, path: &Path) -> Result<u64> {
+    let names: Vec<String> = writable_columns(c, schema, table)?
         .iter()
         .map(|c| quote_name(&c.name))
         .collect();
@@ -321,7 +329,7 @@ fn write_sql(c: &rusqlite::Connection, table: &str, path: &Path) -> Result<u64> 
     let name = quote_name(table);
     let head = format!("INSERT INTO {name} ({list}) VALUES\n");
     let mut stmt = c
-        .prepare(&format!("SELECT {list} FROM {MAIN}.{name}"))
+        .prepare(&format!("SELECT {list} FROM {}.{name}", quote_name(schema)))
         .map_err(query_error)?;
     let tmp = part_path(path);
     let file = File::create(&tmp)
@@ -331,11 +339,12 @@ fn write_sql(c: &rusqlite::Connection, table: &str, path: &Path) -> Result<u64> 
     Handle::current().block_on(settle_part(&tmp, path, outcome))
 }
 
-/// Writes every row of `table` (a table or view) to `path`. The rows go to a part file beside it,
-/// renamed over `path` only when complete, so a failure (or cancelling `job`) leaves any earlier
-/// file untouched.
+/// Writes every row of `table` (a table or view) of `schema` to `path`. The rows go to a part
+/// file beside it, renamed over `path` only when complete, so a failure (or cancelling `job`)
+/// leaves any earlier file untouched.
 pub async fn export_table(
     db: &Db,
+    schema: &str,
     table: &str,
     format: ExportFormat,
     path: &Path,
@@ -344,16 +353,25 @@ pub async fn export_table(
     // Cancelled while the save dialog was open.
     job.check()?;
     let started = Instant::now();
-    let (table, target, run) = (table.to_owned(), path.to_owned(), job.clone());
+    let (schema, table, target, run) = (
+        schema.to_owned(),
+        table.to_owned(),
+        path.to_owned(),
+        job.clone(),
+    );
     let outcome = db
         .with(move |c| {
             run.on_sqlite(c);
             let format = match format {
                 ExportFormat::Csv => ResultFormat::Csv,
                 ExportFormat::Json => ResultFormat::Json,
-                ExportFormat::Sql => return write_sql(c, &table, &target),
+                ExportFormat::Sql => return write_sql(c, &schema, &table, &target),
             };
-            let sql = format!("SELECT * FROM {MAIN}.{}", quote_name(&table));
+            let sql = format!(
+                "SELECT * FROM {}.{}",
+                quote_name(&schema),
+                quote_name(&table)
+            );
             Ok(rows_to_file(c, &sql, format, &target, u64::MAX, started)?.rows)
         })
         .await;
@@ -369,9 +387,11 @@ pub async fn export_table(
 // --- CSV import ---
 
 /// Reads the head of a picked file for the mapping prompt and remembers the file.
-pub async fn import_pick(db: &Db, table: &str, path: PathBuf) -> Result<ImportPick> {
-    let name = table.to_owned();
-    let columns = db.with(move |c| writable_columns(c, &name)).await?;
+pub async fn import_pick(db: &Db, schema: &str, table: &str, path: PathBuf) -> Result<ImportPick> {
+    let (schema, name) = (schema.to_owned(), table.to_owned());
+    let columns = db
+        .with(move |c| writable_columns(c, &schema, &name))
+        .await?;
     let delimiter = csv::file_delimiter(&path).await?;
     let mut file = CsvFile::open(&path, delimiter, columns.len() == 1).await?;
     let mut records = Vec::new();
@@ -412,8 +432,13 @@ struct Plan {
 }
 
 impl Plan {
-    /// `mapping` checked against the table's columns.
-    fn new(table: &str, columns: &[Column], mapping: &[Option<String>]) -> Result<Self> {
+    /// `mapping` checked against the columns of `table` in `schema`.
+    fn new(
+        schema: &str,
+        table: &str,
+        columns: &[Column],
+        mapping: &[Option<String>],
+    ) -> Result<Self> {
         let mut names: Vec<&str> = Vec::new();
         let mut binary = Vec::new();
         for target in mapping.iter().flatten() {
@@ -437,7 +462,8 @@ impl Plan {
         let list: Vec<String> = names.into_iter().map(quote_name).collect();
         Ok(Self {
             sql: format!(
-                "INSERT INTO {MAIN}.{} ({}) VALUES ({})",
+                "INSERT INTO {}.{} ({}) VALUES ({})",
+                quote_name(schema),
                 quote_name(table),
                 list.join(", "),
                 vec!["?"; list.len()].join(", ")
@@ -501,6 +527,7 @@ fn copy_rows(
 /// error or when `job` is cancelled. The token comes from `import_pick`.
 pub async fn import_csv(
     db: &Db,
+    schema: &str,
     table: &str,
     token: &str,
     options: ImportOptions,
@@ -513,12 +540,17 @@ pub async fn import_csv(
     }
     let started = Instant::now();
     let delimiter = csv::parse_delimiter(&options.delimiter)?;
-    let (table, token, run) = (table.to_owned(), token.to_owned(), job.clone());
+    let (schema, table, token, run) = (
+        schema.to_owned(),
+        table.to_owned(),
+        token.to_owned(),
+        job.clone(),
+    );
     let loaded = db
         .with(move |c| {
             run.on_sqlite(c);
-            let columns = writable_columns(c, &table)?;
-            let plan = Plan::new(&table, &columns, &options.mapping)?;
+            let columns = writable_columns(c, &schema, &table)?;
+            let plan = Plan::new(&schema, &table, &columns, &options.mapping)?;
             let path = PICKS.take(&token)?;
             let rt = Handle::current();
             let mut file = rt.block_on(CsvFile::open(&path, delimiter, columns.len() == 1))?;
@@ -566,6 +598,7 @@ mod tests {
         };
         let columns = [column("id", "INTEGER"), column("Data", "BLOB")];
         let plan = Plan::new(
+            "main",
             "t",
             &columns,
             &[Some("data".into()), None, Some("id".into())],
@@ -573,7 +606,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             plan.sql,
-            "INSERT INTO main.\"t\" (\"Data\", \"id\") VALUES (?, ?)"
+            "INSERT INTO \"main\".\"t\" (\"Data\", \"id\") VALUES (?, ?)"
         );
         assert_eq!(plan.binary, [true, false]);
         for mapping in [
@@ -581,7 +614,10 @@ mod tests {
             vec![Some("id".into()), Some("ID".into())],
             vec![None, None],
         ] {
-            assert!(Plan::new("t", &columns, &mapping).is_err(), "{mapping:?}");
+            assert!(
+                Plan::new("main", "t", &columns, &mapping).is_err(),
+                "{mapping:?}"
+            );
         }
     }
 }

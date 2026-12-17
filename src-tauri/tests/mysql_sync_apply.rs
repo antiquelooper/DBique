@@ -41,6 +41,7 @@ impl Ctx {
         }
         let (host, port) = server();
         let conn = Connection {
+            attached: Vec::new(),
             id: String::new(),
             name: "it".into(),
             folder_id: None,

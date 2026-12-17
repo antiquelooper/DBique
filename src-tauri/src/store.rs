@@ -104,6 +104,17 @@ pub struct Connection {
     /// SQLite only: the absolute path of the database file, which takes the place of the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// SQLite only: other files attached, in this order, every time the connection opens.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attached: Vec<Attached>,
+}
+
+/// A database file a SQLite connection attaches under `schema`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Attached {
+    /// Absolute path.
+    pub file: String,
+    pub schema: String,
 }
 
 impl Connection {
@@ -629,6 +640,7 @@ pub fn validate_connection(conn: &mut Connection) -> Result<()> {
         return validate_sqlite(conn);
     }
     conn.file = None;
+    conn.attached.clear();
     conn.host = required(&conn.host, "Host")?;
     conn.username = blank_to_none(conn.username.take());
     conn.database = blank_to_none(conn.database.take());
@@ -673,6 +685,7 @@ fn validate_sqlite(conn: &mut Connection) -> Result<()> {
         )));
     }
     conn.file = Some(file);
+    validate_attached(&mut conn.attached)?;
     conn.host = String::new();
     conn.port = 0;
     conn.username = None;
@@ -683,6 +696,49 @@ fn validate_sqlite(conn: &mut Connection) -> Result<()> {
     conn.tls_skip_verify = false;
     conn.srv = false;
     conn.ssh = None;
+    Ok(())
+}
+
+/// SQLite's limit on attached files in the build the app ships.
+const MAX_ATTACHED: usize = 10;
+
+/// Trims and checks the attached files: absolute paths under distinct names other than SQLite's
+/// own `main` and `temp`. Names compare ignoring ASCII case, as SQLite compares them.
+fn validate_attached(list: &mut [Attached]) -> Result<()> {
+    if list.len() > MAX_ATTACHED {
+        return Err(AppError::Invalid(format!(
+            "At most {MAX_ATTACHED} databases can be attached"
+        )));
+    }
+    for i in 0..list.len() {
+        let (before, rest) = list.split_at_mut(i);
+        let a = &mut rest[0];
+        a.file = required(&a.file, "Attached database file")?;
+        if !Path::new(&a.file).is_absolute() {
+            return Err(AppError::Invalid(format!(
+                "The attached database file must be an absolute path: {}",
+                a.file
+            )));
+        }
+        a.schema = required(&a.schema, "Schema name")?;
+        let s = &a.schema;
+        let mut chars = s.chars();
+        if !chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
+            || !chars.all(|c| c.is_alphanumeric() || c == '_')
+        {
+            return Err(AppError::Invalid(format!(
+                "Schema name {s}: use letters, digits and _, not starting with a digit"
+            )));
+        }
+        if ["main", "temp"].iter().any(|r| s.eq_ignore_ascii_case(r)) {
+            return Err(AppError::Invalid(format!(
+                "Schema name {s} is SQLite's own"
+            )));
+        }
+        if before.iter().any(|b| b.schema.eq_ignore_ascii_case(s)) {
+            return Err(AppError::Invalid(format!("Schema name {s} is used twice")));
+        }
+    }
     Ok(())
 }
 
@@ -1236,6 +1292,7 @@ mod tests {
 
     fn conn(name: &str, folder_id: Option<&str>) -> Connection {
         Connection {
+            attached: Vec::new(),
             id: String::new(),
             name: name.into(),
             folder_id: folder_id.map(Into::into),
@@ -2589,6 +2646,7 @@ mod tests {
 
         let copy = store.duplicate_connection(&saved.id, "shop 2").unwrap();
         assert_eq!(copy.file, saved.file);
+        assert!(saved.attached.is_empty());
 
         for file in [
             None,
@@ -2640,10 +2698,96 @@ mod tests {
         let preview = store.preview_import(file).unwrap();
         let dupes: Vec<_> = preview.items.iter().map(|i| i.duplicate).collect();
         assert_eq!(dupes, [true, cfg!(windows), false, false]);
+        // A file from before attached databases existed loads with none.
+        assert!(preview.bundle.connections[0].attached.is_empty());
         assert_eq!(preview.items[2].file, Some(other.display().to_string()));
         assert_eq!(
             (preview.items[2].host.as_str(), preview.items[2].port),
             ("", 0)
         );
+    }
+
+    fn saved_none(_: &Connection) -> Result<ConnSecrets> {
+        Ok(ConnSecrets {
+            password: None,
+            ssh: None,
+        })
+    }
+
+    fn attach(file: &Path, schema: &str) -> Attached {
+        Attached {
+            file: file.display().to_string(),
+            schema: schema.into(),
+        }
+    }
+
+    #[test]
+    fn attached_databases_are_checked_and_travel_with_the_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::load(dir.path().to_path_buf()).unwrap();
+        let main = dir.path().join("shop.db");
+        let logs = dir.path().join("logs.db");
+        let mut c = sqlite("shop", &main);
+        c.attached = vec![
+            Attached {
+                file: format!("  {}  ", logs.display()),
+                schema: " logs ".into(),
+            },
+            attach(&dir.path().join("arc.db"), "_2024_한글"),
+        ];
+        let saved = store.save_connection(c).unwrap();
+        assert_eq!(
+            saved.attached,
+            [
+                attach(&logs, "logs"),
+                attach(&dir.path().join("arc.db"), "_2024_한글")
+            ]
+        );
+        let copy = store.duplicate_connection(&saved.id, "shop 2").unwrap();
+        assert_eq!(copy.attached, saved.attached);
+        let reloaded = Store::load(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reloaded.tree(), store.tree());
+
+        // The export file carries the paths, and importing it elsewhere keeps them.
+        let exported = store.export_bundle(PASSPHRASE, saved_none).unwrap();
+        assert!(exported.secrets.is_none());
+        let file = dir.path().join("export.json");
+        write_bundle(&file, &exported).unwrap();
+        let mut target = Store::load(dir.path().join("b")).unwrap();
+        let plan = target.plan_import(read_bundle(&file).unwrap()).unwrap();
+        let secrets = plan.secrets(None).unwrap();
+        target.apply_import(plan, &secrets).unwrap();
+        assert_eq!(target.tree().connections.len(), 2);
+        assert!(
+            target
+                .tree()
+                .connections
+                .iter()
+                .all(|c| c.attached == saved.attached)
+        );
+
+        let bad = [
+            vec![attach(&logs, "")],
+            vec![attach(Path::new("logs.db"), "logs")],
+            vec![attach(&logs, "main")],
+            vec![attach(&logs, "TEMP")],
+            vec![attach(&logs, "1st")],
+            vec![attach(&logs, "a-b")],
+            vec![attach(&logs, "a\"b")],
+            vec![attach(&logs, "logs"), attach(&main, "LOGS")],
+            (0..11).map(|i| attach(&logs, &format!("s{i}"))).collect(),
+        ];
+        for list in bad {
+            let mut c = sqlite("bad", &main);
+            c.attached = list.clone();
+            assert!(
+                matches!(store.save_connection(c), Err(AppError::Invalid(_))),
+                "{list:?}"
+            );
+        }
+        // Other engines attach nothing.
+        let mut mysql = conn("m", None);
+        mysql.attached = vec![attach(&logs, "logs")];
+        assert!(store.save_connection(mysql).unwrap().attached.is_empty());
     }
 }

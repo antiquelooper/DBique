@@ -14,9 +14,15 @@ async fn sqlite(state: &State<'_, AppState>, id: &str) -> Result<Db> {
     Ok(state.session(&conn).await?.sqlite()?.clone())
 }
 
+/// `schema` is `main` or a database the connection attaches; so for every command here.
 #[tauri::command]
-pub async fn sqlite_database_info(state: State<'_, AppState>, id: String) -> Result<DatabaseInfo> {
-    database::database_info(&sqlite(&state, &id).await?).await
+pub async fn sqlite_database_info(
+    state: State<'_, AppState>,
+    id: String,
+    schema: String,
+) -> Result<DatabaseInfo> {
+    required(&schema, "Database")?;
+    database::database_info(&sqlite(&state, &id).await?, &schema).await
 }
 
 /// `PRAGMA integrity_check`. `request_id` names it for `cancel_query`.
@@ -25,11 +31,13 @@ pub async fn sqlite_integrity_check(
     state: State<'_, AppState>,
     id: String,
     request_id: String,
+    schema: String,
 ) -> Result<Vec<String>> {
     required(&request_id, "Request id")?;
+    required(&schema, "Database")?;
     let db = sqlite(&state, &id).await?;
     let job = state.runs.start(&request_id);
-    database::integrity_check(&db, &job).await
+    database::integrity_check(&db, &schema, &job).await
 }
 
 /// `VACUUM`. The frontend confirms first; `request_id` names it for `cancel_query`.
@@ -38,12 +46,14 @@ pub async fn sqlite_vacuum(
     state: State<'_, AppState>,
     id: String,
     request_id: String,
+    schema: String,
 ) -> Result<()> {
     state.writable(&id)?;
     required(&request_id, "Request id")?;
+    required(&schema, "Database")?;
     let db = sqlite(&state, &id).await?;
     let job = state.runs.start(&request_id);
-    database::vacuum(&db, &job).await
+    database::vacuum(&db, &schema, &job).await
 }
 
 /// `PRAGMA optimize`. The frontend confirms first; `request_id` names it for `cancel_query`.
@@ -52,12 +62,14 @@ pub async fn sqlite_optimize(
     state: State<'_, AppState>,
     id: String,
     request_id: String,
+    schema: String,
 ) -> Result<()> {
     state.writable(&id)?;
     required(&request_id, "Request id")?;
+    required(&schema, "Database")?;
     let db = sqlite(&state, &id).await?;
     let job = state.runs.start(&request_id);
-    database::optimize(&db, &job).await
+    database::optimize(&db, &schema, &job).await
 }
 
 /// Copies the database to a file the user picks. `None` if they cancel the dialog.
@@ -68,15 +80,17 @@ pub async fn sqlite_backup(
     state: State<'_, AppState>,
     id: String,
     request_id: String,
+    schema: String,
     title: String,
 ) -> Result<Option<BackupReport>> {
     required(&request_id, "Request id")?;
+    required(&schema, "Database")?;
     let db = sqlite(&state, &id).await?;
     // Before the dialog: the busy notice offers Cancel from the start.
     let job = state.runs.start(&request_id);
-    let name = database::backup_file_name(&db);
+    let name = database::backup_file_name(&db, &schema)?;
     let Some(path) = pick_path(&window, &title, SQLITE_FILES, Some(name)).await? else {
         return Ok(None);
     };
-    database::backup(&db, &path, &job).await.map(Some)
+    database::backup(&db, &schema, &path, &job).await.map(Some)
 }

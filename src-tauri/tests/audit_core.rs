@@ -34,6 +34,7 @@ fn enabled() -> bool {
 
 fn conn(kind: Kind, host: &str, port: u16, username: Option<&str>, database: &str) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it-audit-core".into(),
         folder_id: None,
