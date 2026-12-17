@@ -1,6 +1,7 @@
 //! What the sync says about a schema or a change, as a code and its parameters. The frontend
 //! writes the sentence in the user's language (`pgsync.note.<code>`); only the comments at the
-//! head of a script, which are part of the script, use the English of `english`.
+//! head of a script, which are part of the script, use the English of `english`. SQLite's sync
+//! says its things with the same notes.
 
 use std::collections::BTreeMap;
 
@@ -43,6 +44,14 @@ pub enum NoteKind {
     ViewAgain,
     /// Views that have to go and come back with this change: `views`, a comma list.
     ViewsAgain,
+    /// SQLite: a virtual table, left out: `name`.
+    VirtualTable,
+    /// SQLite: a table whose definition cannot be read: `name`, `reason`.
+    TableUnreadable,
+    /// SQLite: `name`.
+    DropTrigger,
+    /// SQLite: a column that becomes NOT NULL: `name`, `table`.
+    NotNull,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -119,6 +128,16 @@ impl Note {
             NoteKind::ViewsAgain => format!(
                 "Views dropped and created again with it, losing their privileges in B (privileges are not synced): {}.",
                 p("views")
+            ),
+            NoteKind::VirtualTable => format!("Virtual table {} is left out.", p("name")),
+            NoteKind::TableUnreadable => {
+                format!("Table {} is left out: {}", p("name"), p("reason"))
+            }
+            NoteKind::DropTrigger => format!("Dropping trigger {}.", p("name")),
+            NoteKind::NotNull => format!(
+                "Column {} becomes NOT NULL: applying fails when {} holds NULL in it.",
+                p("name"),
+                p("table")
             ),
         };
         match self.params.get("side") {

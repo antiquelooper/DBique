@@ -461,6 +461,12 @@ pub fn run() {
             commands::sqlite_table::sqlite_alter_apply,
             commands::sqlite_table::sqlite_create_table_preview,
             commands::sqlite_table::sqlite_create_table,
+            // SQLite schema compare and sync
+            commands::sqlite_sync::sqlite_schema_ddl,
+            commands::sqlite_sync::sqlite_schema_model,
+            commands::sqlite_sync::sqlite_sync_plan,
+            commands::sqlite_sync::sqlite_sync_sql,
+            commands::sqlite_sync::sqlite_sync_apply,
             // SQLite result tools
             commands::sqlite_edit::sqlite_table_keys,
             commands::sqlite_edit::sqlite_row_sql,

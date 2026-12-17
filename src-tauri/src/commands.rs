@@ -20,6 +20,7 @@ pub mod sqlite_database;
 pub mod sqlite_dump;
 pub mod sqlite_edit;
 pub mod sqlite_session;
+pub mod sqlite_sync;
 pub mod sqlite_table;
 pub mod sqlite_transfer;
 pub mod update;

@@ -113,6 +113,15 @@ function objectMenu(
             : []),
         ]
       : [],
+    // `main` or an attached database, with another connection's or one attached beside it.
+    conn.kind === "sqlite"
+      ? [
+          {
+            label: t("sqlitedb.compare"),
+            onSelect: () => on.compareSchema(conn, db),
+          },
+        ]
+      : [],
     engine.database?.(conn, db, host) ?? [],
     [{ label: t("common.refresh"), onSelect: () => on.refresh(conn, db) }],
   );
@@ -149,7 +158,7 @@ export interface TreeActions {
   /** MySQL, PostgreSQL and SQLite database tools. */
   dumpDatabase: (conn: Connection, db: string) => void;
   restoreDatabase: (conn: Connection, db: string) => void;
-  /** `schema`: a PostgreSQL schema of `db`; MySQL compares the database. */
+  /** `schema`: a PostgreSQL schema of `db`; MySQL and SQLite compare the database. */
   compareSchema: (conn: Connection, db: string, schema?: string) => void;
   /** The first connection through an SSH tunnel: shows the server's host key and stores it when trusted. True = trusted. */
   trustHostKey: (conn: Connection) => Promise<boolean>;

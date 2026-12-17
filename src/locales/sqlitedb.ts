@@ -1,10 +1,14 @@
-// SQLite database tools: database info, integrity check, vacuum, optimize, backup.
+// SQLite database tools: database info, integrity check, vacuum, optimize, backup, schema compare.
 export const en = {
   "sqlitedb.infoTab": "{conn}: database info",
   "sqlitedb.integrityCheck": "Integrity check",
   "sqlitedb.checking": "Checking “{name}”…",
   "sqlitedb.checkOk": "“{name}”: integrity check found no problems",
   "sqlitedb.checkFailed": "Integrity check of “{name}” failed",
+
+  "sqlitedb.compare": "Compare with…",
+  "sqlitedb.notSynced":
+    "Not synced: rows, virtual tables. A table ALTER TABLE cannot change is rebuilt: its rows are copied into a new table.",
 
   "sqlitedb.backup": "Backup…",
   "sqlitedb.backupDialog": "Save backup",
@@ -57,6 +61,10 @@ export const ko: Record<keyof typeof en, string> = {
   "sqlitedb.checking": "“{name}” 검사 중…",
   "sqlitedb.checkOk": "“{name}”: 무결성 검사에서 문제를 찾지 못했습니다",
   "sqlitedb.checkFailed": "“{name}” 무결성 검사에 실패했습니다",
+
+  "sqlitedb.compare": "다른 데이터베이스와 비교…",
+  "sqlitedb.notSynced":
+    "동기화하지 않음: 행, 가상 테이블. ALTER TABLE로 바꿀 수 없는 테이블은 새 테이블에 행을 옮겨 다시 만듭니다.",
 
   "sqlitedb.backup": "백업…",
   "sqlitedb.backupDialog": "백업 저장",

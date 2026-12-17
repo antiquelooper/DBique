@@ -117,6 +117,7 @@ import type {
   SqliteDatabaseInfo,
   SqliteDumpOptions,
   SqliteEditInfo,
+  SqliteSchemaModel,
   SqliteTableDef,
   SqliteTableDetails,
   SqlTemplate,
@@ -874,6 +875,37 @@ export const api = {
     table: string,
     def: SqliteTableDef,
   ) => invoke<void>("sqlite_create_table", { id, schema, table, def }),
+  // SQLite schema compare and sync
+  /** A database's CREATE text (`main` or an attached one) for the comparison tab. */
+  sqliteSchemaDdl: (id: string, schema: string) =>
+    invoke<PgSchemaDdl>("sqlite_schema_ddl", { id, schema }),
+  /** A database's tables, views and triggers as the sync reads them. */
+  sqliteSchemaModel: (id: string, schema: string) =>
+    invoke<SqliteSchemaModel>("sqlite_schema_model", { id, schema }),
+  /** Every difference between A and B as items to tick. Needs no connection; runs nothing. */
+  sqliteSyncPlan: (a: SqliteSchemaModel, b: SqliteSchemaModel) =>
+    invoke<PgSyncPlan>("sqlite_sync_plan", { a, b }),
+  /** The script that makes B like A for the items with these ids. Put it in an editor tab; never run it from here. */
+  sqliteSyncSql: (
+    a: SqliteSchemaModel,
+    b: SqliteSchemaModel,
+    selected: string[],
+  ) => invoke<string>("sqlite_sync_sql", { a, b, selected }),
+  /** Runs those items on B (id, `b.schema`) in one transaction, after reading B again: refuses when B is no longer what `b` says. Confirm the script with the user first. `cancelQuery(id, requestId)` stops it. */
+  sqliteSyncApply: (
+    id: string,
+    requestId: string,
+    a: SqliteSchemaModel,
+    b: SqliteSchemaModel,
+    selected: string[],
+  ) =>
+    invoke<PgSyncReport>("sqlite_sync_apply", {
+      id,
+      requestId,
+      a,
+      b,
+      selected,
+    }),
   // SQLite result tools
   /** The row key and both directions of foreign keys of a SQLite table, for the grid menu. */
   sqliteTableKeys: (id: string, table: string) =>

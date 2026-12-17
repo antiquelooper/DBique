@@ -7,8 +7,9 @@ import { ErrorBox, Modal } from "../../Modal";
 import { type Side, sideLabel } from "./SchemaDiff";
 
 /**
- * Picks what to compare `source` with: any MySQL connection and one of its databases, and for a
- * table (or view) source one of that database's tables and views too.
+ * Picks what to compare `source` with: any connection of its engine (MySQL, SQLite) and one of
+ * its databases, and for a MySQL table (or view) source one of that database's tables and views
+ * too.
  */
 export function SchemaCompareDialog({
   source,
@@ -17,7 +18,7 @@ export function SchemaCompareDialog({
   onCompare,
 }: {
   source: Side;
-  /** MySQL connections only. */
+  /** Connections of the source's engine only. */
   connections: Connection[];
   onClose: () => void;
   onCompare: (other: Side) => void;

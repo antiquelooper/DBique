@@ -1234,7 +1234,9 @@ export default function App() {
       {dialog?.type === "compare" && dialog.conn.kind !== "postgres" && (
         <SchemaCompareDialog
           source={{ conn: dialog.conn, db: dialog.db, table: dialog.table }}
-          connections={tree.connections.filter((c) => c.kind === "mysql")}
+          connections={tree.connections.filter(
+            (c) => c.kind === dialog.conn.kind,
+          )}
           onClose={close}
           onCompare={(other) => {
             const { conn, db: name, table } = dialog;

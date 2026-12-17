@@ -1,10 +1,11 @@
-// PostgreSQL schema compare and sync. The sync dialog shares the `menus.sync*` and `cmp.*` texts
-// with MySQL's.
+// PostgreSQL schema compare and sync; SQLite's sync uses the same dialog and notes. The sync
+// dialog shares the `menus.sync*` and `cmp.*` texts with MySQL's.
 export const en = {
   "pgsync.compare": "Compare with…",
   "pgsync.tabTitle": "{a} ↔ {b}",
   "pgsync.schema": "Schema",
   "pgsync.sequenceName": "sequence {table}",
+  "pgsync.triggerName": "trigger {table}",
   "pgsync.confirmText":
     "Runs on {target} in one transaction. If a statement fails, nothing is changed.",
   "pgsync.rolledBack": "Nothing was changed: the transaction was rolled back.",
@@ -37,6 +38,11 @@ export const en = {
     "{name} is dropped and created again, so B's privileges on it are lost.",
   "pgsync.note.viewsAgain":
     "Dropped and created again with it, losing B's privileges on them: {views}.",
+  "pgsync.note.virtualTable": "{side}: Virtual table {name} is left out.",
+  "pgsync.note.tableUnreadable": "{side}: Table {name} is left out: {reason}",
+  "pgsync.note.dropTrigger": "Dropping trigger {name}.",
+  "pgsync.note.notNull":
+    "Column {name} becomes NOT NULL: applying fails when {table} holds NULL in it.",
 } as const;
 
 export const ko: Record<keyof typeof en, string> = {
@@ -44,6 +50,7 @@ export const ko: Record<keyof typeof en, string> = {
   "pgsync.tabTitle": "{a} ↔ {b}",
   "pgsync.schema": "스키마",
   "pgsync.sequenceName": "시퀀스 {table}",
+  "pgsync.triggerName": "트리거 {table}",
   "pgsync.confirmText":
     "{target}에서 한 트랜잭션으로 실행합니다. 한 문장이라도 실패하면 아무것도 바뀌지 않습니다.",
   "pgsync.rolledBack": "아무것도 바뀌지 않았습니다. 트랜잭션을 되돌렸습니다.",
@@ -79,4 +86,11 @@ export const ko: Record<keyof typeof en, string> = {
     "{name}을(를) 지우고 다시 만들어서 B에서 그 뷰의 권한이 사라집니다.",
   "pgsync.note.viewsAgain":
     "함께 지우고 다시 만드는 뷰(B의 권한이 사라짐): {views}.",
+  "pgsync.note.virtualTable":
+    "{side}: 가상 테이블 {name}은(는) 비교하지 않습니다.",
+  "pgsync.note.tableUnreadable":
+    "{side}: 테이블 {name}은(는) 비교하지 않습니다: {reason}",
+  "pgsync.note.dropTrigger": "트리거 {name}을(를) 삭제합니다.",
+  "pgsync.note.notNull":
+    "열 {name}이(가) NOT NULL이 됩니다. {table}에 NULL이 있으면 적용에 실패합니다.",
 };
