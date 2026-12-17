@@ -143,7 +143,7 @@ The database menu's **Extensions** shows installed extensions (name, version, sc
 
 ## Notifications (LISTEN/NOTIFY)
 
-In the database menu's **Notifications**, type channels separated by commas and click **Listen** to `LISTEN` on a connection of its own.
+In the database menu's **Notifications**, type channels separated by commas and click **Listen** to `LISTEN` on a connection of its own. Put a name holding a comma in double quotes, like `"a,b"`, writing a double quote inside it as `""`.
 
 - Received notifications (time, channel, sender pid, payload) are kept, newest 1000.
 - Below, type a channel and payload and click **Notify** to send `pg_notify`.
