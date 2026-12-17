@@ -178,6 +178,9 @@ CREATE DOMAIN posint AS integer CHECK (VALUE > 0);
 CREATE DOMAIN shortname AS text DEFAULT 'anon' NOT NULL CONSTRAINT short CHECK (length(VALUE) < 40);
 CREATE SEQUENCE ticket_seq START WITH 100 INCREMENT BY 5;
 CREATE FUNCTION double_it(n integer) RETURNS integer LANGUAGE sql IMMUTABLE AS 'select n * 2';
+-- A domain CHECK that calls a function: the function has to exist first.
+CREATE FUNCTION is_even(n integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'select n % 2 = 0';
+CREATE DOMAIN evenint AS integer CONSTRAINT even CHECK (is_even(VALUE)) CHECK (VALUE < 100);
 CREATE TABLE customers (
   id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   name shortname,
@@ -329,7 +332,7 @@ async fn a_dump_restores_into_a_fresh_database_with_the_same_definitions_and_row
             report.routines,
             report.rows
         ),
-        (1, 4, 5, 2, 5, 13)
+        (1, 4, 5, 2, 6, 13)
     );
     assert!(report.bytes > 0 && !path.with_extension("sql.dbique-part").exists());
     let text = std::fs::read_to_string(&path).unwrap();
@@ -367,6 +370,15 @@ async fn a_dump_restores_into_a_fresh_database_with_the_same_definitions_and_row
     );
     assert!(
         at("FUNCTION it_pg_dump_round.double_it") < at("CREATE TABLE it_pg_dump_round.customers")
+    );
+    // A domain CHECK that calls a function is added after it; one that does not stays inline.
+    assert!(
+        at("CREATE DOMAIN it_pg_dump_round.evenint AS integer CONSTRAINT evenint_check CHECK")
+            < at("FUNCTION it_pg_dump_round.is_even")
+    );
+    assert!(
+        at("FUNCTION it_pg_dump_round.is_even")
+            < at("ALTER DOMAIN it_pg_dump_round.evenint ADD CONSTRAINT even CHECK")
     );
     // Rows before the foreign keys and the trigger, which would fire on them.
     assert!(at("INSERT INTO it_pg_dump_round.orders") < at("FOREIGN KEY"));

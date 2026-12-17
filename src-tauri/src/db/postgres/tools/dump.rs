@@ -265,6 +265,7 @@ fn drops(catalog: &Catalog, routines: bool) -> Vec<String> {
         .chain(functions(1))
         .chain(catalog.foreign_key_drops.iter().cloned())
         .chain(tables)
+        .chain(objects(&catalog.domain_checks))
         .chain(functions(0))
         .chain(objects(&catalog.sequences))
         .chain(objects(&catalog.types))
@@ -327,6 +328,9 @@ async fn write_dump(
         }
         if options.routines {
             write_functions(&mut w, &catalog.functions[0], &mut report).await?;
+        }
+        for check in &catalog.domain_checks {
+            statement(&mut w, &check.create).await?;
         }
     }
     // What goes after the rows: indexes, foreign keys, comments, triggers.
@@ -469,6 +473,7 @@ mod tests {
             schemas: vec!["s".into()],
             extensions: Vec::new(),
             types: vec![object("TYPE a"), object("TYPE b")],
+            domain_checks: vec![object("CHECK c")],
             sequences: vec![object("SEQ q")],
             all_sequences: Vec::new(),
             functions: [
@@ -503,6 +508,7 @@ mod tests {
                 "DROP FK",
                 "DROP TABLE IF EXISTS \"s\".\"child\"",
                 "DROP TABLE IF EXISTS \"s\".\"parent\"",
+                "DROP CHECK c",
                 "DROP FN early",
                 "DROP SEQ q",
                 "DROP TYPE b",

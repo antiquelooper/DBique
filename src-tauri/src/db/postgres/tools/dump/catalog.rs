@@ -4,8 +4,7 @@
 //!
 //! shortcut: only enum, domain and composite types, sequences, functions, procedures, tables and
 //! views are dumped. Range and base types, aggregates, operators, casts, rules, policies,
-//! publications, owners and privileges are not. A domain CHECK that calls a user function is
-//! written before the function exists.
+//! publications, owners and privileges are not.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -44,6 +43,10 @@ pub(super) struct Catalog {
     /// `CREATE EXTENSION IF NOT EXISTS …` of the extensions installed in those schemas.
     pub extensions: Vec<String>,
     pub types: Vec<Object>,
+    /// The domain CHECKs that call a function, as `ALTER DOMAIN … ADD CONSTRAINT`: the domains
+    /// come before the functions (a function may take one), so these go after them. Their drop
+    /// goes before the functions'.
+    pub domain_checks: Vec<Object>,
     /// The sequences no column owns; the others come with their table.
     pub sequences: Vec<Object>,
     /// Every sequence as `"schema"."name"`, for `setval` after the rows.
@@ -118,9 +121,11 @@ pub(super) async fn read(c: &Client, wanted: Option<&[String]>) -> Result<Catalo
     let schemas = resolve(c, wanted).await?;
     let (sequences, all_sequences) = sequences(c, &schemas).await?;
     let (tables, foreign_key_drops) = tables(c, &schemas).await?;
+    let (types, domain_checks) = types(c, &schemas).await?;
     Ok(Catalog {
         extensions: extensions(c, &schemas).await?,
-        types: types(c, &schemas).await?,
+        types,
+        domain_checks,
         sequences,
         all_sequences,
         functions: functions(c, &schemas).await?,
@@ -180,8 +185,9 @@ async fn extensions(c: &Client, schemas: &[String]) -> Result<Vec<String>> {
         .collect()
 }
 
-/// Enum, domain and composite types, each after the types it is made of.
-async fn types(c: &Client, schemas: &[String]) -> Result<Vec<Object>> {
+/// Enum, domain and composite types, each after the types it is made of, and the domain CHECKs
+/// that wait for the functions.
+async fn types(c: &Client, schemas: &[String]) -> Result<(Vec<Object>, Vec<Object>)> {
     let rows = c
         .query(
             &format!(
@@ -198,6 +204,7 @@ async fn types(c: &Client, schemas: &[String]) -> Result<Vec<Object>> {
         .await
         .map_err(pg_error)?;
     let mut found = Vec::with_capacity(rows.len());
+    let mut late_checks = Vec::new();
     for row in &rows {
         let oid: u32 = get(row, 0)?;
         let (schema, name, kind): (String, String, String) =
@@ -205,7 +212,7 @@ async fn types(c: &Client, schemas: &[String]) -> Result<Vec<Object>> {
         let target = qualified(&schema, &name);
         let (create, class) = match kind.as_str() {
             "e" => (enum_type(c, oid, &target).await?, "TYPE"),
-            "d" => (domain(c, oid, &target).await?, "DOMAIN"),
+            "d" => (domain(c, oid, &target, &mut late_checks).await?, "DOMAIN"),
             _ => (composite(c, oid, &target).await?, "TYPE"),
         };
         found.push((
@@ -231,7 +238,7 @@ async fn types(c: &Client, schemas: &[String]) -> Result<Vec<Object>> {
         )
         .await
         .map_err(pg_error)?;
-    Ok(order(found, &pairs(&edges)?))
+    Ok((order(found, &pairs(&edges)?), late_checks))
 }
 
 async fn enum_type(c: &Client, oid: u32, target: &str) -> Result<String> {
@@ -252,7 +259,13 @@ async fn enum_type(c: &Client, oid: u32, target: &str) -> Result<String> {
     ))
 }
 
-async fn domain(c: &Client, oid: u32, target: &str) -> Result<String> {
+/// `CREATE DOMAIN`, with the CHECKs that call a function pushed to `late_checks` instead.
+async fn domain(
+    c: &Client,
+    oid: u32,
+    target: &str,
+    late_checks: &mut Vec<Object>,
+) -> Result<String> {
     let row = c
         .query_one(
             "SELECT format_type(t.typbasetype, t.typtypmod), pg_get_expr(t.typdefaultbin, 0), \
@@ -270,18 +283,35 @@ async fn domain(c: &Client, oid: u32, target: &str) -> Result<String> {
     }
     let checks = c
         .query(
-            "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint \
-             WHERE contypid = $1 AND contype = 'c' ORDER BY conname",
+            "SELECT k.conname, pg_get_constraintdef(k.oid), \
+                    EXISTS (SELECT 1 FROM pg_depend d \
+                            WHERE d.classid = 'pg_constraint'::regclass AND d.objid = k.oid \
+                              AND d.refclassid = 'pg_proc'::regclass) \
+             FROM pg_constraint k WHERE k.contypid = $1 AND k.contype = 'c' ORDER BY k.conname",
             &[&oid],
         )
         .await
         .map_err(pg_error)?;
     for check in &checks {
-        out.push_str(&format!(
-            " CONSTRAINT {} {}",
-            quote_ident(&get::<String>(check, 0)?),
-            get::<String>(check, 1)?
-        ));
+        let name = quote_ident(&get::<String>(check, 0)?);
+        let constraint = format!("CONSTRAINT {name} {}", get::<String>(check, 1)?);
+        // Built-in functions are pinned and leave no `pg_depend` row, so this is a user's (or an
+        // extension's) function, which may not exist yet.
+        if get::<bool>(check, 2)? {
+            late_checks.push(Object {
+                create: format!("ALTER DOMAIN {target} ADD {constraint}"),
+                // `ALTER DOMAIN` has no `IF EXISTS`, and a file restored into an empty database
+                // has no domain yet.
+                drop: format!(
+                    "DO $dbique$BEGIN IF pg_catalog.to_regtype({}) IS NOT NULL THEN \
+                     ALTER DOMAIN {target} DROP CONSTRAINT IF EXISTS {name}; END IF; END$dbique$",
+                    literal(target)
+                ),
+            });
+        } else {
+            out.push(' ');
+            out.push_str(&constraint);
+        }
     }
     Ok(out)
 }
