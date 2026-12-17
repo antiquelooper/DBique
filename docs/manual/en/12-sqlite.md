@@ -53,10 +53,23 @@ DBique opens the file for each run and closes it when the run ends, so a long qu
 - Temporary tables (`CREATE TEMP TABLE`), files attached with `ATTACH`, and `PRAGMA` settings last only for the run that made them. To use them, select the statements and run the selection, or use **Run all**.
 - A transaction still open when the run ends (a `BEGIN` with no `COMMIT`) is **rolled back**. The Log says so, and the right end of the result toolbar shows `Transaction rolled back`. Run `BEGIN` through `COMMIT` in one run to keep the changes. A transaction is also rolled back when a statement in it fails and the run stops, or when you press **Stop**.
 - Paging and **Count** run the statement again on their own, so they cannot see a temporary table made by an earlier statement.
+- To carry them over between runs, turn on [Keep session](#keep-session).
 
 ### Safety of a received file
 
 A file you received may hold views or triggers written by someone else. DBique opens every file with extension loading off, `trusted_schema` off, and SQLite's defensive mode on, so its views and triggers cannot call unsafe functions or damage the schema. A file whose schema holds names that are not valid UTF-8 is refused with an error. So is such a file attached with `ATTACH` in a script: the statement fails and the file is detached again.
+
+## Keep session
+
+Turning on **Keep session** in the card header gives the tab a connection of its own to the file. A transaction, temporary tables, attached files, and `PRAGMA` settings carry over between runs. The connection opens on the first run, and the toggle is restored with the tab.
+
+- Paging, **Count**, and result **Export** run on that connection too, so they see its temporary tables and uncommitted rows.
+- While a transaction is open, the header shows `Transaction open` with **Commit** and **Rollback**. It follows the connection's actual state: **Stop** on a writing statement makes SQLite roll back the whole transaction (`Transaction rolled back` in the Log), and the indicator goes away. Stopping a reading statement leaves the transaction open.
+- A Commit that fails (a deferred foreign key violation, another program's lock) shows an error, and the transaction is rolled back.
+- While a transaction is open, result editing is off (it would run on another connection).
+- A write transaction holds the file's write lock. Until it ends, writes from other tabs, the sidebar, tools, and other programs wait and then fail with `database is locked`.
+- Turning it off, closing the tab, disconnecting, saving the connection, quitting, or restarting for an update closes the connection and rolls back. With a transaction open, DBique asks first. The next run opens a new connection and shows `Session lost` if the one in use was closed.
+- Production confirmations and Read-only refusals work as before. The connection opens with the same safety settings as any other (read-only, defensive mode, and so on).
 
 ## Production and Read-only
 
@@ -97,7 +110,7 @@ Vacuum and Optimize are writes: Production connections warn first, and Read-only
 ## Export and CSV import
 
 - Table menu **Export**: CSV, JSON or SQL INSERT. SQL is `INSERT`s of 500 rows, without generated columns. The `rowid` of a table without a primary key is not kept.
-- A result's **Export ▾** (CSV, JSON, Excel, up to a million rows) runs the statement again on a new connection. Writing statements cannot be exported, and temporary tables made by earlier statements are not visible.
+- A result's **Export ▾** (CSV, JSON, Excel, up to a million rows) runs the statement again on a new connection (on the kept one in a tab with [Keep session](#keep-session) on). Writing statements cannot be exported, and temporary tables made by earlier statements are not visible.
 - **Import CSV…**: the same steps as MySQL ([MySQL tools](06-mysql-tools.md#import-csv)). It is one transaction: if any line fails, everything is rolled back and the error names the line. Views do not have it, and Read-only connections turn it off.
 
 ## Completion and AI
