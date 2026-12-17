@@ -1959,10 +1959,12 @@ export interface PgRestoreScan {
   statements: number;
   /** Schemas, tables, views, sequences, types, functions, triggers and extensions it creates, as "TABLE public.orders". */
   created: NameList;
-  /** What DROP, TRUNCATE and DELETE remove, as "DROP TABLE public.orders". */
+  /** What DROP, TRUNCATE and DELETE without a WHERE remove, as "DROP TABLE public.orders". */
   dropped: NameList;
   /** Tables INSERT and COPY … FROM STDIN add rows to, once per run of statements. */
   loaded: NameList;
+  /** Existing objects UPDATE, ALTER, GRANT/REVOKE … ON and DELETE … WHERE change, as "ALTER TABLE public.orders", each once. */
+  changed: NameList;
   /** Left out: psql commands, database-level and role statements. */
   outside: NameList;
 }

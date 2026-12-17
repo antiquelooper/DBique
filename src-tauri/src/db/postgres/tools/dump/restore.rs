@@ -42,6 +42,14 @@ fn push(list: &mut NameList, name: String) {
     }
 }
 
+/// `push`, but only the first time `seen` meets `name`.
+fn push_once(list: &mut NameList, seen: &mut HashSet<String>, name: String) {
+    if !seen.contains(&name) {
+        seen.insert(name.clone());
+        push(list, name);
+    }
+}
+
 /// What a file would do, found without running anything.
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,11 +61,15 @@ pub struct RestoreScan {
     /// Schemas, tables, views, sequences, types, functions, triggers and extensions the file
     /// creates, as `TABLE public.orders`.
     pub created: NameList,
-    /// What `DROP`, `TRUNCATE` and `DELETE` remove, as `DROP TABLE public.orders`.
+    /// What `DROP`, `TRUNCATE` and `DELETE` without a `WHERE` remove, as
+    /// `DROP TABLE public.orders`.
     pub dropped: NameList,
     /// Tables that `INSERT` and `COPY … FROM STDIN` add rows to, as `public.orders`, each once
     /// however many statements load it.
     pub loaded: NameList,
+    /// What existing objects `UPDATE`, `ALTER`, `GRANT … ON`, `REVOKE … ON` and `DELETE … WHERE`
+    /// change, as `ALTER TABLE public.orders`, each once.
+    pub changed: NameList,
     /// Left out: `\connect` and other psql commands, `CREATE`/`DROP`/`ALTER DATABASE`, roles,
     /// tablespaces and `ALTER SYSTEM`.
     pub outside: NameList,
@@ -195,8 +207,9 @@ pub async fn scan(path: &Path) -> Result<RestoreScan> {
         bytes,
         ..RestoreScan::default()
     };
-    // A table many statements load is listed once.
+    // A table many statements load or change is listed once.
     let mut loaded = HashSet::new();
+    let mut changed = HashSet::new();
     while let Some(item) = statements.next().await? {
         scan.statements += 1;
         if matches!(item, Item::Copy(_)) {
@@ -205,11 +218,10 @@ pub async fn scan(path: &Path) -> Result<RestoreScan> {
         match classify(item.text()) {
             Effect::Created(name) => push(&mut scan.created, name),
             Effect::Dropped(names) => names.into_iter().for_each(|n| push(&mut scan.dropped, n)),
-            Effect::Loaded(name) => {
-                if loaded.insert(name.clone()) {
-                    push(&mut scan.loaded, name);
-                }
-            }
+            Effect::Loaded(name) => push_once(&mut scan.loaded, &mut loaded, name),
+            Effect::Changed(names) => names
+                .into_iter()
+                .for_each(|n| push_once(&mut scan.changed, &mut changed, n)),
             Effect::Outside(text) => push(&mut scan.outside, text),
             Effect::Other => {}
         }
@@ -518,10 +530,14 @@ fn preview(sql: &str) -> String {
 enum Effect {
     /// `TABLE public.orders`.
     Created(String),
-    /// `DROP TABLE public.orders`, `TRUNCATE public.orders`, `DELETE FROM public.orders`.
+    /// `DROP TABLE public.orders`, `TRUNCATE public.orders`, `DELETE FROM public.orders` (no
+    /// `WHERE`).
     Dropped(Vec<String>),
     /// `INSERT` or `COPY … FROM STDIN` into this table.
     Loaded(String),
+    /// `UPDATE public.orders`, `ALTER TABLE public.orders`, `GRANT ON TABLE public.orders`,
+    /// `DELETE FROM public.orders` (with a `WHERE`).
+    Changed(Vec<String>),
     /// Not run: it reaches beyond the database restored into, or is a psql command.
     Outside(String),
     Other,
@@ -568,6 +584,76 @@ impl<'a> Head<'a> {
         });
         self.at += usize::from(hit);
         hit
+    }
+
+    /// Skips to just past the next of `words` outside parentheses, which it returns; `None`
+    /// leaves nothing to read.
+    fn skip_to(&mut self, words: &[&'static str]) -> Option<&'static str> {
+        let mut depth = 0usize;
+        while let Some(t) = self.tokens.get(self.at) {
+            self.at += 1;
+            let text = &self.sql[t.start..t.end];
+            match t.kind {
+                PgTokenKind::Punct if text == "(" => depth += 1,
+                PgTokenKind::Punct if text == ")" => depth = depth.saturating_sub(1),
+                PgTokenKind::Word if depth == 0 => {
+                    if let Some(w) = words.iter().find(|w| text.eq_ignore_ascii_case(w)) {
+                        return Some(*w);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// An object kind after `DROP`, `ALTER` or `ON`, in upper case: `TABLE`,
+    /// `MATERIALIZED VIEW`, `FOREIGN DATA WRAPPER`, `TEXT SEARCH CONFIGURATION`.
+    fn kind(&mut self) -> Option<String> {
+        let mut kind = self.peek()?;
+        self.at += 1;
+        while matches!(
+            kind.as_str(),
+            "materialized"
+                | "foreign"
+                | "foreign data"
+                | "event"
+                | "text"
+                | "text search"
+                | "large"
+                | "default"
+                | "access"
+        ) && let Some(next) = self.peek()
+        {
+            kind = format!("{kind} {next}");
+            self.at += 1;
+        }
+        Some(kind.to_uppercase())
+    }
+
+    /// Names separated by commas, the `(arguments)` of a function skipped.
+    fn names(&mut self) -> Vec<String> {
+        let mut names = Vec::new();
+        while let Some(name) = self.name() {
+            names.push(name);
+            if self.eat_punct('(') {
+                let mut depth = 1usize;
+                while depth > 0
+                    && let Some(t) = self.tokens.get(self.at)
+                {
+                    self.at += 1;
+                    match &self.sql[t.start..t.end] {
+                        "(" => depth += 1,
+                        ")" => depth -= 1,
+                        _ => {}
+                    }
+                }
+            }
+            if !self.eat_punct(',') {
+                break;
+            }
+        }
+        names
     }
 
     /// `IF EXISTS` / `IF NOT EXISTS`.
@@ -621,16 +707,42 @@ const CREATED: [&str; 10] = [
 /// Statements about these reach beyond the database.
 const SERVER_WIDE: [&str; 5] = ["database", "role", "user", "group", "tablespace"];
 
+/// Privileges on these reach beyond the database.
+const GRANT_SERVER_WIDE: [&str; 3] = ["DATABASE", "TABLESPACE", "PARAMETER"];
+/// What may follow `GRANT … ON` before the object's name; without one it is a table.
+const GRANT_KINDS: [&str; 14] = [
+    "table",
+    "sequence",
+    "database",
+    "domain",
+    "foreign",
+    "function",
+    "procedure",
+    "routine",
+    "language",
+    "large",
+    "parameter",
+    "schema",
+    "tablespace",
+    "type",
+];
+
 /// Looks at the head of a statement (from the splitter, so comments are gone). Everything past
-/// the first few words is left unread, so a huge INSERT costs one word.
-// shortcut: only the statements a dump or a typical migration holds are named; GRANT, ALTER
-// TABLE and the like run unlisted, and `DELETE` is listed whether or not it has a WHERE.
+/// the first few words is left unread, so a huge INSERT costs one word; only `DELETE`, `GRANT`
+/// and `REVOKE`, short and decided by a later word, are read whole.
+// shortcut: statements are named by their first word, so `WITH … DELETE`/`UPDATE` and DML inside
+// functions or `DO` blocks run unlisted; parse the WITH clause if such files turn up.
 fn classify(statement: &[u8]) -> Effect {
     if statement.starts_with(b"\\") {
         return Effect::Outside(String::from_utf8_lossy(statement).into_owned());
     }
     let text = head_text(statement);
+    let whole;
     let mut head = Head::new(&text);
+    if matches!(head.peek().as_deref(), Some("delete" | "grant" | "revoke")) {
+        whole = String::from_utf8_lossy(statement);
+        head = Head::new(&whole);
+    }
     let outside = |what: &str, name: Option<String>| {
         Effect::Outside(match name {
             Some(name) => format!("{what} {name}"),
@@ -668,28 +780,15 @@ fn classify(statement: &[u8]) -> Effect {
                 head.eat_if();
                 return outside(&format!("DROP {}", kind.to_uppercase()), head.name());
             }
-            let Some(mut kind) = head.peek() else {
+            let Some(kind) = head.kind() else {
                 return Effect::Other;
             };
-            head.at += 1;
-            if matches!(kind.as_str(), "materialized" | "foreign" | "event" | "text")
-                && let Some(second) = head.peek()
-            {
-                kind = format!("{kind} {second}");
-                head.at += 1;
-            }
             head.eat_if();
-            let mut names = Vec::new();
-            while let Some(name) = head.name() {
-                names.push(format!("DROP {} {name}", kind.to_uppercase()));
-                if !head.eat_punct(',') {
-                    break;
-                }
-            }
+            let names = head.names();
             if names.is_empty() {
                 Effect::Other
             } else {
-                Effect::Dropped(names)
+                Effect::Dropped(names.iter().map(|n| format!("DROP {kind} {n}")).collect())
             }
         }
         Some("alter") => {
@@ -697,31 +796,98 @@ fn classify(statement: &[u8]) -> Effect {
             if head.eat("system") {
                 return Effect::Outside("ALTER SYSTEM".into());
             }
-            match head.eat_any(&SERVER_WIDE) {
-                Some(kind) => outside(&format!("ALTER {}", kind.to_uppercase()), head.name()),
-                None => Effect::Other,
+            if let Some(kind) = head.eat_any(&SERVER_WIDE) {
+                return outside(&format!("ALTER {}", kind.to_uppercase()), head.name());
             }
+            let Some(kind) = head.kind() else {
+                return Effect::Other;
+            };
+            // `ALTER DEFAULT PRIVILEGES FOR ROLE … IN SCHEMA …` names no object.
+            let name = if kind == "DEFAULT PRIVILEGES" {
+                None
+            } else {
+                head.eat_if();
+                head.eat("only");
+                head.name()
+            };
+            Effect::Changed(vec![match name {
+                Some(name) => format!("ALTER {kind} {name}"),
+                None => format!("ALTER {kind}"),
+            }])
         }
         Some("truncate") => {
             head.eat("truncate");
             head.eat("table");
             head.eat("only");
-            let mut names = Vec::new();
-            while let Some(name) = head.name() {
-                names.push(format!("TRUNCATE {name}"));
-                if !head.eat_punct(',') {
-                    break;
-                }
-            }
-            Effect::Dropped(names)
+            Effect::Dropped(
+                head.names()
+                    .iter()
+                    .map(|n| format!("TRUNCATE {n}"))
+                    .collect(),
+            )
         }
         Some("delete") => {
             head.eat("delete");
             head.eat("from");
             head.eat("only");
+            let Some(name) = head.name() else {
+                return Effect::Other;
+            };
+            let name = format!("DELETE FROM {name}");
+            if head.skip_to(&["where"]).is_some() {
+                Effect::Changed(vec![name])
+            } else {
+                Effect::Dropped(vec![name])
+            }
+        }
+        Some("update") => {
+            head.eat("update");
+            head.eat("only");
             head.name().map_or(Effect::Other, |name| {
-                Effect::Dropped(vec![format!("DELETE FROM {name}")])
+                Effect::Changed(vec![format!("UPDATE {name}")])
             })
+        }
+        Some(verb @ ("grant" | "revoke")) => {
+            let verb = verb.to_uppercase();
+            head.at += 1;
+            let start = head.at;
+            if head.skip_to(&["on"]).is_none() {
+                // `GRANT role TO role`: membership is cluster-wide, like `ALTER ROLE`.
+                head.at = start;
+                if head.eat_any(&["admin", "inherit", "set"]).is_some() {
+                    head.eat("option");
+                    head.eat("for");
+                }
+                let roles = head.names();
+                return if roles.is_empty() {
+                    Effect::Other
+                } else {
+                    Effect::Outside(format!("{verb} {}", roles.join(", ")))
+                };
+            }
+            let object = if head.eat("all") {
+                // `ON ALL TABLES IN SCHEMA s`.
+                let what = head.peek().unwrap_or_default().to_uppercase();
+                head.at += 1;
+                head.eat("in");
+                head.eat("schema");
+                vec![format!("ALL {what} IN SCHEMA {}", head.names().join(", "))]
+            } else {
+                let kind = match head.peek() {
+                    Some(word) if GRANT_KINDS.contains(&word.as_str()) => head.kind(),
+                    _ => None,
+                }
+                .unwrap_or_else(|| "TABLE".into());
+                if GRANT_SERVER_WIDE.contains(&kind.as_str()) {
+                    return outside(&format!("{verb} ON {kind}"), head.name());
+                }
+                head.names().iter().map(|n| format!("{kind} {n}")).collect()
+            };
+            if object.is_empty() {
+                Effect::Other
+            } else {
+                Effect::Changed(object.iter().map(|o| format!("{verb} ON {o}")).collect())
+            }
         }
         Some("insert") => {
             head.eat("insert");
@@ -798,7 +964,7 @@ mod tests {
     }
 
     #[test]
-    fn drops_truncates_and_deletes_are_listed_per_name() {
+    fn drops_and_truncates_are_listed_per_name() {
         assert_eq!(
             effect("DROP TABLE IF EXISTS s.a, \"b\" CASCADE"),
             dropped(&["DROP TABLE s.a", "DROP TABLE b"])
@@ -816,8 +982,92 @@ mod tests {
             dropped(&["TRUNCATE s.a", "TRUNCATE s.b"])
         );
         assert_eq!(
+            effect("DROP TEXT SEARCH CONFIGURATION IF EXISTS s.c"),
+            dropped(&["DROP TEXT SEARCH CONFIGURATION s.c"])
+        );
+        assert_eq!(
+            effect("DROP FUNCTION s.f(int, text), s.g()"),
+            dropped(&["DROP FUNCTION s.f", "DROP FUNCTION s.g"])
+        );
+    }
+
+    fn changed(names: &[&str]) -> Effect {
+        Effect::Changed(names.iter().map(ToString::to_string).collect())
+    }
+
+    #[test]
+    fn a_delete_changes_rows_when_it_has_a_top_level_where_and_drops_them_without() {
+        assert_eq!(
             effect("DELETE FROM s.a WHERE id = 1"),
-            dropped(&["DELETE FROM s.a"])
+            changed(&["DELETE FROM s.a"])
+        );
+        assert_eq!(
+            effect("delete from only \"S\".\"a b\" as x using t where x.id = t.id"),
+            changed(&["DELETE FROM S.a b"])
+        );
+        assert_eq!(effect("DELETE FROM s.a"), dropped(&["DELETE FROM s.a"]));
+        // A WHERE inside a string or a subquery leaves every row of the table in reach.
+        assert_eq!(
+            effect("DELETE FROM a RETURNING 'where', (SELECT 1 WHERE true)"),
+            dropped(&["DELETE FROM a"])
+        );
+        assert_eq!(
+            effect("DELETE FROM a USING (SELECT id FROM b WHERE b.x) AS c"),
+            dropped(&["DELETE FROM a"])
+        );
+        // The WHERE of a long DELETE lies past the head the other statements are read by.
+        let long = format!("DELETE FROM a {} WHERE true", "/**/ ".repeat(HEAD));
+        assert_eq!(effect(&long), changed(&["DELETE FROM a"]));
+    }
+
+    #[test]
+    fn updates_alters_and_object_privileges_change_existing_objects() {
+        for (sql, text) in [
+            ("UPDATE ONLY \"s\".\"t\" SET a = 1", "UPDATE s.t"),
+            ("update t set a = 1", "UPDATE t"),
+            (
+                "ALTER TABLE IF EXISTS ONLY s.t DROP COLUMN a",
+                "ALTER TABLE s.t",
+            ),
+            ("ALTER VIEW s.v RENAME TO w", "ALTER VIEW s.v"),
+            (
+                "ALTER FUNCTION s.f(integer) OWNER TO bob",
+                "ALTER FUNCTION s.f",
+            ),
+            (
+                "ALTER MATERIALIZED VIEW s.m SET SCHEMA x",
+                "ALTER MATERIALIZED VIEW s.m",
+            ),
+            (
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA s GRANT SELECT ON TABLES TO app",
+                "ALTER DEFAULT PRIVILEGES",
+            ),
+            (
+                "GRANT SELECT, UPDATE (a, b) ON s.t TO app",
+                "GRANT ON TABLE s.t",
+            ),
+            (
+                "REVOKE ALL ON FUNCTION s.f(int) FROM PUBLIC",
+                "REVOKE ON FUNCTION s.f",
+            ),
+            (
+                "GRANT USAGE ON SCHEMA \"My S\" TO app",
+                "GRANT ON SCHEMA My S",
+            ),
+            (
+                "GRANT SELECT ON ALL TABLES IN SCHEMA s TO app",
+                "GRANT ON ALL TABLES IN SCHEMA s",
+            ),
+            (
+                "REVOKE GRANT OPTION FOR SELECT ON SEQUENCE s.q FROM app",
+                "REVOKE ON SEQUENCE s.q",
+            ),
+        ] {
+            assert_eq!(effect(sql), changed(&[text]), "{sql}");
+        }
+        assert_eq!(
+            effect("GRANT SELECT ON TABLE a, s.b TO app"),
+            changed(&["GRANT ON TABLE a", "GRANT ON TABLE s.b"])
         );
     }
 
@@ -842,6 +1092,17 @@ mod tests {
             ("ALTER ROLE app SET search_path = x", "ALTER ROLE app"),
             ("CREATE USER bob", "CREATE USER bob"),
             ("ALTER SYSTEM SET work_mem = '1GB'", "ALTER SYSTEM"),
+            ("GRANT pg_read_all_data TO app", "GRANT pg_read_all_data"),
+            ("GRANT a, \"B\" TO app WITH ADMIN OPTION", "GRANT a, B"),
+            ("REVOKE ADMIN OPTION FOR admins FROM bob", "REVOKE admins"),
+            (
+                "GRANT CONNECT ON DATABASE shop TO app",
+                "GRANT ON DATABASE shop",
+            ),
+            (
+                "REVOKE CREATE ON TABLESPACE fast FROM app",
+                "REVOKE ON TABLESPACE fast",
+            ),
         ] {
             assert_eq!(effect(sql), Effect::Outside(text.into()), "{sql}");
         }
