@@ -1304,6 +1304,9 @@ pub fn script(a: &SchemaModel, b: &SchemaModel, selected: &[String]) -> Result<S
         out.push_str(&format!("PRAGMA {}foreign_key_check;\n", prefix(&b.schema)));
     }
     out.push_str("COMMIT;");
+    if sc.tables {
+        out.push_str("\nPRAGMA foreign_keys = ON;");
+    }
     Ok(out)
 }
 
@@ -1590,7 +1593,10 @@ mod tests {
                        CREATE INDEX t_d ON t (d);\n\n\
                        CREATE TRIGGER t_ai AFTER INSERT ON t BEGIN SELECT 1; END;";
         assert!(sql.contains(rebuild), "{sql}");
-        assert!(sql.ends_with("PRAGMA foreign_key_check;\nCOMMIT;"), "{sql}");
+        assert!(
+            sql.ends_with("PRAGMA foreign_key_check;\nCOMMIT;\nPRAGMA foreign_keys = ON;"),
+            "{sql}"
+        );
     }
 
     #[test]
