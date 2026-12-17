@@ -15,7 +15,19 @@ A SQLite database is a single file, not a server. There is no host, port, user, 
 - The **SSH** section cannot be opened. The switches in **Options** work as for the other engines.
 - Switching the engine away and back keeps what you typed. Saving a SQLite connection drops the fields SQLite does not use.
 - There is no password, so nothing is stored in the keyring.
-- An export file holds the path as it is. On another computer the file must be at the same path. An imported connection with the same name and file as an existing one is skipped.
+- An export file holds the path as it is (and the attached files' paths). On another computer the file must be at the same path. An imported connection with the same name and file as an existing one is skipped.
+
+### Attaching other files
+
+Files in **Attached databases** are attached with `ATTACH`, in list order, every time the connection opens (runs, sidebar, tools, Test). Queries name their tables `schema.table`.
+
+1. Click **Attach…** and pick a file. The schema name comes from the file's name without its extension.
+2. You can change the schema name: letters, digits and `_`, not starting with a digit, and not `main`, `temp` or a name already used (case ignored). Up to 10 files.
+3. **Remove** takes a file off the list; the file itself stays.
+
+- A missing attached file is not created: the connection fails with an error naming that file.
+- A Read-only connection opens attached files read-only too. The name check and safety settings ([Safety of a received file](#safety-of-a-received-file)) apply to them as well.
+- Duplicating, exporting and importing the connection keep the list.
 
 ### Missing files are never created
 
@@ -23,10 +35,10 @@ The path is checked when DBique opens the file, not when you save. If there is n
 
 ## Sidebar
 
-- Expanding the connection also expands `main`; its tables and views follow in name order. SQLite's internal tables (`sqlite_…`) are left out.
+- Expanding the connection also expands `main`; its tables and views follow in name order. SQLite's internal tables (`sqlite_…`) are left out. Attached databases follow `main` under their schema names.
 - Hovering over the connection shows the file's full path where other connections show `host:port`. The connection chip in the editor card header shows the file's name; hover for the full path.
-- Double-clicking a table or view opens a query tab with `SELECT * FROM "table" LIMIT 100;` and runs it.
-- Right-click menus: `main` has the database tools (see [Database info and upkeep](#database-info-and-upkeep)); tables and views have the table tools, export and import.
+- Double-clicking a table or view opens a query tab with `SELECT * FROM "table" LIMIT 100;` (`"schema"."table"` in an attached database) and runs it.
+- Right-click menus: `main` and each attached database have the database tools (see [Database info and upkeep](#database-info-and-upkeep)); tables and views have the table tools, export and import. Each tool works on that database.
 
 ## Running SQL
 
@@ -50,7 +62,7 @@ Running works as in [Running queries](03-query.md). Results come in **Result 1, 
 
 DBique opens the file for each run and closes it when the run ends, so a long query never blocks the sidebar. Within one run all statements share the connection; between runs nothing is kept.
 
-- Temporary tables (`CREATE TEMP TABLE`), files attached with `ATTACH`, and `PRAGMA` settings last only for the run that made them. To use them, select the statements and run the selection, or use **Run all**.
+- Temporary tables (`CREATE TEMP TABLE`), files attached by an `ATTACH` statement, and `PRAGMA` settings last only for the run that made them. To use them, select the statements and run the selection, or use **Run all**. For a file you always use, add it to the connection's [attached databases](#attaching-other-files).
 - A transaction still open when the run ends (a `BEGIN` with no `COMMIT`) is **rolled back**. The Log says so, and the right end of the result toolbar shows `Transaction rolled back`. Run `BEGIN` through `COMMIT` in one run to keep the changes. A transaction is also rolled back when a statement in it fails and the run stops, or when you press **Stop**.
 - Paging and **Count** run the statement again on their own, so they cannot see a temporary table made by an earlier statement.
 
@@ -76,19 +88,19 @@ Right-click a table or view.
 
 ## Database info and upkeep
 
-Right-click `main`.
+Right-click `main` or an attached database. The tools work on that database's file (`PRAGMA schema.integrity_check`, `VACUUM schema`, a backup copies that file).
 
 - **Database info**: the file's path and size, free pages, numbers of tables, views, indexes and triggers, the SQLite version and the main `PRAGMA` values (`page_size`, `journal_mode`, `encoding`, `user_version`, `auto_vacuum` and more).
 - **Integrity check**: `PRAGMA integrity_check`. With no problems the notice goes away; otherwise what SQLite found stays until you close it.
 - **Vacuum…**: rewrites the file without its free pages. Other programs cannot write to it meanwhile; a large file takes long and needs up to twice its size in free disk space. It can be cancelled.
 - **Optimize…**: `PRAGMA optimize`, which analyzes tables whose statistics are missing or old again for the query planner.
-- **Backup…**: pick where to save, and `VACUUM INTO` writes a consistent copy as of that moment, even while another program writes. The copy goes to a `.dbique-part` file and is renamed when complete, so a cancelled or failed backup leaves an existing file of that name as it was. It works on Read-only connections. The database file itself cannot be the target, nor a file with a `-wal` or `-journal` file beside it (another program has it open or it was not closed cleanly).
+- **Backup…**: pick where to save, and `VACUUM INTO` writes a consistent copy as of that moment, even while another program writes. The copy goes to a `.dbique-part` file and is renamed when complete, so a cancelled or failed backup leaves an existing file of that name as it was. It works on Read-only connections. A file the connection opens (`main` or an attached one) cannot be the target, nor a file with a `-wal` or `-journal` file beside it (another program has it open or it was not closed cleanly).
 
 Vacuum and Optimize are writes: Production connections warn first, and Read-only connections turn them off.
 
 ## Result editing and the grid menu
 
-- A plain `SELECT` from one table of `main` that holds the table's whole primary key can be edited. A table without a primary key needs its `rowid` (`oid`, `_rowid_`) in the result. Editing and applying work as for MySQL ([Results](04-results.md)). Apply is one transaction: if anything fails, nothing changes and the row is named.
+- A plain `SELECT` from one table of `main` that holds the table's whole primary key can be edited. Tables of attached databases offer no result editing, row SQL copy or foreign key following. A table without a primary key needs its `rowid` (`oid`, `_rowid_`) in the result. Editing and applying work as for MySQL ([Results](04-results.md)). Apply is one transaction: if anything fails, nothing changes and the row is named.
 - Typed text follows the column's type: in INTEGER, REAL and NUMERIC columns, text that reads as a number is stored as a number; elsewhere it is stored as text. BLOB columns take only `0x…`.
 - Views, joins, subqueries, `WITH`, `UNION`, temporary tables and results without the key are read-only and say why. Generated columns cannot be edited.
 - The grid's right-click menu is the same as MySQL's: copy (TSV, CSV, JSON, Markdown, SQL INSERT/UPDATE/DELETE), **Filter**, **Follow foreign key** and **Referencing rows** ([MySQL tools](06-mysql-tools.md#result-grid-right-click-menu)). SQL is written the SQLite way (names `"…"`, strings `'…'`, BLOBs `X'…'`).
@@ -102,8 +114,8 @@ Vacuum and Optimize are writes: Production connections warn first, and Read-only
 
 ## Completion and AI
 
-- Completion suggests tables, views, and columns (with their declared types), and SQLite keywords and functions. Names that need quoting go in with `"…"`; if you started with `"`, `` ` ``, or `[`, that quote is kept. Only names are read, never values.
-- The AI assistant knows the tables, views, and columns with declared types (no row data) and writes SQLite SQL. See [AI assistant](09-ai.md).
+- Completion suggests tables, views, and columns (with their declared types), and SQLite keywords and functions. After an attached database's schema name and `.`, it suggests that database's tables (`logs.events`). Names that need quoting go in with `"…"`; if you started with `"`, `` ` ``, or `[`, that quote is kept. Only names are read, never values.
+- The AI assistant knows the tables, views, and columns with declared types (no row data; `schema.table` for attached databases) and writes SQLite SQL. See [AI assistant](09-ai.md).
 
 ## Next steps
 
