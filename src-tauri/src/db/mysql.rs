@@ -68,7 +68,12 @@ pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Pool> 
     ping(&pool).await.map_err(|e| match e {
         // Without a user name MySQL 8 does not refuse the login: it asks for `sha256_password`,
         // which the driver lacks, so the error would name a plugin instead of the missing user.
-        AppError::Connection(m) if no_user && m.contains("Unknown authentication plugin") => {
+        // Newer servers refuse it as `Access denied for user ''`, which reads like a bad password.
+        AppError::Connection(m)
+            if no_user
+                && (m.contains("Unknown authentication plugin")
+                    || m.contains("Access denied for user ''")) =>
+        {
             AppError::Connection("No user name: MySQL needs one to log in".into())
         }
         e => e,
