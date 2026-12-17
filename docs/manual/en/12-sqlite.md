@@ -69,15 +69,33 @@ The switches work as for the other engines ([Getting started](01-start.md)).
 
 Right-click a table or view.
 
-- **Table info**: columns (declared type, NOT NULL, default, primary key order, generated, hidden columns of virtual tables), indexes (unique, partial, columns), foreign keys, triggers and the DDL. `WITHOUT ROWID` and `STRICT` tables are marked in the header. Views show only columns and DDL.
+- **Table info**: columns (declared type, NOT NULL, default, primary key order, generated, hidden columns of virtual tables), indexes (unique, partial, columns), foreign keys, triggers and the DDL. `WITHOUT ROWID` and `STRICT` tables are marked in the header. Views show only columns and DDL. **Edit** changes a table's structure ([below](#editing-the-table-structure)).
 - **Generate**: puts a SELECT, INSERT, UPDATE, DELETE or CREATE into the editor without running it. Values are `<value>`, not `?`: SQLite runs an unfilled `?` as NULL, so an untouched template fails instead.
 - **Count rows**: an exact `COUNT(*)` (30-second limit).
 - **Rename table…** (`ALTER TABLE … RENAME TO`), **Empty table…** (`DELETE FROM`; delete triggers run for each row) and **Drop table…** ask first; Empty and Drop need the name typed. Views cannot be renamed or emptied.
+
+### Editing the table structure
+
+**Edit** in **Table info** (tables only; off on Read-only connections) turns Columns and Indexes into input fields, as for MySQL ([Editing the table structure](06-mysql-tools.md#editing-the-table-structure)). The type is free text with a list of common types (`INTEGER`, `TEXT`, `REAL`, `BLOB`, …). An index is `INDEX` or `UNIQUE`, with `DESC` per column; a partial index (its `WHERE` is shown) or one on an expression can only be kept or dropped.
+
+**Review & apply…** (`Ctrl+S`) shows every statement. **Apply** runs them **in one transaction**: if anything fails, nothing changes.
+
+- Renaming a column, adding one at the end, dropping one, and adding or dropping an index run as SQLite's own `ALTER TABLE` and `CREATE`/`DROP INDEX`.
+- Anything else (type, NOT NULL, default, primary key, column order, a new column `ADD COLUMN` cannot take) **rebuilds the table** as SQLite documents it: create the new table, copy the rows, drop the old table, rename the new one, recreate its indexes and triggers. Foreign keys are off meanwhile, and `PRAGMA foreign_key_check` runs before the commit. A rebuild takes time and room on a big table.
+- What the editor does not show stays as written: `CHECK`, foreign keys, generated columns, `COLLATE`, `UNIQUE` constraints, `STRICT`, `WITHOUT ROWID`, `AUTOINCREMENT` and its counter. Views and other tables' foreign keys keep pointing at the table.
+- Dropping a column, or making a column that holds NULLs `NOT NULL`, is warned about, and **Apply** needs the table name typed. A default fills those NULLs; without one, applying fails.
+- A rebuild that would leave a view unreadable, or more rows whose parent row is missing, is refused. So is a table someone else changed after you opened edit mode.
+- The `rowid` of a table without an `INTEGER PRIMARY KEY` may be renumbered by a rebuild, as by Vacuum.
+
+### Create table
+
+Right-click `main` and choose **Create table…** (off on Read-only connections). Enter the name, tick `STRICT` or `WITHOUT ROWID` if wanted, and set columns and indexes as in edit mode. It starts with one `id INTEGER` primary key column. **Review & create…** (`Ctrl+S`) shows the `CREATE TABLE` and `CREATE INDEX` statements; confirming creates the table and opens its **Table info**. Closing the tab with changes asks first.
 
 ## Database info and upkeep
 
 Right-click `main`.
 
+- **Create table…**: see [Create table](#create-table).
 - **Database info**: the file's path and size, free pages, numbers of tables, views, indexes and triggers, the SQLite version and the main `PRAGMA` values (`page_size`, `journal_mode`, `encoding`, `user_version`, `auto_vacuum` and more).
 - **Integrity check**: `PRAGMA integrity_check`. With no problems the notice goes away; otherwise what SQLite found stays until you close it.
 - **Vacuum…**: rewrites the file without its free pages. Other programs cannot write to it meanwhile; a large file takes long and needs up to twice its size in free disk space. It can be cancelled.
