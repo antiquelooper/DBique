@@ -80,6 +80,7 @@ The backend is Rust (`src-tauri/`), the frontend React + TypeScript (`src/`).
 ## Security rules
 
 - Passwords and API keys are stored only in the OS keyring (`secrets.rs`): never in JSON files, logs, error messages or frontend state (other than the input field being typed in). The one exception is the connection export file, which may carry database and SSH secrets only encrypted with a passphrase the user enters at export time (PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305, `bundle_crypto.rs`). API keys are never exported.
+- Never make a feature work by turning off TLS certificate or host name checks: behind an SSH tunnel, a proxy or a load balancer, the certificate is still checked against the real server name. The only way checks go off is the user's own "Skip certificate verification" in the connection dialog.
 - Saved files are written atomically (write a temporary file, then rename).
 - Queries the AI writes **never run on their own**: they go into the editor, or run only when the user approves each one (the Run card).
 - The AI is sent schema metadata (names, types) only. Row data reaches it only as the capped result of a query the user approved, or as something the user attached.
