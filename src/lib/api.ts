@@ -286,6 +286,58 @@ export const api = {
     setup: PostgresSetup,
   ) => invoke<number>("postgres_count_result", { id, query, database, setup }),
 
+  // SQLite transfer
+  /** Writes a table or view to a file the user picks (null if they cancel). `cancelQuery(id, requestId)` stops it. */
+  sqliteExportTable: (
+    id: string,
+    requestId: string,
+    table: string,
+    format: ExportFormat,
+  ) =>
+    invoke<MysqlExportReport | null>("sqlite_export_table", {
+      id,
+      requestId,
+      table,
+      format,
+      title: t("common.dialog.exportTable"),
+    }),
+  /** Runs a read statement again and writes its whole result (up to a million rows) to a file the user picks (null if they cancel). */
+  sqliteExportQuery: (
+    id: string,
+    requestId: string,
+    query: string,
+    format: ResultFormat,
+  ) =>
+    invoke<ResultExportReport | null>("sqlite_export_query", {
+      id,
+      requestId,
+      query,
+      format,
+      title: t("common.dialog.exportResult", { format: FORMAT_NAME[format] }),
+    }),
+  /** Step one of a CSV import: the user picks the file; null if they cancel. */
+  sqliteImportPick: (id: string, table: string) =>
+    invoke<ImportPick | null>("sqlite_import_pick", {
+      id,
+      table,
+      title: t("common.dialog.chooseCsv"),
+    }),
+  /** Step two: inserts the picked file (by token) in one transaction. Confirm with the user first. `cancelQuery(id, requestId)` stops it and rolls it back. */
+  sqliteImportRun: (
+    id: string,
+    requestId: string,
+    table: string,
+    token: string,
+    options: ImportOptions,
+  ) =>
+    invoke<MysqlImportReport>("sqlite_import_run", {
+      id,
+      requestId,
+      table,
+      token,
+      options,
+    }),
+
   // PostgreSQL table tools
   postgresTableDetails: (
     id: string,

@@ -52,7 +52,7 @@ pub struct EditReport {
 }
 
 /// A binary cell is `0x` and an even number of hex digits.
-fn hex_bytes(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn hex_bytes(s: &str) -> Option<Vec<u8>> {
     let hex = s.strip_prefix("0x")?.as_bytes();
     if hex.len() % 2 != 0 {
         return None;

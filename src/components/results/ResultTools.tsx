@@ -19,7 +19,7 @@ export interface ExportSource {
   db?: string;
   /** PostgreSQL: the schema that went first in `search_path` when the statement ran. */
   schema?: string | null;
-  /** The statement (MySQL, PostgreSQL) or command (MongoDB) that ran. */
+  /** The statement (MySQL, PostgreSQL, SQLite) or command (MongoDB) that ran. */
   query: string;
   host: Host;
 }
@@ -42,7 +42,7 @@ async function exportResult(
   // The export runs the statement again; the backend refuses a writing one too, in English,
   // so the user is told here first, before a file is asked for.
   if (
-    conn.kind === "postgres" &&
+    (conn.kind === "postgres" || conn.kind === "sqlite") &&
     (await api.classifyWrite(conn.kind, query).catch(() => false))
   ) {
     host.notify(t("pgtransfer.exportReadOnly"), "error");
@@ -70,13 +70,15 @@ async function exportResult(
               query,
               format,
             )
-          : await api.mysqlExportQuery(
-              conn.id,
-              requestId,
-              db ?? null,
-              query,
-              format,
-            );
+          : conn.kind === "sqlite"
+            ? await api.sqliteExportQuery(conn.id, requestId, query, format)
+            : await api.mysqlExportQuery(
+                conn.id,
+                requestId,
+                db ?? null,
+                query,
+                format,
+              );
       if (!r) return null;
       const text = t(r.capped ? "results.exportedCapped" : "results.exported", {
         count: r.rows.toLocaleString(locale()),

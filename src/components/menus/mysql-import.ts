@@ -17,6 +17,7 @@ const DELIMITER_NAME: Record<string, TextKey> = {
  * Import CSV…: the backend opens the file dialog and reads the head of the file,
  * the user maps its columns and confirms, then the backend inserts in one transaction.
  * `schema` is PostgreSQL's: it names the table (`schema.table`) and picks that engine's commands.
+ * A SQLite connection picks its own; its `db` is `main`.
  */
 export async function importCsv(
   conn: Connection,
@@ -25,8 +26,10 @@ export async function importCsv(
   host: Host,
   schema?: string,
 ) {
-  const pick =
-    schema === undefined
+  const sqlite = conn.kind === "sqlite";
+  const pick = sqlite
+    ? await api.sqliteImportPick(conn.id, table)
+    : schema === undefined
       ? await api.mysqlImportPick(conn.id, db, table)
       : await api.postgresImportPick(conn.id, db, schema, table);
   if (!pick) return;
@@ -62,7 +65,8 @@ export async function importCsv(
           { value: "", label: t("menus.importSkip") },
           ...pick.columns.map((c) => ({
             value: c.name,
-            label: `${c.name} (${c.columnType})`,
+            // A SQLite column may declare no type.
+            label: c.columnType ? `${c.name} (${c.columnType})` : c.name,
           })),
         ],
       }),
@@ -103,8 +107,9 @@ export async function importCsv(
 
   const ok = await confirmAction(host, conn, {
     title: t("menus.importConfirmTitle"),
+    // MySQL's text adds that a non-InnoDB table cannot roll back.
     message: t(
-      schema === undefined
+      conn.kind === "mysql"
         ? "menus.importConfirmText"
         : "pgtransfer.importConfirmText",
       { file: pick.fileName, name },
@@ -124,8 +129,15 @@ export async function importCsv(
         mapping,
         emptyAsNull: values.emptyAsNull === "true",
       };
-      const report =
-        schema === undefined
+      const report = sqlite
+        ? await api.sqliteImportRun(
+            conn.id,
+            requestId,
+            table,
+            pick.token,
+            options,
+          )
+        : schema === undefined
           ? await api.mysqlImportRun(
               conn.id,
               requestId,
