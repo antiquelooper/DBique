@@ -17,6 +17,7 @@ pub mod redis_cli;
 pub mod redis_mem;
 pub mod redis_tools;
 pub mod sqlite_database;
+pub mod sqlite_dump;
 pub mod sqlite_edit;
 pub mod sqlite_table;
 pub mod sqlite_transfer;
