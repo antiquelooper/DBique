@@ -1,0 +1,7 @@
+//! SQLite tools behind the context menus and panels. SQL names are quoted `"…"` (a `"` inside
+//! doubled), strings `'…'` (a `'` inside doubled), BLOBs `X'…'`.
+
+pub mod database;
+pub mod edit;
+pub mod table;
+pub mod transfer;

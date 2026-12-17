@@ -40,7 +40,10 @@ pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Pool> 
     if conn.tls {
         let mut ssl = SslOpts::default()
             .with_danger_accept_invalid_certs(conn.tls_skip_verify)
-            .with_danger_skip_domain_validation(conn.tls_skip_verify);
+            .with_danger_skip_domain_validation(conn.tls_skip_verify)
+            // Not a weakening: behind an SSH tunnel the driver dials 127.0.0.1, and this checks the
+            // certificate against (and sends as SNI) the server's own name instead.
+            .with_danger_tls_hostname_override(Some(conn.tls_name().to_owned()));
         if let Some(ca) = tls_ca_pem(conn)? {
             // Only the given CA, as the other engines do.
             ssl = ssl
@@ -51,7 +54,9 @@ pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Pool> 
     }
     // `setup`, not `init`: the pool resets a connection when it takes it back, which drops what
     // `init` set once.
-    let mut setup = vec![sql_mode_setup()];
+    // MySQL 5.7's reset falls back to the server's character set (`latin1`), and text written
+    // then was stored double-encoded.
+    let mut setup = vec!["SET NAMES utf8mb4".into(), sql_mode_setup()];
     if conn.read_only {
         // Every connection starts read-only, so the server refuses writes from any command, not
         // only from queries typed in the editor.
@@ -63,7 +68,12 @@ pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Pool> 
     ping(&pool).await.map_err(|e| match e {
         // Without a user name MySQL 8 does not refuse the login: it asks for `sha256_password`,
         // which the driver lacks, so the error would name a plugin instead of the missing user.
-        AppError::Connection(m) if no_user && m.contains("Unknown authentication plugin") => {
+        // Newer servers refuse it as `Access denied for user ''`, which reads like a bad password.
+        AppError::Connection(m)
+            if no_user
+                && (m.contains("Unknown authentication plugin")
+                    || m.contains("Access denied for user ''")) =>
+        {
             AppError::Connection("No user name: MySQL needs one to log in".into())
         }
         e => e,
@@ -210,6 +220,24 @@ fn mariadb_before_12(version: &str) -> bool {
             .next()
             .and_then(|major| major.parse::<u32>().ok())
             .is_some_and(|major| major < 12)
+}
+
+/// Whether the server keeps `DESC` index parts. MySQL before 8.0 and MariaDB before 10.8 accept
+/// the word but store every part ascending.
+pub(super) async fn keeps_desc_indexes(c: &mut impl Queryable) -> Result<bool> {
+    let version = query_row::<String>(c, "SELECT VERSION()").await?;
+    Ok(version.is_some_and(|v| desc_indexes_kept(&v)))
+}
+
+fn desc_indexes_kept(version: &str) -> bool {
+    let v = version.strip_prefix("5.5.5-").unwrap_or(version);
+    let mut parts = v.split(['.', '-']).map(|p| p.parse::<u32>().unwrap_or(0));
+    let major_minor = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    if version.contains("MariaDB") {
+        major_minor >= (10, 8)
+    } else {
+        major_minor >= (8, 0)
+    }
 }
 
 /// `SELECT {rest}` that the server stops after `ms` milliseconds. MySQL (and MariaDB 12+) take
@@ -876,6 +904,23 @@ mod tests {
             timed_select("COUNT(*) FROM t", 1500, true),
             "SET STATEMENT max_statement_time=1.5 FOR SELECT COUNT(*) FROM t"
         );
+    }
+
+    #[test]
+    fn descending_index_parts_need_mysql_8_or_mariadb_10_8() {
+        for (version, kept) in [
+            ("5.7.44", false),
+            ("5.7.44-log", false),
+            ("8.0.36", true),
+            ("8.4.3", true),
+            ("10.6.16-MariaDB", false),
+            ("5.5.5-10.6.16-MariaDB", false),
+            ("10.8.8-MariaDB", true),
+            ("10.11.6-MariaDB-1:10.11.6+maria~ubu2204", true),
+            ("5.5.5-11.4.2-MariaDB", true),
+        ] {
+            assert_eq!(desc_indexes_kept(version), kept, "{version}");
+        }
     }
 
     #[test]

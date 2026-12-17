@@ -26,7 +26,7 @@ The path is checked when DBique opens the file, not when you save. If there is n
 - Expanding the connection also expands `main`; its tables and views follow in name order. SQLite's internal tables (`sqlite_…`) are left out.
 - Hovering over the connection shows the file's full path where other connections show `host:port`. The connection chip in the editor card header shows the file's name; hover for the full path.
 - Double-clicking a table or view opens a query tab with `SELECT * FROM "table" LIMIT 100;` and runs it.
-- The right-click menus have only the items every engine has: **New query tab**, **Edit**, **Duplicate**, **Delete**, and **Refresh** on the connection, **New query tab** and **Refresh** on `main`, **Open in tab** and **Copy name** on tables and views. There are no server tools, table info, export, import, or result editing. Results are read-only.
+- Right-click menus: `main` has the database tools (see [Database info and upkeep](#database-info-and-upkeep)); tables and views have the table tools, export and import.
 
 ## Running SQL
 
@@ -56,7 +56,7 @@ DBique opens the file for each run and closes it when the run ends, so a long qu
 
 ### Safety of a received file
 
-A file you received may hold views or triggers written by someone else. DBique opens every file with extension loading off, `trusted_schema` off, and SQLite's defensive mode on, so its views and triggers cannot call unsafe functions or damage the schema. A file whose schema holds names that are not valid UTF-8 is refused with an error.
+A file you received may hold views or triggers written by someone else. DBique opens every file with extension loading off, `trusted_schema` off, and SQLite's defensive mode on, so its views and triggers cannot call unsafe functions or damage the schema. A file whose schema holds names that are not valid UTF-8 is refused with an error. So is such a file attached with `ATTACH` in a script: the statement fails and the file is detached again.
 
 ## Production and Read-only
 
@@ -64,6 +64,41 @@ The switches work as for the other engines ([Getting started](01-start.md)).
 
 - **Production**: a confirmation appears before a statement that writes. Reading statements are `SELECT`, a `WITH` that does not write, `VALUES`, `EXPLAIN`, and `PRAGMA`s that only report (`table_info`, `index_list`, `foreign_key_list`, `integrity_check`, `user_version`, and the like). `PRAGMA name = value`, `PRAGMA name(value)`, `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, and anything unrecognized count as writes. Query history is not recorded.
 - **Read-only**: writing statements are refused before they run, and the file is opened read-only, so SQLite refuses any write that gets past the check (attached files are read-only too). A database in WAL mode opens read-only only when its `-shm` file exists or its folder is writable.
+
+## Table tools
+
+Right-click a table or view.
+
+- **Table info**: columns (declared type, NOT NULL, default, primary key order, generated, hidden columns of virtual tables), indexes (unique, partial, columns), foreign keys, triggers and the DDL. `WITHOUT ROWID` and `STRICT` tables are marked in the header. Views show only columns and DDL.
+- **Generate**: puts a SELECT, INSERT, UPDATE, DELETE or CREATE into the editor without running it. Values are `<value>`, not `?`: SQLite runs an unfilled `?` as NULL, so an untouched template fails instead.
+- **Count rows**: an exact `COUNT(*)` (30-second limit).
+- **Rename table…** (`ALTER TABLE … RENAME TO`), **Empty table…** (`DELETE FROM`; delete triggers run for each row) and **Drop table…** ask first; Empty and Drop need the name typed. Views cannot be renamed or emptied.
+
+## Database info and upkeep
+
+Right-click `main`.
+
+- **Database info**: the file's path and size, free pages, numbers of tables, views, indexes and triggers, the SQLite version and the main `PRAGMA` values (`page_size`, `journal_mode`, `encoding`, `user_version`, `auto_vacuum` and more).
+- **Integrity check**: `PRAGMA integrity_check`. With no problems the notice goes away; otherwise what SQLite found stays until you close it.
+- **Vacuum…**: rewrites the file without its free pages. Other programs cannot write to it meanwhile; a large file takes long and needs up to twice its size in free disk space. It can be cancelled.
+- **Optimize…**: `PRAGMA optimize`, which analyzes tables whose statistics are missing or old again for the query planner.
+- **Backup…**: pick where to save, and `VACUUM INTO` writes a consistent copy as of that moment, even while another program writes. The copy goes to a `.dbique-part` file and is renamed when complete, so a cancelled or failed backup leaves an existing file of that name as it was. It works on Read-only connections. The database file itself cannot be the target, nor a file with a `-wal` or `-journal` file beside it (another program has it open or it was not closed cleanly).
+
+Vacuum and Optimize are writes: Production connections warn first, and Read-only connections turn them off.
+
+## Result editing and the grid menu
+
+- A plain `SELECT` from one table of `main` that holds the table's whole primary key can be edited. A table without a primary key needs its `rowid` (`oid`, `_rowid_`) in the result. Editing and applying work as for MySQL ([Results](04-results.md)). Apply is one transaction: if anything fails, nothing changes and the row is named.
+- Typed text follows the column's type: in INTEGER, REAL and NUMERIC columns, text that reads as a number is stored as a number; elsewhere it is stored as text. BLOB columns take only `0x…`.
+- Views, joins, subqueries, `WITH`, `UNION`, temporary tables and results without the key are read-only and say why. Generated columns cannot be edited.
+- The grid's right-click menu is the same as MySQL's: copy (TSV, CSV, JSON, Markdown, SQL INSERT/UPDATE/DELETE), **Filter**, **Follow foreign key** and **Referencing rows** ([MySQL tools](06-mysql-tools.md#result-grid-right-click-menu)). SQL is written the SQLite way (names `"…"`, strings `'…'`, BLOBs `X'…'`).
+- A join that uses the same table twice (a self join) cannot tell its two sides apart, so it offers no UPDATE/DELETE copy, and a column that appears twice does not follow foreign keys.
+
+## Export and CSV import
+
+- Table menu **Export**: CSV, JSON or SQL INSERT. SQL is `INSERT`s of 500 rows, without generated columns. The `rowid` of a table without a primary key is not kept.
+- A result's **Export ▾** (CSV, JSON, Excel, up to a million rows) runs the statement again on a new connection. Writing statements cannot be exported, and temporary tables made by earlier statements are not visible.
+- **Import CSV…**: the same steps as MySQL ([MySQL tools](06-mysql-tools.md#import-csv)). It is one transaction: if any line fails, everything is rolled back and the error names the line. Views do not have it, and Read-only connections turn it off.
 
 ## Completion and AI
 

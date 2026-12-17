@@ -128,7 +128,7 @@ for (let n = 1; n <= 2000; n++) {
       version: `1.${n % 10}.${n % 7}`,
     },
   };
-  if (type === "purchase") doc.amount = NumberDecimal((n % 100) + ".99");
+  if (type === "purchase") doc.amount = NumberDecimal(`${n % 100}.99`);
   if (type === "level_up") doc.level = NumberInt(n % 60);
   if (n % 50 === 0) doc.raw = BinData(0, "3q2+7w==");
   if (n % 100 === 0) doc.opTime = Timestamp({ t: 1764720000 + n, i: 1 });

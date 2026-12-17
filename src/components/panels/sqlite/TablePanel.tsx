@@ -1,0 +1,256 @@
+import { useCallback } from "react";
+import { api } from "../../../lib/api";
+import type { PanelProps } from "../../../lib/host";
+import { type TextKey, useT } from "../../../lib/i18n";
+import type { SqliteTableColumn, SqliteTableDetails } from "../../../lib/types";
+import { ErrorBox } from "../../Modal";
+import { ExactCount, panelStyle, useLoad } from "../mysql/common";
+
+const KIND: Record<SqliteTableDetails["kind"], TextKey> = {
+  table: "panels.table.badgeTable",
+  view: "panels.table.badgeView",
+  virtual: "sqlitetable.kindVirtual",
+};
+
+/** What a list with nothing in it shows instead of a table with no rows. */
+function None({ text }: { text: string }) {
+  return <p className="my-note">{text}</p>;
+}
+
+/**
+ * Table info of a SQLite table or view: columns, indexes, foreign keys, triggers and the DDL as
+ * the file stores it. A view or virtual table has only columns and DDL. Read only.
+ */
+export function TablePanel({ conn, props, host, font }: PanelProps) {
+  const t = useT();
+  const table = typeof props.table === "string" ? props.table : "";
+  const load = useCallback(
+    () =>
+      table ? api.sqliteTableDetails(conn.id, table) : Promise.resolve(null),
+    [conn.id, table],
+  );
+  const { data, error, loading, reload } = useLoad(load);
+
+  return (
+    <div className="my-panel" style={panelStyle(font)}>
+      <div className="my-head">
+        <div className="my-bar">
+          <span className="my-title">{table}</span>
+          {data && <span className="my-badge">{t(KIND[data.kind])}</span>}
+          {data?.withoutRowid && (
+            <span className="my-badge">WITHOUT ROWID</span>
+          )}
+          {data?.strict && <span className="my-badge">STRICT</span>}
+          {data && (
+            <ExactCount
+              data={data}
+              count={() => api.sqliteCountRows(conn.id, table)}
+              host={host}
+            />
+          )}
+          <span className="spacer" />
+          <button
+            type="button"
+            className="btn compact ghost"
+            disabled={!data}
+            onClick={() => host.copy(data?.ddl ?? "", "DDL")}
+          >
+            {t("panels.table.copyDdl")}
+          </button>
+          <button
+            type="button"
+            className="btn compact ghost"
+            disabled={loading}
+            onClick={() => void reload()}
+          >
+            {t("common.refresh")}
+          </button>
+        </div>
+      </div>
+      {error && <ErrorBox error={error} />}
+      {data && (
+        <div className="my-body">
+          <section className="my-section">
+            <h3>{t("panels.table.columnsHead", { n: data.columns.length })}</h3>
+            <Columns columns={data.columns} />
+          </section>
+
+          {data.kind === "table" && (
+            <>
+              <section className="my-section">
+                <h3>
+                  {t("panels.table.indexesHead", { n: data.indexes.length })}
+                </h3>
+                <Indexes data={data} />
+              </section>
+
+              <section className="my-section">
+                <h3>
+                  {t("panels.table.referencesHead", {
+                    n: data.foreignKeys.length,
+                  })}
+                </h3>
+                <ForeignKeys data={data} />
+              </section>
+
+              <section className="my-section">
+                <h3>
+                  {t("sqlitetable.triggersHead", { n: data.triggers.length })}
+                </h3>
+                <Triggers data={data} />
+              </section>
+            </>
+          )}
+
+          <section className="my-section">
+            <h3>DDL</h3>
+            <pre className="my-pre">{data.ddl}</pre>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Columns({ columns }: { columns: SqliteTableColumn[] }) {
+  const t = useT();
+  // A key of several columns numbers them in key order.
+  const composite = columns.filter((c) => c.primaryKey > 0).length > 1;
+  return (
+    <table className="my-table">
+      <thead>
+        <tr>
+          <th>{t("panels.table.colName")}</th>
+          <th>{t("panels.table.colType")}</th>
+          <th>{t("sqlitetable.colNotNull")}</th>
+          <th>{t("panels.table.colDefault")}</th>
+          <th>{t("panels.table.colExtra")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {columns.map((c) => (
+          <tr key={c.name}>
+            <td className="mono">
+              {c.name}{" "}
+              {c.primaryKey > 0 && (
+                <span className="my-badge key">
+                  {t("sqlitetable.pk")}
+                  {composite && ` ${c.primaryKey}`}
+                </span>
+              )}
+            </td>
+            <td className="mono">{c.dataType}</td>
+            <td>{c.notNull ? t("panels.table.yes") : t("panels.table.no")}</td>
+            <td className="mono">{c.default}</td>
+            <td>
+              {c.generated === "virtual"
+                ? t("sqlitetable.generatedVirtual")
+                : c.generated === "stored"
+                  ? t("sqlitetable.generatedStored")
+                  : c.hidden && t("sqlitetable.hidden")}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Indexes({ data }: { data: SqliteTableDetails }) {
+  const t = useT();
+  if (data.indexes.length === 0) {
+    return <None text={t("panels.table.noIndexes")} />;
+  }
+  return (
+    <table className="my-table">
+      <thead>
+        <tr>
+          <th>{t("panels.table.colName")}</th>
+          <th>{t("panels.table.colUnique")}</th>
+          <th>{t("panels.table.colColumns")}</th>
+          <th>{t("sqlitetable.colPartial")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {data.indexes.map((i) => (
+          <tr key={i.name}>
+            <td className="mono">
+              {i.name}{" "}
+              {i.origin === "pk" && (
+                <span className="my-badge key">{t("sqlitetable.pk")}</span>
+              )}
+            </td>
+            <td>{i.unique ? t("panels.table.yes") : t("panels.table.no")}</td>
+            <td className="mono">
+              {i.columns
+                .map(
+                  (c) =>
+                    `${c.name ?? t("sqlitetable.expression")}${c.desc ? " DESC" : ""}`,
+                )
+                .join(", ")}
+            </td>
+            <td>{i.partial ? t("panels.table.yes") : t("panels.table.no")}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function ForeignKeys({ data }: { data: SqliteTableDetails }) {
+  const t = useT();
+  if (data.foreignKeys.length === 0) {
+    return <None text={t("panels.table.noForeignKeys")} />;
+  }
+  return (
+    <table className="my-table">
+      <thead>
+        <tr>
+          <th>{t("panels.table.colColumns")}</th>
+          <th>{t("panels.table.colReferences")}</th>
+          <th>{t("panels.table.colRules")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {data.foreignKeys.map((k) => (
+          <tr key={`${k.columns.join("\0")}\0${k.refTable}`}>
+            <td className="mono">{k.columns.join(", ")}</td>
+            <td className="mono">
+              {k.refTable}
+              {/* No columns: the parent's primary key. */}
+              {k.refColumns.length > 0 && ` (${k.refColumns.join(", ")})`}
+            </td>
+            <td>
+              ON UPDATE {k.onUpdate} · ON DELETE {k.onDelete}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Triggers({ data }: { data: SqliteTableDetails }) {
+  const t = useT();
+  if (data.triggers.length === 0) {
+    return <None text={t("sqlitetable.noTriggers")} />;
+  }
+  return (
+    <table className="my-table">
+      <thead>
+        <tr>
+          <th>{t("panels.table.colName")}</th>
+          <th>{t("sqlitetable.colDefinition")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {data.triggers.map((g) => (
+          <tr key={g.name}>
+            <td className="mono">{g.name}</td>
+            <td className="mono">{g.definition}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}

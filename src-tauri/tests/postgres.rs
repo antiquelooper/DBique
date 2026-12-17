@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use dbique_lib::db::mysql::exec::{Runs, ScriptOptions, ScriptResult, Status};
 use dbique_lib::db::postgres::exec::{cancel, count_rows, run_script};
 use dbique_lib::db::postgres::{self, Db};
-use dbique_lib::db::{ObjectKind, QueryResult, Session};
+use dbique_lib::db::{ObjectKind, QueryResult, RESULT_BYTE_LIMIT, Session};
 use dbique_lib::error::AppError;
 use dbique_lib::store::{Connection, Kind, Ssh, SshAuth};
 use serde_json::{Value, json};
@@ -833,6 +833,106 @@ async fn reads_come_a_page_at_a_time_and_count() {
 }
 
 #[tokio::test]
+async fn results_stop_at_the_byte_budget_with_whole_rows() {
+    let Some(ctx) = Ctx::new("bytes").await else {
+        return;
+    };
+    // 100 rows of one 1,000,000-byte cell: the budget runs out inside row 68, which is kept.
+    const CELL: usize = 1_000_000;
+    let whole = RESULT_BYTE_LIMIT.div_ceil(CELL);
+    let t = format!("{}.t", ctx.schema);
+    ctx.sql(&format!("CREATE TABLE {t} (v text)")).await;
+    let r = ctx
+        .script(
+            "bytes",
+            &[
+                &format!("SELECT repeat('x', {CELL}) FROM generate_series(1, 100)"),
+                &format!(
+                    "INSERT INTO {t} SELECT repeat('x', {CELL}) FROM generate_series(1, 100) \
+                     RETURNING v"
+                ),
+            ],
+            options(100, 0, false),
+        )
+        .await;
+    let whole_rows = |q: &QueryResult| {
+        q.rows.len() == whole && q.rows.iter().all(|r| r[0].as_str().unwrap().len() == CELL)
+    };
+
+    // A page the budget cut short: no next page reaches the rows past it.
+    let read = result(&r, 0);
+    assert!(
+        whole_rows(read) && read.truncated,
+        "{} rows",
+        read.rows.len()
+    );
+    let paging = read.paging.as_ref().unwrap();
+    assert!(!paging.has_more && paging.total.is_none());
+
+    // A write is read to its end, keeping no more rows.
+    let write = result(&r, 1);
+    assert!(
+        whole_rows(write) && write.truncated && write.paging.is_none(),
+        "{} rows",
+        write.rows.len()
+    );
+    assert_eq!(
+        ctx.sql(&format!("SELECT count(*) FROM {t}")).await.rows,
+        [[json!(100)]]
+    );
+    ctx.done().await;
+}
+
+/// The server processes among `pids` still connected, seen from `observer`.
+async fn connected(observer: &Db, pids: &[i32]) -> Vec<i32> {
+    let c = observer.get(None).await.unwrap();
+    let rows = c
+        .query(
+            "SELECT pid FROM pg_stat_activity WHERE pid = ANY($1) ORDER BY pid",
+            &[&pids],
+        )
+        .await
+        .unwrap();
+    c.release();
+    rows.iter().map(|r| r.try_get(0).unwrap()).collect()
+}
+
+/// Over five minutes: `DBIQUE_IT=1 cargo test --test postgres -- --ignored`.
+#[tokio::test]
+#[ignore = "waits out the five-minute idle limit"]
+async fn connections_idle_for_five_minutes_close_on_the_next_use() {
+    if !enabled() {
+        return;
+    }
+    let db = Db::new(&conn(35432, Some("dbique")), Some(PASSWORD)).unwrap();
+    // A session of its own, so looking does not use the pools it looks at.
+    let observer = Db::new(&conn(35432, Some("postgres")), Some(PASSWORD)).unwrap();
+    let mut idle = Vec::new();
+    for database in ["dbique", "shop"] {
+        let c = db.get(Some(database)).await.unwrap();
+        let row = c.query_one("SELECT pg_backend_pid()", &[]).await.unwrap();
+        idle.push(row.try_get(0).unwrap());
+        c.release();
+    }
+    idle.sort_unstable();
+    tokio::time::sleep(Duration::from_secs(5 * 60 + 5)).await;
+    // Only a use of the session looks at its pools.
+    assert_eq!(connected(&observer, &idle).await, idle);
+
+    // The periodic alive check is one: it closes both, the other database's too, and connects
+    // anew instead of handing out the old one.
+    postgres::ping(&db).await.unwrap();
+    assert!(idle.iter().all(|&pid| !db.is_own_backend(pid)));
+    let until = Instant::now() + Duration::from_secs(5);
+    while !connected(&observer, &idle).await.is_empty() {
+        assert!(Instant::now() < until, "{idle:?} stayed connected");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    db.close();
+    observer.close();
+}
+
+#[tokio::test]
 async fn stop_cancels_the_running_statement_and_its_transaction() {
     let Some(ctx) = Ctx::new("cancel").await else {
         return;
@@ -1076,6 +1176,7 @@ async fn works_and_cancels_through_the_ssh_tunnel() {
             key_path: None,
             verify_host_key: false,
             host_key: None,
+            routed_host: None,
         }),
         ..conn(0, Some("shop"))
     };

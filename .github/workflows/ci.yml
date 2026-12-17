@@ -66,8 +66,8 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
         working-directory: src-tauri
       - name: cargo test
-        # Unit tests, plus the history tests that need no database.
-        run: cargo test --lib --test history
+        # Unit tests, plus the history and SQLite tests, which need no database server.
+        run: cargo test --lib --test history --test 'sqlite_*'
         working-directory: src-tauri
 
   # Release bundles, kept as workflow artifacts; on a version tag also attached to a draft

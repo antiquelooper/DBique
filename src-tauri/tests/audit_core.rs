@@ -65,6 +65,7 @@ fn mysql_behind(bastion_port: u16) -> Connection {
             key_path: None,
             verify_host_key: false,
             host_key: None,
+            routed_host: None,
         }),
         ..conn(Kind::Mysql, "mysql", 3306, Some("root"), "dbique")
     }

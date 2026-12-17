@@ -113,10 +113,13 @@ export function PgRestoreDialog({
         />
         <Found list={pick.created} what={tr("pgdump.created")} />
         <Found list={pick.loaded} what={tr("pgdump.loaded")} />
+        <Found list={pick.changed} what={tr("pgdump.changed")} />
         <Found list={pick.outside} what={tr("pgdump.outside")} />
-        {pick.dropped.total + pick.created.total + pick.loaded.total === 0 && (
-          <li>{tr("pgdump.nothing")}</li>
-        )}
+        {pick.dropped.total +
+          pick.created.total +
+          pick.loaded.total +
+          pick.changed.total ===
+          0 && <li>{tr("pgdump.nothing")}</li>}
       </ul>
       <label className="field">
         <span>{tr("restore.into")}</span>

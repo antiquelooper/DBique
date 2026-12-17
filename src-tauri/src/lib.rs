@@ -435,6 +435,31 @@ pub fn run() {
             commands::postgres_count_result,
             commands::sqlite_count_result,
             commands::pick_sqlite_file,
+            // SQLite database tools
+            commands::sqlite_database::sqlite_database_info,
+            commands::sqlite_database::sqlite_integrity_check,
+            commands::sqlite_database::sqlite_vacuum,
+            commands::sqlite_database::sqlite_optimize,
+            commands::sqlite_database::sqlite_backup,
+            // SQLite transfer
+            commands::sqlite_transfer::sqlite_export_table,
+            commands::sqlite_transfer::sqlite_export_query,
+            commands::sqlite_transfer::sqlite_import_pick,
+            commands::sqlite_transfer::sqlite_import_run,
+            // SQLite table tools
+            commands::sqlite_table::sqlite_table_details,
+            commands::sqlite_table::sqlite_generate,
+            commands::sqlite_table::sqlite_count_rows,
+            commands::sqlite_table::sqlite_empty_table,
+            commands::sqlite_table::sqlite_drop_table,
+            commands::sqlite_table::sqlite_rename_table,
+            // SQLite result tools
+            commands::sqlite_edit::sqlite_table_keys,
+            commands::sqlite_edit::sqlite_row_sql,
+            commands::sqlite_edit::sqlite_where_sql,
+            commands::sqlite_edit::sqlite_edit_info,
+            commands::sqlite_edit::sqlite_edit_preview,
+            commands::sqlite_edit::sqlite_apply_edits,
             // PostgreSQL table tools
             commands::postgres_table::postgres_table_details,
             commands::postgres_table::postgres_generate,
@@ -710,6 +735,7 @@ mod tests {
             key_path: None,
             verify_host_key: false,
             host_key: None,
+            routed_host: None,
         });
         // Never the server's own address: that would skip the bastion.
         assert!(matches!(

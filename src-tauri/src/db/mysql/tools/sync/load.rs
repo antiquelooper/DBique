@@ -12,7 +12,7 @@ use crate::db::mysql::dump::{
 };
 use crate::db::mysql::tools::alter;
 use crate::db::mysql::tools::{FK_COLUMNS, FkRow};
-use crate::db::mysql::{exec_rows, get_conn, use_db};
+use crate::db::mysql::{exec_rows, get_conn, keeps_desc_indexes, use_db};
 use crate::error::{AppError, Result};
 
 /// (table, constraint, columns…) rows of every foreign key in the scope, grouped by table.
@@ -162,5 +162,6 @@ pub async fn schema_defs(
         skipped,
         collations,
         srids,
+        desc_indexes: keeps_desc_indexes(&mut c).await?,
     })
 }

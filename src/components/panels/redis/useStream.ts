@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../../lib/api";
-import { t } from "../../../lib/i18n";
+import { locale, t } from "../../../lib/i18n";
 import type {
   AppError,
   StreamLine,
@@ -14,7 +14,9 @@ function reasonText(reason: StreamStop): string {
     case "timeLimit":
       return t("panels.stream.timeLimit", { n: reason.seconds });
     case "lineLimit":
-      return t("panels.stream.lineLimit", { n: reason.lines });
+      return t("panels.stream.lineLimit", {
+        n: reason.lines.toLocaleString(locale()),
+      });
     case "idle":
       return t("panels.stream.idle");
     case "serverClosed":

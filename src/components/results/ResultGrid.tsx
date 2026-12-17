@@ -324,6 +324,22 @@ export function ResultGrid({
     const items = menu?.(at) ?? [];
     if (items.length > 0) setMenuAt({ x, y, items });
   };
+  const openCellMenu = (c: number, r: number, x: number, y: number) => {
+    let sel = selection;
+    // Right-clicking outside the selection selects that cell first, like a spreadsheet.
+    if (!contains(sel, c, r)) {
+      sel = cellSelection(c, r);
+      setSelection(sel);
+    }
+    const { rows, cols } = selected(sel);
+    openMenu(x, y, {
+      row: r,
+      col: c,
+      rows: rows.includes(r) ? rows : [r],
+      cols: cols.includes(c) ? cols : [c],
+      range: sel.rows.length === 0 && sel.columns.length === 0,
+    });
+  };
   const dark = useDark();
   // biome-ignore lint/correctness/useExhaustiveDependencies: readTheme reads CSS variables that change with the color scheme.
   const theme = useMemo(() => readTheme(font), [dark, font.family, font.size]);
@@ -767,11 +783,23 @@ export function ResultGrid({
         {status}
       </div>
       <div className="result-body">
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: the menu key on the focused grid. */}
         <div
           className="grid-wrap"
           ref={wrap}
           onWheel={wheelPage}
           onMouseDownCapture={startDrag}
+          onKeyDown={(e) => {
+            // The grid reports right clicks only, so the menu key and Shift+F10 open the
+            // menu at the current cell here.
+            if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10"))
+              return;
+            const cell = selection.current?.cell;
+            const b = cell && grid.current?.getBounds(cell[0], cell[1]);
+            if (!cell || !b) return;
+            e.preventDefault();
+            openCellMenu(cell[0], cell[1], b.x + 8, b.y + b.height);
+          }}
         >
           <DataEditor
             ref={grid}
@@ -805,23 +833,12 @@ export function ResultGrid({
             provideEditor={edit ? provideEditor : undefined}
             onCellContextMenu={(item, e) => {
               e.preventDefault();
-              const [c, r] = item;
-              let sel = selection;
-              // Right-clicking outside the selection selects that cell first, like a spreadsheet.
-              if (!contains(sel, c, r)) {
-                sel = cellSelection(c, r);
-                setSelection(sel);
-              }
-              const x = e.bounds.x + e.localEventX;
-              const y = e.bounds.y + e.localEventY;
-              const { rows, cols } = selected(sel);
-              openMenu(x, y, {
-                row: r,
-                col: c,
-                rows: rows.includes(r) ? rows : [r],
-                cols: cols.includes(c) ? cols : [c],
-                range: sel.rows.length === 0 && sel.columns.length === 0,
-              });
+              openCellMenu(
+                item[0],
+                item[1],
+                e.bounds.x + e.localEventX,
+                e.bounds.y + e.localEventY,
+              );
             }}
             onHeaderContextMenu={(col, e) => {
               e.preventDefault();

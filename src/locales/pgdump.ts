@@ -12,11 +12,12 @@ export const en = {
   "pgdump.created": "Created",
   "pgdump.dropped": "Dropped or emptied",
   "pgdump.loaded": "Rows added to",
+  "pgdump.changed": "Changed",
   "pgdump.replica": "Skip triggers and foreign key checks while loading",
   "pgdump.replicaHint":
     "Needs a superuser. No DROP, CREATE, views or functions: load it into tables that exist.",
   "pgdump.outside": "Not run: psql commands, other databases, roles",
-  "pgdump.nothing": "This file creates, drops and loads nothing.",
+  "pgdump.nothing": "This file creates, drops, loads and changes nothing.",
   "pgdump.createdFirst": "Created first from the server's default template.",
   "pgdump.carryOffHint":
     "Off: stops at the first failure. The file is not one transaction, so earlier statements stay.",
@@ -49,11 +50,13 @@ export const ko: Record<keyof typeof en, string> = {
   "pgdump.created": "만드는 것",
   "pgdump.dropped": "지우거나 비우는 것",
   "pgdump.loaded": "행을 넣는 테이블",
+  "pgdump.changed": "바꾸는 것",
   "pgdump.replica": "불러오는 동안 트리거와 외래 키 검사 건너뛰기",
   "pgdump.replicaHint":
     "슈퍼유저가 필요합니다. DROP, CREATE, 뷰, 함수는 없으니 이미 있는 테이블에 불러오세요.",
   "pgdump.outside": "실행하지 않음: psql 명령, 다른 데이터베이스, 역할",
-  "pgdump.nothing": "이 파일은 아무것도 만들거나 지우거나 넣지 않습니다.",
+  "pgdump.nothing":
+    "이 파일은 아무것도 만들거나 지우거나 넣거나 바꾸지 않습니다.",
   "pgdump.createdFirst": "서버의 기본 템플릿으로 먼저 만듭니다.",
   "pgdump.carryOffHint":
     "끔: 첫 실패에서 멈춥니다. 파일은 한 트랜잭션이 아니므로 앞선 문장은 그대로 남습니다.",

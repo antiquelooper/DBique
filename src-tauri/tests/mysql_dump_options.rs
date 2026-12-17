@@ -599,13 +599,21 @@ async fn use_and_database_statements_are_skipped_unless_asked_for() {
              /*!40000 DROP DATABASE IF EXISTS `{victim}`*/;\n\
              CREATE DATABASE /*!32312 IF NOT EXISTS*/ `{made}`;\n\
              ALTER DATABASE {other} CHARACTER SET latin1;\n\
+             /*!50001 CREATE ALGORITHM=UNDEFINED */\n\
+             /*!50013 DEFINER=CURRENT_USER SQL SECURITY DEFINER */\n\
+             /*!50001 VIEW `{other}`.`v` AS select 1 AS `a` */;\n\
+             CREATE DEFINER=CURRENT_USER PROCEDURE `{other}`.`p`() SELECT 1;\n\
              INSERT INTO made_here VALUES ('USE {other};');\n"
         ),
     )
     .unwrap();
+    let objects = format!(
+        "SELECT (SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA = '{other}') \
+         + (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = '{other}')"
+    );
 
     let scanned = scan(&file, dst).await.unwrap();
-    assert_eq!(scanned.statements, 7);
+    assert_eq!(scanned.statements, 9);
     assert_eq!(
         scanned.database_statements.names,
         [
@@ -613,15 +621,23 @@ async fn use_and_database_statements_are_skipped_unless_asked_for() {
             format!("DROP DATABASE {victim}"),
             format!("CREATE DATABASE {made}"),
             format!("ALTER DATABASE {other}"),
+            format!("CREATE VIEW {other}.v"),
+            format!("CREATE PROCEDURE {other}.p"),
         ]
     );
+    assert_eq!(scanned.routines.total, 0);
 
     let report = mysql_dump::restore(ctx.pool(), dst, &file).await.unwrap();
     assert_eq!(
         (report.statements, report.skipped, report.failed),
-        (7, 4, 0)
+        (9, 6, 0)
     );
     assert_eq!(ctx.count(other, "keep").await, json!(1), "not dropped");
+    assert_eq!(
+        ctx.scalar("mysql", &objects).await,
+        json!(0),
+        "no view or procedure made in {other}"
+    );
     assert!(ctx.database_exists(victim).await, "not dropped");
     assert!(!ctx.database_exists(made).await, "not created");
     assert_eq!(
@@ -657,6 +673,11 @@ async fn use_and_database_statements_are_skipped_unless_asked_for() {
     assert!(!ctx.database_exists(victim).await, "dropped on request");
     assert!(ctx.database_exists(made).await, "created on request");
     assert_eq!(ctx.tables(other).await, ["made_here"], "keep was dropped");
+    assert_eq!(
+        ctx.scalar("mysql", &objects).await,
+        json!(2),
+        "made on request"
+    );
     assert!(
         ctx.tables(dst).await.is_empty(),
         "everything went to {other}"

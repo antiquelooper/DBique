@@ -19,7 +19,7 @@ pnpm tauri dev
 
 ## Checks
 
-Run the checks for the side you touched before you commit. CI runs all of them on Windows, macOS and Linux except the integration tests, which need the test databases: its Rust tests are `cargo test --lib --test history` (the unit tests and the history tests that need no database).
+Run the checks for the side you touched before you commit. CI runs all of them on Windows, macOS and Linux except the integration tests, which need the test databases: its Rust tests are `cargo test --lib --test history --test 'sqlite_*'` (the unit tests, and the history and SQLite tests, which need no database server).
 
 | What                         | Command                                                                              |
 | ---------------------------- | ------------------------------------------------------------------------------------ |
@@ -72,7 +72,7 @@ The backend is Rust (`src-tauri/`), the frontend React + TypeScript (`src/`).
 - **The frontend does no I/O.** Databases, AI APIs, files and secrets are reached only through Rust commands.
 - **`invoke()` is called only in `src/lib/api.ts`**, and IPC types live in `src/lib/types.ts`. A change to a Rust type updates the TypeScript side in the same commit.
 - **Commands stay thin.** `commands.rs` validates input and calls into `store`, `db` or `ai`; logic does not live in the command functions.
-- **Database engines branch on an enum** (`Session::{MySql, Mongo, Redis}`), not trait objects. A new engine is a new variant.
+- **Database engines branch on an enum** (`Session::{MySql, Postgres, Mongo, Redis, Sqlite}`), not trait objects. A new engine is a new variant.
 - **Errors are `AppError` (`thiserror`).** No `unwrap()` or `expect()` outside tests and app startup. Error messages never contain secrets.
 - **Results are capped** (1,000 rows by default) and report `truncated` when the cap is hit. Nothing loads an unbounded result into memory.
 - **Redis key listings use `SCAN`**, never `KEYS`.
@@ -80,6 +80,7 @@ The backend is Rust (`src-tauri/`), the frontend React + TypeScript (`src/`).
 ## Security rules
 
 - Passwords and API keys are stored only in the OS keyring (`secrets.rs`): never in JSON files, logs, error messages or frontend state (other than the input field being typed in). The one exception is the connection export file, which may carry database and SSH secrets only encrypted with a passphrase the user enters at export time (PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305, `bundle_crypto.rs`). API keys are never exported.
+- Never make a feature work by turning off TLS certificate or host name checks: behind an SSH tunnel, a proxy or a load balancer, the certificate is still checked against the real server name. The only way checks go off is the user's own "Skip certificate verification" in the connection dialog.
 - Saved files are written atomically (write a temporary file, then rename).
 - Queries the AI writes **never run on their own**: they go into the editor, or run only when the user approves each one (the Run card).
 - The AI is sent schema metadata (names, types) only. Row data reaches it only as the capped result of a query the user approved, or as something the user attached.
@@ -111,6 +112,10 @@ The backend is Rust (`src-tauri/`), the frontend React + TypeScript (`src/`).
 - [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`, with an optional scope (`feat(redis): …`).
 - Keep commits small. Every commit builds and passes the checks.
 - Never commit secrets, `.env` files or build output.
+- `main` changes only through pull requests, and CI's `check` on Windows, macOS and Linux must pass first.
+  - Branch: `<type>/<short-name>` (`fix/pg-dump-domain-check`). Pull request title in Conventional Commits form. One task per pull request.
+  - Pull requests are merged with a merge commit (no squash or rebase), so your commits land as they are.
+  - In the description (the template asks), say how you checked the change, especially what CI cannot run: integration tests against the test databases, and trying it in the app.
 
 ## Builds, CI and releases
 

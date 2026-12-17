@@ -1,0 +1,82 @@
+// SQLite database tools: database info, integrity check, vacuum, optimize, backup.
+export const en = {
+  "sqlitedb.infoTab": "{conn}: database info",
+  "sqlitedb.integrityCheck": "Integrity check",
+  "sqlitedb.checking": "Checking “{name}”…",
+  "sqlitedb.checkOk": "“{name}”: integrity check found no problems",
+  "sqlitedb.checkFailed": "Integrity check of “{name}” failed",
+
+  "sqlitedb.backup": "Backup…",
+  "sqlitedb.backupDialog": "Save backup",
+  "sqlitedb.backingUp": "Backing up “{name}”…",
+  "sqlitedb.backedUp": "Backed up “{name}” ({size}) to {path}",
+  "sqlitedb.backupFailed": "Backup of “{name}” failed",
+
+  "sqlitedb.vacuum": "Vacuum…",
+  "sqlitedb.vacuumTitle": "Vacuum",
+  "sqlitedb.vacuumText":
+    "Rebuilds “{name}” without its free pages. Other programs cannot write to it meanwhile; a large file takes long and needs up to twice its size in free disk space.",
+  "sqlitedb.vacuuming": "Vacuuming “{name}”…",
+  "sqlitedb.vacuumed": "Vacuumed “{name}”",
+  "sqlitedb.vacuumFailed": "Vacuum of “{name}” failed",
+
+  "sqlitedb.optimize": "Optimize…",
+  "sqlitedb.optimizeTitle": "Optimize",
+  "sqlitedb.optimizeText":
+    "Runs PRAGMA optimize on “{name}”: tables whose statistics are missing or old are analyzed again for the query planner.",
+  "sqlitedb.optimizing": "Optimizing “{name}”…",
+  "sqlitedb.optimized": "Optimized “{name}”",
+  "sqlitedb.optimizeFailed": "Optimize of “{name}” failed",
+
+  "sqlitedb.copyPath": "Copy path",
+  "sqlitedb.pathWhat": "path",
+  "sqlitedb.file": "File",
+  "sqlitedb.sizeSub": "{n} pages of {size}",
+  "sqlitedb.free": "Free pages",
+  "sqlitedb.indexes": "Indexes",
+  "sqlitedb.triggers": "Triggers",
+  "sqlitedb.version": "SQLite",
+  "sqlitedb.versionSub": "the library DBique uses",
+  "sqlitedb.pragmas": "PRAGMA",
+};
+
+export const ko: Record<keyof typeof en, string> = {
+  "sqlitedb.infoTab": "{conn}: 데이터베이스 정보",
+  "sqlitedb.integrityCheck": "무결성 검사",
+  "sqlitedb.checking": "“{name}” 검사 중…",
+  "sqlitedb.checkOk": "“{name}”: 무결성 검사에서 문제를 찾지 못했습니다",
+  "sqlitedb.checkFailed": "“{name}” 무결성 검사에 실패했습니다",
+
+  "sqlitedb.backup": "백업…",
+  "sqlitedb.backupDialog": "백업 저장",
+  "sqlitedb.backingUp": "“{name}” 백업 중…",
+  "sqlitedb.backedUp": "“{name}”({size})을(를) {path}에 백업했습니다",
+  "sqlitedb.backupFailed": "“{name}” 백업에 실패했습니다",
+
+  "sqlitedb.vacuum": "Vacuum…",
+  "sqlitedb.vacuumTitle": "Vacuum",
+  "sqlitedb.vacuumText":
+    "빈 페이지를 빼고 “{name}”을(를) 다시 씁니다. 그동안 다른 프로그램은 쓸 수 없고, 큰 파일은 오래 걸리며 파일 크기의 두 배까지 디스크 여유 공간이 필요합니다.",
+  "sqlitedb.vacuuming": "“{name}” Vacuum 중…",
+  "sqlitedb.vacuumed": "“{name}” Vacuum을 마쳤습니다",
+  "sqlitedb.vacuumFailed": "“{name}” Vacuum에 실패했습니다",
+
+  "sqlitedb.optimize": "최적화…",
+  "sqlitedb.optimizeTitle": "최적화",
+  "sqlitedb.optimizeText":
+    "“{name}”에 PRAGMA optimize를 실행합니다. 통계가 없거나 오래된 테이블을 쿼리 플래너를 위해 다시 분석합니다.",
+  "sqlitedb.optimizing": "“{name}” 최적화 중…",
+  "sqlitedb.optimized": "“{name}” 최적화를 마쳤습니다",
+  "sqlitedb.optimizeFailed": "“{name}” 최적화에 실패했습니다",
+
+  "sqlitedb.copyPath": "경로 복사",
+  "sqlitedb.pathWhat": "경로",
+  "sqlitedb.file": "파일",
+  "sqlitedb.sizeSub": "{size} 페이지 {n}개",
+  "sqlitedb.free": "빈 페이지",
+  "sqlitedb.indexes": "인덱스",
+  "sqlitedb.triggers": "트리거",
+  "sqlitedb.version": "SQLite",
+  "sqlitedb.versionSub": "DBique가 쓰는 라이브러리",
+  "sqlitedb.pragmas": "PRAGMA",
+};

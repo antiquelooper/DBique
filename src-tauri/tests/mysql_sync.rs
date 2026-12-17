@@ -6,6 +6,7 @@
 use dbique_lib::db::mysql::dump::restore::{RestoreOptions, restore_with};
 use dbique_lib::db::mysql::dump::schema_ddl;
 use dbique_lib::db::mysql::exec::Job;
+use dbique_lib::db::mysql::tools::alter;
 use dbique_lib::db::mysql::tools::sync::{self, ColumnPair, SchemaDefs, SyncOptions, SyncPlan};
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::error::AppError;
@@ -667,5 +668,97 @@ async fn mysql_sync_carries_column_srids() {
     let (_, _, plan) = ctx.plan(&options).await;
     ctx.run(&ctx.b, &script_of(&plan, |_| true)).await;
     ctx.assert_same().await;
+    ctx.done().await;
+}
+
+/// MySQL 5.7 (and MariaDB before 10.8) take `DESC` in an index but store the part ascending. A
+/// sync from a server that keeps it makes the index ascending there with a note, so the next
+/// compare finds nothing; the structure editor refuses the part instead of applying it forever.
+#[tokio::test]
+async fn mysql_sync_and_the_editor_leave_desc_out_where_the_server_cannot_keep_it() {
+    let Some(ctx) = Ctx::new("desc").await else {
+        return;
+    };
+    ctx.many(
+        &ctx.a,
+        &["CREATE TABLE t (id INT NOT NULL, x INT NOT NULL, PRIMARY KEY (id), KEY ix (x DESC))"],
+    )
+    .await;
+    ctx.many(
+        &ctx.b,
+        &["CREATE TABLE t (id INT NOT NULL, x INT NOT NULL, PRIMARY KEY (id))"],
+    )
+    .await;
+    // A as a server that keeps DESC reads it (MySQL 8.0+ reads it so itself).
+    let source = async || {
+        let mut a = ctx.defs(&ctx.a, None, true).await;
+        a.tables[0].def.indexes[0].columns[0].desc = true;
+        a
+    };
+    let b = ctx.defs(&ctx.b, None, false).await;
+    let keeps = b.desc_indexes;
+    let plan = sync::plan(&source().await, &b, &SyncOptions::default()).unwrap();
+    let add = if keeps {
+        "alter:t:ADD INDEX `ix` (`x` DESC)"
+    } else {
+        "alter:t:ADD INDEX `ix` (`x`)"
+    };
+    assert_eq!(ids(&plan), [add]);
+    assert_eq!(
+        plan.notes.iter().any(|n| n.contains("ascending")),
+        !keeps,
+        "{:?}",
+        plan.notes
+    );
+    ctx.run(&ctx.b, &script_of(&plan, |_| true)).await;
+    let b = ctx.defs(&ctx.b, None, false).await;
+    let again = sync::plan(&source().await, &b, &SyncOptions::default()).unwrap();
+    assert!(again.items.is_empty(), "{:?}", again.items);
+    ctx.assert_same().await;
+
+    let live = alter::load::table_def(ctx.pool(), &ctx.b, "t")
+        .await
+        .unwrap();
+    let mut desired = live.clone();
+    desired.indexes[0].name = "iy".into();
+    desired.indexes[0].columns[0].desc = true;
+    let applied = alter::apply::apply(ctx.pool(), &ctx.b, "t", &live, &desired).await;
+    if keeps {
+        applied.unwrap();
+        let read = alter::load::table_def(ctx.pool(), &ctx.b, "t")
+            .await
+            .unwrap();
+        assert!(alter::diff(&read, &desired).unwrap().is_empty());
+    } else {
+        assert!(
+            matches!(&applied, Err(AppError::Invalid(m)) if m.contains("DESC")),
+            "{applied:?}"
+        );
+    }
+    ctx.done().await;
+}
+
+/// Every pooled connection talks utf8mb4, also after the pool resets it: MySQL 5.7's reset falls
+/// back to the server's `latin1`, which stored `한글` double-encoded.
+#[tokio::test]
+async fn mysql_text_survives_every_pooled_connection() {
+    let Some(ctx) = Ctx::new("charset").await else {
+        return;
+    };
+    ctx.sql(&ctx.a, "CREATE TABLE t (id INT PRIMARY KEY, s VARCHAR(20))")
+        .await;
+    for id in 0..6 {
+        let names = ctx
+            .rows(
+                &ctx.a,
+                "SELECT @@character_set_client, @@character_set_connection, @@character_set_results",
+            )
+            .await;
+        assert_eq!(names, vec![vec![json!("utf8mb4"); 3]], "query {id}");
+        ctx.sql(&ctx.a, &format!("INSERT INTO t VALUES ({id}, '한글')"))
+            .await;
+    }
+    let stored = ctx.rows(&ctx.a, "SELECT DISTINCT HEX(s), s FROM t").await;
+    assert_eq!(stored, vec![vec![json!("ED959CEAB880"), json!("한글")]]);
     ctx.done().await;
 }

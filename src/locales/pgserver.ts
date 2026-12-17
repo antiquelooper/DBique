@@ -43,7 +43,8 @@ export const en = {
 
   // Notifications
   "pgserver.channels": "Channels",
-  "pgserver.channelsPlaceholder": "Channels, comma separated: orders, alerts",
+  "pgserver.channelsPlaceholder":
+    'Channels, comma separated; quote a name with a comma: orders, "a,b"',
   "pgserver.listen": "Listen",
   "pgserver.stopListening": "Stop",
   "pgserver.hidden": "Stopped: tab hidden. Listen again to continue",
@@ -101,7 +102,8 @@ export const ko: Record<keyof typeof en, string> = {
   "pgserver.none": "연결이 없습니다.",
 
   "pgserver.channels": "채널",
-  "pgserver.channelsPlaceholder": "채널을 쉼표로 구분: orders, alerts",
+  "pgserver.channelsPlaceholder":
+    '채널을 쉼표로 구분, 쉼표가 든 이름은 따옴표로: orders, "a,b"',
   "pgserver.listen": "듣기",
   "pgserver.stopListening": "중지",
   "pgserver.hidden": "중지됨: 탭이 숨겨졌습니다. 계속하려면 다시 시작하세요",

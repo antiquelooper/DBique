@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "../../../lib/api";
 import type { PanelProps } from "../../../lib/host";
 import { locale, useT } from "../../../lib/i18n";
+import { parseChannels } from "../../../lib/pgChannels";
 import { confirmProduction } from "../../../lib/protect";
 import type { PgNotification } from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
@@ -27,11 +28,7 @@ export function NotifyPanel({ conn, db, active, host, font }: PanelProps) {
   const [sending, setSending] = useState(false);
   const { ref, onScroll } = useFollow<HTMLDivElement>(stream.total);
 
-  // shortcut: a comma always separates channels, so a name holding one cannot be listened to.
-  const names = target
-    .split(",")
-    .map((n) => n.trim())
-    .filter(Boolean);
+  const names = parseChannels(target);
   const listen = () => {
     if (!channel && names.length === 1) setChannel(names[0]);
     return stream.start(() =>

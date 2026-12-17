@@ -2,7 +2,7 @@
 //! the `ALTER` itself after reading the table again, and `CREATE TABLE`.
 
 use mysql_async::prelude::*;
-use mysql_async::{Pool, Row};
+use mysql_async::{Conn, Pool, Row};
 use serde::Serialize;
 
 use super::load::load;
@@ -10,7 +10,7 @@ use super::{TableDef, create_statement, diff, invalid, refuse_system, script};
 use crate::db::mysql::tools::sql::table_ref;
 use crate::db::mysql::tools::{SCAN_LIMIT_MS, fresh_stats};
 use crate::db::mysql::{
-    exec_row, get_conn, is_legacy_mariadb, query_row, quote_ident, timed_select,
+    exec_row, get_conn, is_legacy_mariadb, keeps_desc_indexes, query_row, quote_ident, timed_select,
 };
 use crate::error::{AppError, Result};
 
@@ -46,6 +46,7 @@ pub async fn preview(
     }
     let mut warnings = plan.warnings.clone();
     let mut c = get_conn(pool).await?;
+    refuse_desc(&mut c, desired).await?;
     fresh_stats(&mut c).await;
     let rows = exec_row::<Option<u64>, _, _>(
         &mut c,
@@ -123,6 +124,7 @@ pub async fn apply(
         return Err(invalid("There are no changes to apply"));
     }
     let mut c = get_conn(pool).await?;
+    refuse_desc(&mut c, desired).await?;
     fresh_stats(&mut c).await;
     let live = load(&mut c, db, table).await?;
     if !live.same_structure(current) {
@@ -154,5 +156,26 @@ pub async fn create(pool: &Pool, db: &str, table: &str, def: &TableDef) -> Resul
     refuse_system(db)?;
     let statement = create_statement(db, table, def)?;
     let mut c = get_conn(pool).await?;
+    refuse_desc(&mut c, def).await?;
     c.query_drop(statement).await.map_err(AppError::query)
+}
+
+/// Refuses a `DESC` index part on a server that would store it ascending: the change would go in
+/// and still show as pending every time the table is read.
+async fn refuse_desc(c: &mut Conn, def: &TableDef) -> Result<()> {
+    let Some(index) = def
+        .indexes
+        .iter()
+        .find(|i| i.columns.iter().any(|p| p.desc))
+    else {
+        return Ok(());
+    };
+    if keeps_desc_indexes(c).await? {
+        return Ok(());
+    }
+    Err(invalid(format!(
+        "Index {} has a DESC column, but this server keeps index columns ascending only \
+         (MySQL before 8.0, MariaDB before 10.8). Clear DESC.",
+        index.name
+    )))
 }

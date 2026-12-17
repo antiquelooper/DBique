@@ -58,6 +58,11 @@ pub struct Ssh {
     pub verify_host_key: bool,
     /// The trusted host key as `SHA256:<base64>`, set when the user trusts it on first connect.
     pub host_key: Option<String>,
+    /// Set only on a connection routed through the tunnel (`Tunnel::routed`): the server's own
+    /// host, which TLS checks the certificate against while the driver dials the tunnel. Never
+    /// saved or sent to the frontend.
+    #[serde(skip)]
+    pub routed_host: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -99,6 +104,17 @@ pub struct Connection {
     /// SQLite only: the absolute path of the database file, which takes the place of the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+}
+
+impl Connection {
+    /// The name TLS checks the server certificate against (and sends as SNI): the server's own
+    /// host, also when the driver dials a tunnel's `127.0.0.1`.
+    pub fn tls_name(&self) -> &str {
+        self.ssh
+            .as_ref()
+            .and_then(|s| s.routed_host.as_deref())
+            .unwrap_or(&self.host)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -640,12 +656,6 @@ pub fn validate_connection(conn: &mut Connection) -> Result<()> {
         if conn.srv {
             return Err(AppError::Invalid(
                 "An SSH tunnel cannot be used with a mongodb+srv connection".into(),
-            ));
-        }
-        // The driver would check the certificate against the tunnel's 127.0.0.1, which never matches.
-        if conn.tls {
-            return Err(AppError::Invalid(
-                "TLS cannot be combined with an SSH tunnel: turn TLS off, the tunnel already encrypts the way to the SSH server".into(),
             ));
         }
     }
@@ -1888,6 +1898,7 @@ mod tests {
             key_path: Some(" ".into()),
             verify_host_key: true,
             host_key: Some(" ".into()),
+            routed_host: None,
         }
     }
 
@@ -1932,10 +1943,7 @@ mod tests {
         assert!(invalid(&|c| c.ssh.as_mut().unwrap().auth = SshAuth::Key));
         assert!(invalid(&|c| c.ssh.as_mut().unwrap().port = 0));
         assert!(invalid(&|c| c.ssh.as_mut().unwrap().username = " ".into()));
-        assert!(
-            invalid(&|c| c.tls = true),
-            "TLS cannot go through the tunnel"
-        );
+        assert!(!invalid(&|c| c.tls = true), "TLS goes through the tunnel");
         assert!(invalid(&|c| {
             c.kind = Kind::Mongodb;
             c.srv = true;
@@ -2163,6 +2171,7 @@ mod tests {
                     host: "b".into(),
                     key_path: None,
                     host_key: Some("SHA256:abc".into()),
+                    routed_host: None,
                     ..ssh(SshAuth::Password)
                 }),
                 ..conn("db", None)
@@ -2333,6 +2342,7 @@ mod tests {
                     host: "b".into(),
                     key_path: None,
                     host_key: Some("SHA256:abc".into()),
+                    routed_host: None,
                     ..ssh(SshAuth::Password)
                 }),
                 ..conn("db", None)

@@ -2231,11 +2231,11 @@ function ResultArea({
           grid?.({ ...at, conn, db: origin.db, query, result, host }) ?? [],
         )
       }
-      // Export reruns the statement through the engine's exporter; SQLite has none.
-      // Nor while a kept session holds a transaction: the export reads on another connection,
-      // which does not see what the transaction changed.
+      // Export reruns the statement through the engine's exporter, but not while a kept session
+      // holds a transaction: the export reads on another connection, which does not see what the
+      // transaction changed.
       source={
-        conn.kind === "sqlite" || set.sessionBound || inTransaction
+        set.sessionBound || inTransaction
           ? undefined
           : { conn, db: origin.db, schema: set.schema, query, host }
       }

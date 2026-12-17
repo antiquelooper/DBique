@@ -822,6 +822,8 @@ export interface MysqlSchemaDefs {
   collations: string[];
   /** The server keeps column SRIDs (MySQL 5.7 does not). */
   srids: boolean;
+  /** The server keeps DESC index parts (MySQL 5.7 and MariaDB before 10.8 do not). */
+  descIndexes: boolean;
 }
 
 /** B's column `from` is A's column `to`, renamed. */
@@ -1957,10 +1959,12 @@ export interface PgRestoreScan {
   statements: number;
   /** Schemas, tables, views, sequences, types, functions, triggers and extensions it creates, as "TABLE public.orders". */
   created: NameList;
-  /** What DROP, TRUNCATE and DELETE remove, as "DROP TABLE public.orders". */
+  /** What DROP, TRUNCATE and DELETE without a WHERE remove, as "DROP TABLE public.orders". */
   dropped: NameList;
   /** Tables INSERT and COPY … FROM STDIN add rows to, once per run of statements. */
   loaded: NameList;
+  /** Existing objects UPDATE, ALTER, GRANT/REVOKE … ON and DELETE … WHERE change, as "ALTER TABLE public.orders", each once. */
+  changed: NameList;
   /** Left out: psql commands, database-level and role statements. */
   outside: NameList;
 }
@@ -1976,4 +1980,102 @@ export interface PgRestoreOptions {
   newDatabase: string | null;
   /** Record statements the server refuses and carry on, instead of stopping at the first. */
   continueOnErrors: boolean;
+}
+
+// --- SQLite database ---
+
+/** What `sqliteDatabaseInfo` reads from the file and its PRAGMAs. */
+export interface SqliteDatabaseInfo {
+  path: string;
+  /** The database file alone, without a `-wal` file beside it. */
+  fileBytes: number;
+  /** The SQLite library DBique opens the file with. */
+  sqliteVersion: string;
+  pageSize: number;
+  pageCount: number;
+  freelistCount: number;
+  journalMode: string;
+  encoding: string;
+  userVersion: number;
+  /** "none", "full" or "incremental". */
+  autoVacuum: string;
+  /** The user's objects; SQLite's own `sqlite_…` ones are not counted. */
+  tables: number;
+  views: number;
+  indexes: number;
+  triggers: number;
+}
+
+/** What `sqliteBackup` wrote. */
+export interface SqliteBackupReport {
+  path: string;
+  bytes: number;
+}
+
+// --- SQLite table tools ---
+
+export interface SqliteTableColumn {
+  name: string;
+  /** As declared; empty for a column declared without a type. */
+  dataType: string;
+  notNull: boolean;
+  default: string | null;
+  /** Position in the primary key from 1; 0 when not in it. */
+  primaryKey: number;
+  generated: "virtual" | "stored" | null;
+  /** A hidden column of a virtual table, which SELECT * leaves out. */
+  hidden: boolean;
+}
+
+export interface SqliteTableIndex {
+  name: string;
+  unique: boolean;
+  /** "c": CREATE INDEX, "u": a UNIQUE constraint, "pk": the PRIMARY KEY. */
+  origin: "c" | "u" | "pk";
+  /** Has a WHERE. */
+  partial: boolean;
+  /** Key columns in index order; name null for an expression. */
+  columns: { name: string | null; desc: boolean }[];
+}
+
+export interface SqliteForeignKey {
+  columns: string[];
+  refTable: string;
+  /** Empty when the key points at the parent's primary key. */
+  refColumns: string[];
+  onUpdate: string;
+  onDelete: string;
+}
+
+export interface SqliteTableDetails {
+  name: string;
+  kind: "table" | "view" | "virtual";
+  withoutRowid: boolean;
+  strict: boolean;
+  columns: SqliteTableColumn[];
+  indexes: SqliteTableIndex[];
+  foreignKeys: SqliteForeignKey[];
+  /** CREATE TRIGGER text as stored. */
+  triggers: { name: string; definition: string }[];
+  /** The stored CREATE text, then the indexes and triggers of the table. */
+  ddl: string;
+}
+
+// --- SQLite result tools ---
+
+/** Why a SQLite result cannot be edited: not a plain one-table SELECT, not a table of the file (gone, temporary or attached), or read through a view. */
+export type SqliteReadOnly = "query" | "missing" | "view";
+
+/** What editing a result as one SQLite table needs from the schema. */
+export interface SqliteEditInfo {
+  /** Null: the result can be edited. */
+  readOnly: SqliteReadOnly | null;
+  /** The columns that find a row again: the primary key, else `rowid`. */
+  key: string[];
+  /** `key` is the rowid: the table has no primary key. */
+  rowid: boolean;
+  /** Columns that accept NULL. */
+  nullable: string[];
+  /** Generated columns: no value can be written to them. */
+  locked: string[];
 }

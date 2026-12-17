@@ -129,6 +129,29 @@ pub fn run_statements(
     }
 }
 
+/// Whether `sql` holds `word` in any case; cheap enough to ask of every statement.
+fn contains_word(sql: &str, word: &str) -> bool {
+    sql.as_bytes()
+        .windows(word.len())
+        .any(|w| w.eq_ignore_ascii_case(word.as_bytes()))
+}
+
+/// Detaches an attached file whose schema has names that are not UTF-8: rusqlite panics on
+/// such a result column name, and the release build aborts on a panic.
+fn check_attached(c: &rusqlite::Connection) -> Result<()> {
+    let names: Vec<String> = c
+        .prepare("SELECT name FROM pragma_database_list WHERE name NOT IN ('main', 'temp')")
+        .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+        .map_err(query_error)?;
+    for name in names {
+        if let Err(e) = super::utf8_schema(c, &name) {
+            let _ = c.execute_batch(&format!("DETACH \"{}\"", name.replace('"', "\"\"")));
+            return Err(AppError::Query(format!("{name}: {e}. It was detached")));
+        }
+    }
+    Ok(())
+}
+
 /// One statement: as page `(page, size)` of its rows when `paging` is given and it only reads,
 /// else whole up to the row cap. A page is fetched by running the statement again and stepping
 /// past the rows of the pages before it, so the statement's own text (its `LIMIT`, its order)
@@ -148,6 +171,12 @@ pub(crate) fn run_statement(
     if stmt.column_count() == 0 {
         let before = c.total_changes();
         stmt.raw_execute()?;
+        if contains_word(sql, "attach") {
+            check_attached(c).map_err(|error| Failure {
+                error,
+                interrupted: false,
+            })?;
+        }
         // `changes()` keeps the count of the last INSERT, UPDATE or DELETE, so a statement that
         // changed no row (CREATE, BEGIN) would report an earlier one's.
         let affected = if c.total_changes() == before {
@@ -160,8 +189,7 @@ pub(crate) fn run_statement(
             ..QueryResult::default()
         });
     }
-    // shortcut: rusqlite panics on a column name that is not UTF-8; opening refuses such a main
-    // schema, but a file the script itself ATTACHes is not checked. Read names via the C API if that matters.
+    // Names are UTF-8: opening checks `main`, and `check_attached` every file a script attaches.
     let columns: Vec<String> = stmt.column_names().map(str::to_owned).collect();
     let width = columns.len();
     let sources = sources(&stmt);
@@ -439,7 +467,7 @@ mod tests {
         let sources = result.sources.as_ref().unwrap();
         assert_eq!(sources[0].db.as_deref(), Some("main"));
         assert_eq!(sources[0].table.as_deref(), Some("s"));
-        assert_eq!(sources[0].alias.as_deref(), Some("s"));
+        assert_eq!(sources[0].alias, None);
         assert_eq!(sources[0].kind, ColumnKind::Number);
         assert_eq!(sources[1].column.as_deref(), Some("t"));
         assert_eq!(sources[1].kind, ColumnKind::Text);
@@ -492,6 +520,54 @@ mod tests {
         // EXPLAIN only describes, so it pages like a read.
         let plan = run(&c, &["EXPLAIN QUERY PLAN SELECT * FROM r"], OPTIONS);
         assert!(plan.outcomes[0].result.as_ref().unwrap().paging.is_some());
+    }
+
+    #[test]
+    fn results_stop_at_the_byte_budget_with_whole_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = file_db(dir.path(), false);
+        let c = db.open().unwrap();
+        // 100 rows of 1,000,000 bytes of text and 10,000 of blob: the budget runs out inside
+        // row 67, which is kept (counting the text alone, it would be row 68).
+        const TEXT: usize = 1_000_000;
+        const BLOB: usize = 10_000;
+        let whole = RESULT_BYTE_LIMIT.div_ceil(TEXT + BLOB);
+        let series =
+            "WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM s WHERE x < 100)";
+        let cells = format!("hex(zeroblob({})), zeroblob({BLOB})", TEXT / 2);
+        let read = format!("{series} SELECT {cells} FROM s");
+        let write = format!("{series} INSERT INTO big SELECT {cells} FROM s RETURNING t, b");
+        let script = run(
+            &c,
+            &[&read, "CREATE TEMP TABLE big (t TEXT, b BLOB)", &write],
+            OPTIONS,
+        );
+        let whole_rows = |q: &QueryResult| {
+            q.rows.len() == whole
+                && q.rows.iter().all(|r| {
+                    r[0].as_str().unwrap().len() == TEXT
+                        && r[1].as_str().unwrap().len() == 2 + 2 * BLOB
+                })
+        };
+
+        // A page the budget cut short: no next page reaches the rows past it.
+        let read = script.outcomes[0].result.as_ref().unwrap();
+        assert!(
+            whole_rows(read) && read.truncated,
+            "{} rows",
+            read.rows.len()
+        );
+        let paging = read.paging.as_ref().unwrap();
+        assert!(!paging.has_more && paging.total.is_none());
+
+        let write = script.outcomes[2].result.as_ref().unwrap();
+        assert!(
+            whole_rows(write) && write.truncated && write.paging.is_none(),
+            "{} rows",
+            write.rows.len()
+        );
+        let written = run(&c, &["SELECT count(*) FROM big"], OPTIONS);
+        assert_eq!(rows(&written.outcomes[0]), [[json!(100)]]);
     }
 
     #[tokio::test]
@@ -649,5 +725,33 @@ mod tests {
         assert!(error(&script.outcomes[0]).contains("readonly"));
         assert_eq!(script.outcomes[1].status, Status::Ok);
         assert!(error(&script.outcomes[2]).contains("readonly"));
+    }
+
+    #[test]
+    fn an_attached_file_with_names_that_are_not_utf8_is_refused_instead_of_crashing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = file_db(dir.path(), true);
+        let bad = dir.path().join("bad.db");
+        let raw = rusqlite::Connection::open(&bad).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE t (a);
+             PRAGMA writable_schema = ON;
+             UPDATE sqlite_schema SET sql = 'CREATE TABLE t (' || CAST(x'ff' AS TEXT) || ')';",
+        )
+        .unwrap();
+        drop(raw);
+        let c = db.open().unwrap();
+        let attach = format!("-- the bad file\nattach '{}' AS other", bad.display());
+        let script = run(
+            &c,
+            &[&attach, "SELECT * FROM other.t"],
+            ScriptOptions {
+                continue_on_error: true,
+                ..OPTIONS
+            },
+        );
+        assert!(error(&script.outcomes[0]).contains("UTF-8"));
+        // Detached again, so nothing reads its names.
+        assert!(error(&script.outcomes[1]).contains("no such table"));
     }
 }

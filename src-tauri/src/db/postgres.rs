@@ -49,6 +49,9 @@ const IDLE_MAX: Duration = Duration::from_secs(5 * 60);
 /// A quiet connection sends TCP keepalives after this long, so a path that silently dropped it
 /// shows up as closed (the OS default is two hours).
 const KEEPALIVE_IDLE: Duration = Duration::from_secs(30);
+/// Between unanswered keepalives. Left unset, Windows sends its ten within about 150 ms, so a
+/// short network hiccup closes a healthy connection (with a tab's session or a running query).
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
 /// What a connection that comes back is reset with: `DISCARD ALL` (after ending a transaction
 /// left open, also one an error aborted), except that it keeps the statements the driver
 /// prepared for itself, which it would go on using. The statements the user's SQL prepared go
@@ -216,6 +219,7 @@ impl Db {
             .user(user)
             .connect_timeout(CONNECT_TIMEOUT)
             .keepalives_idle(KEEPALIVE_IDLE)
+            .keepalives_interval(KEEPALIVE_INTERVAL)
             // The Activity panel tells the app's own backends by this name.
             .application_name("DBique")
             // Off is plain text, never upgraded behind the user's back; on fails without TLS.

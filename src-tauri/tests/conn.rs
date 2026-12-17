@@ -277,6 +277,7 @@ fn bastion(auth: SshAuth) -> Ssh {
         key_path: None,
         verify_host_key: false,
         host_key: None,
+        routed_host: None,
     }
 }
 
@@ -412,6 +413,7 @@ async fn the_host_key_is_pinned_and_a_changed_key_is_refused() {
     let checked = |host_key: Option<&str>| Ssh {
         verify_host_key: true,
         host_key: host_key.map(Into::into),
+        routed_host: None,
         ..bastion(SshAuth::Password)
     };
     Tunnel::open(&checked(Some(&fingerprint)), Some(PASSWORD), "redis", 6379)

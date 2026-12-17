@@ -143,7 +143,7 @@ The database menu's **Extensions** shows installed extensions (name, version, sc
 
 ## Notifications (LISTEN/NOTIFY)
 
-In the database menu's **Notifications**, type channels separated by commas and click **Listen** to `LISTEN` on a connection of its own.
+In the database menu's **Notifications**, type channels separated by commas and click **Listen** to `LISTEN` on a connection of its own. Put a name holding a comma in double quotes, like `"a,b"`, writing a double quote inside it as `""`.
 
 - Received notifications (time, channel, sender pid, payload) are kept, newest 1000.
 - Below, type a channel and payload and click **Notify** to send `pg_notify`.
@@ -164,7 +164,7 @@ DBique builds these itself, without PostgreSQL's `pg_dump`.
 - **Dump…**: pick schemas, content (structure and data, structure only, data only), `DROP … IF EXISTS`, triggers, and procedures and functions, then save a `.sql` file. Rows are read from one snapshot and written as `INSERT`s. The file restores with DBique's **Restore…** and with `psql -f`.
 - For a data-only dump, **Skip triggers and foreign key checks while loading** (`session_replication_role = replica`, on by default) lets the rows load into tables whose foreign keys form a cycle. Restoring it needs a superuser.
 - Not dumped: owners, privileges, range and base types, aggregates, rules, policies, foreign tables.
-- **Restore…**: after you pick a `.sql` file, it shows the statement count and the objects the file creates, drops, and loads rows into. Restore into the current database or a new one; you can choose **Continue on errors**. `COPY … FROM stdin` blocks from `pg_dump` are read too. Statements such as `\connect`, `CREATE DATABASE`, roles, and tablespaces do not run.
+- **Restore…**: after you pick a `.sql` file, it shows the statement count and the objects the file creates, drops, and loads rows into. Objects that `UPDATE`, `ALTER`, `GRANT … ON`/`REVOKE … ON`, and a `DELETE` with a `WHERE` change are listed under **Changed**; a `DELETE` without a `WHERE` is listed as dropped. The same goes for `INSERT`, `UPDATE`, and `DELETE` inside a `WITH`. A `DO` block and a `CALL` are listed as `DO` and `CALL name` without what they change; functions called from a `SELECT` are not listed. Restore into the current database or a new one; you can choose **Continue on errors**. `COPY … FROM stdin` blocks from `pg_dump` are read too. Statements such as `\connect`, `CREATE DATABASE`, roles (role membership `GRANT`/`REVOKE` too), tablespaces, and database and tablespace privileges do not run.
 - On a **Production** connection, a file that drops something restores only after you type the database name.
 
 ## Completion and AI

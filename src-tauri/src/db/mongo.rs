@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use mongodb::bson::spec::BinarySubtype;
 use mongodb::bson::{Bson, Document, doc};
-use mongodb::options::{ClientOptions, Credential, Tls, TlsOptions};
+use mongodb::options::{ClientOptions, Credential, Socks5Proxy, Tls, TlsOptions};
 use mongodb::{Client, Collection, Database};
 use serde::Serialize;
 use serde_json::Value as Json;
@@ -24,7 +24,13 @@ const SCHEMA_COLLECTION_LIMIT: usize = 100;
 /// Documents sampled per collection to infer its fields.
 const SAMPLE_SIZE: i32 = 100;
 
-pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Client> {
+/// `proxy` is the port of an SSH tunnel's SOCKS5 listener on 127.0.0.1 (`Tunnel::open_socks`):
+/// the driver then dials `conn`'s own host through it, and TLS checks the certificate against it.
+pub async fn connect(
+    conn: &Connection,
+    password: Option<&str>,
+    proxy: Option<u16>,
+) -> Result<Client> {
     // Credentials are set on the options, never in the URI, so parse errors cannot echo them.
     let uri = if conn.srv {
         format!("mongodb+srv://{}/", conn.host)
@@ -62,6 +68,9 @@ pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Client
         ));
     }
     opts.app_name = Some("DBique".into());
+    if let Some(port) = proxy {
+        opts.socks5_proxy = Some(Socks5Proxy::builder().host("127.0.0.1").port(port).build());
+    }
     // Behind an SSH tunnel only the tunnel's address is reachable, not the members the server
     // would name when asked about its replica set.
     if conn.ssh.is_some() {

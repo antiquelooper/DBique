@@ -29,7 +29,9 @@ tokio = { version = "1", features = ["sync", "time", "rt", "process", "io-util",
 keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native-sync-persistent", "crypto-rust"] }
 # All TLS stacks use rustls with the ring provider so rustls can pick its default provider unambiguously.
 mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "rustls-tls", "ring", "tls12"] }
-mongodb = "3"
+# socks5-proxy: behind an SSH tunnel with TLS the driver dials the server's real name through the
+# tunnel's SOCKS5 listener, so the certificate is checked against it. Adds fast-socks5 and tokio-stream.
+mongodb = { version = "3", features = ["socks5-proxy"] }
 # tls-rustls-insecure: the per-connection "skip certificate verification" option; it adds no crate.
 redis = { version = "1", default-features = false, features = ["tokio-comp", "tokio-rustls-comp", "tls-rustls-insecure", "connection-manager"] }
 # Checks a connection's CA file is PEM before connecting; already in the tree through rustls.

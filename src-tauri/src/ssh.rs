@@ -1,16 +1,18 @@
 //! SSH local port forwarding. A connection behind a bastion gets a listener on
 //! 127.0.0.1; every connection to it is carried over one SSH session to the real host and
-//! port, so the database drivers just connect to localhost.
+//! port, so the database drivers just connect to localhost. MongoDB with TLS dials through a
+//! SOCKS5 listener instead, so its driver checks the certificate against the real host name.
 //!
 //! `russh` is pure Rust and async like the rest of the app. The host key is checked in the
 //! handshake, before any password or key signature leaves the machine.
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use russh::client::{self, AuthResult, Handle, Handler};
 use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
@@ -205,6 +207,28 @@ impl Tunnel {
     /// Logs in to the SSH server and starts forwarding `127.0.0.1:<free port>` to `host:port`
     /// as the server sees it. `secret` is the SSH password or the key's passphrase.
     pub async fn open(ssh: &Ssh, secret: Option<&str>, host: &str, port: u16) -> Result<Self> {
+        Self::start(ssh, secret, host, port, false).await
+    }
+
+    /// Like `open`, but the local listener is a SOCKS5 proxy that carries a CONNECT to `host:port`
+    /// only and refuses any other. A driver dialing through it names the real server, so its TLS
+    /// checks the certificate against that name instead of `127.0.0.1`.
+    pub async fn open_socks(
+        ssh: &Ssh,
+        secret: Option<&str>,
+        host: &str,
+        port: u16,
+    ) -> Result<Self> {
+        Self::start(ssh, secret, host, port, true).await
+    }
+
+    async fn start(
+        ssh: &Ssh,
+        secret: Option<&str>,
+        host: &str,
+        port: u16,
+        socks: bool,
+    ) -> Result<Self> {
         let (mut session, _) = dial(ssh, ssh.verify_host_key).await?;
         login(&mut session, ssh, secret).await?;
         let listener = TcpListener::bind(("127.0.0.1", 0))
@@ -217,7 +241,12 @@ impl Tunnel {
             let session = Arc::clone(&session);
             async move {
                 while let Ok((stream, peer)) = listener.accept().await {
-                    tokio::spawn(forward(Arc::clone(&session), stream, peer, target.clone()));
+                    let (session, target) = (Arc::clone(&session), target.clone());
+                    if socks {
+                        tokio::spawn(proxy(session, stream, peer, target));
+                    } else {
+                        tokio::spawn(forward(session, stream, peer, target));
+                    }
                 }
             }
         });
@@ -231,11 +260,20 @@ impl Tunnel {
     /// `conn` as the drivers must connect to reach it through this tunnel. The SSH settings
     /// stay on it, which tells the drivers that the address is a stand-in.
     pub fn routed(&self, conn: &Connection) -> Connection {
-        Connection {
+        let mut routed = Connection {
             host: "127.0.0.1".into(),
             port: self.port,
             ..conn.clone()
+        };
+        if let Some(ssh) = &mut routed.ssh {
+            ssh.routed_host = Some(conn.host.clone());
         }
+        routed
+    }
+
+    /// The port of the local listener on 127.0.0.1.
+    pub fn port(&self) -> u16 {
+        self.port
     }
 
     /// The SSH session is gone (network drop, server restart); the tunnel must be opened again.
@@ -270,6 +308,61 @@ async fn forward(
     };
     let mut remote = channel.into_stream();
     let _ = tokio::io::copy_bidirectional(&mut local, &mut remote).await;
+}
+
+/// Answers one SOCKS5 client: a CONNECT to the tunnel's own target is forwarded, anything else
+/// is refused before the SSH server hears of it. The target dialed is always the tunnel's.
+async fn proxy(
+    session: Arc<Handle<HostKeys>>,
+    mut local: TcpStream,
+    peer: SocketAddr,
+    target: (String, u16),
+) {
+    let Ok(requested) = socks_request(&mut local).await else {
+        return;
+    };
+    let allowed = requested
+        .is_some_and(|(host, port)| port == target.1 && host.eq_ignore_ascii_case(&target.0));
+    // Succeeded or "not allowed by ruleset"; clients ignore the bound address, so it is zeros.
+    let reply = [5, if allowed { 0 } else { 2 }, 0, 1, 0, 0, 0, 0, 0, 0];
+    if local.write_all(&reply).await.is_ok() && allowed {
+        forward(session, local, peer, target).await;
+    }
+}
+
+/// The host and port of a SOCKS5 CONNECT request, after agreeing on no authentication: the
+/// listener is on loopback only, like the plain tunnel's. `None` for other commands.
+async fn socks_request(local: &mut TcpStream) -> std::io::Result<Option<(String, u16)>> {
+    let mut head = [0; 2];
+    local.read_exact(&mut head).await?;
+    let mut methods = vec![0; usize::from(head[1])];
+    local.read_exact(&mut methods).await?;
+    if head[0] != 5 || !methods.contains(&0) {
+        local.write_all(&[5, 0xFF]).await?;
+        return Err(std::io::ErrorKind::Unsupported.into());
+    }
+    local.write_all(&[5, 0]).await?;
+    let mut request = [0; 4];
+    local.read_exact(&mut request).await?;
+    let host = match request {
+        [5, 1, _, 1] => {
+            let mut ip = [0; 4];
+            local.read_exact(&mut ip).await?;
+            Ipv4Addr::from(ip).to_string()
+        }
+        [5, 1, _, 3] => {
+            let mut name = vec![0; usize::from(local.read_u8().await?)];
+            local.read_exact(&mut name).await?;
+            String::from_utf8_lossy(&name).into_owned()
+        }
+        [5, 1, _, 4] => {
+            let mut ip = [0; 16];
+            local.read_exact(&mut ip).await?;
+            Ipv6Addr::from(ip).to_string()
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some((host, local.read_u16().await?)))
 }
 
 #[cfg(test)]
@@ -319,6 +412,7 @@ mod tests {
             key_path: None,
             verify_host_key: false,
             host_key: None,
+            routed_host: None,
         };
         let (mut handle, _) = dial(&ssh, false).await.unwrap();
         let started = std::time::Instant::now();

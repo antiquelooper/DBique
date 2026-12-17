@@ -1494,8 +1494,11 @@ input[type="checkbox"].switch:checked::after {
   margin-bottom: 10px;
 }
 
+/* The fixed ID and action columns would otherwise squeeze Field and Value to nothing in a narrow
+   window; the body scrolls sideways instead. */
 .key-table {
   width: 100%;
+  min-width: 560px;
   border-collapse: collapse;
   table-layout: fixed;
 }

@@ -445,11 +445,14 @@ enum Effect {
     Database(String),
     DropTables(Vec<Table>),
     CreateTable(Table),
-    /// `TRIGGER name`, `PROCEDURE name`, `FUNCTION name` or `EVENT name`.
+    /// `TRIGGER name`, `PROCEDURE name`, `FUNCTION name` or `EVENT name`, named without a
+    /// database (a trigger on a table named without one too).
     CreateRoutine(String),
     /// `INSERT`, `REPLACE`, `UPDATE`, `DELETE`, `TRUNCATE`, `ALTER TABLE` or `RENAME TABLE` on
-    /// tables named with a database, e.g. `DELETE prod.orders`: (database, text) of each. Left
-    /// alone when no name is qualified: that is the database restored into.
+    /// tables named with a database, e.g. `DELETE prod.orders`, or a view, trigger, routine,
+    /// event or index statement on one, e.g. `CREATE VIEW prod.v`, `DROP INDEX i ON prod.t`:
+    /// (database, text) of each. Left alone when no name is qualified: that is the database
+    /// restored into.
     Reaches(Vec<(String, String)>),
     Other,
 }
@@ -480,10 +483,11 @@ const WRITES: [(&str, &[&str]); 5] = [
     ("TRUNCATE", &["table"]),
 ];
 
+/// Schema objects other than tables whose statements name them right after the kind.
+const OBJECTS: [&str; 5] = ["VIEW", "TRIGGER", "PROCEDURE", "FUNCTION", "EVENT"];
+
 /// Looks at the head of a statement (from the splitter, so comments outside `/*! */` are gone).
 /// Everything past the first few words is left unread, so a huge INSERT costs one word.
-// shortcut: only table statements are checked for another database's name; views, routines,
-// triggers, events and `CREATE INDEX … ON db.t` are not, add them when a file is seen to use them.
 fn classify(statement: &[u8]) -> Effect {
     let mut head = Head::new(statement);
     if head.eat("use") {
@@ -500,26 +504,43 @@ fn classify(statement: &[u8]) -> Effect {
     }
     if head.eat("drop") {
         head.eat("temporary");
-        if !head.eat("table") {
+        if head.eat("table") {
+            head.if_exists();
+            return Effect::DropTables(head.tables());
+        }
+        if head.at_database() {
             return head.database("DROP");
         }
-        head.if_exists();
-        let mut tables = Vec::new();
-        while let Some(table) = head.table() {
-            tables.push(table);
-            if !head.eat_punct(b',') {
-                break;
+        if head.eat("index") {
+            return head.index("DROP INDEX");
+        }
+        for kind in OBJECTS {
+            if head.eat(kind) {
+                head.if_exists();
+                // Only `DROP VIEW` takes a list; the others stop after one name.
+                return reached(&format!("DROP {kind}"), head.tables());
             }
         }
-        return Effect::DropTables(tables);
+        return Effect::Other;
     }
     if head.eat("alter") {
         head.eat("online");
         head.eat("ignore");
         if head.eat("table") {
-            return head.reaches("ALTER TABLE", &[]);
+            let mut tables: Vec<Table> = head.table().into_iter().collect();
+            tables.extend(head.renamed_to());
+            return reached("ALTER TABLE", tables);
         }
-        return head.database("ALTER");
+        if head.at_database() {
+            return head.database("ALTER");
+        }
+        head.skip_options();
+        for kind in ["VIEW", "PROCEDURE", "FUNCTION", "EVENT"] {
+            if head.eat(kind) {
+                return reached(&format!("ALTER {kind}"), head.table().into_iter().collect());
+            }
+        }
+        return Effect::Other;
     }
     if head.eat("rename") {
         if head.eat("table") {
@@ -540,13 +561,14 @@ fn classify(statement: &[u8]) -> Effect {
         if head.at_database() {
             return head.database("CREATE");
         }
+        let _ = head.eat("unique") || head.eat("fulltext") || head.eat("spatial");
+        if head.eat("index") {
+            return head.index("CREATE INDEX");
+        }
         head.skip_options();
-        for kind in ["TRIGGER", "PROCEDURE", "FUNCTION", "EVENT"] {
+        for kind in OBJECTS {
             if head.eat(kind) {
-                head.if_exists();
-                return head.name().map_or(Effect::Other, |name| {
-                    Effect::CreateRoutine(format!("{kind} {name}"))
-                });
+                return create_object(&mut head, kind);
             }
         }
         return Effect::Other;
@@ -557,6 +579,41 @@ fn classify(statement: &[u8]) -> Effect {
         }
     }
     Effect::Other
+}
+
+/// `CREATE` of a view, trigger, routine or event: `Reaches` when its name, or a trigger's table,
+/// is qualified with a database; else a routine is listed and a view is `Other`.
+fn create_object(head: &mut Head<'_>, kind: &str) -> Effect {
+    head.if_exists();
+    let Some(name) = head.table() else {
+        return Effect::Other;
+    };
+    // `TRIGGER name {BEFORE|AFTER} {INSERT|UPDATE|DELETE} ON table`
+    let on = if kind == "TRIGGER" {
+        head.on_table()
+    } else {
+        None
+    };
+    let verb = format!("CREATE {kind}");
+    let mut reaches = Vec::new();
+    if let Some(database) = &name.database {
+        reaches.push((database.clone(), format!("{verb} {name}")));
+    }
+    if let Some(Table {
+        database: Some(database),
+        name: table,
+    }) = on
+    {
+        let text = format!("{verb} {name} ON {database}.{table}");
+        reaches.push((database, text));
+    }
+    if !reaches.is_empty() {
+        Effect::Reaches(reaches)
+    } else if kind == "VIEW" {
+        Effect::Other
+    } else {
+        Effect::CreateRoutine(format!("{kind} {name}"))
+    }
 }
 
 /// `Reaches` for the tables that are named with a database; `Other` when none is.
@@ -749,6 +806,46 @@ impl<'a> Head<'a> {
         })
     }
 
+    /// A comma-separated list of names, as `DROP TABLE` and `DROP VIEW` take.
+    fn tables(&mut self) -> Vec<Table> {
+        let mut tables = Vec::new();
+        while let Some(table) = self.table() {
+            tables.push(table);
+            if !self.eat_punct(b',') {
+                break;
+            }
+        }
+        tables
+    }
+
+    /// The table after `ON`, at most two words past an index or trigger name (`USING BTREE`,
+    /// `BEFORE INSERT`).
+    fn on_table(&mut self) -> Option<Table> {
+        for _ in 0..2 {
+            self.words.next_if(|word| !word.is("on"));
+        }
+        if self.eat("on") { self.table() } else { None }
+    }
+
+    /// `name [USING type] ON table` after `CREATE INDEX` or `DROP INDEX`: `Reaches` when the
+    /// table is named with a database.
+    fn index(&mut self, verb: &str) -> Effect {
+        self.if_exists();
+        let Some(index) = self.words.next_if(Word::is_name) else {
+            return Effect::Other;
+        };
+        match self.on_table() {
+            Some(Table {
+                database: Some(database),
+                name,
+            }) => {
+                let text = format!("{verb} {} ON {database}.{name}", index.text);
+                Effect::Reaches(vec![(database, text)])
+            }
+            _ => Effect::Other,
+        }
+    }
+
     /// A database, or an account (`USER`, `ROLE`), comes next.
     fn at_database(&mut self) -> bool {
         self.words.peek().is_some_and(|word| {
@@ -783,6 +880,26 @@ impl<'a> Head<'a> {
             _ => self.table().into_iter().collect(),
         };
         reached(verb, tables)
+    }
+
+    /// The new name of `ALTER TABLE t …, RENAME [TO|AS] name` (not `RENAME COLUMN|INDEX|KEY`),
+    /// which may move the table into another database.
+    fn renamed_to(&mut self) -> Option<Table> {
+        let mut depth = 0usize;
+        while let Some(word) = self.words.next() {
+            if word.is_punct(b'(') {
+                depth += 1;
+            } else if word.is_punct(b')') {
+                depth = depth.saturating_sub(1);
+            } else if depth == 0 && word.is("rename") {
+                if ["column", "index", "key"].iter().any(|k| self.eat(k)) {
+                    continue;
+                }
+                let _ = self.eat("to") || self.eat("as");
+                return self.table();
+            }
+        }
+        None
     }
 
     /// `[IF EXISTS] a TO b [, c TO d] …`: both sides of every pair.
@@ -868,7 +985,8 @@ impl<'a> Head<'a> {
         Effect::Database(format!("{verb} DATABASE {name}").trim_end().to_string())
     }
 
-    /// `[ALGORITHM=x] [DEFINER=user[@host]]` between `CREATE` and the object kind.
+    /// `[ALGORITHM=x] [DEFINER=user[@host]] [SQL SECURITY x]` between `CREATE` or `ALTER` and the
+    /// object kind.
     fn skip_options(&mut self) {
         if self.eat("algorithm") {
             self.eat_punct(b'=');
@@ -887,6 +1005,10 @@ impl<'a> Head<'a> {
             } else if self.eat_punct(b'@') {
                 self.words.next();
             }
+        }
+        if self.eat("sql") {
+            self.eat("security");
+            self.words.next();
         }
     }
 }
@@ -1016,6 +1138,9 @@ mod tests {
             "TRUNCATE TABLE prod.orders",
             "TRUNCATE prod.orders",
             "ALTER TABLE prod.orders ADD c int",
+            "ALTER TABLE orders RENAME TO prod.orders",
+            "ALTER TABLE orders ADD c int, RENAME AS `prod`.`orders`",
+            "ALTER TABLE orders RENAME prod.orders",
             "RENAME TABLE prod.orders TO prod.old",
             "DROP TABLE IF EXISTS shop.a, prod.b",
             "CREATE TABLE prod.orders (a int)",
@@ -1056,6 +1181,9 @@ mod tests {
             "CREATE TABLE shop.orders (a int)",
             "DROP TABLE orders, shop.items",
             "ALTER TABLE orders ADD c int",
+            "ALTER TABLE orders RENAME TO old_orders",
+            "ALTER TABLE orders RENAME COLUMN a TO prod.b",
+            "ALTER TABLE orders RENAME INDEX i TO j, ADD CHECK (a IN ('rename'))",
             "SET NAMES utf8mb4",
             "SET @x = 1",
             "SET @global = 1",
@@ -1152,6 +1280,117 @@ mod tests {
         assert_eq!(
             classify(b"CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`%` SQL SECURITY DEFINER VIEW `v` AS SELECT 1"),
             Effect::Other
+        );
+    }
+
+    #[test]
+    fn view_routine_trigger_event_and_index_statements_on_another_database_are_reported() {
+        let reaches =
+            |database: &str, text: &str| Effect::Reaches(vec![(database.into(), text.into())]);
+        for (sql, text) in [
+            ("CREATE VIEW prod.v AS SELECT 1", "CREATE VIEW prod.v"),
+            (
+                "CREATE OR REPLACE ALGORITHM=MERGE DEFINER=`root`@`%` SQL SECURITY INVOKER VIEW `prod`.`v` AS SELECT 1",
+                "CREATE VIEW prod.v",
+            ),
+            // As mysqldump writes a view.
+            (
+                "/*!50001 CREATE ALGORITHM=UNDEFINED */\n/*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */\n/*!50001 VIEW `prod`.`v` AS select 1 AS `a` */",
+                "CREATE VIEW prod.v",
+            ),
+            (
+                "/*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER `prod`.`t_bi` BEFORE INSERT ON `x` FOR EACH ROW SET NEW.a = 1 */",
+                "CREATE TRIGGER prod.t_bi",
+            ),
+            (
+                "CREATE DEFINER=`root`@`%` TRIGGER t_bi AFTER UPDATE ON `prod`.`x` FOR EACH ROW SET @a = 1",
+                "CREATE TRIGGER t_bi ON prod.x",
+            ),
+            (
+                "CREATE DEFINER=`root`@`localhost` PROCEDURE `prod`.`p`()\nBEGIN\nEND",
+                "CREATE PROCEDURE prod.p",
+            ),
+            (
+                "/*!50003 CREATE*/ /*!50020 DEFINER=`root`@`localhost`*/ /*!50003 FUNCTION prod.f() RETURNS int RETURN 1 */",
+                "CREATE FUNCTION prod.f",
+            ),
+            (
+                "/*!50106 CREATE*/ /*!50117 DEFINER=`root`@`localhost`*/ /*!50106 EVENT IF NOT EXISTS prod.e ON SCHEDULE EVERY 1 DAY DO SELECT 1 */",
+                "CREATE EVENT prod.e",
+            ),
+            (
+                "ALTER ALGORITHM=MERGE DEFINER=root@localhost SQL SECURITY INVOKER VIEW prod.v AS SELECT 2",
+                "ALTER VIEW prod.v",
+            ),
+            ("ALTER EVENT `prod`.`e` DISABLE", "ALTER EVENT prod.e"),
+            (
+                "ALTER PROCEDURE prod.p COMMENT 'x'",
+                "ALTER PROCEDURE prod.p",
+            ),
+            ("ALTER FUNCTION prod.f COMMENT 'x'", "ALTER FUNCTION prod.f"),
+            (
+                "/*!50001 DROP VIEW IF EXISTS `prod`.`v`*/",
+                "DROP VIEW prod.v",
+            ),
+            ("DROP TRIGGER IF EXISTS prod.t_bi", "DROP TRIGGER prod.t_bi"),
+            ("DROP PROCEDURE prod.p", "DROP PROCEDURE prod.p"),
+            ("DROP FUNCTION IF EXISTS `prod`.`f`", "DROP FUNCTION prod.f"),
+            (
+                "/*!50106 DROP EVENT IF EXISTS prod.e */",
+                "DROP EVENT prod.e",
+            ),
+            ("CREATE INDEX i ON prod.t (a)", "CREATE INDEX i ON prod.t"),
+            (
+                "CREATE UNIQUE INDEX `i` USING BTREE ON `prod`.`t` (a)",
+                "CREATE INDEX i ON prod.t",
+            ),
+            (
+                "CREATE FULLTEXT INDEX i ON prod.t (a)",
+                "CREATE INDEX i ON prod.t",
+            ),
+            ("DROP INDEX `i` ON `prod`.`t`", "DROP INDEX i ON prod.t"),
+        ] {
+            assert_eq!(classify(sql.as_bytes()), reaches("prod", text), "{sql}");
+            assert!(left_out(sql), "{sql}");
+        }
+        // Every view of a list counts.
+        assert_eq!(
+            classify(b"DROP VIEW IF EXISTS v, shop.w, `prod`.`x` CASCADE"),
+            Effect::Reaches(vec![
+                ("shop".into(), "DROP VIEW shop.w".into()),
+                ("prod".into(), "DROP VIEW prod.x".into()),
+            ])
+        );
+        assert!(left_out("DROP VIEW v, prod.x"));
+        // Named with the database restored into, or with none: they run.
+        for sql in [
+            "CREATE VIEW shop.v AS SELECT 1",
+            "CREATE TRIGGER t BEFORE INSERT ON shop.x FOR EACH ROW SET NEW.a = 1",
+            "DROP VIEW v, shop.w",
+            "DROP INDEX i ON shop.t",
+            "CREATE INDEX i ON t (a)",
+        ] {
+            assert!(!left_out(sql), "{sql}");
+        }
+        for sql in [
+            "CREATE VIEW v AS SELECT * FROM prod.t",
+            "/*!50001 CREATE ALGORITHM=UNDEFINED */\n/*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */\n/*!50001 VIEW `v` AS select `a` from `prod`.`t` */",
+            "ALTER VIEW v AS SELECT 1",
+            "ALTER EVENT e DISABLE",
+            "/*!50001 DROP VIEW IF EXISTS `v`*/",
+            "DROP VIEW a, `b`",
+            "DROP TRIGGER IF EXISTS t",
+            "DROP PROCEDURE IF EXISTS p",
+            "DROP FUNCTION f",
+            "DROP EVENT e",
+            "CREATE UNIQUE INDEX i ON t (a)",
+            "DROP INDEX i ON t",
+        ] {
+            assert_eq!(classify(sql.as_bytes()), Effect::Other, "{sql}");
+        }
+        assert_eq!(
+            classify(b"CREATE TRIGGER `t` BEFORE INSERT ON `x` FOR EACH ROW INSERT INTO prod.log VALUES (1)"),
+            Effect::CreateRoutine("TRIGGER t".into())
         );
     }
 
