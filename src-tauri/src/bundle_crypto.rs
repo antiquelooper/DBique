@@ -5,7 +5,6 @@
 //! the passphrase is guessable. Nothing here is logged or put in an error message, and this
 //! module's own plaintext buffers and derived key bytes are zeroed when dropped.
 
-use std::fmt::Write;
 use std::num::NonZeroU32;
 
 use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
@@ -153,11 +152,8 @@ fn key(passphrase: &str, salt: &[u8], iterations: u32) -> Result<LessSafeKey> {
 }
 
 fn to_hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        // Writing to a String cannot fail.
-        let _ = write!(out, "{b:02x}");
-    }
+    let mut out = String::new();
+    crate::db::push_hex(&mut out, bytes);
     out
 }
 

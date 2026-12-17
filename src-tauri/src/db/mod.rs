@@ -6,7 +6,6 @@ pub mod redis;
 pub mod result_export;
 pub mod sqlite;
 
-use std::fmt::Write;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -384,10 +383,18 @@ pub(crate) fn float_value(f: f64) -> Value {
 pub(crate) fn hex_value(bytes: &[u8]) -> Value {
     let mut s = String::with_capacity(2 + bytes.len() * 2);
     s.push_str("0x");
-    for b in bytes {
-        let _ = write!(s, "{b:02x}");
-    }
+    push_hex(&mut s, bytes);
     Value::String(s)
+}
+
+/// Appends `bytes` as lowercase hex, two digits each.
+pub(crate) fn push_hex(out: &mut String, bytes: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out.reserve(bytes.len() * 2);
+    for &b in bytes {
+        out.push(char::from(HEX[usize::from(b >> 4)]));
+        out.push(char::from(HEX[usize::from(b & 0xf)]));
+    }
 }
 
 /// Text when it is valid UTF-8, otherwise hex.
@@ -425,6 +432,9 @@ mod tests {
             Value::from("0xdeadbeef")
         );
         assert_eq!(hex_value(&[]), Value::from("0x"));
+        let all: Vec<u8> = (0..=255).collect();
+        let old: String = all.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex_value(&all), Value::String(format!("0x{old}")));
         assert_eq!(float_value(f64::NAN), Value::from("NaN"));
         assert_eq!(float_value(1.5), Value::from(1.5));
     }

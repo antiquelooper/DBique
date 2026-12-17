@@ -51,11 +51,8 @@ pub fn export_file_name(db: &str, prefix: &str) -> String {
 }
 
 fn to_hex(data: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut out = String::with_capacity(data.len() * 2);
-    for b in data {
-        let _ = write!(out, "{b:02x}");
-    }
+    let mut out = String::new();
+    crate::db::push_hex(&mut out, data);
     out
 }
 

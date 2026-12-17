@@ -89,9 +89,7 @@ fn literal(value: &Value, kind: ColumnKind) -> String {
         Sql::Blob(bytes) => {
             let mut out = String::with_capacity(3 + bytes.len() * 2);
             out.push_str("X'");
-            for b in bytes {
-                let _ = write!(out, "{b:02x}");
-            }
+            crate::db::push_hex(&mut out, &bytes);
             out.push('\'');
             out
         }

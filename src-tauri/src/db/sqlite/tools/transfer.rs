@@ -237,9 +237,7 @@ fn writable_columns(c: &rusqlite::Connection, table: &str) -> Result<Vec<Column>
 
 fn hex(out: &mut String, bytes: &[u8]) {
     out.push_str("X'");
-    for b in bytes {
-        let _ = write!(out, "{b:02x}");
-    }
+    crate::db::push_hex(out, bytes);
     out.push('\'');
 }
 
