@@ -92,7 +92,7 @@ function objectMenu(
   }
   return joinGroups(
     [{ label: t("tabs.new"), onSelect: () => on.newQuery(conn, db) }],
-    conn.kind === "mysql" || conn.kind === "postgres"
+    conn.kind === "mysql" || conn.kind === "postgres" || conn.kind === "sqlite"
       ? [
           { label: t("tree.dump"), onSelect: () => on.dumpDatabase(conn, db) },
           {
@@ -143,7 +143,7 @@ export interface TreeActions {
   newQuery: (conn: Connection, db?: string) => void;
   /** Refetches a connection's listing, or one database's. */
   refresh: (conn: Connection, db?: string) => void;
-  /** MySQL database tools. */
+  /** MySQL, PostgreSQL and SQLite database tools. */
   dumpDatabase: (conn: Connection, db: string) => void;
   restoreDatabase: (conn: Connection, db: string) => void;
   /** `schema`: a PostgreSQL schema of `db`; MySQL compares the database. */

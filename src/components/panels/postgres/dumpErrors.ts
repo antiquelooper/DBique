@@ -16,6 +16,11 @@ const REFUSALS: [RegExp, TextKey, string[]][] = [
     "pgdump.schemaGone",
     ["name"],
   ],
+  [
+    /^Table (.*) does not exist; choose the tables again$/s,
+    "sqlitedb.tableGone",
+    ["name"],
+  ],
   [/^Cannot open (.*): ([^:]*)$/s, "pgdump.cannotOpen", ["path", "reason"]],
   [/^Cannot read (.*): ([^:]*)$/s, "pgdump.cannotRead", ["path", "reason"]],
   [/^Cannot create (.*): ([^:]*)$/s, "pgdump.cannotCreate", ["path", "reason"]],
@@ -29,11 +34,13 @@ const NOTES: [string, TextKey][] = [
     "The restore stops here: the connection cannot go on after a COPY the server refused to start.",
     "pgdump.copyStops",
   ],
+  // SQLite runs a file in one transaction.
+  ["Nothing was changed.", "sqlitedb.nothingChanged"],
 ];
 
 const STOPPED_AT = /^Statement (\d+) failed: (.*)$/s;
 
-/** `message` of a failed PostgreSQL dump or restore in the user's language where the app wrote it
+/** `message` of a failed PostgreSQL or SQLite dump or restore in the user's language where the app wrote it
  * (a refusal, the statement a restore stopped at, a note under it), and as it came where the
  * server did. A cancel is not here: `cancelledText` has those. */
 export function dumpErrorText(message: string, tr: Translate): string {

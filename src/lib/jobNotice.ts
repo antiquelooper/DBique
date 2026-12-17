@@ -42,6 +42,7 @@ const CANCELLED: Record<string, TextKey> = {
   Cancelled: "shell.cancelled",
   "Cancelled. The file was not written.": "shell.cancelledNotWritten",
   "Cancelled. Nothing was imported.": "shell.cancelledNothingImported",
+  "Cancelled. Nothing was changed.": "shell.cancelledNothingChanged",
 };
 
 const CANCELLED_AT =

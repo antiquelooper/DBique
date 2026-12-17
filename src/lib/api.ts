@@ -115,6 +115,7 @@ import type {
   SlowlogPage,
   SqliteBackupReport,
   SqliteDatabaseInfo,
+  SqliteDumpOptions,
   SqliteEditInfo,
   SqliteTableDetails,
   SqlTemplate,
@@ -744,6 +745,23 @@ export const api = {
       requestId,
       title: t("sqlitedb.backupDialog"),
     }),
+  // SQLite dump and restore
+  /** Opens a native save dialog and dumps the database there as `options` say; null when the user cancels. `cancelQuery(id, requestId)` stops it. */
+  sqliteDump: (id: string, requestId: string, options: SqliteDumpOptions) =>
+    invoke<DumpReport | null>("sqlite_dump", {
+      id,
+      requestId,
+      options,
+      title: t("common.dialog.saveDump"),
+    }),
+  /** Opens a native file dialog and scans the chosen .sql file (nothing runs); null when the user cancels. The lists are PostgreSQL's. */
+  sqliteRestorePick: () =>
+    invoke<PgRestorePick | null>("sqlite_restore_pick", {
+      title: t("common.dialog.chooseSql"),
+    }),
+  /** Runs the picked file (by `token`) in one transaction. Confirm with the user first. `cancelQuery(id, requestId)` stops it and rolls it back. */
+  sqliteRestoreRun: (id: string, requestId: string, token: string) =>
+    invoke<RestoreReport>("sqlite_restore_run", { id, requestId, token }),
   // SQLite table tools
   sqliteTableDetails: (id: string, table: string) =>
     invoke<SqliteTableDetails>("sqlite_table_details", { id, table }),
