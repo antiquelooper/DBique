@@ -2007,3 +2007,52 @@ export interface SqliteBackupReport {
   path: string;
   bytes: number;
 }
+
+// --- SQLite table tools ---
+
+export interface SqliteTableColumn {
+  name: string;
+  /** As declared; empty for a column declared without a type. */
+  dataType: string;
+  notNull: boolean;
+  default: string | null;
+  /** Position in the primary key from 1; 0 when not in it. */
+  primaryKey: number;
+  generated: "virtual" | "stored" | null;
+  /** A hidden column of a virtual table, which SELECT * leaves out. */
+  hidden: boolean;
+}
+
+export interface SqliteTableIndex {
+  name: string;
+  unique: boolean;
+  /** "c": CREATE INDEX, "u": a UNIQUE constraint, "pk": the PRIMARY KEY. */
+  origin: "c" | "u" | "pk";
+  /** Has a WHERE. */
+  partial: boolean;
+  /** Key columns in index order; name null for an expression. */
+  columns: { name: string | null; desc: boolean }[];
+}
+
+export interface SqliteForeignKey {
+  columns: string[];
+  refTable: string;
+  /** Empty when the key points at the parent's primary key. */
+  refColumns: string[];
+  onUpdate: string;
+  onDelete: string;
+}
+
+export interface SqliteTableDetails {
+  name: string;
+  kind: "table" | "view" | "virtual";
+  withoutRowid: boolean;
+  strict: boolean;
+  columns: SqliteTableColumn[];
+  indexes: SqliteTableIndex[];
+  foreignKeys: SqliteForeignKey[];
+  /** CREATE TRIGGER text as stored. */
+  triggers: { name: string; definition: string }[];
+  /** The stored CREATE text, then the indexes and triggers of the table. */
+  ddl: string;
+}

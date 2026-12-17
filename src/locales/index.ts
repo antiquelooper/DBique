@@ -27,6 +27,7 @@ import * as run from "./run";
 import * as settings from "./settings";
 import * as shell from "./shell";
 import * as sqlitedb from "./sqlitedb";
+import * as sqlitetable from "./sqlitetable";
 import * as tabs from "./tabs";
 import * as views from "./views";
 
@@ -58,6 +59,7 @@ export const DICTIONARIES = [
   settings,
   shell,
   sqlitedb,
+  sqlitetable,
   tabs,
   views,
 ] as const;

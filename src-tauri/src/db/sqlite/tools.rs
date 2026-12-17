@@ -2,4 +2,5 @@
 //! doubled), strings `'…'` (a `'` inside doubled), BLOBs `X'…'`.
 
 pub mod database;
+pub mod table;
 pub mod transfer;

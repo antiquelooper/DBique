@@ -115,6 +115,7 @@ import type {
   SlowlogPage,
   SqliteBackupReport,
   SqliteDatabaseInfo,
+  SqliteTableDetails,
   SqlTemplate,
   SshTunnel,
   StreamPoll,
@@ -742,6 +743,23 @@ export const api = {
       requestId,
       title: t("sqlitedb.backupDialog"),
     }),
+  // SQLite table tools
+  sqliteTableDetails: (id: string, table: string) =>
+    invoke<SqliteTableDetails>("sqlite_table_details", { id, table }),
+  /** SQL for the editor: a template or the CREATE; nothing runs. */
+  sqliteGenerate: (id: string, table: string, what: SqlTemplate) =>
+    invoke<string>("sqlite_generate", { id, table, what }),
+  /** Exact COUNT(*), stopped after 30 s. */
+  sqliteCountRows: (id: string, table: string) =>
+    invoke<number>("sqlite_count_rows", { id, table }),
+  /** DELETE FROM the table. Confirm with the user (typed name) first. */
+  sqliteEmptyTable: (id: string, table: string) =>
+    invoke<void>("sqlite_empty_table", { id, table }),
+  /** Drops a table or view. Confirm with the user (typed name) first. */
+  sqliteDropTable: (id: string, table: string) =>
+    invoke<void>("sqlite_drop_table", { id, table }),
+  sqliteRenameTable: (id: string, table: string, newName: string) =>
+    invoke<void>("sqlite_rename_table", { id, table, newName }),
 
   // MySQL tools
 

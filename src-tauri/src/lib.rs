@@ -446,6 +446,13 @@ pub fn run() {
             commands::sqlite_transfer::sqlite_export_query,
             commands::sqlite_transfer::sqlite_import_pick,
             commands::sqlite_transfer::sqlite_import_run,
+            // SQLite table tools
+            commands::sqlite_table::sqlite_table_details,
+            commands::sqlite_table::sqlite_generate,
+            commands::sqlite_table::sqlite_count_rows,
+            commands::sqlite_table::sqlite_empty_table,
+            commands::sqlite_table::sqlite_drop_table,
+            commands::sqlite_table::sqlite_rename_table,
             // PostgreSQL table tools
             commands::postgres_table::postgres_table_details,
             commands::postgres_table::postgres_generate,
