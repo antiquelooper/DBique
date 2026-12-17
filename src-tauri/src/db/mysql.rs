@@ -40,7 +40,10 @@ pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Pool> 
     if conn.tls {
         let mut ssl = SslOpts::default()
             .with_danger_accept_invalid_certs(conn.tls_skip_verify)
-            .with_danger_skip_domain_validation(conn.tls_skip_verify);
+            .with_danger_skip_domain_validation(conn.tls_skip_verify)
+            // Not a weakening: behind an SSH tunnel the driver dials 127.0.0.1, and this checks the
+            // certificate against (and sends as SNI) the server's own name instead.
+            .with_danger_tls_hostname_override(Some(conn.tls_name().to_owned()));
         if let Some(ca) = tls_ca_pem(conn)? {
             // Only the given CA, as the other engines do.
             ssl = ssl

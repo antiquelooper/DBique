@@ -20,14 +20,21 @@ use crate::db::tls_ca_pem;
 use crate::error::{AppError, Result};
 use crate::store::Connection;
 
-/// A connection's TLS settings; `None` when TLS is off, and then no handshake is ever asked for.
+/// A connection's TLS settings.
 #[derive(Clone)]
-pub struct Tls(Option<Arc<ClientConfig>>);
+pub struct Tls {
+    /// `None` when TLS is off, and then no handshake is ever asked for.
+    config: Option<Arc<ClientConfig>>,
+    /// `Connection::tls_name`: behind an SSH tunnel the driver dials the tunnel's 127.0.0.1,
+    /// which is not the name the certificate is checked against.
+    name: String,
+}
 
 impl Tls {
     pub fn new(conn: &Connection) -> Result<Self> {
+        let name = conn.tls_name().to_owned();
         if !conn.tls {
-            return Ok(Self(None));
+            return Ok(Self { config: None, name });
         }
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let builder = ClientConfig::builder_with_provider(Arc::clone(&provider))
@@ -54,7 +61,10 @@ impl Tls {
             }
             builder.with_root_certificates(roots)
         };
-        Ok(Self(Some(Arc::new(builder.with_no_client_auth()))))
+        Ok(Self {
+            config: Some(Arc::new(builder.with_no_client_auth())),
+            name,
+        })
     }
 }
 
@@ -63,12 +73,14 @@ impl MakeTlsConnect<Socket> for Tls {
     type TlsConnect = Connector;
     type Error = io::Error;
 
-    fn make_tls_connect(&mut self, domain: &str) -> io::Result<Connector> {
+    /// `_dialed` is the host the driver connects to; the server's own name is checked instead,
+    /// for every connection and cancel request alike.
+    fn make_tls_connect(&mut self, _dialed: &str) -> io::Result<Connector> {
         // The name is checked only when a handshake happens: a plain connection to a host whose
         // name is no valid server name must still work.
         Ok(Connector {
-            config: self.0.clone(),
-            domain: domain.to_owned(),
+            config: self.config.clone(),
+            domain: self.name.clone(),
         })
     }
 }
