@@ -67,7 +67,7 @@ impl Entry {
 /// keyring only, so such statements are not recorded.
 // ponytail: substring markers, not a parser; a statement that hides a password some other way is recorded.
 fn carries_secret(statement: &str) -> bool {
-    const MARKERS: [&str; 9] = [
+    const MARKERS: [&str; 12] = [
         // MySQL
         "identified by",
         "identified with",
@@ -76,6 +76,10 @@ fn carries_secret(statement: &str) -> bool {
         "createuser",
         "updateuser",
         "changeuserpassword",
+        // `db.auth("u", "p")`, `db.getSiblingDB("admin").auth(…)`, `{"authenticate": 1, …}`
+        ".auth(",
+        "\"authenticate\"",
+        "authenticate:",
         // Redis
         "requirepass",
         "masterauth",
@@ -85,15 +89,25 @@ fn carries_secret(statement: &str) -> bool {
     let first = lower.split_whitespace().next();
     // The markers are phrases: `IDENTIFIED  BY` and `IDENTIFIED\nBY` are the same clause.
     let phrases = lower.split_whitespace().collect::<Vec<_>>().join(" ");
-    // `PASSWORD='x'`, `SOURCE_PASSWORD = 'x'`, `OPTIONS (PASSWORD 'x')`, `PASSWORD('x')`; a quoted
-    // `'password'` is a value, not a clause.
+    // `PASSWORD='x'`, `SOURCE_PASSWORD = 'x'`, `OPTIONS (PASSWORD 'x')`, `PASSWORD('x')`, and a
+    // connection string's `'password=x host=…'`; a quoted `'password'` is a value, not a clause.
     let password_clause = lower.match_indices("password").any(|(i, m)| {
-        !lower[..i].ends_with(['\'', '"'])
-            && lower[i + m.len()..]
-                .trim_start()
-                .starts_with(['=', '\'', '"', '('])
+        let after = &lower[i + m.len()..];
+        let quoted_word = lower[..i].ends_with(['\'', '"']) && after.starts_with(['\'', '"']);
+        !quoted_word && after.trim_start().starts_with(['=', '\'', '"', '('])
+    });
+    // `mongodb://user:pass@host`, `postgresql://user:pass@host/db`: a password in the authority.
+    let uri_password = lower.match_indices("://").any(|(i, m)| {
+        let authority = lower[i + m.len()..]
+            .split(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '\'' | '"' | '`'))
+            .next()
+            .unwrap_or_default();
+        authority
+            .rsplit_once('@')
+            .is_some_and(|(user, _)| user.contains(':'))
     });
     password_clause
+        || uri_password
         || MARKERS.iter().any(|m| phrases.contains(m))
         || first == Some("auth")
         || (matches!(first, Some("hello" | "migrate"))
@@ -326,6 +340,12 @@ mod tests {
             "CREATE ROLE a LOGIN ENCRYPTED PASSWORD 'x'",
             "SELECT * FROM users WHERE password = 'x'",
             "SELECT PASSWORD ('x')",
+            r#"db.auth("a", "x")"#,
+            "db.getSiblingDB('admin').auth('a', 'x')",
+            r#"{"authenticate": 1, "user": "a", "pwd": "x"}"#,
+            r#"new Mongo("mongodb://a:x@db.example.com:27017/?authSource=admin")"#,
+            "SELECT * FROM dblink('postgresql://a:x@h/db', 'SELECT 1') AS t(a int)",
+            "SELECT dblink_connect('password=x host=h dbname=d')",
         ] {
             assert!(carries_secret(secret), "{secret}");
         }
@@ -338,6 +358,10 @@ mod tests {
             "HGETALL user:1",
             r#"{"find": "users", "filter": {}}"#,
             "INSERT INTO t VALUES (1)",
+            "SELECT 'https://example.com:8080/a@b'",
+            "SELECT 'mailto:a@b.com', 'https://user@example.com/'",
+            "SELECT author_id FROM authors",
+            "SELECT authenticated FROM sessions",
         ] {
             assert!(!carries_secret(fine), "{fine}");
         }
