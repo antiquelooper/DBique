@@ -822,6 +822,8 @@ export interface MysqlSchemaDefs {
   collations: string[];
   /** The server keeps column SRIDs (MySQL 5.7 does not). */
   srids: boolean;
+  /** The server keeps DESC index parts (MySQL 5.7 and MariaDB before 10.8 do not). */
+  descIndexes: boolean;
 }
 
 /** B's column `from` is A's column `to`, renamed. */

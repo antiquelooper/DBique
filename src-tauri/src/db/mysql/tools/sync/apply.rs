@@ -123,6 +123,7 @@ mod tests {
             skipped: Vec::new(),
             collations: Vec::new(),
             srids: false,
+            desc_indexes: false,
         }
     }
 

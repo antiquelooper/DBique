@@ -87,6 +87,9 @@ pub struct SchemaDefs {
     /// The server keeps column SRIDs (MySQL 5.7 does not).
     #[serde(default)]
     pub srids: bool,
+    /// The server keeps `DESC` index parts (MySQL 5.7 and MariaDB before 10.8 do not).
+    #[serde(default)]
+    pub desc_indexes: bool,
 }
 
 // --- The plan ---
@@ -692,8 +695,8 @@ fn alter_plan(
 }
 
 /// `desired` without what B's server cannot have, with a note: a collation it lacks stays as B has
-/// it, and column SRIDs go when it keeps none. Asked for, the first would fail and the second
-/// would never take.
+/// it, column SRIDs go when it keeps none, and index parts turn ascending when it keeps no `DESC`.
+/// Asked for, the first would fail and the others would never take.
 fn fit(desired: &mut TableDef, b: &TableSchema, target: &SchemaDefs, notes: &mut Vec<String>) {
     let mut missing: Vec<String> = Vec::new();
     let mut miss = |c: &str| {
@@ -740,6 +743,29 @@ fn fit(desired: &mut TableDef, b: &TableSchema, target: &SchemaDefs, notes: &mut
             no_srid.join(", ")
         ));
     }
+    if !target.desc_indexes {
+        let mut ascending = Vec::new();
+        for index in &mut desired.indexes {
+            if index.columns.iter().any(|p| p.desc) {
+                index.columns.iter_mut().for_each(|p| p.desc = false);
+                ascending.push(index.name.clone());
+            }
+        }
+        if !ascending.is_empty() {
+            notes.push(format!(
+                "Table {}: {DESC_NOTE}, so these indexes are ascending there: {}.",
+                b.name,
+                ascending.join(", ")
+            ));
+        }
+    }
+}
+
+const DESC_NOTE: &str =
+    "B keeps index columns ascending only (MySQL before 8.0, MariaDB before 10.8)";
+
+fn has_desc(def: &TableDef) -> bool {
+    def.indexes.iter().any(|i| i.columns.iter().any(|p| p.desc))
 }
 
 fn alter_items(b: &TableSchema, plan: &alter::Plan, db: &str, rank: usize) -> Vec<SyncItem> {
@@ -997,12 +1023,20 @@ pub fn plan(a: &SchemaDefs, b: &SchemaDefs, options: &SyncOptions) -> Result<Syn
                 let sql = qualify_create(&at.create_sql, &b.database, &at.name)?;
                 let refusal = refused(&sql, b);
                 let warning = refusal.clone().or_else(|| {
-                    (!b.srids && at.def.columns.iter().any(|c| c.srid.is_some())).then(|| {
-                        format!(
+                    let mut lost = Vec::new();
+                    if !b.srids && at.def.columns.iter().any(|c| c.srid.is_some()) {
+                        lost.push(format!(
                             "B keeps no column SRIDs (MySQL before 8.0); {} is created without them.",
                             at.name
-                        )
-                    })
+                        ));
+                    }
+                    if !b.desc_indexes && has_desc(&at.def) {
+                        lost.push(format!(
+                            "{DESC_NOTE}; {} is created with ascending indexes.",
+                            at.name
+                        ));
+                    }
+                    (!lost.is_empty()).then(|| lost.join(" "))
                 });
                 let mut item = whole_item(
                     &at.name,
@@ -1231,7 +1265,7 @@ impl SyncPlan {
 
 #[cfg(test)]
 mod tests {
-    use super::alter::{ColumnDef, ColumnDefault, TableOptions};
+    use super::alter::{ColumnDef, ColumnDefault, IndexColumn, IndexDef, IndexKind, TableOptions};
     use super::*;
 
     fn col(name: &str, column_type: &str) -> ColumnDef {
@@ -1306,6 +1340,7 @@ mod tests {
             skipped: Vec::new(),
             collations: Vec::new(),
             srids: true,
+            desc_indexes: true,
         }
     }
 
@@ -1964,6 +1999,30 @@ mod tests {
         let plan = make(&a, &b);
         assert!(plan.items.is_empty());
         assert!(plan.notes[0].contains("SRID"), "{:?}", plan.notes);
+
+        // Nor for a DESC index part it would store ascending, so the plan settles.
+        let mut sa = table("d", vec![col("x", "int")]);
+        sa.def.indexes.push(IndexDef {
+            name: "ix".into(),
+            kind: IndexKind::Index,
+            columns: vec![IndexColumn {
+                name: "x".into(),
+                prefix: None,
+                desc: true,
+                expression: None,
+            }],
+            comment: String::new(),
+        });
+        let mut sb = table("d", vec![col("x", "int")]);
+        sb.def.indexes = sa.def.indexes.clone();
+        sb.def.indexes[0].columns[0].desc = false;
+        let a = defs("a", vec![sa], Vec::new());
+        let mut b = defs("b", vec![sb], Vec::new());
+        assert!(!make(&a, &b).items.is_empty());
+        b.desc_indexes = false;
+        let plan = make(&a, &b);
+        assert!(plan.items.is_empty(), "{:?}", plan.items);
+        assert!(plan.notes[0].contains("ascending"), "{:?}", plan.notes);
     }
 
     #[test]

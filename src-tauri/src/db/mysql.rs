@@ -222,6 +222,24 @@ fn mariadb_before_12(version: &str) -> bool {
             .is_some_and(|major| major < 12)
 }
 
+/// Whether the server keeps `DESC` index parts. MySQL before 8.0 and MariaDB before 10.8 accept
+/// the word but store every part ascending.
+pub(super) async fn keeps_desc_indexes(c: &mut impl Queryable) -> Result<bool> {
+    let version = query_row::<String>(c, "SELECT VERSION()").await?;
+    Ok(version.is_some_and(|v| desc_indexes_kept(&v)))
+}
+
+fn desc_indexes_kept(version: &str) -> bool {
+    let v = version.strip_prefix("5.5.5-").unwrap_or(version);
+    let mut parts = v.split(['.', '-']).map(|p| p.parse::<u32>().unwrap_or(0));
+    let major_minor = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    if version.contains("MariaDB") {
+        major_minor >= (10, 8)
+    } else {
+        major_minor >= (8, 0)
+    }
+}
+
 /// `SELECT {rest}` that the server stops after `ms` milliseconds. MySQL (and MariaDB 12+) take
 /// the optimizer hint; older MariaDB takes `SET STATEMENT max_statement_time` (seconds) instead.
 pub(super) fn timed_select(rest: &str, ms: u32, legacy_mariadb: bool) -> String {
@@ -886,6 +904,23 @@ mod tests {
             timed_select("COUNT(*) FROM t", 1500, true),
             "SET STATEMENT max_statement_time=1.5 FOR SELECT COUNT(*) FROM t"
         );
+    }
+
+    #[test]
+    fn descending_index_parts_need_mysql_8_or_mariadb_10_8() {
+        for (version, kept) in [
+            ("5.7.44", false),
+            ("5.7.44-log", false),
+            ("8.0.36", true),
+            ("8.4.3", true),
+            ("10.6.16-MariaDB", false),
+            ("5.5.5-10.6.16-MariaDB", false),
+            ("10.8.8-MariaDB", true),
+            ("10.11.6-MariaDB-1:10.11.6+maria~ubu2204", true),
+            ("5.5.5-11.4.2-MariaDB", true),
+        ] {
+            assert_eq!(desc_indexes_kept(version), kept, "{version}");
+        }
     }
 
     #[test]

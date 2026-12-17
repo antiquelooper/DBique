@@ -216,6 +216,7 @@ If a table has a column only in A and a column only in B, one may be the same co
 - Warnings are `-- WARNING: …` comments at the top (columns and tables dropped, shrinking types, engine changes, …). Tables left out because they could not be read (a primary key on a prefix or an expression) are reported as `Table … was left out: …`; with no items then, you get `Nothing else to sync`.
 - Data (rows) and the next `AUTO_INCREMENT` value are not synchronized. An integer display width (`int(11)` vs `int`) is not a difference, but `tinyint(1)` differs from `tinyint`.
 - A spatial column's `SRID` is synced too. If B is MySQL 5.7, SRIDs are left out with a note.
+- An index column's `DESC` is synced too. MySQL 5.7 and MariaDB before 10.8 cannot store it, so on such a B the index is made ascending with a note.
 - Between servers of different versions (say A on MySQL 8.x, B on 5.7), existing tables and columns that use a collation B lacks (`utf8mb4_0900_ai_ci`, …) keep B's collation, reported as `Table …: B has no collation …`. A new table or view using such a collation would be refused by the server, so its item **starts out off** with the reason. If you need it, fix it with **Open in query tab** and run it there.
 - In a view's body, A's database name becomes B's only where a backticked name is followed by `.`; strings and comments stay as they are.
 
@@ -259,7 +260,7 @@ Edit the **Columns** table directly. Changed rows are yellow, new columns green,
 - **↑ ↓**: move a column (applied as `FIRST`/`AFTER`).
 - **×**, or the **`Delete` key** on a selected row: marks for deletion. **Undo** reverses it. A column marked for deletion counts as removed from indexes and the primary key too.
 
-In **Indexes**, **`+ Add index`** creates an index: name (if empty, `idx_column…`), kind (`INDEX`, `UNIQUE`, `FULLTEXT`), columns and order, per-column prefix length and `DESC`, and a comment. **Edit** on an existing index drops and recreates it when applied; **×** marks it for deletion. An index built on an expression can only be deleted.
+In **Indexes**, **`+ Add index`** creates an index: name (if empty, `idx_column…`), kind (`INDEX`, `UNIQUE`, `FULLTEXT`), columns and order, per-column prefix length and `DESC`, and a comment. Only MySQL 8.0 and MariaDB 10.8 and later store `DESC`; older servers refuse it when you apply. **Edit** on an existing index drops and recreates it when applied; **×** marks it for deletion. An index built on an expression can only be deleted.
 
 In **Summary** you edit the engine, collation, table comment, and `Auto increment` (the next value). Changing the collation asks for a method:
 
