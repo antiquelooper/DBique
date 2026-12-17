@@ -12,6 +12,7 @@ use dbique_lib::store::{Connection, Kind};
 
 fn conn(file: &Path, read_only: bool) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it-sqlite-database".into(),
         folder_id: None,
@@ -118,7 +119,7 @@ fn with_free_pages(dir: &Path, read_only: bool) -> (PathBuf, Db) {
 async fn info_reports_the_file_its_settings_and_its_objects() {
     let dir = tempfile::tempdir().unwrap();
     let (file, db) = database(dir.path(), SHOP, true);
-    let info = database_info(&db).await.unwrap();
+    let info = database_info(&db, "main").await.unwrap();
     assert_eq!(info.path, file.display().to_string());
     assert_eq!(info.file_bytes, std::fs::metadata(&file).unwrap().len());
     assert_eq!(
@@ -142,24 +143,27 @@ async fn info_reports_the_file_its_settings_and_its_objects() {
 async fn integrity_check_says_ok_and_reads_only() {
     let dir = tempfile::tempdir().unwrap();
     let (_, db) = database(dir.path(), SHOP, true);
-    assert_eq!(integrity_check(&db, &Job::default()).await.unwrap(), ["ok"]);
+    assert_eq!(
+        integrity_check(&db, "main", &Job::default()).await.unwrap(),
+        ["ok"]
+    );
 }
 
 #[tokio::test]
 async fn vacuum_gives_back_the_free_pages_and_a_cancelled_one_does_not_run() {
     let dir = tempfile::tempdir().unwrap();
     let (file, db) = with_free_pages(dir.path(), false);
-    let before = database_info(&db).await.unwrap();
+    let before = database_info(&db, "main").await.unwrap();
     assert!(before.freelist_count > 100, "{}", before.freelist_count);
 
     let cancelled = Job::default();
     cancelled.stop();
-    let err = vacuum(&db, &cancelled).await.unwrap_err();
+    let err = vacuum(&db, "main", &cancelled).await.unwrap_err();
     assert_eq!(err.to_string(), "Cancelled");
     assert_eq!(freelist(&file), before.freelist_count);
 
-    vacuum(&db, &Job::default()).await.unwrap();
-    let after = database_info(&db).await.unwrap();
+    vacuum(&db, "main", &Job::default()).await.unwrap();
+    let after = database_info(&db, "main").await.unwrap();
     assert_eq!(after.freelist_count, 0);
     assert!(after.file_bytes < before.file_bytes);
 }
@@ -175,7 +179,7 @@ async fn optimize_analyzes_the_tables_that_need_it() {
          INSERT INTO t SELECT n % 10, 'x' FROM s;",
         false,
     );
-    optimize(&db, &Job::default()).await.unwrap();
+    optimize(&db, "main", &Job::default()).await.unwrap();
     let analyzed: i64 = rusqlite::Connection::open(&file)
         .unwrap()
         .query_row(
@@ -192,13 +196,13 @@ async fn a_read_only_connection_refuses_vacuum_and_optimize() {
     let dir = tempfile::tempdir().unwrap();
     let (file, db) = with_free_pages(dir.path(), true);
     let free = freelist(&file);
-    assert!(vacuum(&db, &Job::default()).await.is_err());
+    assert!(vacuum(&db, "main", &Job::default()).await.is_err());
     assert_eq!(freelist(&file), free);
     rusqlite::Connection::open(&file)
         .unwrap()
         .execute_batch("CREATE INDEX big_x ON big (x); INSERT INTO big VALUES ('a'), ('b');")
         .unwrap();
-    assert!(optimize(&db, &Job::default()).await.is_err());
+    assert!(optimize(&db, "main", &Job::default()).await.is_err());
 }
 
 #[tokio::test]
@@ -207,7 +211,7 @@ async fn backup_copies_the_contents_and_replaces_a_file_only_when_done() {
     let (file, db) = database(dir.path(), SHOP, false);
     let copy = dir.path().join("copy.db");
 
-    let report = backup(&db, &copy, &Job::default()).await.unwrap();
+    let report = backup(&db, "main", &copy, &Job::default()).await.unwrap();
     assert_eq!(report.path, copy.display().to_string());
     assert_eq!(report.bytes, std::fs::metadata(&copy).unwrap().len());
     assert_eq!(contents(&copy), contents(&file));
@@ -219,7 +223,7 @@ async fn backup_copies_the_contents_and_replaces_a_file_only_when_done() {
         .execute_batch("INSERT INTO items (name) VALUES ('new')")
         .unwrap();
     assert_ne!(contents(&copy), contents(&file));
-    backup(&db, &copy, &Job::default()).await.unwrap();
+    backup(&db, "main", &copy, &Job::default()).await.unwrap();
     assert_eq!(contents(&copy), contents(&file));
     assert_eq!(leftovers(dir.path(), &[&file, &copy]), Vec::<String>::new());
 }
@@ -233,7 +237,7 @@ async fn a_cancelled_or_failed_backup_leaves_the_old_file_and_no_part_file() {
 
     let cancelled = Job::default();
     cancelled.stop();
-    let err = backup(&db, &target, &cancelled).await.unwrap_err();
+    let err = backup(&db, "main", &target, &cancelled).await.unwrap_err();
     assert_eq!(err.to_string(), "Cancelled. The file was not written.");
     assert_eq!(std::fs::read(&target).unwrap(), b"the old backup");
     assert_eq!(
@@ -257,7 +261,7 @@ async fn a_cancelled_or_failed_backup_leaves_the_old_file_and_no_part_file() {
     std::fs::write(&broken, bytes).unwrap();
     let broken_target = broken_dir.path().join("old.db");
     std::fs::write(&broken_target, b"the old backup").unwrap();
-    let err = backup(&broken_db, &broken_target, &Job::default())
+    let err = backup(&broken_db, "main", &broken_target, &Job::default())
         .await
         .unwrap_err();
     assert!(err.to_string().contains("malformed"), "{err}");
@@ -267,7 +271,9 @@ async fn a_cancelled_or_failed_backup_leaves_the_old_file_and_no_part_file() {
         Vec::<String>::new()
     );
     assert_ne!(
-        integrity_check(&broken_db, &Job::default()).await.ok(),
+        integrity_check(&broken_db, "main", &Job::default())
+            .await
+            .ok(),
         Some(vec!["ok".to_string()])
     );
 }
@@ -277,11 +283,13 @@ async fn backup_works_on_a_read_only_connection_but_never_over_the_database() {
     let dir = tempfile::tempdir().unwrap();
     let (file, db) = database(dir.path(), SHOP, true);
     let copy = dir.path().join("copy.db");
-    backup(&db, &copy, &Job::default()).await.unwrap();
+    backup(&db, "main", &copy, &Job::default()).await.unwrap();
     assert_eq!(contents(&copy), contents(&file));
 
     let before = std::fs::read(&file).unwrap();
-    let err = backup(&db, &file, &Job::default()).await.unwrap_err();
+    let err = backup(&db, "main", &file, &Job::default())
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("cannot replace"), "{err}");
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
@@ -309,7 +317,9 @@ async fn backup_refuses_a_target_with_a_leftover_wal_or_journal() {
         std::fs::read(&wal).unwrap(),
     );
     assert!(!wal_before.is_empty());
-    let err = backup(&db, &target, &Job::default()).await.unwrap_err();
+    let err = backup(&db, "main", &target, &Job::default())
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("not closed cleanly"), "{err}");
     assert_eq!(std::fs::read(&target).unwrap(), before);
     assert_eq!(std::fs::read(&wal).unwrap(), wal_before);
@@ -326,7 +336,9 @@ async fn backup_refuses_a_target_with_a_leftover_wal_or_journal() {
     let fresh = dir.path().join("fresh.db");
     let journal = dir.path().join("fresh.db-journal");
     std::fs::write(&journal, b"a journal").unwrap();
-    let err = backup(&db, &fresh, &Job::default()).await.unwrap_err();
+    let err = backup(&db, "main", &fresh, &Job::default())
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("-journal"), "{err}");
     assert!(!fresh.exists());
     assert!(

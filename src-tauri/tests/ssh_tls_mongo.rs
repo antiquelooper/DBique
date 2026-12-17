@@ -32,6 +32,7 @@ fn bastion() -> Ssh {
 /// `mongo-tls` as the bastion sees it, with the test CA trusted.
 fn mongo_tls() -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it-ssh-tls-mongo".into(),
         folder_id: None,

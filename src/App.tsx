@@ -778,7 +778,7 @@ export default function App() {
     },
     // A query still running keeps its own handle and finishes; nothing on the server is lost.
     disconnect: async (conn) => {
-      // Closing rolls back the transaction a PostgreSQL tab keeps open: ask first.
+      // Closing rolls back the transaction a tab keeps open: ask first.
       if (!((await workspace.current?.confirmDisconnect(conn.id)) ?? true)) {
         return false;
       }

@@ -44,6 +44,7 @@ fn unique(tag: &str) -> String {
 
 fn conn(kind: Kind, port: u16, username: &str, database: Option<&str>) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it-audit-ai".into(),
         folder_id: None,

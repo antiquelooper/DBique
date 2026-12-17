@@ -22,6 +22,7 @@ fn enabled() -> bool {
 
 fn root() -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it".into(),
         folder_id: None,

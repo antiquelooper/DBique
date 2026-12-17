@@ -35,6 +35,7 @@ fn conn(file: &Path, read_only: bool) -> Connection {
         read_only,
         auth_database: None,
         file: Some(file.display().to_string()),
+        attached: Vec::new(),
         ssh: None,
     }
 }

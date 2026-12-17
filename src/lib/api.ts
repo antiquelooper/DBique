@@ -92,7 +92,6 @@ import type {
   PgSyncPlan,
   PgSyncReport,
   PgTableDetails,
-  PostgresSetup,
   ProcessList,
   PubsubChannels,
   QueryResult,
@@ -111,6 +110,7 @@ import type {
   ScriptOptions,
   ScriptResult,
   ServerInfo,
+  SessionSetup,
   SessionStatus,
   SlowlogPage,
   SqliteBackupReport,
@@ -278,38 +278,45 @@ export const api = {
   /** How many rows one MySQL SELECT returns in all (30 s limit on the server). */
   mysqlCountResult: (id: string, query: string, database: string | null) =>
     invoke<number>("mysql_count_result", { id, query, database }),
-  /** How many rows one SQLite read statement returns in all (stopped after 30 s). */
-  sqliteCountResult: (id: string, query: string, database: string | null) =>
-    invoke<number>("sqlite_count_result", { id, query, database }),
+  /** How many rows one SQLite read statement returns in all (stopped after 30 s). `setup`: the query tab's kept session. */
+  sqliteCountResult: (
+    id: string,
+    query: string,
+    database: string | null,
+    setup: SessionSetup,
+  ) => invoke<number>("sqlite_count_result", { id, query, database, setup }),
   /** How many rows one PostgreSQL read statement returns in all (30 s limit on the server). `setup`: the query tab's schema and kept session. */
   postgresCountResult: (
     id: string,
     query: string,
     database: string | null,
-    setup: PostgresSetup,
+    setup: SessionSetup,
   ) => invoke<number>("postgres_count_result", { id, query, database, setup }),
 
-  // SQLite transfer
+  // SQLite transfer. `schema` is `main` or an attached database, here and in the tools below.
   /** Writes a table or view to a file the user picks (null if they cancel). `cancelQuery(id, requestId)` stops it. */
   sqliteExportTable: (
     id: string,
     requestId: string,
+    schema: string,
     table: string,
     format: ExportFormat,
   ) =>
     invoke<MysqlExportReport | null>("sqlite_export_table", {
       id,
       requestId,
+      schema,
       table,
       format,
       title: t("common.dialog.exportTable"),
     }),
-  /** Runs a read statement again and writes its whole result (up to a million rows) to a file the user picks (null if they cancel). */
+  /** Runs a read statement again and writes its whole result (up to a million rows) to a file the user picks (null if they cancel). `setup`: on the query tab's kept session. */
   sqliteExportQuery: (
     id: string,
     requestId: string,
     query: string,
     format: ResultFormat,
+    setup: SessionSetup,
   ) =>
     invoke<ResultExportReport | null>("sqlite_export_query", {
       id,
@@ -317,11 +324,13 @@ export const api = {
       query,
       format,
       title: t("common.dialog.exportResult", { format: FORMAT_NAME[format] }),
+      setup,
     }),
   /** Step one of a CSV import: the user picks the file; null if they cancel. */
-  sqliteImportPick: (id: string, table: string) =>
+  sqliteImportPick: (id: string, schema: string, table: string) =>
     invoke<ImportPick | null>("sqlite_import_pick", {
       id,
+      schema,
       table,
       title: t("common.dialog.chooseCsv"),
     }),
@@ -329,6 +338,7 @@ export const api = {
   sqliteImportRun: (
     id: string,
     requestId: string,
+    schema: string,
     table: string,
     token: string,
     options: ImportOptions,
@@ -336,6 +346,7 @@ export const api = {
     invoke<MysqlImportReport>("sqlite_import_run", {
       id,
       requestId,
+      schema,
       table,
       token,
       options,
@@ -640,7 +651,7 @@ export const api = {
     statements: string[],
     database: string | null,
     options: ScriptOptions,
-    setup: PostgresSetup,
+    setup: SessionSetup,
   ) =>
     invoke<ScriptResult>("postgres_run_script", {
       id,
@@ -656,6 +667,29 @@ export const api = {
   /** COMMIT or ROLLBACK on the connection the tab keeps; whether a transaction is still open. */
   postgresFinishSession: (id: string, tab: string, commit: boolean) =>
     invoke<boolean>("postgres_finish_session", { id, tab, commit }),
+
+  // SQLite session
+  /** Like `executeScript` for a SQLite query tab: `setup` says whether it keeps its session. */
+  sqliteRunScript: (
+    id: string,
+    requestId: string,
+    statements: string[],
+    options: ScriptOptions,
+    setup: SessionSetup,
+  ) =>
+    invoke<ScriptResult>("sqlite_run_script", {
+      id,
+      requestId,
+      statements,
+      options,
+      setup,
+    }),
+  /** Closes the connection the tab keeps, rolling back what it had open. */
+  sqliteEndSession: (id: string, tab: string) =>
+    invoke<void>("sqlite_end_session", { id, tab }),
+  /** COMMIT or ROLLBACK on the connection the tab keeps; whether a transaction is still open. */
+  sqliteFinishSession: (id: string, tab: string, commit: boolean) =>
+    invoke<boolean>("sqlite_finish_session", { id, tab, commit }),
 
   // PostgreSQL schema sync
 
@@ -727,41 +761,50 @@ export const api = {
     }),
 
   // SQLite database
-  sqliteDatabaseInfo: (id: string) =>
-    invoke<SqliteDatabaseInfo>("sqlite_database_info", { id }),
+  sqliteDatabaseInfo: (id: string, schema: string) =>
+    invoke<SqliteDatabaseInfo>("sqlite_database_info", { id, schema }),
   /** `PRAGMA integrity_check`: ["ok"], or up to 100 problems. `cancelQuery(id, requestId)` stops it. */
-  sqliteIntegrityCheck: (id: string, requestId: string) =>
-    invoke<string[]>("sqlite_integrity_check", { id, requestId }),
+  sqliteIntegrityCheck: (id: string, requestId: string, schema: string) =>
+    invoke<string[]>("sqlite_integrity_check", { id, requestId, schema }),
   /** Confirm with the user first. `cancelQuery(id, requestId)` stops it; the file stays as it was. */
-  sqliteVacuum: (id: string, requestId: string) =>
-    invoke<void>("sqlite_vacuum", { id, requestId }),
+  sqliteVacuum: (id: string, requestId: string, schema: string) =>
+    invoke<void>("sqlite_vacuum", { id, requestId, schema }),
   /** `PRAGMA optimize` over every table. Confirm with the user first. */
-  sqliteOptimize: (id: string, requestId: string) =>
-    invoke<void>("sqlite_optimize", { id, requestId }),
-  /** Opens a native save dialog and copies the database there by VACUUM INTO; null when the user cancels. An existing file is replaced only when the copy is complete. `cancelQuery(id, requestId)` stops it. */
-  sqliteBackup: (id: string, requestId: string) =>
+  sqliteOptimize: (id: string, requestId: string, schema: string) =>
+    invoke<void>("sqlite_optimize", { id, requestId, schema }),
+  /** Opens a native save dialog and copies the database's file there by VACUUM INTO; null when the user cancels. An existing file is replaced only when the copy is complete. `cancelQuery(id, requestId)` stops it. */
+  sqliteBackup: (id: string, requestId: string, schema: string) =>
     invoke<SqliteBackupReport | null>("sqlite_backup", {
       id,
       requestId,
+      schema,
       title: t("sqlitedb.backupDialog"),
     }),
   // SQLite table tools
-  sqliteTableDetails: (id: string, table: string) =>
-    invoke<SqliteTableDetails>("sqlite_table_details", { id, table }),
+  sqliteTableDetails: (id: string, schema: string, table: string) =>
+    invoke<SqliteTableDetails>("sqlite_table_details", { id, schema, table }),
   /** SQL for the editor: a template or the CREATE; nothing runs. */
-  sqliteGenerate: (id: string, table: string, what: SqlTemplate) =>
-    invoke<string>("sqlite_generate", { id, table, what }),
+  sqliteGenerate: (
+    id: string,
+    schema: string,
+    table: string,
+    what: SqlTemplate,
+  ) => invoke<string>("sqlite_generate", { id, schema, table, what }),
   /** Exact COUNT(*), stopped after 30 s. */
-  sqliteCountRows: (id: string, table: string) =>
-    invoke<number>("sqlite_count_rows", { id, table }),
+  sqliteCountRows: (id: string, schema: string, table: string) =>
+    invoke<number>("sqlite_count_rows", { id, schema, table }),
   /** DELETE FROM the table. Confirm with the user (typed name) first. */
-  sqliteEmptyTable: (id: string, table: string) =>
-    invoke<void>("sqlite_empty_table", { id, table }),
+  sqliteEmptyTable: (id: string, schema: string, table: string) =>
+    invoke<void>("sqlite_empty_table", { id, schema, table }),
   /** Drops a table or view. Confirm with the user (typed name) first. */
-  sqliteDropTable: (id: string, table: string) =>
-    invoke<void>("sqlite_drop_table", { id, table }),
-  sqliteRenameTable: (id: string, table: string, newName: string) =>
-    invoke<void>("sqlite_rename_table", { id, table, newName }),
+  sqliteDropTable: (id: string, schema: string, table: string) =>
+    invoke<void>("sqlite_drop_table", { id, schema, table }),
+  sqliteRenameTable: (
+    id: string,
+    schema: string,
+    table: string,
+    newName: string,
+  ) => invoke<void>("sqlite_rename_table", { id, schema, table, newName }),
   /** The table's structure for the edit mode of Table info, with the stored SQL a rebuild needs. */
   sqliteTableDef: (id: string, table: string) =>
     invoke<SqliteTableDef>("sqlite_table_def", { id, table }),

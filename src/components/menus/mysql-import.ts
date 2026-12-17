@@ -17,7 +17,7 @@ const DELIMITER_NAME: Record<string, TextKey> = {
  * Import CSV…: the backend opens the file dialog and reads the head of the file,
  * the user maps its columns and confirms, then the backend inserts in one transaction.
  * `schema` is PostgreSQL's: it names the table (`schema.table`) and picks that engine's commands.
- * A SQLite connection picks its own; its `db` is `main`.
+ * A SQLite connection picks its own; its `db` is `main` or an attached database.
  */
 export async function importCsv(
   conn: Connection,
@@ -28,7 +28,7 @@ export async function importCsv(
 ) {
   const sqlite = conn.kind === "sqlite";
   const pick = sqlite
-    ? await api.sqliteImportPick(conn.id, table)
+    ? await api.sqliteImportPick(conn.id, db, table)
     : schema === undefined
       ? await api.mysqlImportPick(conn.id, db, table)
       : await api.postgresImportPick(conn.id, db, schema, table);
@@ -133,6 +133,7 @@ export async function importCsv(
         ? await api.sqliteImportRun(
             conn.id,
             requestId,
+            db,
             table,
             pick.token,
             options,

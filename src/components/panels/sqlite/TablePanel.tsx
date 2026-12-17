@@ -49,7 +49,7 @@ interface Editing {
  */
 export function TablePanel({
   conn,
-  db,
+  db = "main",
   props,
   host,
   font,
@@ -60,8 +60,10 @@ export function TablePanel({
   const table = typeof props.table === "string" ? props.table : "";
   const load = useCallback(
     () =>
-      table ? api.sqliteTableDetails(conn.id, table) : Promise.resolve(null),
-    [conn.id, table],
+      table
+        ? api.sqliteTableDetails(conn.id, db, table)
+        : Promise.resolve(null),
+    [conn.id, db, table],
   );
   const { data, error, loading, reload } = useLoad(load);
   const [edit, setEdit] = useState<Editing | null>(null);
@@ -151,7 +153,7 @@ export function TablePanel({
       await api.sqliteAlterApply(conn.id, table, edit.def, desired);
       setEdit(null);
       host.notify(t("sqlitetable.altered", { table }));
-      if (db) host.refresh(conn.id, db);
+      host.refresh(conn.id, db);
       await reload();
     } catch (e) {
       host.notify(
@@ -198,7 +200,7 @@ export function TablePanel({
           {data && (
             <ExactCount
               data={data}
-              count={() => api.sqliteCountRows(conn.id, table)}
+              count={() => api.sqliteCountRows(conn.id, db, table)}
               host={host}
             />
           )}

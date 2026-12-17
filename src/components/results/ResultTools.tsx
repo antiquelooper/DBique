@@ -19,6 +19,10 @@ export interface ExportSource {
   db?: string;
   /** PostgreSQL: the schema that went first in `search_path` when the statement ran. */
   schema?: string | null;
+  /** SQLite: the id of the tab whose kept session the export runs on, so it reads what that holds. */
+  keep?: string | null;
+  /** SQLite: that tab used its session before, so finding it gone is a loss. */
+  resumed?: boolean;
   /** The statement (MySQL, PostgreSQL, SQLite) or command (MongoDB) that ran. */
   query: string;
   host: Host;
@@ -35,7 +39,7 @@ const FORMATS: [
 
 /** Runs the statement again on the backend and streams every row to a file the user picks. */
 async function exportResult(
-  { conn, db, schema, query, host }: ExportSource,
+  { conn, db, schema, query, host, keep, resumed }: ExportSource,
   format: ResultFormat,
 ) {
   const mongo = conn.kind === "mongodb";
@@ -71,7 +75,11 @@ async function exportResult(
               format,
             )
           : conn.kind === "sqlite"
-            ? await api.sqliteExportQuery(conn.id, requestId, query, format)
+            ? await api.sqliteExportQuery(conn.id, requestId, query, format, {
+                schema: null,
+                keep: keep ?? null,
+                resumed: resumed === true,
+              })
             : await api.mysqlExportQuery(
                 conn.id,
                 requestId,

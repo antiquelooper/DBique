@@ -50,6 +50,7 @@ async fn real_agent_answers_follow_ups_in_one_chat() {
         return;
     }
     let conn = Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it".into(),
         folder_id: None,

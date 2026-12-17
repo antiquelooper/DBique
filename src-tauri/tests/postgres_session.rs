@@ -25,6 +25,7 @@ fn enabled() -> bool {
 
 fn conn(read_only: bool) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it-pg-session".into(),
         folder_id: None,

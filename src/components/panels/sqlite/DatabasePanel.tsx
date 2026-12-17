@@ -8,9 +8,12 @@ import { Card, panelStyle, useLoad } from "../mysql/common";
 import { fmtNumber } from "../mysql/format";
 
 /** Database info of a SQLite file: its size and free pages, object counts and PRAGMA settings. */
-export function DatabasePanel({ conn, host, font }: PanelProps) {
+export function DatabasePanel({ conn, db = "main", host, font }: PanelProps) {
   const t = useT();
-  const load = useCallback(() => api.sqliteDatabaseInfo(conn.id), [conn.id]);
+  const load = useCallback(
+    () => api.sqliteDatabaseInfo(conn.id, db),
+    [conn.id, db],
+  );
   const { data, error, loading, reload } = useLoad(load);
 
   const pragmas: [string, string][] = data
@@ -28,7 +31,7 @@ export function DatabasePanel({ conn, host, font }: PanelProps) {
   return (
     <div className="my-panel" style={panelStyle(font)}>
       <div className="my-bar">
-        <span className="my-title">{conn.name}</span>
+        <span className="my-title">{db === "main" ? conn.name : db}</span>
         <span className="my-badge">{t("panels.db.badge")}</span>
         <span className="spacer" />
         <button

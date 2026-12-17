@@ -1,4 +1,4 @@
-// PostgreSQL notices, tab schema and kept sessions.
+// PostgreSQL notices and tab schema; kept sessions (PostgreSQL, SQLite).
 export const en = {
   "pgsession.noticesTip": "The server reported notices",
   "pgsession.noticesMoreOne": "1 more notice not shown",
@@ -10,7 +10,7 @@ export const en = {
     "Default schema: goes first in search_path for this tab's runs",
   "pgsession.keep": "Keep session",
   "pgsession.keepTip":
-    "Run this tab on a connection of its own, so a transaction, SET and temporary tables carry over between runs",
+    "Run this tab on a connection of its own, so a transaction, settings and temporary tables carry over between runs",
   "pgsession.txn": "Transaction open",
   "pgsession.txnTip": "A transaction is open on this tab's connection",
   "pgsession.txnReadOnly":
@@ -44,7 +44,7 @@ export const ko: Record<keyof typeof en, string> = {
     "기본 스키마: 이 탭을 실행할 때 search_path 맨 앞에 놓입니다",
   "pgsession.keep": "연결 유지",
   "pgsession.keepTip":
-    "이 탭을 전용 연결로 실행해 트랜잭션, SET, 임시 테이블이 실행 사이에 이어집니다",
+    "이 탭을 전용 연결로 실행해 트랜잭션, 설정, 임시 테이블이 실행 사이에 이어집니다",
   "pgsession.txn": "트랜잭션 열림",
   "pgsession.txnTip": "이 탭의 연결에 트랜잭션이 열려 있습니다",
   "pgsession.txnReadOnly":
