@@ -39,7 +39,7 @@ const OPTIMIZE: Task = {
   failed: "sqlitedb.optimizeFailed",
 };
 
-/** SQLite database items, on the `main` row: info, integrity check, backup, vacuum, optimize. */
+/** SQLite database items, on the `main` row: info, create table, integrity check, backup, vacuum, optimize. */
 export const sqliteDatabaseMenus = {
   connection: (_conn: Connection, _host: Host): MenuEntry[] => [],
   database: (conn: Connection, db: string, host: Host): MenuEntry[] =>
@@ -54,6 +54,19 @@ export const sqliteDatabaseMenus = {
               panel: "sqlite.database",
               // Every SQLite connection's database is `main`: name the connection instead.
               title: { key: "sqlitedb.infoTab", params: { conn: conn.name } },
+            }),
+        },
+        {
+          label: t("menus.createTable"),
+          disabled: conn.readOnly,
+          onSelect: () =>
+            // One new-table tab per database: opening it again shows the form being filled in.
+            host.openPanel({
+              connId: conn.id,
+              db,
+              panel: "sqlite.newTable",
+              title: { key: "panels.newTable.tab" },
+              key: db,
             }),
         },
         {
