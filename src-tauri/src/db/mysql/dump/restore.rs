@@ -527,7 +527,9 @@ fn classify(statement: &[u8]) -> Effect {
         head.eat("online");
         head.eat("ignore");
         if head.eat("table") {
-            return head.reaches("ALTER TABLE", &[]);
+            let mut tables: Vec<Table> = head.table().into_iter().collect();
+            tables.extend(head.renamed_to());
+            return reached("ALTER TABLE", tables);
         }
         if head.at_database() {
             return head.database("ALTER");
@@ -880,6 +882,26 @@ impl<'a> Head<'a> {
         reached(verb, tables)
     }
 
+    /// The new name of `ALTER TABLE t …, RENAME [TO|AS] name` (not `RENAME COLUMN|INDEX|KEY`),
+    /// which may move the table into another database.
+    fn renamed_to(&mut self) -> Option<Table> {
+        let mut depth = 0usize;
+        while let Some(word) = self.words.next() {
+            if word.is_punct(b'(') {
+                depth += 1;
+            } else if word.is_punct(b')') {
+                depth = depth.saturating_sub(1);
+            } else if depth == 0 && word.is("rename") {
+                if ["column", "index", "key"].iter().any(|k| self.eat(k)) {
+                    continue;
+                }
+                let _ = self.eat("to") || self.eat("as");
+                return self.table();
+            }
+        }
+        None
+    }
+
     /// `[IF EXISTS] a TO b [, c TO d] …`: both sides of every pair.
     fn rename_tables(&mut self) -> Vec<Table> {
         self.if_exists();
@@ -1116,6 +1138,9 @@ mod tests {
             "TRUNCATE TABLE prod.orders",
             "TRUNCATE prod.orders",
             "ALTER TABLE prod.orders ADD c int",
+            "ALTER TABLE orders RENAME TO prod.orders",
+            "ALTER TABLE orders ADD c int, RENAME AS `prod`.`orders`",
+            "ALTER TABLE orders RENAME prod.orders",
             "RENAME TABLE prod.orders TO prod.old",
             "DROP TABLE IF EXISTS shop.a, prod.b",
             "CREATE TABLE prod.orders (a int)",
@@ -1156,6 +1181,9 @@ mod tests {
             "CREATE TABLE shop.orders (a int)",
             "DROP TABLE orders, shop.items",
             "ALTER TABLE orders ADD c int",
+            "ALTER TABLE orders RENAME TO old_orders",
+            "ALTER TABLE orders RENAME COLUMN a TO prod.b",
+            "ALTER TABLE orders RENAME INDEX i TO j, ADD CHECK (a IN ('rename'))",
             "SET NAMES utf8mb4",
             "SET @x = 1",
             "SET @global = 1",
