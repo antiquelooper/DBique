@@ -735,6 +735,7 @@ mod tests {
             key_path: None,
             verify_host_key: false,
             host_key: None,
+            routed_host: None,
         });
         // Never the server's own address: that would skip the bastion.
         assert!(matches!(

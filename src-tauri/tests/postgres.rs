@@ -1176,6 +1176,7 @@ async fn works_and_cancels_through_the_ssh_tunnel() {
             key_path: None,
             verify_host_key: false,
             host_key: None,
+            routed_host: None,
         }),
         ..conn(0, Some("shop"))
     };

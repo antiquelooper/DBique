@@ -231,11 +231,15 @@ impl Tunnel {
     /// `conn` as the drivers must connect to reach it through this tunnel. The SSH settings
     /// stay on it, which tells the drivers that the address is a stand-in.
     pub fn routed(&self, conn: &Connection) -> Connection {
-        Connection {
+        let mut routed = Connection {
             host: "127.0.0.1".into(),
             port: self.port,
             ..conn.clone()
+        };
+        if let Some(ssh) = &mut routed.ssh {
+            ssh.routed_host = Some(conn.host.clone());
         }
+        routed
     }
 
     /// The SSH session is gone (network drop, server restart); the tunnel must be opened again.
@@ -319,6 +323,7 @@ mod tests {
             key_path: None,
             verify_host_key: false,
             host_key: None,
+            routed_host: None,
         };
         let (mut handle, _) = dial(&ssh, false).await.unwrap();
         let started = std::time::Instant::now();
