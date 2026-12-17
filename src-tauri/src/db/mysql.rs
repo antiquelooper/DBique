@@ -54,7 +54,9 @@ pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Pool> 
     }
     // `setup`, not `init`: the pool resets a connection when it takes it back, which drops what
     // `init` set once.
-    let mut setup = vec![sql_mode_setup()];
+    // MySQL 5.7's reset falls back to the server's character set (`latin1`), and text written
+    // then was stored double-encoded.
+    let mut setup = vec!["SET NAMES utf8mb4".into(), sql_mode_setup()];
     if conn.read_only {
         // Every connection starts read-only, so the server refuses writes from any command, not
         // only from queries typed in the editor.

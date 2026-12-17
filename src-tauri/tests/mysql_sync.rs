@@ -669,3 +669,28 @@ async fn mysql_sync_carries_column_srids() {
     ctx.assert_same().await;
     ctx.done().await;
 }
+
+/// Every pooled connection talks utf8mb4, also after the pool resets it: MySQL 5.7's reset falls
+/// back to the server's `latin1`, which stored `한글` double-encoded.
+#[tokio::test]
+async fn mysql_text_survives_every_pooled_connection() {
+    let Some(ctx) = Ctx::new("charset").await else {
+        return;
+    };
+    ctx.sql(&ctx.a, "CREATE TABLE t (id INT PRIMARY KEY, s VARCHAR(20))")
+        .await;
+    for id in 0..6 {
+        let names = ctx
+            .rows(
+                &ctx.a,
+                "SELECT @@character_set_client, @@character_set_connection, @@character_set_results",
+            )
+            .await;
+        assert_eq!(names, vec![vec![json!("utf8mb4"); 3]], "query {id}");
+        ctx.sql(&ctx.a, &format!("INSERT INTO t VALUES ({id}, '한글')"))
+            .await;
+    }
+    let stored = ctx.rows(&ctx.a, "SELECT DISTINCT HEX(s), s FROM t").await;
+    assert_eq!(stored, vec![vec![json!("ED959CEAB880"), json!("한글")]]);
+    ctx.done().await;
+}
