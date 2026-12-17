@@ -36,6 +36,8 @@ interface SyncApi {
   ): Promise<PgSyncReport>;
   /** What the sync leaves alone. */
   notSynced: TextKey;
+  /** What the user types to confirm a sync of B. */
+  typed(side: Side): string;
 }
 
 const ENGINES: Record<"postgres" | "sqlite", SyncApi> = {
@@ -45,6 +47,7 @@ const ENGINES: Record<"postgres" | "sqlite", SyncApi> = {
     sql: api.postgresSyncSql,
     apply: api.postgresSyncApply,
     notSynced: "pgsync.notSynced",
+    typed: (s) => s.schema ?? "",
   },
   sqlite: {
     load: (s) => api.sqliteSchemaModel(s.conn.id, s.db),
@@ -52,6 +55,8 @@ const ENGINES: Record<"postgres" | "sqlite", SyncApi> = {
     sql: api.sqliteSyncSql,
     apply: api.sqliteSyncApply,
     notSynced: "sqlitedb.notSynced",
+    // Every SQLite connection has a `main`: its connection names it.
+    typed: (s) => (s.db === "main" ? s.conn.name : s.db),
   },
 };
 
@@ -117,8 +122,7 @@ export function SchemaSyncDialog({
   // Bumped after an apply: A and B are read again.
   const [reads, setReads] = useState(0);
   const engine = ENGINES[right.conn.kind === "sqlite" ? "sqlite" : "postgres"];
-  // What B is called where the user types it: PostgreSQL's schema, SQLite's database.
-  const nameB = right.schema ?? right.db;
+  const nameB = engine.typed(right);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reads` only re-triggers the fetch.
   useEffect(() => {
