@@ -87,7 +87,7 @@ impl Db {
             .and_then(|_| c.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false))
             .and_then(|_| c.busy_timeout(BUSY_TIMEOUT))
             .map_err(AppError::connection)?;
-        utf8_schema(&c).map_err(|e| AppError::Connection(format!("{}: {e}", self.path)))?;
+        utf8_schema(&c, "main").map_err(|e| AppError::Connection(format!("{}: {e}", self.path)))?;
         Ok(c)
     }
 }
@@ -95,9 +95,13 @@ impl Db {
 /// rusqlite panics on a result column name, declared type or table name that is not UTF-8, and
 /// the release build aborts on a panic. Such names can only come from the schema's text, which
 /// a file written by another program may hold, so the file is refused before anything reads it.
-fn utf8_schema(c: &rusqlite::Connection) -> Result<()> {
+/// `schema` is `main` or the name a script attached a file as.
+pub(crate) fn utf8_schema(c: &rusqlite::Connection, schema: &str) -> Result<()> {
     let mut stmt = c
-        .prepare("SELECT name, sql FROM main.sqlite_schema")
+        .prepare(&format!(
+            "SELECT name, sql FROM \"{}\".sqlite_schema",
+            schema.replace('"', "\"\"")
+        ))
         .map_err(AppError::connection)?;
     let mut rows = stmt.query([]).map_err(AppError::connection)?;
     while let Some(row) = rows.next().map_err(AppError::connection)? {

@@ -129,6 +129,29 @@ pub fn run_statements(
     }
 }
 
+/// Whether `sql` holds `word` in any case; cheap enough to ask of every statement.
+fn contains_word(sql: &str, word: &str) -> bool {
+    sql.as_bytes()
+        .windows(word.len())
+        .any(|w| w.eq_ignore_ascii_case(word.as_bytes()))
+}
+
+/// Detaches an attached file whose schema has names that are not UTF-8: rusqlite panics on
+/// such a result column name, and the release build aborts on a panic.
+fn check_attached(c: &rusqlite::Connection) -> Result<()> {
+    let names: Vec<String> = c
+        .prepare("SELECT name FROM pragma_database_list WHERE name NOT IN ('main', 'temp')")
+        .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+        .map_err(query_error)?;
+    for name in names {
+        if let Err(e) = super::utf8_schema(c, &name) {
+            let _ = c.execute_batch(&format!("DETACH \"{}\"", name.replace('"', "\"\"")));
+            return Err(AppError::Query(format!("{name}: {e}. It was detached")));
+        }
+    }
+    Ok(())
+}
+
 /// One statement: as page `(page, size)` of its rows when `paging` is given and it only reads,
 /// else whole up to the row cap. A page is fetched by running the statement again and stepping
 /// past the rows of the pages before it, so the statement's own text (its `LIMIT`, its order)
@@ -148,6 +171,12 @@ pub(crate) fn run_statement(
     if stmt.column_count() == 0 {
         let before = c.total_changes();
         stmt.raw_execute()?;
+        if contains_word(sql, "attach") {
+            check_attached(c).map_err(|error| Failure {
+                error,
+                interrupted: false,
+            })?;
+        }
         // `changes()` keeps the count of the last INSERT, UPDATE or DELETE, so a statement that
         // changed no row (CREATE, BEGIN) would report an earlier one's.
         let affected = if c.total_changes() == before {
@@ -160,8 +189,7 @@ pub(crate) fn run_statement(
             ..QueryResult::default()
         });
     }
-    // shortcut: rusqlite panics on a column name that is not UTF-8; opening refuses such a main
-    // schema, but a file the script itself ATTACHes is not checked. Read names via the C API if that matters.
+    // Names are UTF-8: opening checks `main`, and `check_attached` every file a script attaches.
     let columns: Vec<String> = stmt.column_names().map(str::to_owned).collect();
     let width = columns.len();
     let sources = sources(&stmt);
@@ -697,5 +725,33 @@ mod tests {
         assert!(error(&script.outcomes[0]).contains("readonly"));
         assert_eq!(script.outcomes[1].status, Status::Ok);
         assert!(error(&script.outcomes[2]).contains("readonly"));
+    }
+
+    #[test]
+    fn an_attached_file_with_names_that_are_not_utf8_is_refused_instead_of_crashing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = file_db(dir.path(), true);
+        let bad = dir.path().join("bad.db");
+        let raw = rusqlite::Connection::open(&bad).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE t (a);
+             PRAGMA writable_schema = ON;
+             UPDATE sqlite_schema SET sql = 'CREATE TABLE t (' || CAST(x'ff' AS TEXT) || ')';",
+        )
+        .unwrap();
+        drop(raw);
+        let c = db.open().unwrap();
+        let attach = format!("-- the bad file\nattach '{}' AS other", bad.display());
+        let script = run(
+            &c,
+            &[&attach, "SELECT * FROM other.t"],
+            ScriptOptions {
+                continue_on_error: true,
+                ..OPTIONS
+            },
+        );
+        assert!(error(&script.outcomes[0]).contains("UTF-8"));
+        // Detached again, so nothing reads its names.
+        assert!(error(&script.outcomes[1]).contains("no such table"));
     }
 }

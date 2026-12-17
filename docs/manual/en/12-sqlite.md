@@ -56,7 +56,7 @@ DBique opens the file for each run and closes it when the run ends, so a long qu
 
 ### Safety of a received file
 
-A file you received may hold views or triggers written by someone else. DBique opens every file with extension loading off, `trusted_schema` off, and SQLite's defensive mode on, so its views and triggers cannot call unsafe functions or damage the schema. A file whose schema holds names that are not valid UTF-8 is refused with an error.
+A file you received may hold views or triggers written by someone else. DBique opens every file with extension loading off, `trusted_schema` off, and SQLite's defensive mode on, so its views and triggers cannot call unsafe functions or damage the schema. A file whose schema holds names that are not valid UTF-8 is refused with an error. So is such a file attached with `ATTACH` in a script: the statement fails and the file is detached again.
 
 ## Production and Read-only
 
