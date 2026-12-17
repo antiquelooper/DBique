@@ -28,11 +28,11 @@ pub(crate) struct Token {
 }
 
 impl Token {
-    fn is(&self, word: &str) -> bool {
+    pub(crate) fn is(&self, word: &str) -> bool {
         self.kind == Kind::Word && self.text == word
     }
 
-    fn punct(&self, c: char) -> bool {
+    pub(crate) fn punct(&self, c: char) -> bool {
         self.kind == Kind::Punct && self.text.starts_with(c)
     }
 }
@@ -337,12 +337,15 @@ pub(crate) fn create_table(sql: &str) -> Result<CreateTable> {
     })
 }
 
-/// Where the name of the object a stored `CREATE [UNIQUE] INDEX` or `CREATE TRIGGER` makes
-/// starts, after `IF NOT EXISTS`.
+/// Where the name of the object a stored `CREATE TABLE`, `CREATE [UNIQUE] INDEX`, `CREATE VIEW`
+/// or `CREATE TRIGGER` makes starts, after `IF NOT EXISTS`.
 pub(crate) fn created_name(sql: &str) -> Option<usize> {
     let t = tokens(sql);
     let mut at = 1 + usize::from(t.get(1)?.is("unique"));
-    if !(t.get(at)?.is("index") || t.get(at)?.is("trigger")) {
+    if !["table", "index", "view", "trigger"]
+        .iter()
+        .any(|w| t.get(at).is_some_and(|k| k.is(w)))
+    {
         return None;
     }
     at += 1;
@@ -387,7 +390,9 @@ mod tests {
             at("CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END"),
             Some("tr AFTER INSERT ON t BEGIN SELECT 1; END")
         );
-        assert_eq!(at("CREATE TABLE t (x)"), None);
+        assert_eq!(at("CREATE TABLE t (x)"), Some("t (x)"));
+        assert_eq!(at("CREATE VIEW v(a) AS SELECT 1"), Some("v(a) AS SELECT 1"));
+        assert_eq!(at("CREATE VIRTUAL TABLE t USING fts5(x)"), None);
     }
 
     #[test]

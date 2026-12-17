@@ -203,7 +203,7 @@ fn temp_name(c: &Connection, schema: &str) -> Result<String> {
     }
 }
 
-fn foreign_keys(c: &Connection) -> Result<bool> {
+pub(crate) fn foreign_keys(c: &Connection) -> Result<bool> {
     c.query_row("PRAGMA foreign_keys", [], |row| row.get(0))
         .map_err(query_error)
 }
@@ -270,7 +270,7 @@ pub async fn preview(
 
 /// Views of `schema` that read fine now, by name: a rebuild must leave them that way. Only views
 /// of the table's own database can name it.
-fn working_views(c: &Connection, schema: &str) -> Result<Vec<String>> {
+pub(crate) fn working_views(c: &Connection, schema: &str) -> Result<Vec<String>> {
     let mut stmt = c
         .prepare(&format!(
             "SELECT name FROM {}.sqlite_schema WHERE type = 'view'",
@@ -288,7 +288,7 @@ fn working_views(c: &Connection, schema: &str) -> Result<Vec<String>> {
 }
 
 /// Preparing a SELECT over a view resolves every table and column it names.
-fn view_reads(c: &Connection, schema: &str, view: &str) -> rusqlite::Result<()> {
+pub(crate) fn view_reads(c: &Connection, schema: &str, view: &str) -> rusqlite::Result<()> {
     c.prepare(&format!(
         "SELECT * FROM {}.{} LIMIT 0",
         quote_schema(schema),
@@ -298,7 +298,7 @@ fn view_reads(c: &Connection, schema: &str, view: &str) -> rusqlite::Result<()> 
 }
 
 /// Rows of `schema` whose parent row is missing.
-fn broken_foreign_keys(c: &Connection, schema: &str) -> Result<i64> {
+pub(crate) fn broken_foreign_keys(c: &Connection, schema: &str) -> Result<i64> {
     c.query_row(
         // A NULL table checks them all; `WHERE schema = ?` would not pick the database.
         "SELECT count(*) FROM pragma_foreign_key_check(NULL, ?1)",
