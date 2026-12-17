@@ -114,7 +114,7 @@ Right-click a table or view.
 
 ### Create table
 
-Right-click `main` and choose **Create table…** (off on Read-only connections). Enter the name, tick `STRICT` or `WITHOUT ROWID` if wanted, and set columns and indexes as in edit mode. It starts with one `id INTEGER` primary key column. **Review & create…** (`Ctrl+S`) shows the `CREATE TABLE` and `CREATE INDEX` statements; confirming creates the table and opens its **Table info**. Closing the tab with changes asks first.
+Right-click `main` or an attached database and choose **Create table…** (off on Read-only connections); the table goes in that database. Enter the name, tick `STRICT` or `WITHOUT ROWID` if wanted, and set columns and indexes as in edit mode. It starts with one `id INTEGER` primary key column. **Review & create…** (`Ctrl+S`) shows the `CREATE TABLE` and `CREATE INDEX` statements; confirming creates the table and opens its **Table info**. Closing the tab with changes asks first.
 
 ## Database info and upkeep
 
