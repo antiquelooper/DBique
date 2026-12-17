@@ -5,7 +5,7 @@
 //! connections never record: their statements carry real data in their literals, and the
 //! file is plain text.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -28,9 +28,11 @@ const DIR: &str = "history";
 const PREFS_FILE: &str = "enabled.json";
 
 // ponytail: one lock for every connection's file; per-connection locks if recording ever contends.
-static LOCK: Mutex<()> = Mutex::new(());
+/// Also holds the lines of each file appended to since the app started, so an append need not
+/// read the file to know when to trim it.
+static LOCK: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
 
-fn lock() -> MutexGuard<'static, ()> {
+fn lock() -> MutexGuard<'static, BTreeMap<PathBuf, usize>> {
     LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -186,7 +188,7 @@ pub fn record(dir: &Path, conn: &Connection, entries: Vec<Entry>) -> Result<bool
 /// `TRIM_SLACK` past `MAX_ENTRIES`.
 fn append(dir: &Path, conn_id: &str, entries: Vec<Entry>) -> Result<bool> {
     let path = file(dir, conn_id)?;
-    let mut lines = String::new();
+    let (mut lines, mut added) = (String::new(), 0);
     for mut entry in entries {
         if entry.statement.trim().is_empty() || carries_secret(&entry.statement) {
             continue;
@@ -194,11 +196,12 @@ fn append(dir: &Path, conn_id: &str, entries: Vec<Entry>) -> Result<bool> {
         entry.tidy();
         lines.push_str(&serde_json::to_string(&entry).map_err(AppError::internal)?);
         lines.push('\n');
+        added += 1;
     }
     if lines.is_empty() {
         return Ok(false);
     }
-    let _guard = lock();
+    let mut counts = lock();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| io_err(parent, e))?;
     }
@@ -211,15 +214,20 @@ fn append(dir: &Path, conn_id: &str, entries: Vec<Entry>) -> Result<bool> {
         .and_then(|()| out.sync_data())
         .map_err(|e| io_err(&path, e))?;
     drop(out);
-    trim(&path)?;
+    let count = match counts.get(&path) {
+        Some(count) => count + added,
+        None => count_lines(&path)?,
+    };
+    let count = if count < MAX_ENTRIES + TRIM_SLACK {
+        count
+    } else {
+        trim(&path)?
+    };
+    counts.insert(path, count);
     Ok(true)
 }
 
-/// Rewrites the file with only its newest `MAX_ENTRIES` lines once it holds `MAX_ENTRIES +
-/// TRIM_SLACK`.
-// shortcut: counts lines by reading the whole file per append (up to ~20 MB at the cap with
-// 20 KB statements), without keeping it; keep the count in memory if that shows up.
-fn trim(path: &Path) -> Result<()> {
+fn count_lines(path: &Path) -> Result<usize> {
     let source = fs::File::open(path).map_err(|e| io_err(path, e))?;
     let mut reader = BufReader::new(source);
     let (mut line, mut count) = (Vec::new(), 0);
@@ -231,17 +239,24 @@ fn trim(path: &Path) -> Result<()> {
         line.clear();
         count += 1;
     }
-    if count < MAX_ENTRIES + TRIM_SLACK {
-        return Ok(());
-    }
+    Ok(count)
+}
+
+/// Rewrites the file with only its newest `MAX_ENTRIES` lines and returns how many it kept.
+fn trim(path: &Path) -> Result<usize> {
     let text = fs::read_to_string(path).map_err(|e| io_err(path, e))?;
+    let count = text.lines().count();
+    if count <= MAX_ENTRIES {
+        return Ok(count);
+    }
     let mut kept = text
         .lines()
         .skip(count - MAX_ENTRIES)
         .collect::<Vec<_>>()
         .join("\n");
     kept.push('\n');
-    write_atomic(path, kept.as_bytes())
+    write_atomic(path, kept.as_bytes())?;
+    Ok(MAX_ENTRIES)
 }
 
 /// The connection's history, newest first. A line a crash cut short is skipped.
@@ -263,7 +278,8 @@ pub fn list(dir: &Path, conn_id: &str) -> Result<Vec<Entry>> {
 /// Deletes the connection's recorded statements (not its on/off choice).
 pub fn clear(dir: &Path, conn_id: &str) -> Result<()> {
     let path = file(dir, conn_id)?;
-    let _guard = lock();
+    let mut counts = lock();
+    counts.remove(&path);
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
