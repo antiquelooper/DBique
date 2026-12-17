@@ -215,15 +215,21 @@ pub async fn scan(path: &Path) -> Result<RestoreScan> {
         if matches!(item, Item::Copy(_)) {
             statements.skip_copy().await?;
         }
-        match classify(item.text()) {
-            Effect::Created(name) => push(&mut scan.created, name),
-            Effect::Dropped(names) => names.into_iter().for_each(|n| push(&mut scan.dropped, n)),
-            Effect::Loaded(name) => push_once(&mut scan.loaded, &mut loaded, name),
-            Effect::Changed(names) => names
-                .into_iter()
-                .for_each(|n| push_once(&mut scan.changed, &mut changed, n)),
-            Effect::Outside(text) => push(&mut scan.outside, text),
-            Effect::Other => {}
+        let mut effects = vec![classify(item.text())];
+        while let Some(effect) = effects.pop() {
+            match effect {
+                Effect::Created(name) => push(&mut scan.created, name),
+                Effect::Dropped(names) => {
+                    names.into_iter().for_each(|n| push(&mut scan.dropped, n));
+                }
+                Effect::Loaded(name) => push_once(&mut scan.loaded, &mut loaded, name),
+                Effect::Changed(names) => names
+                    .into_iter()
+                    .for_each(|n| push_once(&mut scan.changed, &mut changed, n)),
+                Effect::Outside(text) => push(&mut scan.outside, text),
+                Effect::Many(more) => effects.extend(more.into_iter().rev()),
+                Effect::Other => {}
+            }
         }
     }
     Ok(scan)
@@ -540,6 +546,8 @@ enum Effect {
     Changed(Vec<String>),
     /// Not run: it reaches beyond the database restored into, or is a psql command.
     Outside(String),
+    /// The data-changing parts of a `WITH` statement.
+    Many(Vec<Effect>),
     Other,
 }
 
@@ -586,8 +594,8 @@ impl<'a> Head<'a> {
         hit
     }
 
-    /// Skips to just past the next of `words` outside parentheses, which it returns; `None`
-    /// leaves nothing to read.
+    /// Skips to just past the next of `words` outside parentheses, which it returns; `None` at
+    /// the end, or at the `)` that closes the parentheses reading started in (a `WITH` part).
     fn skip_to(&mut self, words: &[&'static str]) -> Option<&'static str> {
         let mut depth = 0usize;
         while let Some(t) = self.tokens.get(self.at) {
@@ -595,7 +603,7 @@ impl<'a> Head<'a> {
             let text = &self.sql[t.start..t.end];
             match t.kind {
                 PgTokenKind::Punct if text == "(" => depth += 1,
-                PgTokenKind::Punct if text == ")" => depth = depth.saturating_sub(1),
+                PgTokenKind::Punct if text == ")" => depth = depth.checked_sub(1)?,
                 PgTokenKind::Word if depth == 0 => {
                     if let Some(w) = words.iter().find(|w| text.eq_ignore_ascii_case(w)) {
                         return Some(*w);
@@ -654,6 +662,47 @@ impl<'a> Head<'a> {
             }
         }
         names
+    }
+
+    /// `USER MAPPING [IF [NOT] EXISTS] FOR …` is next, eaten: unlike `USER name`, a mapping
+    /// belongs to a foreign server of this database.
+    fn eat_user_mapping(&mut self) -> bool {
+        let word = |i: usize| {
+            self.tokens
+                .get(self.at + i)
+                .filter(|t| t.kind == PgTokenKind::Word)
+                .map(|t| self.sql[t.start..t.end].to_ascii_lowercase())
+        };
+        let hit = word(0).as_deref() == Some("user")
+            && word(1).as_deref() == Some("mapping")
+            && matches!(word(2).as_deref(), Some("for" | "if"));
+        self.at += if hit { 2 } else { 0 };
+        hit
+    }
+
+    /// The `INSERT`, `UPDATE` and `DELETE` of a `WITH` statement: those right after a `(` (a
+    /// part, `AS (DELETE …)`) or a `)` (the main statement after the last part).
+    fn data_changes(&mut self) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        for i in 1..self.tokens.len() {
+            let (before, t) = (&self.tokens[i - 1], &self.tokens[i]);
+            let after_paren = before.kind == PgTokenKind::Punct
+                && matches!(&self.sql[before.start..before.end], "(" | ")");
+            let verb = &self.sql[t.start..t.end];
+            if after_paren
+                && t.kind == PgTokenKind::Word
+                && ["insert", "update", "delete"]
+                    .iter()
+                    .any(|v| verb.eq_ignore_ascii_case(v))
+            {
+                self.at = i;
+                match dml(self) {
+                    Effect::Other => {}
+                    effect => effects.push(effect),
+                }
+            }
+        }
+        effects
     }
 
     /// `IF EXISTS` / `IF NOT EXISTS`.
@@ -728,10 +777,12 @@ const GRANT_KINDS: [&str; 14] = [
 ];
 
 /// Looks at the head of a statement (from the splitter, so comments are gone). Everything past
-/// the first few words is left unread, so a huge INSERT costs one word; only `DELETE`, `GRANT`
-/// and `REVOKE`, short and decided by a later word, are read whole.
-// shortcut: statements are named by their first word, so `WITH … DELETE`/`UPDATE` and DML inside
-// functions or `DO` blocks run unlisted; parse the WITH clause if such files turn up.
+/// the first few words is left unread, so a huge INSERT costs one word; only `DELETE`, `GRANT`,
+/// `REVOKE` and `WITH`, decided by a later word, are read whole.
+///
+/// What a `DO` block or a called procedure or function changes is not read: a `DO` block and a
+/// `CALL` are listed as changes without it, and a `SELECT f()` not at all (a dump's `setval`
+/// would fill the list).
 fn classify(statement: &[u8]) -> Effect {
     if statement.starts_with(b"\\") {
         return Effect::Outside(String::from_utf8_lossy(statement).into_owned());
@@ -739,7 +790,10 @@ fn classify(statement: &[u8]) -> Effect {
     let text = head_text(statement);
     let whole;
     let mut head = Head::new(&text);
-    if matches!(head.peek().as_deref(), Some("delete" | "grant" | "revoke")) {
+    if matches!(
+        head.peek().as_deref(),
+        Some("delete" | "grant" | "revoke" | "with")
+    ) {
         whole = String::from_utf8_lossy(statement);
         head = Head::new(&whole);
     }
@@ -752,6 +806,9 @@ fn classify(statement: &[u8]) -> Effect {
     match head.peek().as_deref() {
         Some("create") => {
             head.eat("create");
+            if head.eat_user_mapping() {
+                return Effect::Other;
+            }
             if head.eat("or") {
                 head.eat("replace");
             }
@@ -776,6 +833,14 @@ fn classify(statement: &[u8]) -> Effect {
         }
         Some("drop") => {
             head.eat("drop");
+            if head.eat_user_mapping() {
+                head.eat_if();
+                head.eat("for");
+                return Effect::Dropped(vec![format!(
+                    "DROP USER MAPPING FOR {}",
+                    head.name().unwrap_or_default()
+                )]);
+            }
             if let Some(kind) = head.eat_any(&SERVER_WIDE) {
                 head.eat_if();
                 return outside(&format!("DROP {}", kind.to_uppercase()), head.name());
@@ -795,6 +860,13 @@ fn classify(statement: &[u8]) -> Effect {
             head.eat("alter");
             if head.eat("system") {
                 return Effect::Outside("ALTER SYSTEM".into());
+            }
+            if head.eat_user_mapping() {
+                head.eat("for");
+                return Effect::Changed(vec![format!(
+                    "ALTER USER MAPPING FOR {}",
+                    head.name().unwrap_or_default()
+                )]);
             }
             if let Some(kind) = head.eat_any(&SERVER_WIDE) {
                 return outside(&format!("ALTER {}", kind.to_uppercase()), head.name());
@@ -826,25 +898,20 @@ fn classify(statement: &[u8]) -> Effect {
                     .collect(),
             )
         }
-        Some("delete") => {
-            head.eat("delete");
-            head.eat("from");
-            head.eat("only");
-            let Some(name) = head.name() else {
-                return Effect::Other;
-            };
-            let name = format!("DELETE FROM {name}");
-            if head.skip_to(&["where"]).is_some() {
-                Effect::Changed(vec![name])
-            } else {
-                Effect::Dropped(vec![name])
+        Some("delete" | "update" | "insert") => dml(&mut head),
+        Some("with") => {
+            let mut effects = head.data_changes();
+            match effects.len() {
+                0 => Effect::Other,
+                1 => effects.remove(0),
+                _ => Effect::Many(effects),
             }
         }
-        Some("update") => {
-            head.eat("update");
-            head.eat("only");
+        Some("do") => Effect::Changed(vec!["DO".into()]),
+        Some("call") => {
+            head.eat("call");
             head.name().map_or(Effect::Other, |name| {
-                Effect::Changed(vec![format!("UPDATE {name}")])
+                Effect::Changed(vec![format!("CALL {name}")])
             })
         }
         Some(verb @ ("grant" | "revoke")) => {
@@ -889,14 +956,42 @@ fn classify(statement: &[u8]) -> Effect {
                 Effect::Changed(object.iter().map(|o| format!("{verb} ON {o}")).collect())
             }
         }
+        Some("copy") if copies_stdin(statement) => {
+            head.eat("copy");
+            head.name().map_or(Effect::Other, Effect::Loaded)
+        }
+        _ => Effect::Other,
+    }
+}
+
+/// `INSERT INTO t`, `UPDATE t` or `DELETE FROM t [WHERE …]` at the head.
+fn dml(head: &mut Head<'_>) -> Effect {
+    match head.peek().as_deref() {
         Some("insert") => {
             head.eat("insert");
             head.eat("into");
             head.name().map_or(Effect::Other, Effect::Loaded)
         }
-        Some("copy") if copies_stdin(statement) => {
-            head.eat("copy");
-            head.name().map_or(Effect::Other, Effect::Loaded)
+        Some("update") => {
+            head.eat("update");
+            head.eat("only");
+            head.name().map_or(Effect::Other, |name| {
+                Effect::Changed(vec![format!("UPDATE {name}")])
+            })
+        }
+        Some("delete") => {
+            head.eat("delete");
+            head.eat("from");
+            head.eat("only");
+            let Some(name) = head.name() else {
+                return Effect::Other;
+            };
+            let name = format!("DELETE FROM {name}");
+            if head.skip_to(&["where"]).is_some() {
+                Effect::Changed(vec![name])
+            } else {
+                Effect::Dropped(vec![name])
+            }
         }
         _ => Effect::Other,
     }
@@ -1068,6 +1163,77 @@ mod tests {
         assert_eq!(
             effect("GRANT SELECT ON TABLE a, s.b TO app"),
             changed(&["GRANT ON TABLE a", "GRANT ON TABLE s.b"])
+        );
+    }
+
+    #[test]
+    fn the_data_changes_of_a_with_statement_are_listed() {
+        assert_eq!(
+            effect(
+                "WITH gone AS (DELETE FROM s.a WHERE id < 10 RETURNING *) \
+                 INSERT INTO s.archive SELECT * FROM gone"
+            ),
+            Effect::Many(vec![
+                changed(&["DELETE FROM s.a"]),
+                Effect::Loaded("s.archive".into()),
+            ])
+        );
+        // The DELETE of a part ends at its `)`: the WHERE after it belongs to the main statement.
+        assert_eq!(
+            effect(
+                "WITH x AS MATERIALIZED (DELETE FROM a RETURNING id) \
+                 UPDATE b SET n = 0 FROM x WHERE b.id = x.id"
+            ),
+            Effect::Many(vec![dropped(&["DELETE FROM a"]), changed(&["UPDATE b"])])
+        );
+        assert_eq!(
+            effect("WITH RECURSIVE r(n) AS (SELECT 1) DELETE FROM t WHERE n IN (SELECT n FROM r)"),
+            changed(&["DELETE FROM t"])
+        );
+        // An UPDATE that is not a statement: a locking clause, an upsert.
+        for sql in [
+            "WITH x AS (SELECT * FROM t FOR UPDATE) SELECT * FROM x",
+            "WITH x AS (SELECT 1) SELECT * FROM x",
+        ] {
+            assert_eq!(effect(sql), Effect::Other, "{sql}");
+        }
+        assert_eq!(
+            effect(
+                "WITH v(a) AS (VALUES (1)) INSERT INTO t SELECT a FROM v \
+                 ON CONFLICT (a) DO UPDATE SET a = 2"
+            ),
+            Effect::Loaded("t".into())
+        );
+    }
+
+    #[test]
+    fn do_blocks_and_procedure_calls_are_listed_without_what_they_change() {
+        assert_eq!(
+            effect("DO $$ BEGIN DELETE FROM t; END $$"),
+            changed(&["DO"])
+        );
+        assert_eq!(effect("CALL s.purge(30)"), changed(&["CALL s.purge"]));
+        assert_eq!(effect("SELECT pg_catalog.setval('s.q', 5)"), Effect::Other);
+    }
+
+    #[test]
+    fn user_mappings_belong_to_the_database() {
+        assert_eq!(
+            effect("CREATE USER MAPPING IF NOT EXISTS FOR app SERVER remote OPTIONS (user 'x')"),
+            Effect::Other
+        );
+        assert_eq!(
+            effect("ALTER USER MAPPING FOR \"App\" SERVER remote OPTIONS (SET user 'y')"),
+            changed(&["ALTER USER MAPPING FOR App"])
+        );
+        assert_eq!(
+            effect("DROP USER MAPPING IF EXISTS FOR CURRENT_USER SERVER remote"),
+            dropped(&["DROP USER MAPPING FOR CURRENT_USER"])
+        );
+        // A role called `mapping` is still a role.
+        assert_eq!(
+            effect("CREATE USER mapping"),
+            Effect::Outside("CREATE USER mapping".into())
         );
     }
 
