@@ -19,7 +19,7 @@ pnpm tauri dev
 
 ## Checks
 
-Run the checks for the side you touched before you commit. CI runs all of them on Windows, macOS and Linux except the integration tests, which need the test databases: its Rust tests are `cargo test --lib --test history` (the unit tests and the history tests that need no database).
+Run the checks for the side you touched before you commit. CI runs all of them on Windows, macOS and Linux except the integration tests, which need the test databases: its Rust tests are `cargo test --lib --test history --test 'sqlite_*'` (the unit tests, and the history and SQLite tests, which need no database server).
 
 | What                         | Command                                                                              |
 | ---------------------------- | ------------------------------------------------------------------------------------ |
