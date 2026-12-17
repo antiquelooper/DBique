@@ -72,7 +72,7 @@ The backend is Rust (`src-tauri/`), the frontend React + TypeScript (`src/`).
 - **The frontend does no I/O.** Databases, AI APIs, files and secrets are reached only through Rust commands.
 - **`invoke()` is called only in `src/lib/api.ts`**, and IPC types live in `src/lib/types.ts`. A change to a Rust type updates the TypeScript side in the same commit.
 - **Commands stay thin.** `commands.rs` validates input and calls into `store`, `db` or `ai`; logic does not live in the command functions.
-- **Database engines branch on an enum** (`Session::{MySql, Mongo, Redis}`), not trait objects. A new engine is a new variant.
+- **Database engines branch on an enum** (`Session::{MySql, Postgres, Mongo, Redis, Sqlite}`), not trait objects. A new engine is a new variant.
 - **Errors are `AppError` (`thiserror`).** No `unwrap()` or `expect()` outside tests and app startup. Error messages never contain secrets.
 - **Results are capped** (1,000 rows by default) and report `truncated` when the cap is hit. Nothing loads an unbounded result into memory.
 - **Redis key listings use `SCAN`**, never `KEYS`.
@@ -112,6 +112,10 @@ The backend is Rust (`src-tauri/`), the frontend React + TypeScript (`src/`).
 - [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`, with an optional scope (`feat(redis): …`).
 - Keep commits small. Every commit builds and passes the checks.
 - Never commit secrets, `.env` files or build output.
+- `main` changes only through pull requests, and CI's `check` on Windows, macOS and Linux must pass first.
+  - Branch: `<type>/<short-name>` (`fix/pg-dump-domain-check`). Pull request title in Conventional Commits form. One task per pull request.
+  - Pull requests are merged with a merge commit (no squash or rebase), so your commits land as they are.
+  - In the description (the template asks), say how you checked the change, especially what CI cannot run: integration tests against the test databases, and trying it in the app.
 
 ## Builds, CI and releases
 
