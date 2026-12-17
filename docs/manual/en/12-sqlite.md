@@ -38,7 +38,7 @@ The path is checked when DBique opens the file, not when you save. If there is n
 - Expanding the connection also expands `main`; its tables and views follow in name order. SQLite's internal tables (`sqlite_…`) are left out. Attached databases follow `main` under their schema names.
 - Hovering over the connection shows the file's full path where other connections show `host:port`. The connection chip in the editor card header shows the file's name; hover for the full path.
 - Double-clicking a table or view opens a query tab with `SELECT * FROM "table" LIMIT 100;` (`"schema"."table"` in an attached database) and runs it.
-- Right-click menus: `main` and each attached database have the database tools (see [Database info and upkeep](#database-info-and-upkeep)); tables and views have the table tools, export and import. Each tool works on that database. [Dump and restore](#dump-and-restore) is on `main` only.
+- Right-click menus: `main` and each attached database have the database tools (see [Database info and upkeep](#database-info-and-upkeep) and [Schema compare and sync](#schema-compare-and-sync)); tables and views have the table tools, export and import. Each tool works on that database. [Dump and restore](#dump-and-restore) is on `main` only.
 
 ## Running SQL
 
@@ -143,6 +143,18 @@ Right-click `main`. To dump an attached database, open its file as a connection 
 - Not run: the file's own `BEGIN`, `COMMIT`, `END`, `ROLLBACK` (the restore is one transaction already), `ATTACH` and `DETACH` (other files), and `VACUUM` (not possible in a transaction). A `PRAGMA foreign_keys` at the top runs before the transaction, so a `.dump` file loads even when its rows break foreign keys on the way.
 - Statements that write `sqlite_schema` directly through `PRAGMA writable_schema` (how sqlite3's `.dump` writes virtual tables) are blocked by defensive mode, so such a file does not restore.
 - Read-only connections turn it off. Production connections warn first, and a file that drops or empties something needs the connection name typed.
+
+## Schema compare and sync
+
+Right-click `main` or an attached database and choose **Compare with…**. Pick a database of another SQLite connection, or another database attached to the same connection, and a compare tab shows the two databases' `CREATE` statements side by side (the same screen as MySQL's). Tables show one column or constraint per line.
+
+- Compared: tables (column name, declared type, NOT NULL, default, primary key, `COLLATE`, generated, `UNIQUE`, `CHECK` and foreign keys, `STRICT`, `WITHOUT ROWID`), indexes (partial, expression, `DESC`), views, and triggers. Spacing, comments, and the case and quotes of names are not differences.
+- **Sync** lists the changes that make B (right) like A (left) as items. Items that delete data or objects (dropping a table, column, index, constraint, view, or trigger; a type change that can change values; a column that becomes generated) are red and start unticked. **Review & apply…** shows all the SQL it runs.
+- Adding a column at the end and dropping a column use SQLite's `ALTER TABLE`; any other table change rebuilds the table the way [Editing the table structure](#editing-the-table-structure) does, with A's definition for the ticked items and B's for the rest. B's rows, indexes, triggers, and `AUTOINCREMENT` counter stay. Changed views and triggers are dropped and created again from A.
+- Apply is one transaction on B: if anything fails, nothing changes. If B changed since the comparison, the apply is refused and you compare again. A sync after which a view no longer reads, or more rows lack their parent row, is refused too.
+- Applied to an attached database, every statement names that database, so `main` does not change.
+- A Read-only B cannot be synced; a Production B asks you to type its name, then confirm once more. **Open in query tab** and **Copy SQL** run nothing.
+- Not synced: row data and virtual tables. A table whose definition cannot be read on either side is left out on both, with a note.
 
 ## Result editing and the grid menu
 
