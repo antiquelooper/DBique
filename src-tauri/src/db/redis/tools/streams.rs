@@ -304,7 +304,8 @@ fn spawn(
 /// MONITOR on its own connection; stops itself at 5000 lines or 30 s. RESP2 keeps the feed
 /// plain strings.
 pub async fn start_monitor(conn: &Connection, password: Option<&str>) -> Result<StreamStart> {
-    let client = client(conn, password, ProtocolVersion::RESP2)?;
+    // The relay only has to outlive the connect: the connection it carries then runs on its own.
+    let (client, _relay) = client(conn, password, ProtocolVersion::RESP2).await?;
     let monitor = connecting(client.get_async_monitor()).await?;
     let (stream, shared) = register(&conn.id)?;
     let limits = Limits {
@@ -331,7 +332,8 @@ pub async fn start_subscribe(
             "Subscribe to at most {SUBSCRIBE_NAMES} channels and patterns at once"
         )));
     }
-    let client = client(conn, password, ProtocolVersion::RESP2)?;
+    // The relay only has to outlive the connect: the connection it carries then runs on its own.
+    let (client, _relay) = client(conn, password, ProtocolVersion::RESP2).await?;
     let mut pubsub = connecting(client.get_async_pubsub()).await?;
     for channel in channels {
         pubsub.subscribe(channel).await.map_err(setup_error)?;

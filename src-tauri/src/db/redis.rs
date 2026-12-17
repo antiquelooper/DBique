@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod mem;
+mod tls;
 pub mod tools;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -15,6 +16,7 @@ use redis::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
+use self::tls::Relay;
 use super::{
     CONNECT_TIMEOUT, ObjectKind, ObjectNode, QueryResult, ROW_LIMIT, bytes_value, float_value,
     int_value, tls_ca_pem,
@@ -40,11 +42,19 @@ const JSON_READ_CAP: usize = 64 << 20;
 
 pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<ConnectionManager> {
     // RESP3 so hashes come back as maps and can be shown as key/value rows.
-    let client = client(conn, password, ProtocolVersion::RESP3)?;
-    let config = ConnectionManagerConfig::new()
+    let (client, relay) = client(conn, password, ProtocolVersion::RESP3).await?;
+    let mut config = ConnectionManagerConfig::new()
         .set_number_of_retries(1)
         .set_connection_timeout(Some(CONNECT_TIMEOUT))
         .set_response_timeout(Some(RESPONSE_TIMEOUT));
+    if let Some(relay) = relay {
+        // The manager reconnects through the relay, so the relay must live as long as the
+        // manager, which is how long the manager keeps its push sender. Pushes stay ignored.
+        config = config.set_push_sender(move |_: redis::PushInfo| {
+            let _keep = &relay;
+            Ok::<(), ()>(())
+        });
+    }
     let manager = ConnectionManager::new_with_config(client, config)
         .await
         .map_err(AppError::connection)?;
@@ -61,22 +71,26 @@ pub(super) async fn ping(manager: &ConnectionManager) -> Result<()> {
         .map_err(AppError::connection)
 }
 
-/// A client for `conn`. Streaming tools (MONITOR, SUBSCRIBE) open their own dedicated
-/// connections from it instead of sharing the session's multiplexed one.
-pub fn client(
+/// A client for `conn`, and the relay its connections go through behind an SSH tunnel (see
+/// `Relay`), which must stay alive while the client connects. Streaming tools (MONITOR,
+/// SUBSCRIBE) open their own dedicated connections from it instead of sharing the session's
+/// multiplexed one.
+pub async fn client(
     conn: &Connection,
     password: Option<&str>,
     protocol: ProtocolVersion,
-) -> Result<redis::Client> {
-    let addr = if conn.tls {
-        ConnectionAddr::TcpTls {
+) -> Result<(redis::Client, Option<Relay>)> {
+    let relay = Relay::start(conn).await?;
+    let addr = match &relay {
+        // The relay does the TLS; the driver talks plain Redis to it.
+        Some(relay) => ConnectionAddr::Tcp("127.0.0.1".into(), relay.port),
+        None if conn.tls => ConnectionAddr::TcpTls {
             host: conn.host.clone(),
             port: conn.port,
             insecure: conn.tls_skip_verify,
             tls_params: None,
-        }
-    } else {
-        ConnectionAddr::Tcp(conn.host.clone(), conn.port)
+        },
+        None => ConnectionAddr::Tcp(conn.host.clone(), conn.port),
     };
     let mut settings = RedisConnectionInfo::default().set_protocol(protocol);
     if let Some(username) = &conn.username {
@@ -89,7 +103,12 @@ pub fn client(
         .into_connection_info()
         .map_err(AppError::connection)?
         .set_redis_settings(settings);
-    match tls_ca_pem(conn)? {
+    let ca = if relay.is_some() {
+        None
+    } else {
+        tls_ca_pem(conn)?
+    };
+    let client = match ca {
         // Replaces the OS roots: only this CA is trusted.
         Some(ca) => redis::Client::build_with_tls(
             info,
@@ -100,7 +119,8 @@ pub fn client(
         ),
         None => redis::Client::open(info),
     }
-    .map_err(AppError::connection)
+    .map_err(AppError::connection)?;
+    Ok((client, relay))
 }
 
 /// `[]` lists the databases with key counts; `[db]` lists that database's keys with their
