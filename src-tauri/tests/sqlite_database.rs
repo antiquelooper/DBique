@@ -285,3 +285,56 @@ async fn backup_works_on_a_read_only_connection_but_never_over_the_database() {
     assert!(err.to_string().contains("cannot replace"), "{err}");
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
+
+#[tokio::test]
+async fn backup_refuses_a_target_with_a_leftover_wal_or_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (file, db) = database(dir.path(), SHOP, false);
+
+    // Another program has the target open in WAL mode with rows not yet checkpointed: SQLite
+    // would replay its -wal over a fresh copy.
+    let target = dir.path().join("target.db");
+    let other = rusqlite::Connection::open(&target).unwrap();
+    other
+        .execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;
+             CREATE TABLE theirs (x); INSERT INTO theirs VALUES (1);",
+        )
+        .unwrap();
+    let mut wal = target.as_os_str().to_owned();
+    wal.push("-wal");
+    let wal = PathBuf::from(wal);
+    let (before, wal_before) = (
+        std::fs::read(&target).unwrap(),
+        std::fs::read(&wal).unwrap(),
+    );
+    assert!(!wal_before.is_empty());
+    let err = backup(&db, &target, &Job::default()).await.unwrap_err();
+    assert!(err.to_string().contains("not closed cleanly"), "{err}");
+    assert_eq!(std::fs::read(&target).unwrap(), before);
+    assert_eq!(std::fs::read(&wal).unwrap(), wal_before);
+    let mut shm = target.as_os_str().to_owned();
+    shm.push("-shm");
+    let shm = PathBuf::from(shm);
+    assert_eq!(
+        leftovers(dir.path(), &[&file, &target, &wal, &shm]),
+        Vec::<String>::new()
+    );
+    drop(other);
+
+    // A rollback journal a crash left, beside a file that does not exist yet.
+    let fresh = dir.path().join("fresh.db");
+    let journal = dir.path().join("fresh.db-journal");
+    std::fs::write(&journal, b"a journal").unwrap();
+    let err = backup(&db, &fresh, &Job::default()).await.unwrap_err();
+    assert!(err.to_string().contains("-journal"), "{err}");
+    assert!(!fresh.exists());
+    assert!(
+        leftovers(dir.path(), &[])
+            .iter()
+            .all(|p| !p.ends_with(".dbique-part")),
+        "{:?}",
+        leftovers(dir.path(), &[])
+    );
+    assert_eq!(std::fs::read(&journal).unwrap(), b"a journal");
+}

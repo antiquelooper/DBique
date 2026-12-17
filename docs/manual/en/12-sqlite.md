@@ -82,7 +82,7 @@ Right-click `main`.
 - **Integrity check**: `PRAGMA integrity_check`. With no problems the notice goes away; otherwise what SQLite found stays until you close it.
 - **Vacuum…**: rewrites the file without its free pages. Other programs cannot write to it meanwhile; a large file takes long and needs up to twice its size in free disk space. It can be cancelled.
 - **Optimize…**: `PRAGMA optimize`, which analyzes tables whose statistics are missing or old again for the query planner.
-- **Backup…**: pick where to save, and `VACUUM INTO` writes a consistent copy as of that moment, even while another program writes. The copy goes to a `.dbique-part` file and is renamed when complete, so a cancelled or failed backup leaves an existing file of that name as it was. It works on Read-only connections. The database file itself cannot be the target.
+- **Backup…**: pick where to save, and `VACUUM INTO` writes a consistent copy as of that moment, even while another program writes. The copy goes to a `.dbique-part` file and is renamed when complete, so a cancelled or failed backup leaves an existing file of that name as it was. It works on Read-only connections. The database file itself cannot be the target, nor a file with a `-wal` or `-journal` file beside it (another program has it open or it was not closed cleanly).
 
 Vacuum and Optimize are writes: Production connections warn first, and Read-only connections turn them off.
 

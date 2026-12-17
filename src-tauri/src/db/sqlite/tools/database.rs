@@ -149,6 +149,17 @@ pub async fn backup(db: &Db, path: &Path, job: &Job) -> Result<BackupReport> {
             "Choose another file: a backup cannot replace the database itself".into(),
         ));
     }
+    // SQLite would replay a leftover WAL or rollback journal over the fresh copy when it opens it.
+    for suffix in ["-wal", "-journal"] {
+        let mut side = path.as_os_str().to_owned();
+        side.push(suffix);
+        if Path::new(&side).exists() {
+            return Err(AppError::Invalid(format!(
+                "Choose another file: another program has {} open or it was not closed cleanly (a {suffix} file is beside it)",
+                path.display()
+            )));
+        }
+    }
     let tmp = part_path(path);
     let into = tmp
         .to_str()
