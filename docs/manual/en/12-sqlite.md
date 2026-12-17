@@ -38,7 +38,7 @@ The path is checked when DBique opens the file, not when you save. If there is n
 - Expanding the connection also expands `main`; its tables and views follow in name order. SQLite's internal tables (`sqlite_…`) are left out. Attached databases follow `main` under their schema names.
 - Hovering over the connection shows the file's full path where other connections show `host:port`. The connection chip in the editor card header shows the file's name; hover for the full path.
 - Double-clicking a table or view opens a query tab with `SELECT * FROM "table" LIMIT 100;` (`"schema"."table"` in an attached database) and runs it.
-- Right-click menus: `main` and each attached database have the database tools (see [Database info and upkeep](#database-info-and-upkeep)); tables and views have the table tools, export and import. Each tool works on that database.
+- Right-click menus: `main` and each attached database have the database tools (see [Database info and upkeep](#database-info-and-upkeep)); tables and views have the table tools, export and import. Each tool works on that database. [Dump and restore](#dump-and-restore) is on `main` only.
 
 ## Running SQL
 
@@ -113,7 +113,7 @@ Vacuum and Optimize are writes: Production connections warn first, and Read-only
 
 ## Dump and restore
 
-Right-click `main`.
+Right-click `main`. To dump an attached database, open its file as a connection of its own.
 
 - **Dump…**: pick the content (structure and data, structure only, data only) and the tables (all by default), then save a `.sql` file. Everything is read in one read transaction, so the file is one moment of the database even while another program writes. It works on Read-only connections.
 - The file has the shape of the sqlite3 shell's `.dump`: `PRAGMA foreign_keys=OFF;`, `BEGIN TRANSACTION;`, each table's `CREATE TABLE` and rows (`INSERT INTO "t" VALUES(…)`), the `AUTOINCREMENT` counters (`sqlite_sequence`), indexes, views, triggers, `COMMIT;`. BLOBs are `X'…'`, and reals read back as the same value. `sqlite3 new.db < dump.sql` loads it too.
@@ -121,6 +121,7 @@ Right-click `main`.
 - Not dumped: SQLite's internal tables (`sqlite_stat1` and the like), the tables a virtual table keeps its data in (creating the virtual table makes them), and the `rowid` of a table without an integer primary key.
 - **Restore…**: after you pick a `.sql` file, it is scanned without running and shows the statement count, what it creates, what it drops or empties (`DROP`, `DELETE` without `WHERE`), the tables it adds rows to, what it changes (`UPDATE`, `ALTER TABLE`, `DELETE` with `WHERE`, `PRAGMA`s that set something), and what is not run.
 - The whole file runs in one transaction. If a statement fails or you cancel, nothing changes; a failure names the statement's number and start.
+- The restore detaches the attached databases first, so the file's statements write to `main` only.
 - Not run: the file's own `BEGIN`, `COMMIT`, `END`, `ROLLBACK` (the restore is one transaction already), `ATTACH` and `DETACH` (other files), and `VACUUM` (not possible in a transaction). A `PRAGMA foreign_keys` at the top runs before the transaction, so a `.dump` file loads even when its rows break foreign keys on the way.
 - Statements that write `sqlite_schema` directly through `PRAGMA writable_schema` (how sqlite3's `.dump` writes virtual tables) are blocked by defensive mode, so such a file does not restore.
 - Read-only connections turn it off. Production connections warn first, and a file that drops or empties something needs the connection name typed.

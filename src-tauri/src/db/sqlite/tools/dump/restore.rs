@@ -154,8 +154,15 @@ pub async fn restore_with(db: &Db, path: &Path, job: &Job) -> Result<RestoreRepo
         elapsed_ms: 0,
     };
     let run = job.clone();
+    let attached: Vec<String> = db.schemas().skip(1).map(String::from).collect();
     let outcome = db
         .with(move |c| {
+            // The file's names are unqualified: one that `main` lacks must not resolve to a
+            // table of the same name in an attached file and write there.
+            for schema in &attached {
+                c.execute("DETACH DATABASE ?1", [schema])
+                    .map_err(query_error)?;
+            }
             run.on_sqlite(c);
             load(c, &mut statements, &run, &mut report).map(|()| report)
         })

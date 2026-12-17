@@ -1298,7 +1298,6 @@ export default function App() {
       {dialog?.type === "dump" && dialog.conn.kind === "sqlite" && (
         <SqliteDumpDialog
           conn={dialog.conn}
-          db={dialog.db}
           onClose={close}
           onDump={(options) => {
             const { conn } = dialog;

@@ -441,6 +441,7 @@ pub fn run() {
             commands::sqlite_database::sqlite_backup,
             // SQLite dump and restore
             commands::sqlite_dump::sqlite_dump,
+            commands::sqlite_dump::sqlite_dump_tables,
             commands::sqlite_dump::sqlite_restore_pick,
             commands::sqlite_dump::sqlite_restore_run,
             // SQLite transfer

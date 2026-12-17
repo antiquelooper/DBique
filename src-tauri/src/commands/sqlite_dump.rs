@@ -41,6 +41,12 @@ pub async fn sqlite_dump(
     dump::dump(&db, &path, &options, &job).await.map(Some)
 }
 
+/// The tables the Dump dialog offers: those a dump writes, so not a virtual table's own.
+#[tauri::command]
+pub async fn sqlite_dump_tables(state: State<'_, AppState>, id: String) -> Result<Vec<String>> {
+    dump::tables(&sqlite(&state, &id).await?).await
+}
+
 /// First step of a restore: the user picks a `.sql` file, which is scanned (nothing runs) so
 /// the frontend can say what it would do. `None` if they cancel the file dialog.
 #[tauri::command]

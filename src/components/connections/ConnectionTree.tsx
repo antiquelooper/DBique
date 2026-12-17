@@ -92,7 +92,10 @@ function objectMenu(
   }
   return joinGroups(
     [{ label: t("tabs.new"), onSelect: () => on.newQuery(conn, db) }],
-    conn.kind === "mysql" || conn.kind === "postgres" || conn.kind === "sqlite"
+    // A SQLite dump and restore are of `main`: a restore file's names are unqualified.
+    conn.kind === "mysql" ||
+      conn.kind === "postgres" ||
+      (conn.kind === "sqlite" && db === "main")
       ? [
           { label: t("tree.dump"), onSelect: () => on.dumpDatabase(conn, db) },
           {

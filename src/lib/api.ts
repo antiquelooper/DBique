@@ -789,6 +789,9 @@ export const api = {
       options,
       title: t("common.dialog.saveDump"),
     }),
+  /** The tables a dump writes, by name: a virtual table's own tables are left out. */
+  sqliteDumpTables: (id: string) =>
+    invoke<string[]>("sqlite_dump_tables", { id }),
   /** Opens a native file dialog and scans the chosen .sql file (nothing runs); null when the user cancels. The lists are PostgreSQL's. */
   sqliteRestorePick: () =>
     invoke<PgRestorePick | null>("sqlite_restore_pick", {

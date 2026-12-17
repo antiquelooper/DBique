@@ -10,8 +10,8 @@ use dbique_lib::db::mysql::dump::DumpContent;
 use dbique_lib::db::mysql::exec::Job;
 use dbique_lib::db::sqlite::Db;
 use dbique_lib::db::sqlite::tools::dump::restore::{restore_with, scan};
-use dbique_lib::db::sqlite::tools::dump::{DumpOptions, dump};
-use dbique_lib::store::{Connection, Kind};
+use dbique_lib::db::sqlite::tools::dump::{DumpOptions, dump, tables};
+use dbique_lib::store::{Attached, Connection, Kind};
 
 fn conn(file: &Path, read_only: bool) -> Connection {
     Connection {
@@ -357,6 +357,8 @@ async fn a_full_text_table_restores_without_its_shadow_tables() {
     .unwrap();
     assert_eq!((report.tables, report.rows), (1, 2));
     assert!(!std::fs::read_to_string(&file).unwrap().contains("docs_"));
+    // The dialog offers what the dump writes, not the tables behind the full-text one.
+    assert_eq!(tables(&db).await.unwrap(), ["docs"]);
     let (target, target_db) = empty(dir.path(), "copy.db");
     restore_with(&target_db, &file, &Job::default())
         .await
@@ -483,6 +485,52 @@ async fn a_failing_statement_leaves_the_database_as_it_was() {
         leftovers(dir.path(), &[&target, &file]),
         Vec::<String>::new()
     );
+}
+
+#[tokio::test]
+async fn an_attached_database_is_neither_dumped_nor_written_by_a_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("logs.db");
+    rusqlite::Connection::open(&logs)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE entries (id INTEGER PRIMARY KEY, line TEXT);
+             INSERT INTO entries VALUES (1, 'kept');",
+        )
+        .unwrap();
+    let target = dir.path().join("small.db");
+    database(&target, SMALL, false);
+    let mut with_logs = conn(&target, false);
+    with_logs.attached = vec![Attached {
+        file: logs.display().to_string(),
+        schema: "logs".into(),
+    }];
+    let db = Db::new(&with_logs).unwrap();
+    let logs_before = rows(&logs, None);
+
+    assert_eq!(tables(&db).await.unwrap(), ["tags"]);
+    let file = dir.path().join("small.sql");
+    let report = dump(
+        &db,
+        &file,
+        &options(DumpContent::Both, None),
+        &Job::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!((report.tables, report.rows), (1, 2));
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("entries"));
+
+    // `main` has no `entries`: the name must not reach the attached file's table.
+    let load = dir.path().join("load.sql");
+    std::fs::write(&load, "INSERT INTO entries VALUES (2, 'from the file');\n").unwrap();
+    let error = restore_with(&db, &load, &Job::default()).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Statement 1 failed: no such table: entries\n\
+         INSERT INTO entries VALUES (2, 'from the file')\nNothing was changed."
+    );
+    assert_eq!(rows(&logs, None), logs_before);
 }
 
 #[tokio::test]

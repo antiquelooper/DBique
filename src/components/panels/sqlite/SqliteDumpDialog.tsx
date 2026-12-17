@@ -13,12 +13,10 @@ import { ErrorBox, Modal } from "../../Modal";
 /** Options of a SQLite dump. Confirming hands them on; the save dialog follows. */
 export function SqliteDumpDialog({
   conn,
-  db,
   onClose,
   onDump,
 }: {
   conn: Connection;
-  db: string;
   onClose: () => void;
   onDump: (options: SqliteDumpOptions) => void;
 }) {
@@ -31,17 +29,14 @@ export function SqliteDumpDialog({
 
   useEffect(() => {
     let live = true;
-    // The sidebar's listing: tables and views of `main`, views marked.
-    api.listObjects(conn.id, [db], null).then(
-      (nodes) =>
-        live &&
-        setTables(nodes.filter((n) => n.meta !== "view").map((n) => n.name)),
+    api.sqliteDumpTables(conn.id).then(
+      (names) => live && setTables(names),
       (e) => live && setError(toAppError(e)),
     );
     return () => {
       live = false;
     };
-  }, [conn.id, db]);
+  }, [conn.id]);
 
   const blocked = !tables || (!allTables && picked.size === 0);
   const toggle = (name: string) =>

@@ -66,6 +66,20 @@ pub fn dump_file_name(db: &Db) -> Result<String> {
     Ok(crate::db::mysql::dump::dump_file_name(&stem))
 }
 
+/// The tables a dump of everything writes, by name: the dialog offers exactly these.
+pub async fn tables(db: &Db) -> Result<Vec<String>> {
+    db.with(|c| {
+        let mut names: Vec<String> = objects(c, None)?
+            .into_iter()
+            .filter(|o| o.kind == "table")
+            .map(|o| o.name)
+            .collect();
+        names.sort_by_cached_key(|n| n.to_ascii_lowercase());
+        Ok(names)
+    })
+    .await
+}
+
 /// Writes the database to `path` as `options` say. A failure, or cancelling `job`, leaves any
 /// earlier file at `path` untouched.
 pub async fn dump(db: &Db, path: &Path, options: &DumpOptions, job: &Job) -> Result<DumpReport> {
