@@ -1977,3 +1977,33 @@ export interface PgRestoreOptions {
   /** Record statements the server refuses and carry on, instead of stopping at the first. */
   continueOnErrors: boolean;
 }
+
+// --- SQLite database ---
+
+/** What `sqliteDatabaseInfo` reads from the file and its PRAGMAs. */
+export interface SqliteDatabaseInfo {
+  path: string;
+  /** The database file alone, without a `-wal` file beside it. */
+  fileBytes: number;
+  /** The SQLite library DBique opens the file with. */
+  sqliteVersion: string;
+  pageSize: number;
+  pageCount: number;
+  freelistCount: number;
+  journalMode: string;
+  encoding: string;
+  userVersion: number;
+  /** "none", "full" or "incremental". */
+  autoVacuum: string;
+  /** The user's objects; SQLite's own `sqlite_…` ones are not counted. */
+  tables: number;
+  views: number;
+  indexes: number;
+  triggers: number;
+}
+
+/** What `sqliteBackup` wrote. */
+export interface SqliteBackupReport {
+  path: string;
+  bytes: number;
+}

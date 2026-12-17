@@ -435,6 +435,12 @@ pub fn run() {
             commands::postgres_count_result,
             commands::sqlite_count_result,
             commands::pick_sqlite_file,
+            // SQLite database tools
+            commands::sqlite_database::sqlite_database_info,
+            commands::sqlite_database::sqlite_integrity_check,
+            commands::sqlite_database::sqlite_vacuum,
+            commands::sqlite_database::sqlite_optimize,
+            commands::sqlite_database::sqlite_backup,
             // PostgreSQL table tools
             commands::postgres_table::postgres_table_details,
             commands::postgres_table::postgres_generate,

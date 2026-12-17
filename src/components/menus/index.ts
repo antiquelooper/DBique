@@ -5,6 +5,7 @@ import { mongoMenus } from "./mongo";
 import { mysqlMenus } from "./mysql";
 import { postgresMenus } from "./postgres";
 import { redisMenus } from "./redis";
+import { sqliteMenus } from "./sqlite";
 
 /**
  * An engine's own right-click items. The tree and the grid add them to their common items
@@ -38,8 +39,7 @@ export interface EngineMenus {
 export const ENGINE_MENUS: Record<Kind, EngineMenus> = {
   mysql: mysqlMenus,
   postgres: postgresMenus,
-  // The common items (new query, open, copy name, refresh) are all a SQLite connection offers.
-  sqlite: {},
+  sqlite: sqliteMenus,
   mongodb: mongoMenus,
   redis: redisMenus,
 };

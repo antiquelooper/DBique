@@ -16,6 +16,7 @@ pub mod postgres_transfer;
 pub mod redis_cli;
 pub mod redis_mem;
 pub mod redis_tools;
+pub mod sqlite_database;
 pub mod update;
 
 use std::path::PathBuf;

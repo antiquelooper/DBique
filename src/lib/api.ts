@@ -113,6 +113,8 @@ import type {
   ServerInfo,
   SessionStatus,
   SlowlogPage,
+  SqliteBackupReport,
+  SqliteDatabaseInfo,
   SqlTemplate,
   SshTunnel,
   StreamPoll,
@@ -667,6 +669,26 @@ export const api = {
       database,
       token,
       options,
+    }),
+
+  // SQLite database
+  sqliteDatabaseInfo: (id: string) =>
+    invoke<SqliteDatabaseInfo>("sqlite_database_info", { id }),
+  /** `PRAGMA integrity_check`: ["ok"], or up to 100 problems. `cancelQuery(id, requestId)` stops it. */
+  sqliteIntegrityCheck: (id: string, requestId: string) =>
+    invoke<string[]>("sqlite_integrity_check", { id, requestId }),
+  /** Confirm with the user first. `cancelQuery(id, requestId)` stops it; the file stays as it was. */
+  sqliteVacuum: (id: string, requestId: string) =>
+    invoke<void>("sqlite_vacuum", { id, requestId }),
+  /** `PRAGMA optimize` over every table. Confirm with the user first. */
+  sqliteOptimize: (id: string, requestId: string) =>
+    invoke<void>("sqlite_optimize", { id, requestId }),
+  /** Opens a native save dialog and copies the database there by VACUUM INTO; null when the user cancels. An existing file is replaced only when the copy is complete. `cancelQuery(id, requestId)` stops it. */
+  sqliteBackup: (id: string, requestId: string) =>
+    invoke<SqliteBackupReport | null>("sqlite_backup", {
+      id,
+      requestId,
+      title: t("sqlitedb.backupDialog"),
     }),
 
   // MySQL tools

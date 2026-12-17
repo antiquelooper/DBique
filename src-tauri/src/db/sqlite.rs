@@ -5,6 +5,7 @@
 //! never past it).
 
 pub mod exec;
+pub mod tools;
 
 use std::collections::HashMap;
 use std::fmt::Write;
