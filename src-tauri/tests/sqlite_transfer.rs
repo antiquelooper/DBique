@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use dbique_lib::db::mysql::exec::Job;
 use dbique_lib::db::mysql::tools::transfer::{ExportFormat, ImportOptions};
+use dbique_lib::db::postgres::session::Setup;
 use dbique_lib::db::result_export::{ROW_CAP, ResultFormat};
 use dbique_lib::db::sqlite::tools::transfer::{
     export_query, export_table, import_csv, import_pick,
@@ -199,6 +200,7 @@ async fn exports_the_whole_result_of_a_read_and_refuses_a_write() {
         &path,
         ROW_CAP,
         &job,
+        &Setup::default(),
     )
     .await
     .unwrap();
@@ -217,6 +219,7 @@ async fn exports_the_whole_result_of_a_read_and_refuses_a_write() {
         &path,
         2,
         &job,
+        &Setup::default(),
     )
     .await
     .unwrap();
@@ -231,6 +234,7 @@ async fn exports_the_whole_result_of_a_read_and_refuses_a_write() {
         &xlsx,
         ROW_CAP,
         &job,
+        &Setup::default(),
     )
     .await
     .unwrap();
@@ -244,8 +248,16 @@ async fn exports_the_whole_result_of_a_read_and_refuses_a_write() {
         "PRAGMA user_version = 7",
     ] {
         let target = ctx.file("w.csv");
-        let Err(AppError::Invalid(message)) =
-            export_query(&ctx.db, write, ResultFormat::Csv, &target, ROW_CAP, &job).await
+        let Err(AppError::Invalid(message)) = export_query(
+            &ctx.db,
+            write,
+            ResultFormat::Csv,
+            &target,
+            ROW_CAP,
+            &job,
+            &Setup::default(),
+        )
+        .await
         else {
             panic!("{write} must not run again");
         };

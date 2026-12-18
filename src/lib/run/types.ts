@@ -12,10 +12,18 @@ export interface RunTarget {
   db: string | null;
   /** PostgreSQL: the tab's default schema, put first in `search_path` for the run. */
   schema?: string | null;
-  /** PostgreSQL: the id of the tab whose kept session the run uses. */
+  /** The id of the tab whose kept session the run uses. */
   keep?: string | null;
-  /** PostgreSQL: that tab used the session before (it is open, or holds a transaction), so finding it gone is a loss. */
+  /** That tab used the session before (it is open, or holds a transaction), so finding it gone is a loss. */
   resumed?: boolean;
+}
+
+/** What ends a tab's kept session: the connection a tab keeps when its Keep session toggle is on. */
+export interface SessionEnds {
+  /** Closes the connection the tab keeps, rolling back what it had open. */
+  end: (connId: string, tabId: string) => Promise<void>;
+  /** COMMIT (`true`) or ROLLBACK on it; whether a transaction is still open. */
+  finish: (connId: string, tabId: string, commit: boolean) => Promise<boolean>;
 }
 
 /**
@@ -68,4 +76,6 @@ export interface EngineRunner {
   cancel?: (connId: string, requestId: string) => Promise<unknown>;
   /** All rows a paged statement returns, for the result's Count. Absent: no Count button. */
   count?: (target: RunTarget, statement: string) => Promise<number>;
+  /** A tab can keep its session (`RunTarget.keep`). Absent: no Keep session toggle. */
+  session?: SessionEnds;
 }

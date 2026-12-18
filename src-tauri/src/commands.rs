@@ -18,6 +18,7 @@ pub mod redis_mem;
 pub mod redis_tools;
 pub mod sqlite_database;
 pub mod sqlite_edit;
+pub mod sqlite_session;
 pub mod sqlite_table;
 pub mod sqlite_transfer;
 pub mod update;
@@ -561,20 +562,22 @@ pub async fn postgres_count_result(
     .await
 }
 
-/// How many rows one SELECT, WITH or VALUES statement of a SQLite file returns in all.
+/// How many rows one SELECT, WITH or VALUES statement of a SQLite file returns in all. `setup`:
+/// the query tab's kept session, when it has one.
 #[tauri::command]
 pub async fn sqlite_count_result(
     state: State<'_, AppState>,
     id: String,
     query: String,
     database: Option<String>,
+    setup: Option<db::postgres::session::Setup>,
 ) -> Result<u64> {
     // Only `main` exists, which every statement already names by default.
     let _ = database;
     required(&query, "Query")?;
     let conn = state.connection(&id)?;
     let session = state.session(&conn).await?;
-    sqlite_exec::count_rows(session.sqlite()?, &query).await
+    sqlite_exec::count_rows_with(session.sqlite()?, &query, &setup.unwrap_or_default()).await
 }
 
 const SQLITE_FILES: (&str, &[&str]) = ("SQLite database", &["db", "sqlite", "sqlite3", "db3"]);
