@@ -565,6 +565,7 @@ mod tests {
         for insert in [
             "INSERT INTO t VALUES(1,'a')",
             "insert or replace into \"t\" (a) values (1)",
+            "INSERT INTO \"t\"(rowid,\"a\") VALUES(3,'x')",
             "REPLACE INTO t SELECT * FROM u",
             "WITH x(a) AS (SELECT 1) INSERT INTO t SELECT a FROM x",
         ] {

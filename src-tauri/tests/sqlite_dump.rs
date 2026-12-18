@@ -207,9 +207,9 @@ async fn a_dump_restores_into_an_empty_file_with_the_same_schema_rows_and_counte
     for line in [
         "INSERT INTO \"orders\" VALUES(1,1,0.1,NULL,X'');\n",
         "INSERT INTO \"orders\" VALUES(2,2,1e308,'a;b',X'00ff27');\n",
-        "INSERT INTO \"plain\" VALUES(-0.0,0.1);\n",
+        "INSERT INTO \"plain\"(rowid,\"a\",\"b\") VALUES(1,-0.0,0.1);\n",
         "INSERT INTO \"items\" VALUES(2,-9223372036854775808,-1e308,NULL,NULL,'text');\n",
-        "INSERT INTO \"odd \"\"name\"\"\" VALUES('s',1);\n",
+        "INSERT INTO \"odd \"\"name\"\"\"(rowid,\"select\",\"group\") VALUES(1,'s',1);\n",
         "DELETE FROM sqlite_sequence WHERE name = 'orders';\n\
          INSERT INTO sqlite_sequence VALUES('orders',4);\n",
     ] {
@@ -371,6 +371,74 @@ async fn a_full_text_table_restores_without_its_shadow_tables() {
         })
         .unwrap();
     assert_eq!(found, "a");
+}
+
+/// Where no column holds the rowid, the dump writes it, as `.dump --preserve-rowids` does: rows
+/// with gaps between them, a column that takes the name `rowid`, an `INTEGER PRIMARY KEY DESC`
+/// (not the rowid) and a full-text table come back with the same numbers.
+#[tokio::test]
+async fn rows_restore_with_their_rowids() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("ids.db");
+    let db = database(
+        &source,
+        "CREATE TABLE gaps (a TEXT);
+         INSERT INTO gaps (rowid, a) VALUES (3, 'x'), (10, 'y'), (42, 'z');
+         CREATE TABLE shadowed (rowid TEXT);
+         INSERT INTO shadowed (_rowid_, rowid) VALUES (7, 'r'), (99, 's');
+         CREATE TABLE descending (id INTEGER PRIMARY KEY DESC, a TEXT);
+         INSERT INTO descending (rowid, id, a) VALUES (50, 1, 'p'), (60, 2, 'q');
+         CREATE TABLE keyed (id INTEGER PRIMARY KEY, a TEXT);
+         INSERT INTO keyed VALUES (5, 'k');
+         CREATE VIRTUAL TABLE docs USING fts5(body);
+         INSERT INTO docs (rowid, body) VALUES (8, 'hello'), (21, 'world');",
+        false,
+    );
+    let file = dir.path().join("ids.sql");
+    dump(
+        &db,
+        &file,
+        &options(DumpContent::Both, None),
+        &Job::default(),
+    )
+    .await
+    .unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    // A table whose INTEGER PRIMARY KEY is the rowid keeps the `.dump` shape.
+    assert!(
+        text.contains("INSERT INTO \"keyed\" VALUES(5,'k');\n"),
+        "{text}"
+    );
+    let (target, target_db) = empty(dir.path(), "copy.db");
+    restore_with(&target_db, &file, &Job::default())
+        .await
+        .unwrap();
+    let ids = |file: &Path| -> Vec<String> {
+        let c = rusqlite::Connection::open(file).unwrap();
+        [
+            "SELECT rowid || ':' || a FROM gaps",
+            "SELECT _rowid_ || ':' || rowid FROM shadowed",
+            "SELECT rowid || ':' || id || ':' || a FROM descending",
+            "SELECT rowid || ':' || a FROM keyed",
+            "SELECT rowid || ':' || body FROM docs WHERE docs MATCH 'hello OR world'",
+        ]
+        .iter()
+        .flat_map(|sql| {
+            let mut stmt = c.prepare(&format!("{sql} ORDER BY 1")).unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        })
+        .collect()
+    };
+    assert_eq!(
+        ids(&target),
+        [
+            "10:y", "3:x", "42:z", "7:r", "99:s", "50:1:p", "60:2:q", "5:k", "21:world", "8:hello"
+        ]
+    );
+    assert_eq!(ids(&target), ids(&source));
 }
 
 /// A file as the sqlite3 shell's `.dump` writes it: rows that break foreign keys and a table
