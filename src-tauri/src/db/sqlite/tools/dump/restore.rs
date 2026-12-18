@@ -3,7 +3,11 @@
 //! so the user decides with that in front of them. Files from DBique's dump and from the sqlite3
 //! shell's `.dump` both load: their own `BEGIN TRANSACTION` and `COMMIT` are not run (the restore
 //! is one transaction already), and a `PRAGMA foreign_keys` they start with runs before the
-//! transaction begins, the only place it takes effect.
+//! transaction begins, the only place it takes effect. A file whose own transaction rolls back, or
+//! never commits, is not restored. The shell writes a virtual table as a row of `sqlite_schema`
+//! and its shadow tables' rows, which defensive mode forbids: the table is made with its
+//! `CREATE VIRTUAL TABLE` instead, and only the writes to the shadow tables it made run without
+//! defensive mode.
 
 use std::collections::{HashSet, VecDeque};
 use std::fs::File;
@@ -11,6 +15,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use super::splitter::{Splitter, is_word};
@@ -22,6 +27,7 @@ use crate::db::postgres::tools::dump::restore::{
     RestorePick, RestoreScan, preview, push, push_once,
 };
 use crate::db::protect;
+use crate::db::sqlite::tools::transfer::quote_name;
 use crate::db::sqlite::{Db, MAIN, query_error};
 use crate::error::{AppError, Result};
 use crate::store::Kind;
@@ -103,10 +109,17 @@ pub fn scan(path: &Path) -> Result<RestoreScan> {
     };
     // A table many statements load or change is listed once.
     let (mut loaded, mut changed) = (HashSet::new(), HashSet::new());
+    let mut transaction = FileTransaction::default();
     while let Some(statement) = statements.next()? {
         scan.statements += 1;
         match classify(&statement) {
-            Effect::Created(name) => push(&mut scan.created, name),
+            Effect::Transaction(verb) => {
+                transaction
+                    .see(verb, scan.statements)
+                    .map_err(AppError::Invalid)?;
+                push(&mut scan.outside, verb.to_string());
+            }
+            Effect::Created(name) | Effect::Virtual { name, .. } => push(&mut scan.created, name),
             Effect::Dropped(name) => push(&mut scan.dropped, name),
             Effect::Loaded(name) => push_once(&mut scan.loaded, &mut loaded, name),
             Effect::Changed(name) => push_once(&mut scan.changed, &mut changed, name),
@@ -114,7 +127,44 @@ pub fn scan(path: &Path) -> Result<RestoreScan> {
             Effect::ForeignKeys | Effect::Other => {}
         }
     }
+    transaction.end().map_err(AppError::Invalid)?;
     Ok(scan)
+}
+
+/// The file's own transaction. Its BEGIN, COMMIT and END are not run, the restore being one
+/// transaction already; but a ROLLBACK, or a BEGIN no COMMIT closes (a file cut short), says the
+/// file does not want what it loads.
+#[derive(Default)]
+struct FileTransaction {
+    begun: Option<u64>,
+}
+
+impl FileTransaction {
+    fn see(&mut self, verb: &str, number: u64) -> std::result::Result<(), String> {
+        match verb {
+            "BEGIN" => {
+                self.begun.get_or_insert(number);
+            }
+            "ROLLBACK" => {
+                return Err(format!(
+                    "Statement {number} is the file's own ROLLBACK, which undoes what the file \
+                     loads, so the file is not restored."
+                ));
+            }
+            _ => self.begun = None,
+        }
+        Ok(())
+    }
+
+    fn end(&self) -> std::result::Result<(), String> {
+        match self.begun {
+            Some(n) => Err(format!(
+                "The file's BEGIN (statement {n}) has no COMMIT: the file may be cut short, so it \
+                 is not restored."
+            )),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Files the user picked, by token.
@@ -180,10 +230,21 @@ fn load(
 ) -> Result<()> {
     // Rolled back when dropped, on every way out but the commit.
     let mut transaction: Option<Transaction<'_>> = None;
+    let mut file_transaction = FileTransaction::default();
+    let unchanged = |message: String| AppError::Query(format!("{message}\n{UNCHANGED}"));
+    // The shadow tables of the virtual tables this file made, in lower case.
+    let mut shadows = HashSet::new();
     while let Some(statement) = statements.next()? {
         job.check()?;
         report.statements += 1;
         let effect = classify(&statement);
+        if let Effect::Transaction(verb) = effect {
+            file_transaction
+                .see(verb, report.statements)
+                .map_err(unchanged)?;
+            report.skipped += 1;
+            continue;
+        }
         if matches!(effect, Effect::Outside(_)) {
             report.skipped += 1;
             continue;
@@ -196,16 +257,83 @@ fn load(
             );
         }
         let number = report.statements;
-        execute(c, statement).map_err(|message| {
-            AppError::Query(format!("Statement {number} failed: {message}\n{UNCHANGED}"))
-        })?;
+        match effect {
+            Effect::Virtual { sql, .. } => make_virtual(c, &sql, &mut shadows),
+            // The shell's `CREATE TABLE IF NOT EXISTS` of each shadow table, then its rows.
+            Effect::Loaded(name) if shadows.contains(&shadow_key(&name)) => {
+                undefended(c, |c| execute(c, statement))
+            }
+            Effect::Created(name)
+                if name
+                    .strip_prefix("TABLE ")
+                    .is_some_and(|t| shadows.contains(&shadow_key(t))) =>
+            {
+                undefended(c, |c| execute(c, statement))
+            }
+            _ => execute(c, statement),
+        }
+        .map_err(|message| unchanged(format!("Statement {number} failed: {message}")))?;
     }
+    file_transaction.end().map_err(unchanged)?;
     if let Some(transaction) = transaction {
         transaction
             .commit()
             .map_err(|e| AppError::Query(format!("{}\n{UNCHANGED}", query_error(e))))?;
     }
     Ok(())
+}
+
+/// Makes a virtual table the shell's dump wrote as a row of `sqlite_schema`, and empties the
+/// shadow tables that made: the file loads them as the source left them, and what creating the
+/// table put there would collide.
+fn make_virtual(
+    c: &Connection,
+    sql: &str,
+    shadows: &mut HashSet<String>,
+) -> std::result::Result<(), String> {
+    let before = shadow_tables(c)?;
+    execute(c, sql.as_bytes().to_vec())?;
+    for name in shadow_tables(c)?.difference(&before) {
+        undefended(c, |c| {
+            execute(
+                c,
+                format!("DELETE FROM main.{}", quote_name(name)).into_bytes(),
+            )
+        })?;
+        shadows.insert(shadow_key(name));
+    }
+    Ok(())
+}
+
+fn shadow_tables(c: &Connection) -> std::result::Result<HashSet<String>, String> {
+    c.prepare("SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'shadow'")
+        .and_then(|mut stmt| stmt.query_map([], |r| r.get(0))?.collect())
+        .map_err(|e| query_error(e).to_string())
+}
+
+/// A table name as `classify` gives it, compared the way SQLite does.
+fn shadow_key(name: &str) -> String {
+    let name = name.to_ascii_lowercase();
+    match name.strip_prefix("main.") {
+        Some(bare) => bare.to_string(),
+        None => name,
+    }
+}
+
+/// Runs `f` with defensive mode off, which alone lets SQL write a shadow table, and turns it back
+/// on before anything else runs.
+fn undefended(
+    c: &Connection,
+    f: impl FnOnce(&Connection) -> std::result::Result<(), String>,
+) -> std::result::Result<(), String> {
+    let set = |on| {
+        c.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, on)
+            .map_err(|e| query_error(e).to_string())
+    };
+    set(false)?;
+    let outcome = f(c);
+    set(true)?;
+    outcome
 }
 
 /// Runs one statement through all its rows. The failure is SQLite's error and the start of the
@@ -238,9 +366,17 @@ enum Effect {
     /// `UPDATE t`, `ALTER TABLE t`, `DELETE FROM t` (with a `WHERE`), `PRAGMA name` that sets
     /// something.
     Changed(String),
-    /// Not run: a transaction of the file's own (`BEGIN`, `COMMIT`, `END`, `ROLLBACK`), and
-    /// `ATTACH`, `DETACH` (other files) and `VACUUM` (no transaction).
+    /// Not run: `ATTACH`, `DETACH` (other files), `VACUUM` (no transaction) and
+    /// `PRAGMA writable_schema` (defensive mode forbids it).
     Outside(String),
+    /// The file's own `BEGIN`, `COMMIT`, `END` or `ROLLBACK`: see `FileTransaction`.
+    Transaction(&'static str),
+    /// The shell's `INSERT INTO sqlite_schema(…)VALUES('table',…,0,'CREATE VIRTUAL TABLE …')`:
+    /// `TABLE name`, and the `CREATE VIRTUAL TABLE` to run instead.
+    Virtual {
+        name: String,
+        sql: String,
+    },
     /// `PRAGMA foreign_keys`: runs as it comes, before the transaction when nothing came first.
     ForeignKeys,
     Other,
@@ -452,7 +588,17 @@ fn classify(statement: &[u8]) -> Effect {
         }),
         "insert" | "replace" | "update" | "delete" => {
             head.at -= 1;
-            dml(&mut head)
+            match dml(&mut head) {
+                Effect::Loaded(name)
+                    if matches!(
+                        shadow_key(&name).as_str(),
+                        "sqlite_schema" | "sqlite_master"
+                    ) =>
+                {
+                    virtual_table(statement).unwrap_or(Effect::Loaded(name))
+                }
+                effect => effect,
+            }
         }
         // SQLite's `WITH` parts only read; the statement after them is what writes.
         "with" => match head.find(&["insert", "replace", "update", "delete"]) {
@@ -464,6 +610,8 @@ fn classify(statement: &[u8]) -> Effect {
             let name = name.rsplit('.').next().unwrap_or_default();
             if name == "foreign_keys" {
                 Effect::ForeignKeys
+            } else if name == "writable_schema" {
+                Effect::Outside("PRAGMA writable_schema".into())
             } else if protect::is_write(Kind::Sqlite, &text) {
                 Effect::Changed(format!("PRAGMA {name}"))
             } else {
@@ -472,7 +620,11 @@ fn classify(statement: &[u8]) -> Effect {
         }
         // `ROLLBACK TO` a savepoint stays inside the restore's transaction.
         "rollback" if head.find(&["to"]).is_some() => Effect::Other,
-        "begin" | "commit" | "end" | "rollback" | "vacuum" => Effect::Outside(verb.to_uppercase()),
+        "begin" => Effect::Transaction("BEGIN"),
+        "commit" => Effect::Transaction("COMMIT"),
+        "end" => Effect::Transaction("END"),
+        "rollback" => Effect::Transaction("ROLLBACK"),
+        "vacuum" => Effect::Outside("VACUUM".into()),
         "attach" => Effect::Outside(match head.find(&["as"]) {
             Some(_) => {
                 head.at += 1;
@@ -486,6 +638,44 @@ fn classify(statement: &[u8]) -> Effect {
         }
         _ => Effect::Other,
     }
+}
+
+/// The table the shell's `.dump` writes as
+/// `INSERT INTO sqlite_schema(…)VALUES('table','t','t',0,'CREATE VIRTUAL TABLE t …')`, when the
+/// row is exactly that.
+fn virtual_table(statement: &[u8]) -> Option<Effect> {
+    let text = std::str::from_utf8(statement).ok()?;
+    let mut head = Head::new(text);
+    head.find(&["values"])?;
+    let unquote = |t: &str| t[1..t.len() - 1].replace("''", "'");
+    let [
+        (Token::Punct, "("),
+        (Token::Text, kind),
+        (Token::Punct, ","),
+        (Token::Text, name),
+        (Token::Punct, ","),
+        (Token::Text, table),
+        (Token::Punct, ","),
+        (Token::Word, "0"),
+        (Token::Punct, ","),
+        (Token::Text, sql),
+        (Token::Punct, ")"),
+    ] = head.tokens[head.at + 1..]
+    else {
+        return None;
+    };
+    let (name, sql) = (unquote(name), unquote(sql));
+    let mut create = Head::new(&sql);
+    let is_virtual = create.eat("create") && create.eat("virtual") && create.eat("table");
+    let created = Effect::Created(format!("TABLE {name}"));
+    (unquote(kind) == "table"
+        && unquote(table) == name
+        && is_virtual
+        && classify(sql.as_bytes()) == created)
+        .then(|| Effect::Virtual {
+            name: format!("TABLE {name}"),
+            sql,
+        })
 }
 
 /// `INSERT INTO t`, `REPLACE INTO t`, `UPDATE t` or `DELETE FROM t [WHERE …]` at the head.
@@ -604,19 +794,45 @@ mod tests {
             of("PRAGMA main.user_version = 3"),
             Effect::Changed("PRAGMA user_version".into())
         );
+    }
+
+    #[test]
+    fn the_shells_virtual_table_row_becomes_its_create() {
         assert_eq!(
-            of("PRAGMA writable_schema=ON"),
-            Effect::Changed("PRAGMA writable_schema".into())
+            of(
+                "INSERT INTO sqlite_schema(type,name,tbl_name,rootpage,sql)VALUES('table','do''cs',\
+                 'do''cs',0,'CREATE VIRTUAL TABLE \"do''cs\" USING fts5(body)')"
+            ),
+            Effect::Virtual {
+                name: "TABLE do'cs".into(),
+                sql: "CREATE VIRTUAL TABLE \"do'cs\" USING fts5(body)".into(),
+            }
         );
+        // Not a virtual table, a page of its own, another name, or more than the row.
+        for values in [
+            "'table','t','t',0,'CREATE TABLE t(a)'",
+            "'table','t','t',2,'CREATE VIRTUAL TABLE t USING fts5(a)'",
+            "'table','t','t',0,'CREATE VIRTUAL TABLE u USING fts5(a)'",
+            "'table','t','t',0,'CREATE VIRTUAL TABLE t USING fts5(a)',1",
+        ] {
+            let sql = format!("INSERT INTO sqlite_master VALUES({values})");
+            assert_eq!(of(&sql), Effect::Loaded("sqlite_master".into()), "{sql}");
+        }
     }
 
     #[test]
     fn the_files_own_transaction_and_what_reaches_beyond_it_do_not_run() {
-        for (sql, listed) in [
+        for (sql, verb) in [
             ("BEGIN TRANSACTION", "BEGIN"),
+            ("begin immediate", "BEGIN"),
             ("COMMIT", "COMMIT"),
             ("END TRANSACTION", "END"),
             ("ROLLBACK", "ROLLBACK"),
+        ] {
+            assert_eq!(of(sql), Effect::Transaction(verb), "{sql}");
+        }
+        for (sql, listed) in [
+            ("PRAGMA writable_schema=ON", "PRAGMA writable_schema"),
             ("VACUUM", "VACUUM"),
             ("VACUUM INTO 'copy.db'", "VACUUM"),
             ("ATTACH DATABASE 'other.db' AS aux", "ATTACH aux"),

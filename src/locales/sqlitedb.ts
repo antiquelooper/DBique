@@ -21,7 +21,7 @@ export const en = {
   "sqlitedb.dumpDataOnlyHint":
     "No CREATE, indexes, views or triggers. Load it into tables that exist; their triggers run.",
   "sqlitedb.restoreOutside":
-    "Not run: the file's BEGIN/COMMIT, ATTACH, DETACH, VACUUM",
+    "Not run: the file's BEGIN/COMMIT, ATTACH, DETACH, VACUUM, PRAGMA writable_schema",
   "sqlitedb.restoreHint":
     "One transaction: if a statement fails or you cancel, nothing changes.",
   "sqlitedb.nothingChanged": "Nothing was changed.",
@@ -77,7 +77,7 @@ export const ko: Record<keyof typeof en, string> = {
   "sqlitedb.dumpDataOnlyHint":
     "CREATE, 인덱스, 뷰, 트리거는 없습니다. 이미 있는 테이블에 불러오세요. 그 테이블의 트리거는 실행됩니다.",
   "sqlitedb.restoreOutside":
-    "실행하지 않음: 파일의 BEGIN/COMMIT, ATTACH, DETACH, VACUUM",
+    "실행하지 않음: 파일의 BEGIN/COMMIT, ATTACH, DETACH, VACUUM, PRAGMA writable_schema",
   "sqlitedb.restoreHint":
     "한 트랜잭션입니다. 문장이 실패하거나 취소하면 아무것도 바뀌지 않습니다.",
   "sqlitedb.nothingChanged": "아무것도 바뀌지 않았습니다.",
