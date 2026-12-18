@@ -7,7 +7,6 @@ pub mod restore;
 mod splitter;
 
 use std::collections::HashSet;
-use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufWriter, Write as _};
 use std::path::Path;
@@ -214,22 +213,32 @@ fn statement(w: &mut BufWriter<File>, sql: &str) -> Result<()> {
 
 /// The rows of `table` as `INSERT INTO "t" VALUES(…)`, one each, as `.dump` writes them.
 /// Generated columns are left out: SQLite computes them, and a `VALUES` without a column list
-/// has none of them.
+/// has none of them. A table whose rowid no column holds gets it first, as
+/// `.dump --preserve-rowids` writes it (`INSERT INTO "t"(rowid,"a") VALUES(…)`): a restore would
+/// number the rows again, and full-text indexes and programs may point at the old numbers.
 fn write_rows(c: &Connection, table: &str, w: &mut BufWriter<File>) -> Result<u64> {
-    let columns: Vec<String> = writable_columns(c, MAIN, table)?
+    let mut columns: Vec<String> = writable_columns(c, MAIN, table)?
         .iter()
         .map(|c| quote_name(&c.name))
         .collect();
+    let rowid = hidden_rowid(c, table)?;
+    if let Some(alias) = rowid {
+        columns.insert(0, alias.to_string());
+    }
     let name = quote_name(table);
     let mut stmt = c
         .prepare(&format!("SELECT {} FROM main.{name}", columns.join(", ")))
         .map_err(query_error)?;
+    let head = match rowid {
+        Some(_) => format!("INSERT INTO {name}({}) VALUES(", columns.join(",")),
+        None => format!("INSERT INTO {name} VALUES("),
+    };
     let mut rows = stmt.raw_query();
     let mut line = String::new();
     let mut count = 0;
     while let Some(row) = rows.next().map_err(query_error)? {
         line.clear();
-        let _ = write!(line, "INSERT INTO {name} VALUES(");
+        line.push_str(&head);
         for i in 0..columns.len() {
             if i > 0 {
                 line.push(',');
@@ -241,6 +250,49 @@ fn write_rows(c: &Connection, table: &str, w: &mut BufWriter<File>) -> Result<u6
         count += 1;
     }
     Ok(count)
+}
+
+/// The name to read and write `table`'s rowid under when no column holds it: `None` for a
+/// WITHOUT ROWID table, a table whose `INTEGER PRIMARY KEY` is the rowid, and one whose columns
+/// take all of `rowid`, `_rowid_` and `oid`.
+fn hidden_rowid(c: &Connection, table: &str) -> Result<Option<&'static str>> {
+    let without_rowid: bool = c
+        .query_row(
+            "SELECT wr FROM pragma_table_list WHERE schema = 'main' AND name = ?1",
+            [table],
+            |r| r.get(0),
+        )
+        .map_err(query_error)?;
+    if without_rowid {
+        return Ok(None);
+    }
+    let columns: Vec<(String, String, i64)> = c
+        .prepare("SELECT name, type, pk FROM pragma_table_xinfo(?1, 'main')")
+        .and_then(|mut stmt| {
+            stmt.query_map([table], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect()
+        })
+        .map_err(query_error)?;
+    // One INTEGER key column is the rowid, unless it is `INTEGER PRIMARY KEY DESC`, which SQLite
+    // keeps in an index of its own (the `sqlite3` shell tells them apart the same way).
+    let keys: Vec<&(String, String, i64)> = columns.iter().filter(|c| c.2 > 0).collect();
+    if let [(_, kind, _)] = keys[..]
+        && kind.eq_ignore_ascii_case("integer")
+    {
+        let key_index: bool = c
+            .query_row(
+                "SELECT count(*) > 0 FROM pragma_index_list(?1, 'main') WHERE origin = 'pk'",
+                [table],
+                |r| r.get(0),
+            )
+            .map_err(query_error)?;
+        if !key_index {
+            return Ok(None);
+        }
+    }
+    Ok(["rowid", "_rowid_", "oid"]
+        .into_iter()
+        .find(|alias| !columns.iter().any(|c| c.0.eq_ignore_ascii_case(alias))))
 }
 
 /// The `AUTOINCREMENT` counters of the dumped tables. The rows alone would set each to the
