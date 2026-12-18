@@ -470,6 +470,126 @@ END;
 COMMIT;
 "#;
 
+/// `.dump` of the sqlite3 shell 3.55 for a full-text table: the table as a row of `sqlite_schema`
+/// under `PRAGMA writable_schema`, then its shadow tables and their rows.
+const SHELL_VIRTUAL: &str = r#"/* WARNING: Script requires that SQLITE_DBCONFIG_DEFENSIVE be disabled */
+PRAGMA foreign_keys=OFF;
+BEGIN TRANSACTION;
+CREATE TABLE plain(a);
+INSERT INTO plain VALUES(1);
+PRAGMA writable_schema=ON;
+INSERT INTO sqlite_schema(type,name,tbl_name,rootpage,sql)VALUES('table','docs','docs',0,'CREATE VIRTUAL TABLE docs USING fts5(body)');
+CREATE TABLE IF NOT EXISTS 'docs_data'(id INTEGER PRIMARY KEY, block BLOB);
+INSERT INTO docs_data VALUES(1,x'0203');
+INSERT INTO docs_data VALUES(10,x'000000000101010001010101');
+INSERT INTO docs_data VALUES(137438953473,x'00000022063068656c6c6f08020201056f746865721502020105776f726c64080203040a0a');
+CREATE TABLE IF NOT EXISTS 'docs_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID;
+INSERT INTO docs_idx VALUES(1,x'',2);
+CREATE TABLE IF NOT EXISTS 'docs_content'(id INTEGER PRIMARY KEY, c0);
+INSERT INTO docs_content VALUES(8,'hello world');
+INSERT INTO docs_content VALUES(21,'other');
+CREATE TABLE IF NOT EXISTS 'docs_docsize'(id INTEGER PRIMARY KEY, sz BLOB);
+INSERT INTO docs_docsize VALUES(8,x'02');
+INSERT INTO docs_docsize VALUES(21,x'01');
+CREATE TABLE IF NOT EXISTS 'docs_config'(k PRIMARY KEY, v) WITHOUT ROWID;
+INSERT INTO docs_config VALUES('version',4);
+PRAGMA writable_schema=OFF;
+COMMIT;
+"#;
+
+#[tokio::test]
+async fn a_shell_dump_with_a_full_text_table_restores() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("shell.sql");
+    std::fs::write(&file, SHELL_VIRTUAL).unwrap();
+    let found = scan(&file).unwrap();
+    assert_eq!(
+        found.outside.names,
+        [
+            "BEGIN",
+            "PRAGMA writable_schema",
+            "PRAGMA writable_schema",
+            "COMMIT"
+        ]
+    );
+    assert!(
+        found.created.names.contains(&"TABLE docs".to_string()),
+        "{:?}",
+        found.created
+    );
+
+    // Into a file that already has a full-text table of its own, which stays as it was.
+    let (target, db) = empty(dir.path(), "copy.db");
+    rusqlite::Connection::open(&target)
+        .unwrap()
+        .execute_batch(
+            "CREATE VIRTUAL TABLE mine USING fts5(x); INSERT INTO mine VALUES ('kept words');",
+        )
+        .unwrap();
+    let report = restore_with(&db, &file, &Job::default()).await.unwrap();
+    assert_eq!((report.skipped, report.failed), (4, 0));
+    let c = rusqlite::Connection::open(&target).unwrap();
+    let hits = |sql: &str| -> Vec<String> {
+        c.prepare(sql)
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    assert_eq!(
+        hits(
+            "SELECT rowid || ':' || body FROM docs WHERE docs MATCH 'hello OR other' ORDER BY rowid"
+        ),
+        ["8:hello world", "21:other"]
+    );
+    assert_eq!(
+        hits("SELECT x FROM mine WHERE mine MATCH 'kept'"),
+        ["kept words"]
+    );
+    c.execute_batch(
+        "INSERT INTO docs(docs) VALUES ('integrity-check');
+         INSERT INTO mine(mine) VALUES ('integrity-check');",
+    )
+    .unwrap();
+    assert_eq!(hits("SELECT CAST(a AS TEXT) FROM plain"), ["1"]);
+    assert_eq!(hits("PRAGMA integrity_check"), ["ok"],);
+}
+
+/// A file that rolls its own transaction back, or never commits it, does not want what it
+/// loads: the scan says so, and a restore changes nothing.
+#[tokio::test]
+async fn a_file_that_rolls_back_or_never_commits_is_not_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, sql, why) in [
+        (
+            "rollback.sql",
+            "BEGIN;\nCREATE TABLE t(a);\nINSERT INTO t VALUES(1);\nROLLBACK; -- due to errors\n",
+            "Statement 4 is the file's own ROLLBACK",
+        ),
+        (
+            "cut.sql",
+            "BEGIN TRANSACTION;\nCREATE TABLE t(a);\nINSERT INTO t VALUES(1);\n",
+            "The file's BEGIN (statement 1) has no COMMIT",
+        ),
+    ] {
+        let file = dir.path().join(name);
+        std::fs::write(&file, sql).unwrap();
+        let error = scan(&file).unwrap_err().to_string();
+        assert!(error.contains(why), "{error}");
+        let (target, db) = empty(dir.path(), &format!("{name}.db"));
+        let error = restore_with(&db, &file, &Job::default())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(why) && error.contains("Nothing was changed."),
+            "{error}"
+        );
+        assert_eq!(schema(&target), Vec::<String>::new());
+    }
+}
+
 #[tokio::test]
 async fn a_file_in_the_sqlite3_shell_dump_shape_restores() {
     let dir = tempfile::tempdir().unwrap();

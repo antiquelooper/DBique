@@ -122,8 +122,9 @@ Right-click `main`. To dump an attached database, open its file as a connection 
 - **Restore…**: after you pick a `.sql` file, it is scanned without running and shows the statement count, what it creates, what it drops or empties (`DROP`, `DELETE` without `WHERE`), the tables it adds rows to, what it changes (`UPDATE`, `ALTER TABLE`, `DELETE` with `WHERE`, `PRAGMA`s that set something), and what is not run.
 - The whole file runs in one transaction. If a statement fails or you cancel, nothing changes; a failure names the statement's number and start.
 - The restore detaches the attached databases first, so the file's statements write to `main` only.
-- Not run: the file's own `BEGIN`, `COMMIT`, `END`, `ROLLBACK` (the restore is one transaction already), `ATTACH` and `DETACH` (other files), and `VACUUM` (not possible in a transaction). A `PRAGMA foreign_keys` at the top runs before the transaction, so a `.dump` file loads even when its rows break foreign keys on the way.
-- Statements that write `sqlite_schema` directly through `PRAGMA writable_schema` (how sqlite3's `.dump` writes virtual tables) are blocked by defensive mode, so such a file does not restore.
+- Not run: the file's own `BEGIN`, `COMMIT`, `END` (the restore is one transaction already), `ATTACH` and `DETACH` (other files), `VACUUM` (not possible in a transaction) and `PRAGMA writable_schema`. A `PRAGMA foreign_keys` at the top runs before the transaction, so a `.dump` file loads even when its rows break foreign keys on the way.
+- A file with a `ROLLBACK`, or a `BEGIN` with no `COMMIT` after it (a file cut short), is reported when you choose it and not restored.
+- The line sqlite3's `.dump` writes a virtual table (FTS5 and the like) with, straight into `sqlite_schema`, runs as that `CREATE VIRTUAL TABLE`; the rows of the table's internal tables that follow load as they are.
 - Read-only connections turn it off. Production connections warn first, and a file that drops or empties something needs the connection name typed.
 
 ## Result editing and the grid menu

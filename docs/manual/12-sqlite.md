@@ -122,8 +122,9 @@ Vacuum과 최적화는 쓰기라서 운영 커넥션에서는 경고가 붙고, 
 - **복원…**: `.sql` 파일을 고르면 실행하지 않고 먼저 훑어 문장 수, 만드는 것, 지우거나 비우는 것(`DROP`, `WHERE` 없는 `DELETE`), 행을 넣는 테이블, 바꾸는 것(`UPDATE`, `ALTER TABLE`, `WHERE` 있는 `DELETE`, 값을 바꾸는 `PRAGMA`), 실행하지 않는 것을 보여 줍니다.
 - 파일 전체를 한 트랜잭션으로 실행합니다. 문장이 실패하거나 취소하면 아무것도 바뀌지 않고, 실패하면 그 문장의 번호와 앞부분이 나옵니다.
 - 복원하는 동안에는 붙인 데이터베이스를 떼므로, 파일의 문장은 `main`에만 씁니다.
-- 실행하지 않는 것: 파일 자신의 `BEGIN`, `COMMIT`, `END`, `ROLLBACK`(복원이 이미 한 트랜잭션), 다른 파일을 건드리는 `ATTACH`, `DETACH`, 트랜잭션 안에서 못 하는 `VACUUM`. 맨 앞의 `PRAGMA foreign_keys`는 트랜잭션 전에 실행하므로, `.dump` 파일은 외래 키를 어기는 순서여도 불러옵니다.
-- `PRAGMA writable_schema`로 `sqlite_schema`에 직접 쓰는 문장(sqlite3 `.dump`가 가상 테이블을 쓰는 방식)은 방어 모드가 막으므로 그런 파일은 복원되지 않습니다.
+- 실행하지 않는 것: 파일 자신의 `BEGIN`, `COMMIT`, `END`(복원이 이미 한 트랜잭션), 다른 파일을 건드리는 `ATTACH`, `DETACH`, 트랜잭션 안에서 못 하는 `VACUUM`, `PRAGMA writable_schema`. 맨 앞의 `PRAGMA foreign_keys`는 트랜잭션 전에 실행하므로, `.dump` 파일은 외래 키를 어기는 순서여도 불러옵니다.
+- 파일에 `ROLLBACK`이 있거나 `BEGIN` 뒤에 `COMMIT`이 없으면(중간에 끊긴 파일) 고를 때 알리고 복원하지 않습니다.
+- sqlite3 `.dump`가 가상 테이블(FTS5 등)을 `sqlite_schema`에 직접 쓰는 줄은 그 `CREATE VIRTUAL TABLE`로 바꿔 실행하고, 이어지는 그 테이블의 내부 테이블 행도 그대로 넣습니다.
 - 읽기 전용 커넥션에서는 꺼집니다. 운영 커넥션에서는 경고가 붙고, 지우거나 비우는 것이 있으면 커넥션 이름을 입력해야 합니다.
 
 ## 결과 편집과 결과 표 메뉴
