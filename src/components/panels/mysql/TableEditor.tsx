@@ -64,12 +64,28 @@ const INDEX_KINDS: [MysqlIndexKind, string][] = [
   ["fulltext", "FULLTEXT"],
 ];
 
+/** Common SQLite declared types; any other is typed in. */
+const SQLITE_TYPES = [
+  "INTEGER",
+  "TEXT",
+  "REAL",
+  "BLOB",
+  "NUMERIC",
+  "ANY",
+  "BOOLEAN",
+  "DATE",
+  "DATETIME",
+  "VARCHAR(255)",
+];
+
 /** The Default cell: what kind of default, and its text for a value or an expression. */
 function DefaultCell({
   column: c,
+  sqlite,
   update,
 }: {
   column: EditColumn;
+  sqlite: boolean;
   update: Update;
 }) {
   const d = c.def.default;
@@ -115,7 +131,9 @@ function DefaultCell({
           )}
           placeholder={
             d.kind === "expr"
-              ? "CURRENT_TIMESTAMP, UUID(), (1+1)"
+              ? sqlite
+                ? "CURRENT_TIMESTAMP, 0, (random())"
+                : "CURRENT_TIMESTAMP, UUID(), (1+1)"
               : t("panels.edit.empty")
           }
           value={d.value}
@@ -209,12 +227,15 @@ function ColumnRow({
   index,
   count,
   initial,
+  types,
   update,
 }: {
   column: EditColumn;
   index: number;
   count: number;
   initial: Map<number, EditColumn>;
+  /** SQLite: the id of the declared-type list; its type is free text and it has no Extra or Comment. */
+  types: string | null;
   update: Update;
 }) {
   const t = useT();
@@ -281,72 +302,100 @@ function ColumnRow({
         />
       </td>
       <td>
-        <div className="my-type">
-          <select
-            className="my-in mono"
-            aria-label={t("panels.edit.typeOf", { name: label })}
-            value={type.name}
-            disabled={off || generated}
-            onChange={(e) => {
-              const name = e.target.value;
-              // A type that cannot take an option drops it, or the statement would fail.
-              update((s) =>
-                setColumn(s, c.uid, {
-                  columnType: pickType(name),
-                  autoIncrement: c.def.autoIncrement && INTEGER.test(name),
-                  onUpdate: TIMESTAMP.test(name) ? c.def.onUpdate : null,
-                  srid: SPATIAL.test(name) ? c.def.srid : null,
-                }),
-              );
-            }}
-          >
-            {!listsType(type.name) && (
-              <option value={type.name}>{type.name}</option>
-            )}
-            {TYPE_GROUPS.map(([group, types]) => (
-              <optgroup key={group} label={t(group)}>
-                {Object.keys(types).map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-          {takesValues(type.name) ? (
-            <ValuesCell
-              args={type.args}
-              label={label}
+        {types !== null ? (
+          <div className="my-type">
+            <input
+              type="text"
+              className="my-in mono"
+              list={types}
+              aria-label={t("panels.edit.typeOf", { name: label })}
+              value={c.def.columnType}
+              spellCheck={false}
               disabled={off || generated}
-              onChange={(args) =>
+              onChange={(e) =>
                 update((s) =>
-                  setColumn(s, c.uid, {
-                    columnType: joinType({ ...type, args }),
-                  }),
+                  setColumn(s, c.uid, { columnType: e.target.value }),
                 )
               }
             />
-          ) : (
-            showsArgs(type) && (
-              <input
-                type="text"
-                className="my-in mono"
-                aria-label={t("panels.edit.typeArgsOf", { name: label })}
-                title={t("panels.edit.typeArgs")}
-                value={type.args}
-                spellCheck={false}
+            {c.def.generated && (
+              <span className="my-badge" title={c.def.generated.expression}>
+                {t(
+                  c.def.generated.stored
+                    ? "sqlitetable.generatedStored"
+                    : "sqlitetable.generatedVirtual",
+                )}
+              </span>
+            )}
+          </div>
+        ) : (
+          <div className="my-type">
+            <select
+              className="my-in mono"
+              aria-label={t("panels.edit.typeOf", { name: label })}
+              value={type.name}
+              disabled={off || generated}
+              onChange={(e) => {
+                const name = e.target.value;
+                // A type that cannot take an option drops it, or the statement would fail.
+                update((s) =>
+                  setColumn(s, c.uid, {
+                    columnType: pickType(name),
+                    autoIncrement: c.def.autoIncrement && INTEGER.test(name),
+                    onUpdate: TIMESTAMP.test(name) ? c.def.onUpdate : null,
+                    srid: SPATIAL.test(name) ? c.def.srid : null,
+                  }),
+                );
+              }}
+            >
+              {!listsType(type.name) && (
+                <option value={type.name}>{type.name}</option>
+              )}
+              {TYPE_GROUPS.map(([group, types]) => (
+                <optgroup key={group} label={t(group)}>
+                  {Object.keys(types).map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            {takesValues(type.name) ? (
+              <ValuesCell
+                args={type.args}
+                label={label}
                 disabled={off || generated}
-                onChange={(e) =>
+                onChange={(args) =>
                   update((s) =>
                     setColumn(s, c.uid, {
-                      columnType: joinType({ ...type, args: e.target.value }),
+                      columnType: joinType({ ...type, args }),
                     }),
                   )
                 }
               />
-            )
-          )}
-        </div>
+            ) : (
+              showsArgs(type) && (
+                <input
+                  type="text"
+                  className="my-in mono"
+                  aria-label={t("panels.edit.typeArgsOf", { name: label })}
+                  title={t("panels.edit.typeArgs")}
+                  value={type.args}
+                  spellCheck={false}
+                  disabled={off || generated}
+                  onChange={(e) =>
+                    update((s) =>
+                      setColumn(s, c.uid, {
+                        columnType: joinType({ ...type, args: e.target.value }),
+                      }),
+                    )
+                  }
+                />
+              )
+            )}
+          </div>
+        )}
       </td>
       <td className="center">
         <input
@@ -360,7 +409,7 @@ function ColumnRow({
         />
       </td>
       <td>
-        <DefaultCell column={c} update={update} />
+        <DefaultCell column={c} sqlite={types !== null} update={update} />
       </td>
       <td className="center">
         <input
@@ -372,90 +421,94 @@ function ColumnRow({
           onChange={(e) => update((s) => setPk(s, c.uid, e.target.checked))}
         />
       </td>
-      <td>
-        <div className="my-extra">
-          {/* Each option shows only on the types it applies to, or where it is already set. */}
-          {(INTEGER.test(type.name) || c.def.autoIncrement) && (
-            <label className="my-toggle">
-              <input
-                type="checkbox"
-                checked={c.def.autoIncrement}
-                disabled={off || generated}
-                onChange={(e) =>
-                  update((s) =>
-                    setColumn(s, c.uid, { autoIncrement: e.target.checked }),
-                  )
-                }
-              />
-              auto_increment
-            </label>
-          )}
-          {(TIMESTAMP.test(type.name) || c.def.onUpdate !== null) && (
-            <label className="my-toggle" title="ON UPDATE CURRENT_TIMESTAMP">
-              <input
-                type="checkbox"
-                checked={c.def.onUpdate !== null}
-                disabled={off || generated}
-                onChange={(e) =>
-                  update((s) =>
-                    setColumn(s, c.uid, {
-                      onUpdate: e.target.checked
-                        ? currentTimestampFor(c.def.columnType)
-                        : null,
-                    }),
-                  )
-                }
-              />
-              {t("panels.edit.onUpdateNow")}
-            </label>
-          )}
-          {c.def.generated && (
-            <span
-              className="my-badge"
-              title={t("panels.edit.generatedAs", {
-                expression: c.def.generated.expression,
-              })}
-            >
-              {c.def.generated.stored ? "STORED" : "VIRTUAL"} GENERATED
-            </span>
-          )}
-          {c.def.invisible && <span className="my-badge">INVISIBLE</span>}
-          {(SPATIAL.test(type.name) || c.def.srid !== null) && (
-            <label className="my-toggle" title={t("panels.edit.sridTitle")}>
-              SRID
-              <input
-                type="number"
-                className="my-in mono my-srid"
-                aria-label={t("panels.edit.sridOf", { name: label })}
-                min={0}
-                step={1}
-                value={c.def.srid ?? ""}
-                disabled={off}
-                onChange={(e) => {
-                  const n = Number.parseInt(e.target.value, 10);
-                  update((s) =>
-                    setColumn(s, c.uid, {
-                      srid: Number.isNaN(n) || n < 0 ? null : n,
-                    }),
-                  );
-                }}
-              />
-            </label>
-          )}
-        </div>
-      </td>
-      <td className="my-comment">
-        <input
-          type="text"
-          className="my-in"
-          aria-label={t("panels.edit.commentOf", { name: label })}
-          value={c.def.comment}
-          disabled={off}
-          onChange={(e) =>
-            update((s) => setColumn(s, c.uid, { comment: e.target.value }))
-          }
-        />
-      </td>
+      {types === null && (
+        <td>
+          <div className="my-extra">
+            {/* Each option shows only on the types it applies to, or where it is already set. */}
+            {(INTEGER.test(type.name) || c.def.autoIncrement) && (
+              <label className="my-toggle">
+                <input
+                  type="checkbox"
+                  checked={c.def.autoIncrement}
+                  disabled={off || generated}
+                  onChange={(e) =>
+                    update((s) =>
+                      setColumn(s, c.uid, { autoIncrement: e.target.checked }),
+                    )
+                  }
+                />
+                auto_increment
+              </label>
+            )}
+            {(TIMESTAMP.test(type.name) || c.def.onUpdate !== null) && (
+              <label className="my-toggle" title="ON UPDATE CURRENT_TIMESTAMP">
+                <input
+                  type="checkbox"
+                  checked={c.def.onUpdate !== null}
+                  disabled={off || generated}
+                  onChange={(e) =>
+                    update((s) =>
+                      setColumn(s, c.uid, {
+                        onUpdate: e.target.checked
+                          ? currentTimestampFor(c.def.columnType)
+                          : null,
+                      }),
+                    )
+                  }
+                />
+                {t("panels.edit.onUpdateNow")}
+              </label>
+            )}
+            {c.def.generated && (
+              <span
+                className="my-badge"
+                title={t("panels.edit.generatedAs", {
+                  expression: c.def.generated.expression,
+                })}
+              >
+                {c.def.generated.stored ? "STORED" : "VIRTUAL"} GENERATED
+              </span>
+            )}
+            {c.def.invisible && <span className="my-badge">INVISIBLE</span>}
+            {(SPATIAL.test(type.name) || c.def.srid !== null) && (
+              <label className="my-toggle" title={t("panels.edit.sridTitle")}>
+                SRID
+                <input
+                  type="number"
+                  className="my-in mono my-srid"
+                  aria-label={t("panels.edit.sridOf", { name: label })}
+                  min={0}
+                  step={1}
+                  value={c.def.srid ?? ""}
+                  disabled={off}
+                  onChange={(e) => {
+                    const n = Number.parseInt(e.target.value, 10);
+                    update((s) =>
+                      setColumn(s, c.uid, {
+                        srid: Number.isNaN(n) || n < 0 ? null : n,
+                      }),
+                    );
+                  }}
+                />
+              </label>
+            )}
+          </div>
+        </td>
+      )}
+      {types === null && (
+        <td className="my-comment">
+          <input
+            type="text"
+            className="my-in"
+            aria-label={t("panels.edit.commentOf", { name: label })}
+            value={c.def.comment}
+            disabled={off}
+            onChange={(e) =>
+              update((s) => setColumn(s, c.uid, { comment: e.target.value }))
+            }
+          />
+        </td>
+      )}
       <td className="actions">
         <button
           type="button"
@@ -487,12 +540,16 @@ export function ColumnsEditor({
   state,
   initial,
   update,
+  sqlite = false,
 }: {
   state: EditState;
   initial: EditState;
   update: Update;
+  /** SQLite's columns: a declared type to type in, no Extra or Comment. */
+  sqlite?: boolean;
 }) {
   const t = useT();
+  const typesId = useId();
   const [where, setWhere] = useState("end");
   const was = new Map(initial.columns.map((c) => [c.uid, c]));
   const live = state.columns.filter((c) => !c.dropped);
@@ -513,8 +570,8 @@ export function ColumnsEditor({
             <th>{t("panels.edit.colNotNull")}</th>
             <th>{t("panels.table.colDefault")}</th>
             <th>{t("panels.table.colKey")}</th>
-            <th>{t("panels.table.colExtra")}</th>
-            <th>{t("panels.table.comment")}</th>
+            {!sqlite && <th>{t("panels.table.colExtra")}</th>}
+            {!sqlite && <th>{t("panels.table.comment")}</th>}
             <th />
           </tr>
         </thead>
@@ -526,16 +583,26 @@ export function ColumnsEditor({
               index={i}
               count={state.columns.length}
               initial={was}
+              types={sqlite ? typesId : null}
               update={update}
             />
           ))}
         </tbody>
       </table>
+      {sqlite && (
+        <datalist id={typesId}>
+          {SQLITE_TYPES.map((type) => (
+            <option key={type} value={type} />
+          ))}
+        </datalist>
+      )}
       <div className="my-addrow">
         <button
           type="button"
           className="btn compact ghost"
-          onClick={() => update((s) => addColumn(s, target))}
+          onClick={() =>
+            update((s) => addColumn(s, target, sqlite ? "TEXT" : undefined))
+          }
         >
           {t("panels.edit.addColumn")}
         </button>
@@ -571,12 +638,15 @@ function IndexForm({
   state,
   uid,
   initial,
+  sqlite,
   onSave,
   onCancel,
 }: {
   state: EditState;
   uid: number | null;
   initial: IndexDraft;
+  /** SQLite's indexes: INDEX or UNIQUE, whole columns, no comment. */
+  sqlite: boolean;
   onSave: (draft: IndexDraft) => void;
   onCancel: () => void;
 }) {
@@ -621,32 +691,36 @@ function IndexForm({
               setDraft({ ...draft, kind: e.target.value as MysqlIndexKind })
             }
           >
-            {INDEX_KINDS.map(([kind, text]) => (
-              <option key={kind} value={kind}>
-                {text}
-              </option>
-            ))}
+            {INDEX_KINDS.filter(([kind]) => !sqlite || kind !== "fulltext").map(
+              ([kind, text]) => (
+                <option key={kind} value={kind}>
+                  {text}
+                </option>
+              ),
+            )}
             {draft.kind === "spatial" && (
               <option value="spatial">SPATIAL</option>
             )}
           </select>
         </label>
-        <label>
-          {t("panels.table.comment")}
-          <input
-            type="text"
-            className="my-in"
-            value={draft.comment}
-            onChange={(e) => setDraft({ ...draft, comment: e.target.value })}
-          />
-        </label>
+        {!sqlite && (
+          <label>
+            {t("panels.table.comment")}
+            <input
+              type="text"
+              className="my-in"
+              value={draft.comment}
+              onChange={(e) => setDraft({ ...draft, comment: e.target.value })}
+            />
+          </label>
+        )}
       </div>
       <table className="my-table my-edit">
         <thead>
           <tr>
             <th />
             <th>{t("panels.edit.column")}</th>
-            <th>{t("panels.edit.prefixLength")}</th>
+            {!sqlite && <th>{t("panels.edit.prefixLength")}</th>}
             <th>DESC</th>
             <th />
           </tr>
@@ -690,23 +764,25 @@ function IndexForm({
                   ))}
                 </select>
               </td>
-              <td>
-                <input
-                  type="number"
-                  min={1}
-                  className="my-in"
-                  aria-label={t("panels.edit.prefixLength")}
-                  placeholder={t("panels.edit.wholeColumn")}
-                  value={p.prefix ?? ""}
-                  disabled={fulltext}
-                  onChange={(e) =>
-                    setPart(i, {
-                      prefix:
-                        e.target.value === "" ? null : Number(e.target.value),
-                    })
-                  }
-                />
-              </td>
+              {!sqlite && (
+                <td>
+                  <input
+                    type="number"
+                    min={1}
+                    className="my-in"
+                    aria-label={t("panels.edit.prefixLength")}
+                    placeholder={t("panels.edit.wholeColumn")}
+                    value={p.prefix ?? ""}
+                    disabled={fulltext}
+                    onChange={(e) =>
+                      setPart(i, {
+                        prefix:
+                          e.target.value === "" ? null : Number(e.target.value),
+                      })
+                    }
+                  />
+                </td>
+              )}
               <td className="center">
                 <input
                   type="checkbox"
@@ -780,10 +856,13 @@ export function IndexesEditor({
   state,
   initial,
   update,
+  sqlite = false,
 }: {
   state: EditState;
   initial: EditState;
   update: Update;
+  /** SQLite's indexes: the comment column shows a partial index's WHERE, and such an index is only kept or dropped. */
+  sqlite?: boolean;
 }) {
   const t = useT();
   // uid null: a new index.
@@ -805,13 +884,15 @@ export function IndexesEditor({
             <th>{t("panels.table.colName")}</th>
             <th>{t("panels.edit.kind")}</th>
             <th>{t("panels.table.colColumns")}</th>
-            <th>{t("panels.table.comment")}</th>
+            <th>{sqlite ? "WHERE" : t("panels.table.comment")}</th>
             <th />
           </tr>
         </thead>
         <tbody>
           {state.indexes.map((i) => {
             const stale = droppedUses(state, i);
+            const expression = i.parts.some((p) => p.col === null);
+            const partial = sqlite && i.comment !== "";
             const before = was.get(i.uid);
             const changed =
               before !== undefined &&
@@ -847,16 +928,18 @@ export function IndexesEditor({
                     </span>
                   )}
                 </td>
-                <td>{i.comment}</td>
+                <td className={sqlite ? "mono" : undefined}>{i.comment}</td>
                 <td className="actions">
                   <button
                     type="button"
                     className="btn compact ghost"
-                    disabled={i.dropped || i.parts.some((p) => p.col === null)}
+                    disabled={i.dropped || expression || partial}
                     title={t(
-                      i.parts.some((p) => p.col === null)
+                      expression
                         ? "panels.edit.exprIndexTitle"
-                        : "panels.edit.editIndexTitle",
+                        : partial
+                          ? "sqlitetable.partialIndexTitle"
+                          : "panels.edit.editIndexTitle",
                     )}
                     onClick={() => edit(i)}
                   >
@@ -898,6 +981,7 @@ export function IndexesEditor({
           state={state}
           uid={form.uid}
           initial={form.draft}
+          sqlite={sqlite}
           onCancel={() => setForm(null)}
           onSave={(draft) => {
             update((s) => saveIndex(s, form.uid, draft));

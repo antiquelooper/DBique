@@ -451,6 +451,11 @@ pub fn run() {
             commands::sqlite_table::sqlite_empty_table,
             commands::sqlite_table::sqlite_drop_table,
             commands::sqlite_table::sqlite_rename_table,
+            commands::sqlite_table::sqlite_table_def,
+            commands::sqlite_table::sqlite_alter_preview,
+            commands::sqlite_table::sqlite_alter_apply,
+            commands::sqlite_table::sqlite_create_table_preview,
+            commands::sqlite_table::sqlite_create_table,
             // SQLite result tools
             commands::sqlite_edit::sqlite_table_keys,
             commands::sqlite_edit::sqlite_row_sql,

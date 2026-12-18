@@ -43,7 +43,7 @@ const OPTIMIZE: Task = {
 const dbName = (conn: Connection, db: string) =>
   db === "main" ? conn.name : `${conn.name}.${db}`;
 
-/** SQLite database items, on the `main` row and each attached one: info, integrity check, backup, vacuum, optimize. */
+/** SQLite database items, on the `main` row and each attached one: info, create table, integrity check, backup, vacuum, optimize. */
 export const sqliteDatabaseMenus = {
   connection: (_conn: Connection, _host: Host): MenuEntry[] => [],
   database: (conn: Connection, db: string, host: Host): MenuEntry[] =>
@@ -63,6 +63,19 @@ export const sqliteDatabaseMenus = {
               },
               // `main` keeps the key it had before files could be attached.
               key: db === "main" ? "" : db,
+            }),
+        },
+        {
+          label: t("menus.createTable"),
+          disabled: conn.readOnly,
+          onSelect: () =>
+            // One new-table tab per database: opening it again shows the form being filled in.
+            host.openPanel({
+              connId: conn.id,
+              db,
+              panel: "sqlite.newTable",
+              title: { key: "panels.newTable.tab" },
+              key: db,
             }),
         },
         {

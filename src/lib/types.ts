@@ -2070,6 +2070,50 @@ export interface SqliteTableDetails {
   ddl: string;
 }
 
+// --- SQLite table structure edits ---
+
+export interface SqliteColumnDef {
+  name: string;
+  /** Desired side only: the name the column has now, when it is renamed. */
+  renamedFrom?: string | null;
+  /** As declared; empty for a column without a type. */
+  columnType: string;
+  nullable: boolean;
+  default: MysqlColumnDefault;
+  /** A generated column, which the editor keeps as written. */
+  generated: MysqlGenerated | null;
+}
+
+export interface SqliteIndexDef {
+  name: string;
+  unique: boolean;
+  /** Key columns in index order; name null for an expression. */
+  columns: { name: string | null; desc: boolean }[];
+  /** A partial index's condition. */
+  where: string | null;
+  /** Loaded side: the stored CREATE INDEX. */
+  sql: string | null;
+}
+
+/** Chosen when the table is created; an edit keeps them. */
+export interface SqliteTableOptions {
+  strict: boolean;
+  withoutRowid: boolean;
+}
+
+export interface SqliteTableDef {
+  columns: SqliteColumnDef[];
+  /** Column names in key order. */
+  primaryKey: string[];
+  /** The indexes made by CREATE INDEX. */
+  indexes: SqliteIndexDef[];
+  options: SqliteTableOptions;
+  /** Loaded side: the stored CREATE TABLE. */
+  sql: string;
+  /** Loaded side: the stored CREATE TRIGGER of each of the table's triggers. */
+  triggers: string[];
+}
+
 // --- SQLite result tools ---
 
 /** Why a SQLite result cannot be edited: not a plain one-table SELECT, not a table of the file (gone, temporary or attached), or read through a view. */
