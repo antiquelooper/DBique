@@ -34,7 +34,7 @@ function objectMenu(
         // Into an editor, never run: the user reads and fills it in first.
         host.putQuery(
           conn.id,
-          await api.sqliteGenerate(conn.id, name, what),
+          await api.sqliteGenerate(conn.id, db, name, what),
           db,
         ),
       t("menus.generateFailed"),
@@ -50,8 +50,9 @@ function objectMenu(
             connId: conn.id,
             db,
             panel: "sqlite.table",
-            title: name,
-            key: name,
+            // An attached database's table may share a name with one of `main`.
+            title: db === "main" ? name : `${db}.${name}`,
+            key: db === "main" ? name : `${db}.${name}`,
             props: { table: name },
           }),
       },
@@ -76,9 +77,9 @@ function objectMenu(
             async () =>
               t("sqlitetable.counted", {
                 name,
-                n: (await api.sqliteCountRows(conn.id, name)).toLocaleString(
-                  locale(),
-                ),
+                n: (
+                  await api.sqliteCountRows(conn.id, db, name)
+                ).toLocaleString(locale()),
               }),
           ),
       },
@@ -111,7 +112,7 @@ function objectMenu(
                     typed: name,
                   });
                   if (!ok) return;
-                  await api.sqliteEmptyTable(conn.id, name);
+                  await api.sqliteEmptyTable(conn.id, db, name);
                   host.notify(t("sqlitetable.emptied", { name }));
                 },
                 t("sqlitetable.emptyFailed"),
@@ -134,7 +135,7 @@ function objectMenu(
               typed: name,
             });
             if (!ok) return;
-            await api.sqliteDropTable(conn.id, name);
+            await api.sqliteDropTable(conn.id, db, name);
             host.notify(t("menus.droppedNoun", { noun, name }));
             host.refresh(conn.id, db);
           },
@@ -169,7 +170,7 @@ async function renameTable(
     danger: false,
   });
   if (!ok) return;
-  await api.sqliteRenameTable(conn.id, table, name);
+  await api.sqliteRenameTable(conn.id, db, table, name);
   host.notify(t("menus.renamed", { from: table, to: name }));
   host.refresh(conn.id, db);
 }

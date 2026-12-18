@@ -14,6 +14,7 @@ use dbique_lib::store::{Connection, Kind};
 
 fn conn(file: &Path, read_only: bool) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it-sqlite-table".into(),
         folder_id: None,
@@ -83,7 +84,7 @@ async fn table_info_shows_keys_generated_columns_indexes_triggers_and_ddl() {
     );
     let db = db(&path, true);
 
-    let t = table_details(&db, "orders").await.unwrap();
+    let t = table_details(&db, "main", "orders").await.unwrap();
     assert_eq!(
         (t.kind.as_str(), t.without_rowid, t.strict),
         ("table", true, false)
@@ -183,7 +184,7 @@ async fn table_info_shows_keys_generated_columns_indexes_triggers_and_ddl() {
     assert!(statements[3].starts_with("CREATE TRIGGER") && statements[3].ends_with("END;\n"));
 
     // An index from UNIQUE has no text; INTEGER PRIMARY KEY is the rowid and has no index.
-    let users = table_details(&db, "users").await.unwrap();
+    let users = table_details(&db, "main", "users").await.unwrap();
     assert_eq!(users.indexes.len(), 1);
     assert_eq!(
         (users.indexes[0].origin.as_str(), users.indexes[0].unique),
@@ -197,17 +198,17 @@ async fn table_info_shows_keys_generated_columns_indexes_triggers_and_ddl() {
         "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, name);\n"
     );
 
-    let s = table_details(&db, "s").await.unwrap();
+    let s = table_details(&db, "main", "s").await.unwrap();
     assert_eq!((s.without_rowid, s.strict), (false, true));
 
-    let v = table_details(&db, "v").await.unwrap();
+    let v = table_details(&db, "main", "v").await.unwrap();
     assert_eq!(v.kind, "view");
     let names: Vec<_> = v.columns.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["id", "name"]);
     assert_eq!(v.ddl, "CREATE VIEW v AS SELECT id, name FROM users;\n");
 
     assert!(matches!(
-        table_details(&db, "nope").await,
+        table_details(&db, "main", "nope").await,
         Err(AppError::NotFound(_))
     ));
 }
@@ -220,7 +221,7 @@ async fn virtual_tables_show_their_hidden_columns_and_leave_them_out_of_template
         "CREATE VIRTUAL TABLE docs USING fts5(title, body);",
     );
     let db = db(&path, true);
-    let t = table_details(&db, "docs").await.unwrap();
+    let t = table_details(&db, "main", "docs").await.unwrap();
     assert_eq!(t.kind, "virtual");
     let columns: Vec<_> = t
         .columns
@@ -237,7 +238,9 @@ async fn virtual_tables_show_their_hidden_columns_and_leave_them_out_of_template
         ]
     );
     assert_eq!(
-        generate(&db, "docs", Generate::Insert).await.unwrap(),
+        generate(&db, "main", "docs", Generate::Insert)
+            .await
+            .unwrap(),
         "INSERT INTO \"docs\" (\"title\", \"body\")\nVALUES (<value>, <value>);\n"
     );
     assert_eq!(
@@ -260,7 +263,7 @@ async fn generated_sql_quotes_odd_names_and_never_runs_unfilled() {
     );
     let db = db(&path, true);
     let table = "my \"odd\" table";
-    let sql = async |what| generate(&db, table, what).await.unwrap();
+    let sql = async |what| generate(&db, "main", table, what).await.unwrap();
 
     assert_eq!(
         sql(Generate::Select).await,
@@ -301,18 +304,18 @@ async fn generated_sql_quotes_odd_names_and_never_runs_unfilled() {
     c.prepare(&sql(Generate::Select).await).unwrap();
 
     // Without a primary key, rows are matched on every column.
-    let delete = generate(&db, "np", Generate::Delete).await.unwrap();
+    let delete = generate(&db, "main", "np", Generate::Delete).await.unwrap();
     assert!(delete.starts_with("-- No primary key"), "{delete}");
     assert!(
         delete.ends_with("WHERE \"a\" = <value>\n  AND \"b\" = <value>;\n"),
         "{delete}"
     );
     assert_eq!(
-        generate(&db, "nv", Generate::Create).await.unwrap(),
+        generate(&db, "main", "nv", Generate::Create).await.unwrap(),
         "CREATE VIEW nv AS SELECT a FROM np;\n"
     );
     assert!(matches!(
-        generate(&db, "nope", Generate::Select).await,
+        generate(&db, "main", "nope", Generate::Select).await,
         Err(AppError::NotFound(_))
     ));
 }
@@ -330,17 +333,17 @@ async fn counts_empties_renames_and_drops() {
          CREATE VIEW tv AS SELECT a FROM t;",
     );
     let db = db(&path, false);
-    assert_eq!(count_rows(&db, "t").await.unwrap(), 3);
-    assert_eq!(count_rows(&db, "tv").await.unwrap(), 3);
-    assert!(count_rows(&db, "nope").await.is_err());
+    assert_eq!(count_rows(&db, "main", "t").await.unwrap(), 3);
+    assert_eq!(count_rows(&db, "main", "tv").await.unwrap(), 3);
+    assert!(count_rows(&db, "main", "nope").await.is_err());
 
     // DELETE FROM fires the delete trigger for every row.
-    empty_table(&db, "t").await.unwrap();
-    assert_eq!(count_rows(&db, "t").await.unwrap(), 0);
-    assert_eq!(count_rows(&db, "log").await.unwrap(), 3);
+    empty_table(&db, "main", "t").await.unwrap();
+    assert_eq!(count_rows(&db, "main", "t").await.unwrap(), 0);
+    assert_eq!(count_rows(&db, "main", "log").await.unwrap(), 3);
 
     // The index, the trigger and the view follow the new name.
-    rename_table(&db, "t", " new \"t\" ").await.unwrap();
+    rename_table(&db, "main", "t", " new \"t\" ").await.unwrap();
     let names = schema(&path);
     assert!(
         names.contains(&("t_a".into(), "new \"t\"".into())),
@@ -351,20 +354,21 @@ async fn counts_empties_renames_and_drops() {
         "{names:?}"
     );
     assert!(!names.iter().any(|(n, _)| n == "t"), "{names:?}");
-    assert_eq!(count_rows(&db, "tv").await.unwrap(), 0);
+    assert_eq!(count_rows(&db, "main", "tv").await.unwrap(), 0);
     for (to, error) in [("", "required"), ("new \"t\"", "same")] {
-        let Err(AppError::Invalid(message)) = rename_table(&db, "new \"t\"", to).await else {
+        let Err(AppError::Invalid(message)) = rename_table(&db, "main", "new \"t\"", to).await
+        else {
             panic!("renaming to {to:?} must be refused");
         };
         assert!(message.contains(error), "{message}");
     }
 
-    drop_table(&db, "tv").await.unwrap();
-    drop_table(&db, "new \"t\"").await.unwrap();
+    drop_table(&db, "main", "tv").await.unwrap();
+    drop_table(&db, "main", "new \"t\"").await.unwrap();
     let names = schema(&path);
     assert_eq!(names, [("log".to_string(), "log".to_string())]);
     assert!(matches!(
-        drop_table(&db, "tv").await,
+        drop_table(&db, "main", "tv").await,
         Err(AppError::NotFound(_))
     ));
 }
@@ -377,12 +381,12 @@ async fn a_read_only_connection_reads_but_changes_nothing() {
         "CREATE TABLE t (a); INSERT INTO t VALUES (1); CREATE VIEW v AS SELECT a FROM t;",
     );
     let db = db(&path, true);
-    assert_eq!(count_rows(&db, "t").await.unwrap(), 1);
-    assert!(table_details(&db, "t").await.is_ok());
-    assert!(empty_table(&db, "t").await.is_err());
-    assert!(drop_table(&db, "t").await.is_err());
-    assert!(drop_table(&db, "v").await.is_err());
-    assert!(rename_table(&db, "t", "u").await.is_err());
-    assert_eq!(count_rows(&db, "t").await.unwrap(), 1);
+    assert_eq!(count_rows(&db, "main", "t").await.unwrap(), 1);
+    assert!(table_details(&db, "main", "t").await.is_ok());
+    assert!(empty_table(&db, "main", "t").await.is_err());
+    assert!(drop_table(&db, "main", "t").await.is_err());
+    assert!(drop_table(&db, "main", "v").await.is_err());
+    assert!(rename_table(&db, "main", "t", "u").await.is_err());
+    assert_eq!(count_rows(&db, "main", "t").await.unwrap(), 1);
     assert_eq!(schema(&path).len(), 2);
 }

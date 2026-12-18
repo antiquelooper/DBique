@@ -45,6 +45,7 @@ fn conn(file: &Path, read_only: bool) -> Connection {
         read_only,
         auth_database: None,
         file: Some(file.display().to_string()),
+        attached: Vec::new(),
         ssh: None,
     }
 }
@@ -114,6 +115,36 @@ impl Ctx {
         c.busy_timeout(Duration::ZERO).unwrap();
         c
     }
+}
+
+#[tokio::test]
+async fn a_kept_session_opens_with_the_connections_attached_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.db");
+    let logs = dir.path().join("logs.db");
+    rusqlite::Connection::open(&main).unwrap();
+    rusqlite::Connection::open(&logs)
+        .unwrap()
+        .execute_batch("CREATE TABLE l (n); INSERT INTO l VALUES (5)")
+        .unwrap();
+    let mut conn = conn(&main, false);
+    conn.attached = vec![dbique_lib::store::Attached {
+        file: logs.display().to_string(),
+        schema: "logs".into(),
+    }];
+    let (db, runs) = (Db::new(&conn).unwrap(), Runs::default());
+    let ran = run_with(
+        &db,
+        &runs,
+        &conn,
+        "run",
+        vec!["SELECT n FROM logs.l".into()],
+        OPTIONS,
+        &keep("a", false),
+    )
+    .await
+    .unwrap();
+    assert_eq!(first(&ran.script, 0), json!(5));
 }
 
 fn keep(tab: &str, resumed: bool) -> Setup {

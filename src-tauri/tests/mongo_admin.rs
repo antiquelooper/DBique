@@ -23,6 +23,7 @@ fn enabled() -> bool {
 
 async fn root() -> Session {
     let conn = Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it".into(),
         folder_id: None,

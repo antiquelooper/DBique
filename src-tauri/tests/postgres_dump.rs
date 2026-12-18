@@ -24,6 +24,7 @@ fn enabled() -> bool {
 
 fn conn() -> Connection {
     Connection {
+        attached: Vec::new(),
         id: String::new(),
         name: "it-pg-dump".into(),
         folder_id: None,

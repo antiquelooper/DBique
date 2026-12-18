@@ -23,6 +23,7 @@ fn enabled() -> bool {
 /// `host:6379` as the bastion sees it, verified with the test CA.
 fn target(host: &str) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: "it-ssh-tls-redis".into(),
         name: "it-ssh-tls-redis".into(),
         folder_id: None,

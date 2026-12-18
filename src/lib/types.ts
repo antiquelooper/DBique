@@ -53,6 +53,15 @@ export interface Connection {
   authDatabase?: string | null;
   /** SQLite only: absolute path of the database file. */
   file?: string | null;
+  /** SQLite only: files attached in this order each time the connection opens. Absent: none. */
+  attached?: AttachedDb[];
+}
+
+/** A file a SQLite connection attaches under `schema`. */
+export interface AttachedDb {
+  /** Absolute path. */
+  file: string;
+  schema: string;
 }
 
 /** Which secrets of a connection are in the keyring. */

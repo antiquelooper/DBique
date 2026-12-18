@@ -1807,6 +1807,10 @@ input[type="checkbox"].switch:checked::after {
   width: calc(var(--fs) * 6.5);
 }
 
+.field-row .attach-schema {
+  width: calc(var(--fs) * 10);
+}
+
 .checks {
   display: flex;
   flex-wrap: wrap;

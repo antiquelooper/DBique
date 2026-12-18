@@ -15,6 +15,22 @@ const sqliteGrid: GridEngine = {
   fold: (name) => name.replace(/[A-Z]/g, (c) => c.toLowerCase()),
 };
 
-/** Right-click on a result cell or header of a SQLite result. */
+/**
+ * Right-click on a result cell or header of a SQLite result. The key lookups and row SQL name
+ * tables of `main` only, so a column of an attached database counts as computed: SQL for it would
+ * reach a `main` table of the same name.
+ */
 export const sqliteGridMenu = (ctx: GridMenuContext): MenuEntry[] =>
-  gridMenu(ctx, sqliteGrid);
+  gridMenu(
+    {
+      ...ctx,
+      result: {
+        ...ctx.result,
+        sources:
+          ctx.result.sources?.map((s) =>
+            s.db === "main" ? s : { ...s, db: null, table: null, column: null },
+          ) ?? null,
+      },
+    },
+    sqliteGrid,
+  );

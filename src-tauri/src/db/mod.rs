@@ -471,6 +471,7 @@ mod tests {
     #[test]
     fn explicit_database_wins_over_default() {
         let conn = Connection {
+            attached: Vec::new(),
             id: String::new(),
             name: "c".into(),
             folder_id: None,
@@ -501,6 +502,7 @@ mod tests {
         let garbage = dir.path().join("garbage.pem");
         std::fs::write(&garbage, "not a certificate").unwrap();
         let with = |path: &str, skip: bool| Connection {
+            attached: Vec::new(),
             id: String::new(),
             name: "c".into(),
             folder_id: None,

@@ -172,7 +172,8 @@ async function sqlItems(
   const range = b.range(ctx.from, ctx.to);
   const { connId } = target;
   const pg = dialect === "postgres";
-  // SQLite's only database (files attached by a statement are not in the tree either).
+  // SQLite: `main`; the connection's attached databases complete like MySQL's (`logs.`), files a
+  // statement attached are not known.
   const home = target.db ?? (dialect === "sqlite" ? "main" : null);
   // A quoted name being typed starts with its quote.
   const open = ctx.tick ? typed[0] : null;

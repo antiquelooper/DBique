@@ -22,6 +22,7 @@ struct File {
 
 fn connection(dir: &TempDir, read_only: bool) -> Connection {
     Connection {
+        attached: Vec::new(),
         id: "c".into(),
         name: "it-sqlite-edit".into(),
         folder_id: None,
