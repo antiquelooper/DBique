@@ -115,7 +115,9 @@ import type {
   SlowlogPage,
   SqliteBackupReport,
   SqliteDatabaseInfo,
+  SqliteDumpOptions,
   SqliteEditInfo,
+  SqliteSchemaModel,
   SqliteTableDef,
   SqliteTableDetails,
   SqlTemplate,
@@ -780,6 +782,26 @@ export const api = {
       schema,
       title: t("sqlitedb.backupDialog"),
     }),
+  // SQLite dump and restore
+  /** Opens a native save dialog and dumps the database there as `options` say; null when the user cancels. `cancelQuery(id, requestId)` stops it. */
+  sqliteDump: (id: string, requestId: string, options: SqliteDumpOptions) =>
+    invoke<DumpReport | null>("sqlite_dump", {
+      id,
+      requestId,
+      options,
+      title: t("common.dialog.saveDump"),
+    }),
+  /** The tables a dump writes, by name: a virtual table's own tables are left out. */
+  sqliteDumpTables: (id: string) =>
+    invoke<string[]>("sqlite_dump_tables", { id }),
+  /** Opens a native file dialog and scans the chosen .sql file (nothing runs); null when the user cancels. The lists are PostgreSQL's. */
+  sqliteRestorePick: () =>
+    invoke<PgRestorePick | null>("sqlite_restore_pick", {
+      title: t("common.dialog.chooseSql"),
+    }),
+  /** Runs the picked file (by `token`) in one transaction. Confirm with the user first. `cancelQuery(id, requestId)` stops it and rolls it back. */
+  sqliteRestoreRun: (id: string, requestId: string, token: string) =>
+    invoke<RestoreReport>("sqlite_restore_run", { id, requestId, token }),
   // SQLite table tools
   sqliteTableDetails: (id: string, schema: string, table: string) =>
     invoke<SqliteTableDetails>("sqlite_table_details", { id, schema, table }),
@@ -853,6 +875,37 @@ export const api = {
     table: string,
     def: SqliteTableDef,
   ) => invoke<void>("sqlite_create_table", { id, schema, table, def }),
+  // SQLite schema compare and sync
+  /** A database's CREATE text (`main` or an attached one) for the comparison tab. */
+  sqliteSchemaDdl: (id: string, schema: string) =>
+    invoke<PgSchemaDdl>("sqlite_schema_ddl", { id, schema }),
+  /** A database's tables, views and triggers as the sync reads them. */
+  sqliteSchemaModel: (id: string, schema: string) =>
+    invoke<SqliteSchemaModel>("sqlite_schema_model", { id, schema }),
+  /** Every difference between A and B as items to tick. Needs no connection; runs nothing. */
+  sqliteSyncPlan: (a: SqliteSchemaModel, b: SqliteSchemaModel) =>
+    invoke<PgSyncPlan>("sqlite_sync_plan", { a, b }),
+  /** The script that makes B like A for the items with these ids. Put it in an editor tab; never run it from here. */
+  sqliteSyncSql: (
+    a: SqliteSchemaModel,
+    b: SqliteSchemaModel,
+    selected: string[],
+  ) => invoke<string>("sqlite_sync_sql", { a, b, selected }),
+  /** Runs those items on B (id, `b.schema`) in one transaction, after reading B again: refuses when B is no longer what `b` says. Confirm the script with the user first. `cancelQuery(id, requestId)` stops it. */
+  sqliteSyncApply: (
+    id: string,
+    requestId: string,
+    a: SqliteSchemaModel,
+    b: SqliteSchemaModel,
+    selected: string[],
+  ) =>
+    invoke<PgSyncReport>("sqlite_sync_apply", {
+      id,
+      requestId,
+      a,
+      b,
+      selected,
+    }),
   // SQLite result tools
   /** The row key and both directions of foreign keys of a SQLite table, for the grid menu. */
   sqliteTableKeys: (id: string, table: string) =>

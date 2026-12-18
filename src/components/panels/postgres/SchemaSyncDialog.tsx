@@ -10,14 +10,55 @@ import type {
   PgSyncItem,
   PgSyncPlan,
   PgSyncReport,
+  SqliteSchemaModel,
 } from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
+import { LANGUAGE } from "../../../monaco";
 import { CodePreview } from "../../CodePreview";
 import { Icon } from "../../Icon";
 import { ErrorBox, Modal } from "../../Modal";
 import type { Side } from "../mysql/SchemaDiff";
 
-type Models = { a: PgSchemaModel; b: PgSchemaModel };
+type Model = PgSchemaModel | SqliteSchemaModel;
+type Models = { a: Model; b: Model };
+
+/** The backend calls of an engine's sync. Methods, so each engine's calls take the models it loaded. */
+interface SyncApi {
+  load(side: Side): Promise<Model>;
+  plan(a: Model, b: Model): Promise<PgSyncPlan>;
+  sql(a: Model, b: Model, selected: string[]): Promise<string>;
+  apply(
+    id: string,
+    requestId: string,
+    a: Model,
+    b: Model,
+    selected: string[],
+  ): Promise<PgSyncReport>;
+  /** What the sync leaves alone. */
+  notSynced: TextKey;
+  /** What the user types to confirm a sync of B. */
+  typed(side: Side): string;
+}
+
+const ENGINES: Record<"postgres" | "sqlite", SyncApi> = {
+  postgres: {
+    load: (s) => api.postgresSchemaModel(s.conn.id, s.db, s.schema ?? ""),
+    plan: api.postgresSyncPlan,
+    sql: api.postgresSyncSql,
+    apply: api.postgresSyncApply,
+    notSynced: "pgsync.notSynced",
+    typed: (s) => s.schema ?? "",
+  },
+  sqlite: {
+    load: (s) => api.sqliteSchemaModel(s.conn.id, s.db),
+    plan: api.sqliteSyncPlan,
+    sql: api.sqliteSyncSql,
+    apply: api.sqliteSyncApply,
+    notSynced: "sqlitedb.notSynced",
+    // Every SQLite connection has a `main`: its connection names it.
+    typed: (s) => (s.db === "main" ? s.conn.name : s.db),
+  },
+};
 
 const NOTE_KEYS: Record<PgNote["code"], TextKey> = {
   partition: "pgsync.note.partition",
@@ -37,12 +78,16 @@ const NOTE_KEYS: Record<PgNote["code"], TextKey> = {
   dropView: "pgsync.note.dropView",
   viewAgain: "pgsync.note.viewAgain",
   viewsAgain: "pgsync.note.viewsAgain",
+  virtualTable: "pgsync.note.virtualTable",
+  tableUnreadable: "pgsync.note.tableUnreadable",
+  dropTrigger: "pgsync.note.dropTrigger",
+  notNull: "pgsync.note.notNull",
 };
 
 /**
- * What it takes to make B (right) like A (left), as items to tick. Review & apply shows the exact
- * script, then runs it on B in one transaction; Open in query tab and Copy SQL only hand the
- * script over. Same layout as MySQL's sync dialog.
+ * What it takes to make B (right) like A (left), as items to tick, for PostgreSQL schemas and
+ * SQLite databases. Review & apply shows the exact script, then runs it on B in one transaction;
+ * Open in query tab and Copy SQL only hand the script over. Same layout as MySQL's sync dialog.
  */
 export function SchemaSyncDialog({
   left,
@@ -76,19 +121,17 @@ export function SchemaSyncDialog({
   const [applying, setApplying] = useState<string | null>(null);
   // Bumped after an apply: A and B are read again.
   const [reads, setReads] = useState(0);
-  const schemaB = right.schema ?? "";
+  const engine = ENGINES[right.conn.kind === "sqlite" ? "sqlite" : "postgres"];
+  const nameB = engine.typed(right);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reads` only re-triggers the fetch.
   useEffect(() => {
     let live = true;
-    Promise.all([
-      api.postgresSchemaModel(left.conn.id, left.db, left.schema ?? ""),
-      api.postgresSchemaModel(right.conn.id, right.db, schemaB),
-    ]).then(
+    Promise.all([engine.load(left), engine.load(right)]).then(
       ([a, b]) => {
         if (!live) return;
         setModels({ a, b });
-        api.postgresSyncPlan(a, b).then(
+        engine.plan(a, b).then(
           (p) => {
             if (!live) return;
             setPlan(p);
@@ -108,7 +151,7 @@ export function SchemaSyncDialog({
     left.schema,
     right.conn.id,
     right.db,
-    schemaB,
+    right.schema,
     reads,
   ]);
 
@@ -131,7 +174,9 @@ export function SchemaSyncDialog({
       ? t("menus.syncViewName", { table: name })
       : object === "sequence"
         ? t("pgsync.sequenceName", { table: name })
-        : name;
+        : object === "trigger"
+          ? t("pgsync.triggerName", { table: name })
+          : name;
 
   /** What a group says about its object: it is new, or gone from A, or changed. */
   const badge = (list: PgSyncItem[]) =>
@@ -156,7 +201,7 @@ export function SchemaSyncDialog({
     setBusy(true);
     setError(null);
     try {
-      use(await api.postgresSyncSql(models.a, models.b, ticked()));
+      use(await engine.sql(models.a, models.b, ticked()));
     } catch (e) {
       setError(toAppError(e));
     } finally {
@@ -175,7 +220,7 @@ export function SchemaSyncDialog({
     setApplyError(null);
     try {
       const ids = list.map((i) => i.id);
-      const sql = await api.postgresSyncSql(models.a, models.b, ids);
+      const sql = await engine.sql(models.a, models.b, ids);
       const ok = await host.confirm({
         title: t("menus.syncConfirmTitle", { target: rightLabel }),
         message: (
@@ -184,13 +229,13 @@ export function SchemaSyncDialog({
             {destructive && (
               <strong> {t("menus.syncConfirmDestructive")}</strong>
             )}
-            <CodePreview text={sql} language="pgsql" />
+            <CodePreview text={sql} language={LANGUAGE[right.conn.kind]} />
           </>
         ),
         confirmLabel: t("menus.syncApply"),
         danger: destructive,
-        // B's schema: what is destroyed is named. Production B always asks.
-        typed: destructive || right.conn.production ? schemaB : undefined,
+        // What is destroyed is named. Production B always asks.
+        typed: destructive || right.conn.production ? nameB : undefined,
       });
       if (!ok) return;
       if (
@@ -205,13 +250,7 @@ export function SchemaSyncDialog({
       const requestId = crypto.randomUUID();
       setApplying(requestId);
       setResult(
-        await api.postgresSyncApply(
-          right.conn.id,
-          requestId,
-          models.a,
-          models.b,
-          ids,
-        ),
+        await engine.apply(right.conn.id, requestId, models.a, models.b, ids),
       );
     } catch (e) {
       // Also when B changed and nothing ran: the comparison is out of date either way.
@@ -287,7 +326,7 @@ export function SchemaSyncDialog({
         <span className="diff-name">{rightLabel}</span>
       </p>
       <p className="sync-lead">{t("menus.syncLead")}</p>
-      <p className="sync-note">{t("pgsync.notSynced")}</p>
+      <p className="sync-note">{t(engine.notSynced)}</p>
       {error && <ErrorBox error={error} />}
       {applyError && <ErrorBox error={applyError} />}
       {result?.stale && (

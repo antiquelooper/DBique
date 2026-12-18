@@ -92,7 +92,10 @@ function objectMenu(
   }
   return joinGroups(
     [{ label: t("tabs.new"), onSelect: () => on.newQuery(conn, db) }],
-    conn.kind === "mysql" || conn.kind === "postgres"
+    // A SQLite dump and restore are of `main`: a restore file's names are unqualified.
+    conn.kind === "mysql" ||
+      conn.kind === "postgres" ||
+      (conn.kind === "sqlite" && db === "main")
       ? [
           { label: t("tree.dump"), onSelect: () => on.dumpDatabase(conn, db) },
           {
@@ -108,6 +111,15 @@ function objectMenu(
                 },
               ]
             : []),
+        ]
+      : [],
+    // `main` or an attached database, with another connection's or one attached beside it.
+    conn.kind === "sqlite"
+      ? [
+          {
+            label: t("sqlitedb.compare"),
+            onSelect: () => on.compareSchema(conn, db),
+          },
         ]
       : [],
     engine.database?.(conn, db, host) ?? [],
@@ -143,10 +155,10 @@ export interface TreeActions {
   newQuery: (conn: Connection, db?: string) => void;
   /** Refetches a connection's listing, or one database's. */
   refresh: (conn: Connection, db?: string) => void;
-  /** MySQL database tools. */
+  /** MySQL, PostgreSQL and SQLite database tools. */
   dumpDatabase: (conn: Connection, db: string) => void;
   restoreDatabase: (conn: Connection, db: string) => void;
-  /** `schema`: a PostgreSQL schema of `db`; MySQL compares the database. */
+  /** `schema`: a PostgreSQL schema of `db`; MySQL and SQLite compare the database. */
   compareSchema: (conn: Connection, db: string, schema?: string) => void;
   /** The first connection through an SSH tunnel: shows the server's host key and stores it when trusted. True = trusted. */
   trustHostKey: (conn: Connection) => Promise<boolean>;

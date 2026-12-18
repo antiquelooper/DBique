@@ -3,6 +3,8 @@
 
 pub mod alter;
 pub mod database;
+pub mod dump;
 pub mod edit;
+pub mod sync;
 pub mod table;
 pub mod transfer;

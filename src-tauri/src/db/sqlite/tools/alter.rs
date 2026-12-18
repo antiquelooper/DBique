@@ -14,7 +14,7 @@
 //! and default expressions must pass a conservative scanner, literals are quoted.
 
 pub mod apply;
-mod parse;
+pub(crate) mod parse;
 
 use std::collections::{HashMap, HashSet};
 
@@ -280,7 +280,7 @@ fn default_value(c: &ColumnDef) -> Result<Option<String>> {
 
 /// Whether `ADD COLUMN` takes the column: no expression or time default, and a NOT NULL one needs
 /// a default that is not NULL.
-fn addable(c: &ColumnDef) -> bool {
+pub(crate) fn addable(c: &ColumnDef) -> bool {
     match &c.default {
         ColumnDefault::Absent | ColumnDefault::Null => c.nullable,
         ColumnDefault::Literal(_) => true,
@@ -860,25 +860,21 @@ pub fn diff(
         lines.join(",\n  "),
         sql[parsed.tail.clone()].trim_end()
     );
-    let autoincrement = parse::tokens(&create)
-        .iter()
-        .any(|t| t.kind == parse::Kind::Word && t.text == "autoincrement");
-    plan.statements.push(create);
 
     // Copy what the columns that stay hold; generated ones compute themselves.
     let mut into = Vec::new();
     let mut from = Vec::new();
-    // Rows keep their rowid: other tables, full-text indexes and programs may point at it. It
-    // goes first, so an INTEGER PRIMARY KEY column copied after it wins.
-    if !current.options.without_rowid {
-        let rowid = ["rowid", "_rowid_", "oid"].into_iter().find(|alias| {
-            !current.columns.iter().any(|c| key(&c.name) == *alias)
-                && !build.iter().any(|n| key(n) == *alias)
-        });
-        if let Some(alias) = rowid {
-            into.push(alias.to_string());
-            from.push(alias.to_string());
-        }
+    if !current.options.without_rowid
+        && let Some(alias) = rowid_name(
+            current
+                .columns
+                .iter()
+                .map(|c| c.name.as_str())
+                .chain(build.iter().map(String::as_str)),
+        )
+    {
+        into.push(alias.to_string());
+        from.push(alias.to_string());
     }
     for (di, d) in desired.columns.iter().enumerate() {
         let Some(ci) = origin[di] else { continue };
@@ -896,39 +892,8 @@ pub fn diff(
             None => quote_ident(&c.name),
         });
     }
-    if !into.is_empty() {
-        plan.statements.push(format!(
-            "INSERT INTO {schema}{} ({})\n  SELECT {} FROM {target};",
-            quote_ident(temp),
-            into.join(", "),
-            from.join(", "),
-        ));
-    }
-    if autoincrement {
-        // The copy set the new table's counter to its largest key; the old one may be past it.
-        plan.statements.push(format!(
-            "DELETE FROM {schema}sqlite_sequence WHERE name = {};",
-            quote_str(temp)
-        ));
-        plan.statements.push(format!(
-            "INSERT INTO {schema}sqlite_sequence (name, seq)\n  \
-             SELECT {}, seq FROM {schema}sqlite_sequence WHERE name = {};",
-            quote_str(temp),
-            quote_str(table)
-        ));
-    }
-    plan.statements.push(format!("DROP TABLE {target};"));
-    // Views and triggers elsewhere name the table, which does not exist for a moment: the legacy
-    // rename neither checks nor rewrites them, and they find the new table under the old name.
     plan.statements
-        .push("PRAGMA legacy_alter_table = ON;".into());
-    plan.statements.push(format!(
-        "ALTER TABLE {schema}{} RENAME TO {};",
-        quote_ident(temp),
-        quote_ident(table)
-    ));
-    plan.statements
-        .push("PRAGMA legacy_alter_table = OFF;".into());
+        .extend(rebuild(&schema, table, temp, create, &into, &from));
     for i in &current.indexes {
         if kept_index(i) {
             let stored = i
@@ -949,9 +914,72 @@ pub fn diff(
     Ok(plan)
 }
 
-/// A stored `CREATE INDEX` or `CREATE TRIGGER` that runs in the database `prefix` names: SQLite
-/// stores the text without it.
-fn in_schema(sql: &str, prefix: &str) -> Result<String> {
+/// The name a rebuild copies the rowid under, so rows keep it: other tables, full-text indexes and
+/// programs may point at it. Goes first in the copy, so an INTEGER PRIMARY KEY column copied after
+/// it wins. `None` when columns of the old or new table take all three names. Both tables must be
+/// rowid tables.
+pub(crate) fn rowid_name<'a>(
+    columns: impl Iterator<Item = &'a str> + Clone,
+) -> Option<&'static str> {
+    ["rowid", "_rowid_", "oid"]
+        .into_iter()
+        .find(|alias| !columns.clone().any(|c| key(c) == *alias))
+}
+
+/// SQLite's rebuild of `table` of the database `prefix` names, once `create` is the statement
+/// that makes its new table `temp`: create it, copy the rows (`into` the new columns `from` the
+/// old ones), carry the AUTOINCREMENT counter, drop the old table and give the new one its name.
+/// Its indexes and triggers are gone with the old table: the caller makes them again.
+pub(crate) fn rebuild(
+    prefix: &str,
+    table: &str,
+    temp: &str,
+    create: String,
+    into: &[String],
+    from: &[String],
+) -> Vec<String> {
+    let target = format!("{prefix}{}", quote_ident(table));
+    let autoincrement = parse::tokens(&create)
+        .iter()
+        .any(|t| t.kind == parse::Kind::Word && t.text == "autoincrement");
+    let mut out = vec![create];
+    if !into.is_empty() {
+        out.push(format!(
+            "INSERT INTO {prefix}{} ({})\n  SELECT {} FROM {target};",
+            quote_ident(temp),
+            into.join(", "),
+            from.join(", "),
+        ));
+    }
+    if autoincrement {
+        // The copy set the new table's counter to its largest key; the old one may be past it.
+        out.push(format!(
+            "DELETE FROM {prefix}sqlite_sequence WHERE name = {};",
+            quote_str(temp)
+        ));
+        out.push(format!(
+            "INSERT INTO {prefix}sqlite_sequence (name, seq)\n  \
+             SELECT {}, seq FROM {prefix}sqlite_sequence WHERE name = {};",
+            quote_str(temp),
+            quote_str(table)
+        ));
+    }
+    out.push(format!("DROP TABLE {target};"));
+    // Views and triggers elsewhere name the table, which does not exist for a moment: the legacy
+    // rename neither checks nor rewrites them, and they find the new table under the old name.
+    out.push("PRAGMA legacy_alter_table = ON;".into());
+    out.push(format!(
+        "ALTER TABLE {prefix}{} RENAME TO {};",
+        quote_ident(temp),
+        quote_ident(table)
+    ));
+    out.push("PRAGMA legacy_alter_table = OFF;".into());
+    out
+}
+
+/// A stored `CREATE TABLE`, `INDEX`, `VIEW` or `TRIGGER` that runs in the database `prefix`
+/// names: SQLite stores the text without it.
+pub(crate) fn in_schema(sql: &str, prefix: &str) -> Result<String> {
     if prefix.is_empty() {
         return Ok(sql.to_string());
     }

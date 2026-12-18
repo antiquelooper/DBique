@@ -1826,7 +1826,7 @@ export interface PgIndex {
   tail: string;
 }
 
-/** What the sync says about a schema or a change: `code` picks the `pgsync.note.<code>` text, `params` fill it. */
+/** What the PostgreSQL or SQLite sync says about a schema or a change: `code` picks the `pgsync.note.<code>` text, `params` fill it. */
 export interface PgNote {
   code:
     | "partition"
@@ -1845,7 +1845,11 @@ export interface PgNote {
     | "dropMatview"
     | "dropView"
     | "viewAgain"
-    | "viewsAgain";
+    | "viewsAgain"
+    | "virtualTable"
+    | "tableUnreadable"
+    | "dropTrigger"
+    | "notNull";
   /** Names and types to put in the text; `side` ("A" or "B") on the notes of a plan. */
   params: Record<string, string>;
 }
@@ -1887,12 +1891,13 @@ export interface PgSchemaModel {
   notes: PgNote[];
 }
 
-/** One change of a sync plan: `create` and `drop` make or remove the whole object. */
+/** One change of a PostgreSQL or SQLite sync plan: `create` and `drop` make or remove the whole object. */
 export interface PgSyncItem {
   /** Stable across plans of the same two schemas. */
   id: string;
-  object: "table" | "view" | "sequence";
-  /** The table, view or sequence it belongs to. */
+  /** `sequence`: PostgreSQL only; `trigger`: SQLite only. */
+  object: "table" | "view" | "sequence" | "trigger";
+  /** The table, view, sequence or trigger it belongs to. */
   name: string;
   kind: "create" | "drop" | "alter" | "replace";
   label: string;
@@ -2021,6 +2026,15 @@ export interface SqliteBackupReport {
   bytes: number;
 }
 
+// --- SQLite dump and restore ---
+
+/** What the SQLite Dump dialog sends to `sqliteDump`. */
+export interface SqliteDumpOptions {
+  content: DumpContent;
+  /** Only these tables, with their indexes and triggers; null is every table and the views. */
+  tables: string[] | null;
+}
+
 // --- SQLite table tools ---
 
 export interface SqliteTableColumn {
@@ -2112,6 +2126,26 @@ export interface SqliteTableDef {
   sql: string;
   /** Loaded side: the stored CREATE TRIGGER of each of the table's triggers. */
   triggers: string[];
+}
+
+// --- SQLite schema sync ---
+
+/** A view or trigger of a SQLite database, as stored. */
+export interface SqliteSchemaObject {
+  name: string;
+  /** A trigger's table or view; a view's own name. */
+  table: string;
+  sql: string;
+}
+
+/** A SQLite database (`main` or attached) as the sync reads it. The plan and report are PostgreSQL's types. */
+export interface SqliteSchemaModel {
+  schema: string;
+  tables: { name: string; def: SqliteTableDef }[];
+  views: SqliteSchemaObject[];
+  triggers: SqliteSchemaObject[];
+  /** What the sync leaves out and why. */
+  notes: PgNote[];
 }
 
 // --- SQLite result tools ---

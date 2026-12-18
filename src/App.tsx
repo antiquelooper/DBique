@@ -36,6 +36,8 @@ import {
 import { PgRestoreDialog } from "./components/panels/postgres/PgRestoreDialog";
 import { SchemaCompareDialog as PgSchemaCompareDialog } from "./components/panels/postgres/SchemaCompareDialog";
 import { NewKeyDialog } from "./components/panels/redis/RedisKeyDialogs";
+import { SqliteDumpDialog } from "./components/panels/sqlite/SqliteDumpDialog";
+import { SqliteRestoreDialog } from "./components/panels/sqlite/SqliteRestoreDialog";
 import { type SplitSize, Splitter, useStored } from "./components/Splitter";
 import {
   type SectionId,
@@ -112,6 +114,12 @@ type Dialog =
   | { type: "dump"; conn: Connection; db: string }
   | { type: "restore"; conn: Connection; db: string; pick: RestorePick }
   | { type: "pgRestore"; conn: Connection; db: string; pick: PgRestorePick }
+  | {
+      type: "sqliteRestore";
+      conn: Connection;
+      db: string;
+      pick: PgRestorePick;
+    }
   /** The window is closing with query tabs open: the user's choice about keeping them, null = keep the window open. */
   | {
       type: "keepTabs";
@@ -823,13 +831,22 @@ export default function App() {
       setRefreshes((r) => ({ ...r, [key]: (r[key] ?? 0) + 1 }));
     },
     dumpDatabase: (conn, name) => setDialog({ type: "dump", conn, db: name }),
-    restoreDatabase: (conn, name) =>
+    restoreDatabase: (conn, name) => {
+      // Every SQLite connection's database is `main`: its notices name the connection.
+      const shown = conn.kind === "sqlite" ? conn.name : name;
       // The busy notice covers the file dialog and the scan of a big file; the options
       // dialog opens with what the scan found.
       background(
-        t("shell.restoreReading", { name }),
-        t("shell.restoreFailed", { name }),
+        t("shell.restoreReading", { name: shown }),
+        t("shell.restoreFailed", { name: shown }),
         async () => {
+          if (conn.kind === "sqlite") {
+            const pick = await api.sqliteRestorePick();
+            if (pick) {
+              setDialog({ type: "sqliteRestore", conn, db: name, pick });
+            }
+            return null;
+          }
           if (conn.kind === "postgres") {
             const pick = await api.postgresRestorePick();
             if (pick) setDialog({ type: "pgRestore", conn, db: name, pick });
@@ -839,7 +856,8 @@ export default function App() {
           if (pick) setDialog({ type: "restore", conn, db: name, pick });
           return null;
         },
-      ),
+      );
+    },
     compareSchema: (conn, name, schema) =>
       setDialog({ type: "compare", conn, db: name, schema }),
     trustHostKey: async (conn) => {
@@ -856,15 +874,14 @@ export default function App() {
     throw { ...error, message: dumpErrorText(error.message, t) };
   };
 
-  /** Runs a confirmed restore as a background job; the dialog is already closed. */
+  /** Runs a confirmed restore as a background job; the dialog is already closed. `shown` names the target in the notices, `refreshed` is the database refreshed after it (undefined: the whole connection). */
   const restoreInBackground = (
     conn: Connection,
-    name: string,
-    newDatabase: string | null,
+    shown: string,
+    refreshed: string | undefined,
     run: (requestId: string) => Promise<RestoreReport>,
   ) => {
     const requestId = crypto.randomUUID();
-    const shown = newDatabase ?? name;
     // Not awaited: a notice follows the restore, which can take long.
     background(
       t("shell.restoreBusy", { name: shown }),
@@ -878,7 +895,7 @@ export default function App() {
           return null;
         } finally {
           // Statements before a failure or a cancel have already changed the database, and a new one exists.
-          actions.refresh(conn, newDatabase ? undefined : name);
+          actions.refresh(conn, refreshed);
         }
       },
       () => api.cancelQuery(conn.id, requestId),
@@ -1217,7 +1234,9 @@ export default function App() {
       {dialog?.type === "compare" && dialog.conn.kind !== "postgres" && (
         <SchemaCompareDialog
           source={{ conn: dialog.conn, db: dialog.db, table: dialog.table }}
-          connections={tree.connections.filter((c) => c.kind === "mysql")}
+          connections={tree.connections.filter(
+            (c) => c.kind === dialog.conn.kind,
+          )}
           onClose={close}
           onCompare={(other) => {
             const { conn, db: name, table } = dialog;
@@ -1260,20 +1279,62 @@ export default function App() {
           onClose={close}
           onRestore={(options) => {
             const { conn, db: name, pick } = dialog;
+            const { newDatabase } = options;
             close();
-            restoreInBackground(conn, name, options.newDatabase, (requestId) =>
-              api.postgresRestoreRun(
-                conn.id,
-                requestId,
-                name,
-                pick.token,
-                options,
-              ),
+            restoreInBackground(
+              conn,
+              newDatabase ?? name,
+              newDatabase ? undefined : name,
+              (requestId) =>
+                api.postgresRestoreRun(
+                  conn.id,
+                  requestId,
+                  name,
+                  pick.token,
+                  options,
+                ),
             );
           }}
         />
       )}
-      {dialog?.type === "dump" && dialog.conn.kind !== "postgres" && (
+      {dialog?.type === "dump" && dialog.conn.kind === "sqlite" && (
+        <SqliteDumpDialog
+          conn={dialog.conn}
+          onClose={close}
+          onDump={(options) => {
+            const { conn } = dialog;
+            const requestId = crypto.randomUUID();
+            close();
+            background(
+              t("shell.dumpBusy", { name: conn.name }),
+              t("shell.dumpFailed", { name: conn.name }),
+              async () => {
+                const r = await api
+                  .sqliteDump(conn.id, requestId, options)
+                  .catch(inUserLanguage);
+                return r && dumpSummary(conn.name, r);
+              },
+              () => api.cancelQuery(conn.id, requestId),
+            );
+          }}
+        />
+      )}
+      {dialog?.type === "sqliteRestore" && (
+        <SqliteRestoreDialog
+          conn={dialog.conn}
+          pick={dialog.pick}
+          onClose={close}
+          onRestore={() => {
+            const { conn, db: name, pick } = dialog;
+            close();
+            restoreInBackground(conn, conn.name, name, async (requestId) => ({
+              ...(await api.sqliteRestoreRun(conn.id, requestId, pick.token)),
+              database: conn.name,
+            }));
+          }}
+        />
+      )}
+      {dialog?.type === "dump" && dialog.conn.kind === "mysql" && (
         <MysqlDumpDialog
           conn={dialog.conn}
           db={dialog.db}
@@ -1307,15 +1368,20 @@ export default function App() {
           onClose={close}
           onRestore={(options) => {
             const { conn, db: name, pick } = dialog;
+            const { newDatabase } = options;
             close();
-            restoreInBackground(conn, name, options.newDatabase, (requestId) =>
-              api.mysqlRestoreRun(
-                conn.id,
-                requestId,
-                name,
-                pick.token,
-                options,
-              ),
+            restoreInBackground(
+              conn,
+              newDatabase ?? name,
+              newDatabase ? undefined : name,
+              (requestId) =>
+                api.mysqlRestoreRun(
+                  conn.id,
+                  requestId,
+                  name,
+                  pick.token,
+                  options,
+                ),
             );
           }}
         />

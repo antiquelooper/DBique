@@ -28,6 +28,20 @@ test("the notes the backend writes under a failed statement are localized line b
   assert.ok(stopped.includes("ERROR 42809: cannot copy to view"), stopped);
 });
 
+test("a SQLite restore's failed statement says nothing was changed, localized", () => {
+  assert.equal(
+    dumpErrorText(
+      "Statement 4 failed: UNIQUE constraint failed: t.id\nINSERT INTO t VALUES(1)\nNothing was changed.",
+      tr,
+    ),
+    'pgdump.stoppedAt{"n":"4","message":"UNIQUE constraint failed: t.id\\nINSERT INTO t VALUES(1)\\nsqlitedb.nothingChanged"}',
+  );
+  assert.equal(
+    dumpErrorText("Table orders does not exist; choose the tables again", tr),
+    'sqlitedb.tableGone{"name":"orders"}',
+  );
+});
+
 test("refusals the app words itself are localized with their names", () => {
   assert.equal(
     dumpErrorText('"prod" is a read-only connection: writes are refused', tr),

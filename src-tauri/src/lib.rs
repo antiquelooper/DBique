@@ -439,6 +439,11 @@ pub fn run() {
             commands::sqlite_database::sqlite_vacuum,
             commands::sqlite_database::sqlite_optimize,
             commands::sqlite_database::sqlite_backup,
+            // SQLite dump and restore
+            commands::sqlite_dump::sqlite_dump,
+            commands::sqlite_dump::sqlite_dump_tables,
+            commands::sqlite_dump::sqlite_restore_pick,
+            commands::sqlite_dump::sqlite_restore_run,
             // SQLite transfer
             commands::sqlite_transfer::sqlite_export_table,
             commands::sqlite_transfer::sqlite_export_query,
@@ -456,6 +461,12 @@ pub fn run() {
             commands::sqlite_table::sqlite_alter_apply,
             commands::sqlite_table::sqlite_create_table_preview,
             commands::sqlite_table::sqlite_create_table,
+            // SQLite schema compare and sync
+            commands::sqlite_sync::sqlite_schema_ddl,
+            commands::sqlite_sync::sqlite_schema_model,
+            commands::sqlite_sync::sqlite_sync_plan,
+            commands::sqlite_sync::sqlite_sync_sql,
+            commands::sqlite_sync::sqlite_sync_apply,
             // SQLite result tools
             commands::sqlite_edit::sqlite_table_keys,
             commands::sqlite_edit::sqlite_row_sql,

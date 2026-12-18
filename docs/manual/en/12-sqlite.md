@@ -38,7 +38,7 @@ The path is checked when DBique opens the file, not when you save. If there is n
 - Expanding the connection also expands `main`; its tables and views follow in name order. SQLite's internal tables (`sqlite_…`) are left out. Attached databases follow `main` under their schema names.
 - Hovering over the connection shows the file's full path where other connections show `host:port`. The connection chip in the editor card header shows the file's name; hover for the full path.
 - Double-clicking a table or view opens a query tab with `SELECT * FROM "table" LIMIT 100;` (`"schema"."table"` in an attached database) and runs it.
-- Right-click menus: `main` and each attached database have the database tools (see [Database info and upkeep](#database-info-and-upkeep)); tables and views have the table tools, export and import. Each tool works on that database.
+- Right-click menus: `main` and each attached database have the database tools (see [Database info and upkeep](#database-info-and-upkeep) and [Schema compare and sync](#schema-compare-and-sync)); tables and views have the table tools, export and import. Each tool works on that database. [Dump and restore](#dump-and-restore) is on `main` only.
 
 ## Running SQL
 
@@ -127,6 +127,34 @@ Right-click `main` or an attached database. The tools work on that database's fi
 - **Backup…**: pick where to save, and `VACUUM INTO` writes a consistent copy as of that moment, even while another program writes. The copy goes to a `.dbique-part` file and is renamed when complete, so a cancelled or failed backup leaves an existing file of that name as it was. It works on Read-only connections. A file the connection opens (`main` or an attached one) cannot be the target, nor a file with a `-wal` or `-journal` file beside it (another program has it open or it was not closed cleanly).
 
 Vacuum and Optimize are writes: Production connections warn first, and Read-only connections turn them off.
+
+## Dump and restore
+
+Right-click `main`. To dump an attached database, open its file as a connection of its own.
+
+- **Dump…**: pick the content (structure and data, structure only, data only) and the tables (all by default), then save a `.sql` file. Everything is read in one read transaction, so the file is one moment of the database even while another program writes. It works on Read-only connections.
+- The file has the shape of the sqlite3 shell's `.dump`: `PRAGMA foreign_keys=OFF;`, `BEGIN TRANSACTION;`, each table's `CREATE TABLE` and rows (`INSERT INTO "t" VALUES(…)`), the `AUTOINCREMENT` counters (`sqlite_sequence`), indexes, views, triggers, `COMMIT;`. BLOBs are `X'…'`, and reals read back as the same value. `sqlite3 new.db < dump.sql` loads it too.
+- With selected tables, only their indexes and triggers go in, and no views. Load a data-only file into tables that exist; their triggers run.
+- Not dumped: SQLite's internal tables (`sqlite_stat1` and the like) and the tables a virtual table keeps its data in (creating the virtual table makes them). A table without an integer primary key gets its `rowid` too (`INSERT INTO "t"(rowid,…)`), so a restore keeps the row numbers.
+- **Restore…**: after you pick a `.sql` file, it is scanned without running and shows the statement count, what it creates, what it drops or empties (`DROP`, `DELETE` without `WHERE`), the tables it adds rows to, what it changes (`UPDATE`, `ALTER TABLE`, `DELETE` with `WHERE`, `PRAGMA`s that set something), and what is not run.
+- The whole file runs in one transaction. If a statement fails or you cancel, nothing changes; a failure names the statement's number and start.
+- The restore detaches the attached databases first, so the file's statements write to `main` only.
+- Not run: the file's own `BEGIN`, `COMMIT`, `END` (the restore is one transaction already), `ATTACH` and `DETACH` (other files), `VACUUM` (not possible in a transaction) and `PRAGMA writable_schema`. A `PRAGMA foreign_keys` at the top runs before the transaction, so a `.dump` file loads even when its rows break foreign keys on the way.
+- A file with a `ROLLBACK`, or a `BEGIN` with no `COMMIT` after it (a file cut short), is reported when you choose it and not restored.
+- The line sqlite3's `.dump` writes a virtual table (FTS5 and the like) with, straight into `sqlite_schema`, runs as that `CREATE VIRTUAL TABLE`; the rows of the table's internal tables that follow load as they are.
+- Read-only connections turn it off. Production connections warn first, and a file that drops or empties something needs the connection name typed.
+
+## Schema compare and sync
+
+Right-click `main` or an attached database and choose **Compare with…**. Pick a database of another SQLite connection, or another database attached to the same connection, and a compare tab shows the two databases' `CREATE` statements side by side (the same screen as MySQL's). Tables show one column or constraint per line.
+
+- Compared: tables (column name, declared type, NOT NULL, default, primary key, `COLLATE`, generated, `UNIQUE`, `CHECK` and foreign keys, `STRICT`, `WITHOUT ROWID`), indexes (partial, expression, `DESC`), views, and triggers. Spacing, comments, and the case and quotes of names are not differences.
+- **Sync** lists the changes that make B (right) like A (left) as items. Items that delete data or objects (dropping a table, column, index, constraint, view, or trigger; a type change that can change values; a column that becomes generated) are red and start unticked. **Review & apply…** shows all the SQL it runs.
+- Adding a column at the end and dropping a column use SQLite's `ALTER TABLE`; any other table change rebuilds the table the way [Editing the table structure](#editing-the-table-structure) does, with A's definition for the ticked items and B's for the rest. B's rows, indexes, triggers, and `AUTOINCREMENT` counter stay. Changed views and triggers are dropped and created again from A.
+- Apply is one transaction on B: if anything fails, nothing changes. If B changed since the comparison, the apply is refused and you compare again. A sync after which a view no longer reads, or more rows lack their parent row, is refused too.
+- Applied to an attached database, every statement names that database, so `main` does not change.
+- A Read-only B cannot be synced; a Production B, or a sync that deletes something, needs its name typed (the connection name for `main`, the database name for an attached one). **Open in query tab** and **Copy SQL** run nothing.
+- Not synced: row data and virtual tables. A table whose definition cannot be read on either side is left out on both, with a note.
 
 ## Result editing and the grid menu
 

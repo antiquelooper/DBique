@@ -6,13 +6,13 @@ import type { Host } from "../../../lib/host";
 import { useT } from "../../../lib/i18n";
 import type { AppError, Connection, MysqlSchemaDdl } from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
-import { editorTheme } from "../../../monaco";
+import { editorTheme, LANGUAGE } from "../../../monaco";
 import { Icon } from "../../Icon";
 import { ErrorBox } from "../../Modal";
 import { SchemaSyncDialog as PgSchemaSyncDialog } from "../postgres/SchemaSyncDialog";
 import { SchemaSyncDialog } from "./SchemaSyncDialog";
 
-/** One side of a comparison: a database, or one table or view of it; PostgreSQL: a schema of it. */
+/** One side of a comparison: a database (SQLite: `main` or an attached one), or one table or view of it; PostgreSQL: a schema of it. */
 export interface Side {
   conn: Connection;
   db: string;
@@ -27,7 +27,9 @@ export const sideLabel = ({ conn, db, schema, table }: Side) =>
 const loadDdl = ({ conn, db, schema, table }: Side) =>
   conn.kind === "postgres"
     ? api.postgresSchemaDdl(conn.id, db, schema ?? "")
-    : api.mysqlSchemaDdl(conn.id, db, table ?? null);
+    : conn.kind === "sqlite"
+      ? api.sqliteSchemaDdl(conn.id, db)
+      : api.mysqlSchemaDdl(conn.id, db, table ?? null);
 
 type Load =
   | { status: "loading" }
@@ -55,8 +57,9 @@ export function SchemaDiff({
   host: Host;
 }) {
   const t = useT();
+  // PostgreSQL's dialog serves SQLite too.
   const Sync =
-    left.conn.kind === "postgres" ? PgSchemaSyncDialog : SchemaSyncDialog;
+    left.conn.kind === "mysql" ? SchemaSyncDialog : PgSchemaSyncDialog;
   const [load, setLoad] = useState<Load>({ status: "loading" });
   // Bumped by the Reload button.
   const [reloads, setReloads] = useState(0);
@@ -171,7 +174,7 @@ export function SchemaDiff({
               modified={load.right.ddl}
               theme={editorTheme(dark)}
               options={options}
-              language={left.conn.kind === "postgres" ? "pgsql" : "mysql"}
+              language={LANGUAGE[left.conn.kind]}
               onSplit={setSplit}
             />
           </div>
