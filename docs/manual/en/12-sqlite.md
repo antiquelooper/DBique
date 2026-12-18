@@ -110,7 +110,6 @@ Right-click a table or view.
 - What the editor does not show stays as written: `CHECK`, foreign keys, generated columns, `COLLATE`, `UNIQUE` constraints, `STRICT`, `WITHOUT ROWID`, `AUTOINCREMENT` and its counter. Views and other tables' foreign keys keep pointing at the table.
 - Dropping a column, or making a column that holds NULLs `NOT NULL`, is warned about, and **Apply** needs the table name typed. A default fills those NULLs; without one, applying fails.
 - A rebuild that would leave a view unreadable, or more rows whose parent row is missing, is refused. So is a table someone else changed after you opened edit mode.
-- The `rowid` of a table without an `INTEGER PRIMARY KEY` may be renumbered by a rebuild, as by Vacuum.
 
 ### Create table
 

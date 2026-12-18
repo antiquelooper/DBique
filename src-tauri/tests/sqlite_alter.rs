@@ -378,6 +378,54 @@ async fn a_failing_change_leaves_the_file_as_it_was() {
     assert_eq!(std::fs::read(&path).unwrap(), before);
 }
 
+/// Without an INTEGER PRIMARY KEY the rowid is the only row number; a full-text index with
+/// external content, among others, points at it. Gaps, and a column that takes the name `rowid`,
+/// must not renumber the rows.
+#[tokio::test]
+async fn a_rebuild_keeps_each_rows_rowid() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("r.db");
+    open(&path)
+        .execute_batch(
+            "CREATE TABLE plain (a TEXT, b INT);
+             INSERT INTO plain (rowid, a, b) VALUES (3, 'x', 1), (10, 'y', 2), (42, 'z', 3);
+             CREATE TABLE shadowed (rowid TEXT, b INT);
+             INSERT INTO shadowed (_rowid_, rowid, b) VALUES (7, 'r', 1), (99, 's', 2);",
+        )
+        .unwrap();
+    let db = db(&path, false);
+    for table in ["plain", "shadowed"] {
+        let current = table_def(&db, "main", table).await.unwrap();
+        let mut desired = current.clone();
+        column(&mut desired, "b").column_type = "TEXT".into();
+        assert!(
+            preview(&db, "main", table, current.clone(), desired.clone())
+                .await
+                .unwrap()
+                .sql
+                .contains("CREATE TABLE \"_dbique_rebuild"),
+            "{table} is rebuilt"
+        );
+        apply(&db, "main", table, current, desired).await.unwrap();
+    }
+    let c = open(&path);
+    assert_eq!(
+        rows::<V>(&c, "SELECT rowid, a, b FROM plain ORDER BY rowid"),
+        [
+            [V::Integer(3), V::Text("x".into()), V::Text("1".into())],
+            [V::Integer(10), V::Text("y".into()), V::Text("2".into())],
+            [V::Integer(42), V::Text("z".into()), V::Text("3".into())],
+        ]
+    );
+    assert_eq!(
+        rows::<V>(&c, "SELECT _rowid_, rowid FROM shadowed ORDER BY _rowid_"),
+        [
+            [V::Integer(7), V::Text("r".into())],
+            [V::Integer(99), V::Text("s".into())]
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_table_changed_since_it_was_read_and_a_read_only_connection_are_refused() {
     let dir = tempfile::tempdir().unwrap();

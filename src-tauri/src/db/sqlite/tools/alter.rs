@@ -864,6 +864,18 @@ pub fn diff(
     // Copy what the columns that stay hold; generated ones compute themselves.
     let mut into = Vec::new();
     let mut from = Vec::new();
+    // Rows keep their rowid: other tables, full-text indexes and programs may point at it. It
+    // goes first, so an INTEGER PRIMARY KEY column copied after it wins.
+    if !current.options.without_rowid {
+        let rowid = ["rowid", "_rowid_", "oid"].into_iter().find(|alias| {
+            !current.columns.iter().any(|c| key(&c.name) == *alias)
+                && !build.iter().any(|n| key(n) == *alias)
+        });
+        if let Some(alias) = rowid {
+            into.push(alias.to_string());
+            from.push(alias.to_string());
+        }
+    }
     for (di, d) in desired.columns.iter().enumerate() {
         let Some(ci) = origin[di] else { continue };
         let c = &current.columns[ci];
@@ -1225,8 +1237,8 @@ mod tests {
                 "CREATE TABLE \"_new\" (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  \
                  a VARCHAR(20) CHECK (a <> '') COLLATE NOCASE NOT NULL DEFAULT 'x',\n  \
                  b INT DEFAULT 0,\n  \"_dbique_tmp1\" INT\n);",
-                "INSERT INTO \"_new\" (\"id\", \"a\", \"b\")\n  \
-                 SELECT \"id\", COALESCE(\"a\", 'x'), \"b\" FROM \"t\";",
+                "INSERT INTO \"_new\" (rowid, \"id\", \"a\", \"b\")\n  \
+                 SELECT rowid, \"id\", COALESCE(\"a\", 'x'), \"b\" FROM \"t\";",
                 "DELETE FROM sqlite_sequence WHERE name = '_new';",
                 "INSERT INTO sqlite_sequence (name, seq)\n  \
                  SELECT '_new', seq FROM sqlite_sequence WHERE name = 't';",
@@ -1331,7 +1343,7 @@ mod tests {
                 "CREATE TABLE \"_new\" (\n  a INT NOT NULL,\n  \
                  g INT GENERATED ALWAYS AS (a * 2) STORED,\n  CHECK (a > 0),\n  \
                  FOREIGN KEY (a) REFERENCES p (id)\n) STRICT;",
-                "INSERT INTO \"_new\" (\"a\")\n  SELECT \"a\" FROM \"t\";",
+                "INSERT INTO \"_new\" (rowid, \"a\")\n  SELECT rowid, \"a\" FROM \"t\";",
             ]
         );
         let mut d = cur.clone();
