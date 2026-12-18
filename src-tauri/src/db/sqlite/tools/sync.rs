@@ -22,7 +22,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use super::alter::parse::{self, ColumnText, CreateTable, Kind, PartKind};
-use super::alter::{ColumnDefault, TableDef, addable, in_schema, prefix, rebuild};
+use super::alter::{ColumnDefault, TableDef, addable, in_schema, prefix, rebuild, rowid_name};
 use crate::db::postgres::quote_ident;
 pub use crate::db::postgres::tools::sync::{ItemKind, Note, NoteKind, SchemaDdl};
 use crate::error::{AppError, Result};
@@ -814,11 +814,26 @@ fn change_table(
         tail.trim_end()
     );
     // What B's columns hold moves over; generated ones compute themselves.
-    let copied: Vec<String> = columns
+    let mut copied: Vec<String> = columns
         .iter()
         .filter(|(_, c, _)| !is_generated(c))
         .filter_map(|(_, _, j)| j.map(|j| quote_ident(&d.pb.columns[j].name)))
         .collect();
+    let new_options = if options {
+        &d.a.def.options
+    } else {
+        &d.b.def.options
+    };
+    if !d.b.def.options.without_rowid
+        && !new_options.without_rowid
+        && let Some(alias) = rowid_name(
+            (d.a.def.columns.iter())
+                .chain(&d.b.def.columns)
+                .map(|c| c.name.as_str()),
+        )
+    {
+        copied.insert(0, alias.to_string());
+    }
     out.change_tables
         .extend(rebuild(s, &d.b.name, &diffs.temp, create, &copied, &copied));
     for (k, x) in d.b.def.indexes.iter().enumerate() {
@@ -1581,8 +1596,8 @@ mod tests {
         let sql = script(&a, &b, &ids(&p, &["ALTER COLUMN a INT"])).unwrap();
         let rebuild = "CREATE TABLE \"_dbique_rebuild1\" (\n  \
                        id INTEGER PRIMARY KEY AUTOINCREMENT,\n  a INT,\n  b TEXT,\n  d TEXT\n);\n\n\
-                       INSERT INTO \"_dbique_rebuild1\" (\"id\", \"a\", \"b\", \"d\")\n  \
-                       SELECT \"id\", \"a\", \"b\", \"d\" FROM \"t\";\n\n\
+                       INSERT INTO \"_dbique_rebuild1\" (rowid, \"id\", \"a\", \"b\", \"d\")\n  \
+                       SELECT rowid, \"id\", \"a\", \"b\", \"d\" FROM \"t\";\n\n\
                        DELETE FROM sqlite_sequence WHERE name = '_dbique_rebuild1';\n\n\
                        INSERT INTO sqlite_sequence (name, seq)\n  \
                        SELECT '_dbique_rebuild1', seq FROM sqlite_sequence WHERE name = 't';\n\n\

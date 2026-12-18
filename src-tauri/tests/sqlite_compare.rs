@@ -314,6 +314,46 @@ async fn a_failed_apply_leaves_b_byte_for_byte() {
     assert_eq!(std::fs::read(&b_path).unwrap(), before);
 }
 
+/// A rebuilt table without an INTEGER PRIMARY KEY keeps each row's rowid; a table that becomes
+/// WITHOUT ROWID has none to keep and still syncs.
+#[tokio::test]
+async fn a_rebuild_keeps_each_rows_rowid() {
+    let dir = tempfile::tempdir().unwrap();
+    let a_path = create(
+        &dir.path().join("a.db"),
+        "CREATE TABLE plain (b TEXT, a TEXT);
+         CREATE TABLE keyed (k TEXT PRIMARY KEY, v INT) WITHOUT ROWID;",
+    );
+    let b_path = create(
+        &dir.path().join("b.db"),
+        "CREATE TABLE plain (a TEXT, b INT);
+         INSERT INTO plain (rowid, a, b) VALUES (3, 'x', 1), (10, 'y', 2), (42, 'z', 3);
+         CREATE TABLE keyed (k TEXT PRIMARY KEY, v INT);
+         INSERT INTO keyed (rowid, k, v) VALUES (5, 'p', 1);",
+    );
+    let (a, b) = (db(&a_path), db(&b_path));
+    let (ma, mb) = models(&a, &b, "main").await;
+    let p = plan(&ma, &mb).unwrap();
+    let report = apply(&b, &ma, &mb, &every(&p), &Job::default())
+        .await
+        .unwrap();
+    assert_eq!(report.error, None);
+    assert_eq!(file_schema(&b_path), file_schema(&a_path));
+    let c = rusqlite::Connection::open(&b_path).unwrap();
+    assert_eq!(
+        rows(&c, "SELECT rowid, a, b FROM plain ORDER BY rowid"),
+        [
+            [V::Integer(3), V::Text("x".into()), V::Text("1".into())],
+            [V::Integer(10), V::Text("y".into()), V::Text("2".into())],
+            [V::Integer(42), V::Text("z".into()), V::Text("3".into())],
+        ]
+    );
+    assert_eq!(
+        rows(&c, "SELECT k, v FROM keyed"),
+        [[V::Text("p".into()), V::Integer(1)]]
+    );
+}
+
 #[tokio::test]
 async fn syncing_an_attached_database_leaves_main_untouched() {
     let dir = tempfile::tempdir().unwrap();

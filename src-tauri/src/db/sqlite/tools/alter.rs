@@ -864,17 +864,17 @@ pub fn diff(
     // Copy what the columns that stay hold; generated ones compute themselves.
     let mut into = Vec::new();
     let mut from = Vec::new();
-    // Rows keep their rowid: other tables, full-text indexes and programs may point at it. It
-    // goes first, so an INTEGER PRIMARY KEY column copied after it wins.
-    if !current.options.without_rowid {
-        let rowid = ["rowid", "_rowid_", "oid"].into_iter().find(|alias| {
-            !current.columns.iter().any(|c| key(&c.name) == *alias)
-                && !build.iter().any(|n| key(n) == *alias)
-        });
-        if let Some(alias) = rowid {
-            into.push(alias.to_string());
-            from.push(alias.to_string());
-        }
+    if !current.options.without_rowid
+        && let Some(alias) = rowid_name(
+            current
+                .columns
+                .iter()
+                .map(|c| c.name.as_str())
+                .chain(build.iter().map(String::as_str)),
+        )
+    {
+        into.push(alias.to_string());
+        from.push(alias.to_string());
     }
     for (di, d) in desired.columns.iter().enumerate() {
         let Some(ci) = origin[di] else { continue };
@@ -912,6 +912,18 @@ pub fn diff(
         plan.statements.push(index_sql(&schema, table, i)?);
     }
     Ok(plan)
+}
+
+/// The name a rebuild copies the rowid under, so rows keep it: other tables, full-text indexes and
+/// programs may point at it. Goes first in the copy, so an INTEGER PRIMARY KEY column copied after
+/// it wins. `None` when columns of the old or new table take all three names. Both tables must be
+/// rowid tables.
+pub(crate) fn rowid_name<'a>(
+    columns: impl Iterator<Item = &'a str> + Clone,
+) -> Option<&'static str> {
+    ["rowid", "_rowid_", "oid"]
+        .into_iter()
+        .find(|alias| !columns.clone().any(|c| key(c) == *alias))
 }
 
 /// SQLite's rebuild of `table` of the database `prefix` names, once `create` is the statement
