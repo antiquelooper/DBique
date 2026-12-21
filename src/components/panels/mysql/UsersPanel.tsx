@@ -3,9 +3,14 @@ import { api } from "../../../lib/api";
 import type { PanelProps } from "../../../lib/host";
 import { useT } from "../../../lib/i18n";
 import type { UserAccount } from "../../../lib/types";
+import { lazyComponent } from "../../lazyComponent";
 import { ErrorBox } from "../../Modal";
 import { panelStyle, SearchBox, useLoad } from "./common";
-import { NewUserDialog } from "./NewUserDialog";
+
+// Loads on first open, keeping it out of the startup bundle.
+const NewUserDialog = lazyComponent(() =>
+  import("./NewUserDialog").then((m) => m.NewUserDialog),
+);
 
 /** Users & grants: accounts from mysql.user and the grants of the picked one. */
 export function UsersPanel({ conn, host, font }: PanelProps) {

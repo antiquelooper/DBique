@@ -4,8 +4,6 @@ import "./App.css";
 import appIcon from "../src-tauri/icons/128x128.png";
 import { forgetChat } from "./components/ai/AiPanel";
 import { ContextMenu } from "./components/ContextMenu";
-import { ConnectionDialog } from "./components/connections/ConnectionDialog";
-import { ConnectionImportDialog } from "./components/connections/ConnectionImportDialog";
 import {
   ConnectionTree,
   type KeyEvent,
@@ -13,36 +11,15 @@ import {
   refreshKey,
   type TreeActions,
 } from "./components/connections/ConnectionTree";
-import { FolderDialog } from "./components/connections/FolderDialog";
-import { HelpScreen } from "./components/HelpScreen";
 import { Icon, IconButton } from "./components/Icon";
 import { type KeepChoice, KeepTabsDialog } from "./components/KeepTabsDialog";
+import { lazyComponent } from "./components/lazyComponent";
 import { ConfirmDialog, ErrorBox, PromptDialog } from "./components/Modal";
 import { type Notice, Notices } from "./components/Notices";
-import {
-  dumpSummary,
-  MysqlDumpDialog,
-} from "./components/panels/mysql/MysqlDumpDialog";
-import {
-  MysqlRestoreDialog,
-  restoreSummary,
-} from "./components/panels/mysql/MysqlRestoreDialog";
-import { SchemaCompareDialog } from "./components/panels/mysql/SchemaCompareDialog";
 import { dumpErrorText } from "./components/panels/postgres/dumpErrors";
-import {
-  PgDumpDialog,
-  pgDumpSummary,
-} from "./components/panels/postgres/PgDumpDialog";
-import { PgRestoreDialog } from "./components/panels/postgres/PgRestoreDialog";
-import { SchemaCompareDialog as PgSchemaCompareDialog } from "./components/panels/postgres/SchemaCompareDialog";
 import { NewKeyDialog } from "./components/panels/redis/RedisKeyDialogs";
-import { SqliteDumpDialog } from "./components/panels/sqlite/SqliteDumpDialog";
-import { SqliteRestoreDialog } from "./components/panels/sqlite/SqliteRestoreDialog";
 import { type SplitSize, Splitter, useStored } from "./components/Splitter";
-import {
-  type SectionId,
-  SettingsScreen,
-} from "./components/settings/SettingsScreen";
+import type { SectionId } from "./components/settings/SettingsScreen";
 import {
   Workspace,
   type WorkspaceHandle,
@@ -80,6 +57,68 @@ import type {
   Tree,
 } from "./lib/types";
 import { databaseOf, homeDb, redisDb, toAppError } from "./lib/util";
+
+// Screens and dialogs nobody sees at startup load on first open, keeping them out of the
+// startup bundle.
+const SettingsScreen = lazyComponent(() =>
+  import("./components/settings/SettingsScreen").then((m) => m.SettingsScreen),
+);
+const HelpScreen = lazyComponent(() =>
+  import("./components/HelpScreen").then((m) => m.HelpScreen),
+);
+const ConnectionDialog = lazyComponent(() =>
+  import("./components/connections/ConnectionDialog").then(
+    (m) => m.ConnectionDialog,
+  ),
+);
+const ConnectionImportDialog = lazyComponent(() =>
+  import("./components/connections/ConnectionImportDialog").then(
+    (m) => m.ConnectionImportDialog,
+  ),
+);
+const FolderDialog = lazyComponent(() =>
+  import("./components/connections/FolderDialog").then((m) => m.FolderDialog),
+);
+const SchemaCompareDialog = lazyComponent(() =>
+  import("./components/panels/mysql/SchemaCompareDialog").then(
+    (m) => m.SchemaCompareDialog,
+  ),
+);
+const PgSchemaCompareDialog = lazyComponent(() =>
+  import("./components/panels/postgres/SchemaCompareDialog").then(
+    (m) => m.SchemaCompareDialog,
+  ),
+);
+const MysqlDumpDialog = lazyComponent(() =>
+  import("./components/panels/mysql/MysqlDumpDialog").then(
+    (m) => m.MysqlDumpDialog,
+  ),
+);
+const MysqlRestoreDialog = lazyComponent(() =>
+  import("./components/panels/mysql/MysqlRestoreDialog").then(
+    (m) => m.MysqlRestoreDialog,
+  ),
+);
+const PgDumpDialog = lazyComponent(() =>
+  import("./components/panels/postgres/PgDumpDialog").then(
+    (m) => m.PgDumpDialog,
+  ),
+);
+const PgRestoreDialog = lazyComponent(() =>
+  import("./components/panels/postgres/PgRestoreDialog").then(
+    (m) => m.PgRestoreDialog,
+  ),
+);
+const SqliteDumpDialog = lazyComponent(() =>
+  import("./components/panels/sqlite/SqliteDumpDialog").then(
+    (m) => m.SqliteDumpDialog,
+  ),
+);
+const SqliteRestoreDialog = lazyComponent(() =>
+  import("./components/panels/sqlite/SqliteRestoreDialog").then(
+    (m) => m.SqliteRestoreDialog,
+  ),
+);
 
 const SIDEBAR: SplitSize = { initial: 264, min: 180, max: 640 };
 
@@ -889,6 +928,11 @@ export default function App() {
       async () => {
         try {
           const r = await run(requestId).catch(inUserLanguage);
+          // Imported here, not at the top, to keep the dialogs out of the startup bundle; the
+          // restore dialog has loaded it already. The dump summaries below do the same.
+          const { restoreSummary } = await import(
+            "./components/panels/mysql/MysqlRestoreDialog"
+          );
           if (r.failed === 0) return restoreSummary(r);
           // Failures stay on screen until dismissed, like an error.
           host.notify(restoreSummary(r), "error");
@@ -1264,6 +1308,9 @@ export default function App() {
                 const r = await api
                   .postgresDump(conn.id, requestId, name, options)
                   .catch(inUserLanguage);
+                const { pgDumpSummary } = await import(
+                  "./components/panels/postgres/PgDumpDialog"
+                );
                 return r && pgDumpSummary(name, r);
               },
               () => api.cancelQuery(conn.id, requestId),
@@ -1312,6 +1359,9 @@ export default function App() {
                 const r = await api
                   .sqliteDump(conn.id, requestId, options)
                   .catch(inUserLanguage);
+                const { dumpSummary } = await import(
+                  "./components/panels/mysql/MysqlDumpDialog"
+                );
                 return r && dumpSummary(conn.name, r);
               },
               () => api.cancelQuery(conn.id, requestId),
@@ -1352,6 +1402,9 @@ export default function App() {
                   requestId,
                   name,
                   options,
+                );
+                const { dumpSummary } = await import(
+                  "./components/panels/mysql/MysqlDumpDialog"
                 );
                 return r && dumpSummary(name, r);
               },

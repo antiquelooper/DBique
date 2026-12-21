@@ -5,9 +5,14 @@ import { type TextKey, useT } from "../../../lib/i18n";
 import { confirmAction } from "../../../lib/protect";
 import type { PgRole, PgRolePrivileges } from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
+import { lazyComponent } from "../../lazyComponent";
 import { ErrorBox } from "../../Modal";
 import { panelStyle, SearchBox, useLoad } from "../mysql/common";
-import { NewRoleDialog } from "./NewRoleDialog";
+
+// Loads on first open, keeping it out of the startup bundle.
+const NewRoleDialog = lazyComponent(() =>
+  import("./NewRoleDialog").then((m) => m.NewRoleDialog),
+);
 
 const KINDS: Record<PgRolePrivileges["tables"][number]["kind"], TextKey> = {
   table: "pgroles.kindTable",

@@ -4,7 +4,7 @@ import { useT } from "../../../lib/i18n";
 import type { AppError, Connection } from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
 import { ErrorBox, Modal } from "../../Modal";
-import { type Side, sideLabel } from "../mysql/SchemaDiff";
+import { type Side, sideLabel } from "../mysql/schemaSide";
 
 /**
  * Picks the schema to compare `source` with: any PostgreSQL connection, one of its databases and

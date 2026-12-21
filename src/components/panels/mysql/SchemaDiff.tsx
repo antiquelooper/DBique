@@ -4,25 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../../../lib/api";
 import type { Host } from "../../../lib/host";
 import { useT } from "../../../lib/i18n";
-import type { AppError, Connection, MysqlSchemaDdl } from "../../../lib/types";
+import type { AppError, MysqlSchemaDdl } from "../../../lib/types";
 import { toAppError } from "../../../lib/util";
 import { editorTheme, LANGUAGE } from "../../../monaco";
 import { Icon } from "../../Icon";
 import { ErrorBox } from "../../Modal";
 import { SchemaSyncDialog as PgSchemaSyncDialog } from "../postgres/SchemaSyncDialog";
 import { SchemaSyncDialog } from "./SchemaSyncDialog";
-
-/** One side of a comparison: a database (SQLite: `main` or an attached one), or one table or view of it; PostgreSQL: a schema of it. */
-export interface Side {
-  conn: Connection;
-  db: string;
-  /** PostgreSQL only. */
-  schema?: string;
-  table?: string;
-}
-
-export const sideLabel = ({ conn, db, schema, table }: Side) =>
-  [conn.name, db, schema, table].filter((p) => p !== undefined).join(".");
+import { type Side, sideLabel } from "./schemaSide";
 
 const loadDdl = ({ conn, db, schema, table }: Side) =>
   conn.kind === "postgres"

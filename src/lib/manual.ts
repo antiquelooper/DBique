@@ -4,16 +4,16 @@ import { inTabOrder, type Section, sectionsOf } from "./manualSearch";
 
 // The user manual is bundled at build time, so Help works offline and the same files read on
 // GitHub are what the app shows: docs/manual/*.md is Korean, docs/manual/en/*.md English.
-const KO = import.meta.glob("../../docs/manual/*.md", {
+// The texts are read when Help first opens, not at startup.
+const KO = import.meta.glob<string>("../../docs/manual/*.md", {
   query: "?raw",
   import: "default",
-  eager: true,
-}) as Record<string, string>;
-const EN = import.meta.glob("../../docs/manual/en/*.md", {
+});
+const EN = import.meta.glob<string>("../../docs/manual/en/*.md", {
   query: "?raw",
   import: "default",
-  eager: true,
-}) as Record<string, string>;
+});
+// Only URLs: the images themselves load when a page shows them.
 const IMAGES = import.meta.glob("../../docs/manual/images/*", {
   query: "?url",
   import: "default",
@@ -39,17 +39,30 @@ const pages = (sources: Record<string, string>): ManualPage[] =>
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
 
-const MANUALS: Record<Lang, ManualPage[]> = (() => {
-  const ko = inTabOrder(pages(KO));
-  const en = pages(EN);
+const readAll = async (files: Record<string, () => Promise<string>>) =>
+  Object.fromEntries(
+    await Promise.all(
+      Object.entries(files).map(async ([path, read]) => [path, await read()]),
+    ),
+  ) as Record<string, string>;
+
+let MANUALS: Record<Lang, ManualPage[]> = { ko: [], en: [] };
+
+/** Settles once the pages are read; the Help screen waits for it (`use`) before it renders. */
+export const manualLoaded: Promise<void> = Promise.all([
+  readAll(KO),
+  readAll(EN),
+]).then(([koSources, enSources]) => {
+  const ko = inTabOrder(pages(koSources));
+  const en = pages(enSources);
   // A page missing in English shows in Korean rather than not at all.
-  return {
+  MANUALS = {
     ko,
     en: ko.map((p) => en.find((e) => e.id === p.id) ?? p),
   };
-})();
+});
 
-/** The manual's pages in the language, tab by tab (file name order within a tab). */
+/** The manual's pages in the language, tab by tab (file name order within a tab). Empty until `manualLoaded` settles. */
 export const manual = (lang: Lang): ManualPage[] => MANUALS[lang];
 
 const imageUrls = new Map(
