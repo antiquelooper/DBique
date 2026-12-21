@@ -19,7 +19,7 @@
 
 ![DBique: connection tree, MySQL query and results, and the AI panel with Claude](docs/images/screenshot.png)
 
-> **Beta (0.5.5).** Under active development, so expect rough edges. Please [report what you find](https://github.com/antiquelooper/DBique/issues).
+> **Beta (0.5.6).** Under active development, so expect rough edges. Please [report what you find](https://github.com/antiquelooper/DBique/issues).
 
 ## Install
 
