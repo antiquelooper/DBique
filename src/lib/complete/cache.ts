@@ -9,11 +9,28 @@ const TTL_MS = 2 * 60_000;
 /** Documents sampled per collection for field paths; completion should not wait for 1000. */
 const SAMPLE = 100;
 
-const store = new Map<string, { at: number; value: Promise<unknown> }>();
+type Entry = { at: number; value: Promise<unknown>; refreshing?: boolean };
+const store = new Map<string, Entry>();
 
 function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
   const hit = store.get(key);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.value as Promise<T>;
+  if (hit) {
+    // Expired: serve the old names now and reload behind them, one reload at a time.
+    if (Date.now() - hit.at >= TTL_MS && !hit.refreshing) {
+      hit.refreshing = true;
+      load().then(
+        (fresh) => {
+          // Skip if the entry was cleared or replaced meanwhile.
+          if (store.get(key) === hit)
+            store.set(key, { at: Date.now(), value: Promise.resolve(fresh) });
+        },
+        () => {
+          hit.refreshing = false; // keep the old names; a later call tries again
+        },
+      );
+    }
+    return hit.value as Promise<T>;
+  }
   const value = load();
   store.set(key, { at: Date.now(), value });
   // A failure (no connection yet) must not stick: the next keystroke tries again.
