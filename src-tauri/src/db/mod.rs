@@ -107,7 +107,8 @@ pub struct QueryResult {
     pub truncated: bool,
     pub elapsed_ms: u64,
     /// MongoDB only: each result document as canonical Extended JSON, so BSON types
-    /// survive for the document view. `columns`/`rows` keep the flat table form.
+    /// survive for the document view. `rows` is then empty: the flat table is built from these
+    /// where it is read (`mongo::table_rows`), so the result is sent once.
     pub documents: Option<Vec<Value>>,
     /// MySQL only: where each column comes from, so tools can write SQL against the base table.
     pub sources: Option<Vec<mysql::ColumnSource>>,
@@ -115,6 +116,13 @@ pub struct QueryResult {
     pub paging: Option<Paging>,
     /// MongoDB only: what the statement ran as.
     pub mongo: Option<MongoMeta>,
+}
+
+impl QueryResult {
+    /// Rows of the result, also of a MongoDB one that holds only its `documents`.
+    pub fn row_count(&self) -> usize {
+        self.documents.as_ref().map_or(self.rows.len(), Vec::len)
+    }
 }
 
 /// What a MongoDB statement ran as, so tools read the same query whatever syntax it was written in.

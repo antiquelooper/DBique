@@ -82,6 +82,7 @@ Columns are the documents' top-level keys. If keys differ, the columns are the u
 
 - Page size: 50, 100, or 200 (default 100). Move with **Previous page** and **Next page**.
 - The number after `of` in `1 – 100 of 500` is the total: an estimate shown as `~N` for a collection without a filter; an exact count with a filter, shown as `N+` if it does not finish within 5 seconds. `aggregate` knows its total only on the last page.
+- If the text and binary data of a page's documents add up to more than 64 MiB, the page is cut at a whole document and the warning `Truncated: only the first N rows are shown` appears.
 - Running again returns to page 1.
 
 ## Result tools

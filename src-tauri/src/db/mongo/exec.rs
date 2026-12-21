@@ -22,9 +22,9 @@ use mongodb::error::ErrorKind;
 use mongodb::{Client, Database};
 
 use super::shell::{self, Statement};
-use super::{canonical, check_write_reply, default_batch_size, docs_to_table, kill_cursor};
+use super::{canonical, check_write_reply, default_batch_size, docs_to_result, kill_cursor};
 use crate::db::mysql::exec::{ScriptOptions, ScriptResult, StatementOutcome, Status};
-use crate::db::{MongoMeta, Paging, QueryResult, ROW_LIMIT, TotalKind, protect};
+use crate::db::{MongoMeta, Paging, QueryResult, RESULT_BYTE_LIMIT, ROW_LIMIT, TotalKind, protect};
 use crate::error::{AppError, Result};
 use crate::store::Connection;
 
@@ -342,18 +342,13 @@ pub(super) async fn run_statement(
 
 /// A result of plain documents, which is all `show dbs` and `db.getName()` return.
 fn documents_result(docs: Vec<Document>, database: &str) -> QueryResult {
-    let documents = docs.iter().map(canonical).collect();
-    let (columns, rows) = docs_to_table(docs);
     QueryResult {
-        columns,
-        rows,
-        documents: Some(documents),
         mongo: Some(MongoMeta {
             database: database.to_string(),
             command: None,
             select: None,
         }),
-        ..QueryResult::default()
+        ..docs_to_result(docs)
     }
 }
 
@@ -373,7 +368,7 @@ async fn run_command(
         tag_command(&mut tagged, tag);
     }
     // What the tools get to read is the user's command, not the page the server was asked for.
-    let source = matches!(name.as_str(), "find" | "aggregate").then(|| canonical(command));
+    let source = matches!(name.as_str(), "find" | "aggregate").then(|| canonical(command.clone()));
     let meta = MongoMeta {
         database: db.to_string(),
         command: source,
@@ -461,6 +456,7 @@ fn explain_interrupted(reply: &Document) -> bool {
 }
 
 /// The command as it is, up to the row cap: any command that is not a `find`/`aggregate` page.
+/// It reads one reply, which the server keeps within 16 MiB, so the byte budget cannot run out.
 async fn run_unpaged(database: &Database, name: &str, mut command: Document) -> Ran<QueryResult> {
     default_batch_size(name, &mut command);
     let mut reply = database.run_command(command).await?;
@@ -493,14 +489,9 @@ async fn run_unpaged(database: &Database, name: &str, mut command: Document) -> 
                 other => doc! { "value": other },
             })
             .collect();
-        let documents = docs.iter().map(canonical).collect();
-        let (columns, rows) = docs_to_table(docs);
         return Ok(QueryResult {
-            columns,
-            rows,
             truncated,
-            documents: Some(documents),
-            ..QueryResult::default()
+            ..docs_to_result(docs)
         });
     }
 
@@ -510,14 +501,9 @@ async fn run_unpaged(database: &Database, name: &str, mut command: Document) -> 
         }
         _ => None,
     };
-    let documents = Some(vec![canonical(&reply)]);
-    let (columns, rows) = docs_to_table([reply]);
     Ok(QueryResult {
-        columns,
-        rows,
         affected,
-        documents,
-        ..QueryResult::default()
+        ..docs_to_result(vec![reply])
     })
 }
 
@@ -672,18 +658,23 @@ async fn run_page(
     size: usize,
     tag: Option<&str>,
 ) -> Ran<QueryResult> {
-    let mut docs = if query.ask == 0 {
-        Vec::new()
+    let (mut docs, over_budget) = if query.ask == 0 {
+        (Vec::new(), false)
     } else {
         fetch(database, query.command, query.ask).await?
     };
-    let has_more = docs.len() > size;
+    // The budget leaving out only the extra document asked for still shows a whole page. One
+    // that cut the page short has documents no later page reaches, as with the SQL engines.
+    let cut = over_budget && docs.len() < size;
+    let has_more = (docs.len() > size || over_budget) && !cut;
     docs.truncate(size);
     let shown = docs.len() as u64;
     let end = query.offset + shown;
     // The last page knows the total (an empty page far past the end does not); the first page
     // of a `find` asks the server, later pages keep what the first one found.
-    let (total, total_kind) = if !has_more {
+    let (total, total_kind) = if cut {
+        (None, TotalKind::Exact)
+    } else if !has_more {
         ((page == 0 || shown > 0).then_some(end), TotalKind::Exact)
     } else if page == 0 {
         match count_find(database, user_command, end, tag).await {
@@ -693,12 +684,8 @@ async fn run_page(
     } else {
         (None, TotalKind::Exact)
     };
-    let documents = docs.iter().map(canonical).collect();
-    let (columns, rows) = docs_to_table(docs);
     Ok(QueryResult {
-        columns,
-        rows,
-        documents: Some(documents),
+        truncated: cut,
         paging: Some(Paging {
             page,
             page_size: size,
@@ -706,21 +693,30 @@ async fn run_page(
             total,
             total_kind,
         }),
-        ..QueryResult::default()
+        ..docs_to_result(docs)
     })
 }
 
 /// The first batch of `command` and, while it is short of `want` (a batch holds at most 16 MiB),
-/// more batches; the cursor is closed afterwards.
-async fn fetch(database: &Database, command: Document, want: usize) -> Ran<Vec<Document>> {
+/// more batches, until the documents taken pass `RESULT_BYTE_LIMIT`; the cursor is closed
+/// afterwards. `true`: the budget left documents out.
+async fn fetch(database: &Database, command: Document, want: usize) -> Ran<(Vec<Document>, bool)> {
     let mut reply = database.run_command(command).await?;
     let Ok(cursor) = reply.get_document_mut("cursor") else {
         return Err(AppError::Query("The server returned no cursor".into()).into());
     };
     let mut id = cursor.get_i64("id").unwrap_or(0);
     let ns = cursor.get_str("ns").unwrap_or_default().to_string();
-    let mut docs = take_batch(cursor, "firstBatch");
-    while docs.len() < want && id != 0 {
+    let mut docs = Vec::new();
+    let mut bytes = 0;
+    let mut over_budget = take_within(
+        &mut docs,
+        &mut bytes,
+        take_batch(cursor, "firstBatch"),
+        want,
+        RESULT_BYTE_LIMIT,
+    );
+    while !over_budget && docs.len() < want && id != 0 {
         let Some((_, collection)) = ns.split_once('.') else {
             break;
         };
@@ -735,13 +731,56 @@ async fn fetch(database: &Database, command: Document, want: usize) -> Ran<Vec<D
             break;
         };
         id = cursor.get_i64("id").unwrap_or(0);
-        docs.extend(take_batch(cursor, "nextBatch"));
+        over_budget = take_within(
+            &mut docs,
+            &mut bytes,
+            take_batch(cursor, "nextBatch"),
+            want,
+            RESULT_BYTE_LIMIT,
+        );
     }
     if id != 0 {
         kill_cursor(database, &ns, id).await;
     }
-    docs.truncate(want);
-    Ok(docs)
+    Ok((docs, over_budget))
+}
+
+/// Moves documents of `batch` to `docs` up to `want`, or until those taken hold `limit` bytes
+/// (counted in `bytes`). A document is taken whole: the budget is checked before the next one.
+/// `true`: the budget left a document out.
+fn take_within(
+    docs: &mut Vec<Document>,
+    bytes: &mut usize,
+    batch: Vec<Document>,
+    want: usize,
+    limit: usize,
+) -> bool {
+    for doc in batch {
+        if docs.len() == want {
+            break;
+        }
+        if *bytes >= limit {
+            return true;
+        }
+        *bytes += doc.values().map(value_bytes).sum::<usize>();
+        docs.push(doc);
+    }
+    false
+}
+
+/// The text and binary bytes a value holds, which is what the SQL engines count of their cells.
+fn value_bytes(value: &Bson) -> usize {
+    match value {
+        Bson::String(s) | Bson::Symbol(s) | Bson::JavaScriptCode(s) => s.len(),
+        Bson::Binary(b) => b.bytes.len(),
+        Bson::RegularExpression(r) => r.pattern.len() + r.options.len(),
+        Bson::JavaScriptCodeWithScope(c) => {
+            c.code.len() + c.scope.values().map(value_bytes).sum::<usize>()
+        }
+        Bson::Document(d) => d.values().map(value_bytes).sum(),
+        Bson::Array(a) => a.iter().map(value_bytes).sum(),
+        _ => 0,
+    }
 }
 
 fn take_batch(cursor: &mut Document, key: &str) -> Vec<Document> {
@@ -879,6 +918,45 @@ mod tests {
 
     fn page(command: Document, page: usize, size: usize) -> PageQuery {
         page_command(&command, page, size, true).expect("a paged command")
+    }
+
+    #[test]
+    fn documents_are_taken_whole_until_the_byte_budget_runs_out() {
+        // 15 bytes each: 10 of text, 5 of binary in a nested document; numbers count nothing.
+        let batch = |ids: std::ops::Range<i32>| -> Vec<Document> {
+            ids.map(|i| {
+                let bin = mongodb::bson::Binary {
+                    subtype: mongodb::bson::spec::BinarySubtype::Generic,
+                    bytes: vec![0; 5],
+                };
+                doc! { "_id": i, "s": "x".repeat(10), "n": { "b": bin, "f": 1.5 } }
+            })
+            .collect()
+        };
+        let ids = |docs: &[Document]| {
+            docs.iter()
+                .map(|d| d.get_i32("_id").unwrap())
+                .collect::<Vec<_>>()
+        };
+
+        // The budget of 40 runs out inside the third document, which is kept.
+        let (mut docs, mut bytes) = (Vec::new(), 0);
+        assert!(take_within(&mut docs, &mut bytes, batch(0..5), 10, 40));
+        assert_eq!((ids(&docs), bytes), (vec![0, 1, 2], 45));
+
+        // Enough documents first: the budget left nothing out.
+        let (mut docs, mut bytes) = (Vec::new(), 0);
+        assert!(!take_within(&mut docs, &mut bytes, batch(0..5), 2, 40));
+        assert_eq!(ids(&docs), [0, 1]);
+        let (mut docs, mut bytes) = (Vec::new(), 0);
+        assert!(!take_within(&mut docs, &mut bytes, batch(0..3), 10, 40));
+        assert_eq!(ids(&docs), [0, 1, 2]);
+
+        // The count goes on over the batches of a cursor.
+        let (mut docs, mut bytes) = (Vec::new(), 0);
+        assert!(!take_within(&mut docs, &mut bytes, batch(0..2), 10, 40));
+        assert!(take_within(&mut docs, &mut bytes, batch(2..4), 10, 40));
+        assert_eq!(ids(&docs), [0, 1, 2]);
     }
 
     #[test]

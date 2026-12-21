@@ -56,7 +56,7 @@ struct Step {
 /// Extended JSON text, relaxed or canonical, as one document in canonical form. The editor
 /// shows relaxed JSON; canonical keeps every BSON type for the edit that follows.
 pub fn parse_document(text: &str) -> Result<Json> {
-    Ok(canonical(&parse_object(text, "The document")?))
+    Ok(canonical(parse_object(text, "The document")?))
 }
 
 /// A dotted field path. A segment starting with `$` is an operator or the positional `$`,

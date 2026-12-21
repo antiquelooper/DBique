@@ -2,7 +2,7 @@ pub mod exec;
 pub mod shell;
 pub mod tools;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use mongodb::bson::spec::BinarySubtype;
 use mongodb::bson::{Bson, Document, doc};
@@ -443,31 +443,42 @@ pub(super) async fn kill_cursor(database: &Database, ns: &str, id: i64) {
     }
 }
 
-/// Columns are the union of top-level keys in first-seen order; missing keys are null.
-pub(super) fn docs_to_table(
-    docs: impl IntoIterator<Item = Document>,
-) -> (Vec<String>, Vec<Vec<Json>>) {
-    let mut columns: Vec<String> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
-    let mut rows: Vec<Vec<Json>> = Vec::new();
-    for doc in docs {
-        let mut row = vec![Json::Null; columns.len()];
-        for (key, value) in doc {
-            let i = *index.entry(key).or_insert_with_key(|key| {
-                columns.push(key.clone());
-                columns.len() - 1
-            });
-            if i >= row.len() {
-                row.resize(i + 1, Json::Null);
-            }
-            row[i] = bson_to_json(value);
+/// A result of `docs`: each as canonical Extended JSON in `documents`, and `columns` the union of
+/// their top-level keys in first-seen order. `rows` stays empty: the table is built from the
+/// documents where it is read (`table_rows`, and the frontend's `mongoRows`), so a result crosses
+/// IPC in one form.
+pub(super) fn docs_to_result(docs: Vec<Document>) -> QueryResult {
+    let mut columns = Vec::new();
+    let mut seen = HashSet::new();
+    for key in docs.iter().flat_map(Document::keys) {
+        if seen.insert(key.as_str()) {
+            columns.push(key.clone());
         }
-        rows.push(row);
     }
-    for row in &mut rows {
-        row.resize(columns.len(), Json::Null);
+    QueryResult {
+        columns,
+        documents: Some(docs.into_iter().map(canonical).collect()),
+        ..QueryResult::default()
     }
-    (columns, rows)
+}
+
+/// The flat table of a result's canonical `documents`: per column, the field as `bson_to_json`
+/// gives it; a missing field is null.
+pub fn table_rows(columns: &[String], documents: &[Json]) -> Vec<Vec<Json>> {
+    documents
+        .iter()
+        .map(|doc| {
+            columns
+                .iter()
+                .map(|c| doc.get(c).map_or(Json::Null, table_cell))
+                .collect()
+        })
+        .collect()
+}
+
+/// A canonical field back through BSON, so the cell is exactly what the stored value gives.
+fn table_cell(value: &Json) -> Json {
+    Bson::try_from(value.clone()).map_or_else(|_| value.clone(), bson_to_json)
 }
 
 /// Canonical Extended JSON keeps every BSON type ($numberLong, $date, $binary…) distinguishable.
@@ -490,8 +501,8 @@ pub(crate) fn check_write_reply(reply: &Document) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn canonical(doc: &Document) -> Json {
-    Bson::Document(doc.clone()).into_canonical_extjson()
+pub(crate) fn canonical(doc: Document) -> Json {
+    Bson::Document(doc).into_canonical_extjson()
 }
 
 /// Relaxed Extended JSON, except Int64 beyond 2^53 becomes a string like every other engine.
@@ -519,7 +530,10 @@ mod tests {
             doc! { "_id": 2, "extra": true, "name": "b" },
             doc! { "big": 9_007_199_254_740_993_i64, "nested": { "z": 1, "a": 2 } },
         ];
-        let (columns, rows) = docs_to_table(docs);
+        let result = docs_to_result(docs);
+        assert!(result.rows.is_empty());
+        let columns = result.columns;
+        let rows = table_rows(&columns, result.documents.as_deref().unwrap());
         assert_eq!(columns, ["_id", "name", "extra", "big", "nested"]);
         assert_eq!(
             rows[0],
@@ -535,6 +549,38 @@ mod tests {
             serde_json::to_string(&rows[2][4]).unwrap(),
             r#"{"z":1,"a":2}"#
         );
+    }
+
+    #[test]
+    fn table_cells_of_canonical_documents_are_the_stored_values() {
+        use mongodb::bson::{DateTime, Regex, Timestamp};
+        let mut doc = sample();
+        doc.extend(doc! {
+            "small": 5_i64,
+            "negBig": -9_007_199_254_740_993_i64,
+            "edge": 9_007_199_254_740_992_i64,
+            "whole": 2.0,
+            "negZero": -0.0,
+            "nan": f64::NAN,
+            "inf": f64::NEG_INFINITY,
+            "tiny": 5e-324,
+            "before1970": DateTime::from_millis(-1),
+            "after9999": DateTime::from_millis(253_402_300_800_000),
+            "millis": DateTime::from_millis(1_704_164_645_120),
+            "dec": Bson::Decimal128("1.50".parse().unwrap()),
+            "ts": Timestamp { time: 7, increment: 3 },
+            "re": Regex { pattern: "^a".into(), options: "mi".into() },
+            "code": Bson::JavaScriptCode("x()".into()),
+            "sym": Bson::Symbol("s".into()),
+            "undef": Bson::Undefined,
+            "min": Bson::MinKey,
+            "max": Bson::MaxKey,
+            "deep": [{ "n": 9_007_199_254_740_993_i64, "at": DateTime::from_millis(0) }],
+        });
+        let expected: Vec<Json> = doc.values().map(|v| bson_to_json(v.clone())).collect();
+        let result = docs_to_result(vec![doc]);
+        let rows = table_rows(&result.columns, result.documents.as_deref().unwrap());
+        assert_eq!(rows, [expected]);
     }
 
     #[test]
@@ -801,7 +847,7 @@ mod tests {
     fn the_sample_is_the_canonical_form_the_menus_were_given() {
         // The pasted queries embed this document as the result view shows it.
         assert_eq!(
-            canonical(&sample()),
+            canonical(sample()),
             json!({
                 "_id": { "$oid": "65a1b2c3d4e5f60718293a4b" },
                 "name": "Ann \"A\" Lee",

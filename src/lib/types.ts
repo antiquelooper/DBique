@@ -183,7 +183,7 @@ export interface QueryResult {
   /** True when the row cap was hit. */
   truncated: boolean;
   elapsedMs: number;
-  /** MongoDB only: result documents as canonical Extended JSON ({"$oid": …}, {"$numberLong": …}, …). */
+  /** MongoDB only: result documents as canonical Extended JSON ({"$oid": …}, {"$numberLong": …}, …). The backend sends these alone; `api` fills `rows` from them (`mongoRows`). */
   documents: unknown[] | null;
   /** MySQL and SQLite: where each column comes from (null for statements without a result set). */
   sources: ColumnSource[] | null;

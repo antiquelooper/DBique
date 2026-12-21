@@ -1,6 +1,7 @@
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { t } from "./i18n";
+import { withMongoRows } from "./mongoTable";
 import type {
   AboutLink,
   AcpModelChoice,
@@ -273,6 +274,9 @@ export const api = {
       statements,
       database,
       options,
+    }).then((r) => {
+      for (const o of r.outcomes) withMongoRows(o.result);
+      return r;
     }),
   /** Stops the run `requestId` (KILL QUERY); false when it already finished. */
   cancelQuery: (id: string, requestId: string) =>
@@ -1582,7 +1586,13 @@ export const api = {
     requestId: string,
     query: string,
     database: string | null,
-  ) => invoke<QueryResult | null>("ai_run", { id, requestId, query, database }),
+  ) =>
+    invoke<QueryResult | null>("ai_run", {
+      id,
+      requestId,
+      query,
+      database,
+    }).then(withMongoRows),
   /** Checks unsaved settings without spending tokens; resolves to a status line. apiKey: null uses the stored key. */
   aiTest: (settings: AiSettings, apiKey: string | null) =>
     invoke<string>("ai_test", { settings, apiKey }),

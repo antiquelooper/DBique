@@ -217,7 +217,7 @@ impl StatementOutcome {
     /// whatever mirrors them (`sources`, `documents`) are dropped.
     pub fn ok(mut result: QueryResult, elapsed_ms: u64, kept: &mut usize) -> Self {
         result.elapsed_ms = elapsed_ms;
-        let rows = result.rows.len();
+        let rows = result.row_count();
         let dropped = !result.columns.is_empty() && *kept >= MAX_RESULT_SETS;
         if dropped {
             result.rows.clear();
