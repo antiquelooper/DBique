@@ -124,6 +124,21 @@ export interface State {
   recent: string[];
 }
 
+/**
+ * The tabs to render: each mounts the first time it is shown and stays mounted after, so restored
+ * tabs cost nothing (no editor, no server request) until opened. Closed tabs drop out.
+ */
+export function mountedTabs(
+  s: State,
+  before: ReadonlySet<string>,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const t of s.tabs) {
+    if (t.id === s.active || before.has(t.id)) ids.add(t.id);
+  }
+  return ids;
+}
+
 /** The connection a query or key tab belongs to; a comparison tab has two, so none. */
 export const connOf = (t: Tab | undefined) =>
   t && t.kind !== "diff" ? t.connId : undefined;
@@ -322,6 +337,56 @@ export interface SavedTabs {
   tabs: SavedTab[];
   /** Index into `tabs` of the shown one; null = none. */
   active: number | null;
+}
+
+/** The open tabs to keep; `text` reads a query tab's text from where it lives, mounted or not. */
+export function snapshotTabs(
+  s: State,
+  text: (t: QueryTab) => string,
+): SavedTabs {
+  const tabs = s.tabs.map((t): SavedTab => {
+    const pinned = t.pinned === true;
+    if (t.kind === "query") {
+      return {
+        kind: "query",
+        pinned,
+        connId: t.connId,
+        db: t.db,
+        title: t.title,
+        object: t.object,
+        seq: t.seq,
+        text: text(t),
+        schema: t.schema,
+        keep: t.keep,
+      };
+    }
+    if (t.kind === "key") {
+      return {
+        kind: "key",
+        pinned,
+        connId: t.connId,
+        db: t.db,
+        key: t.key,
+        type: t.type,
+        preview: t.preview,
+      };
+    }
+    if (t.kind === "panel") {
+      return {
+        kind: "panel",
+        pinned,
+        id: t.id,
+        connId: t.connId,
+        db: t.db,
+        title: t.title,
+        panel: t.panel,
+        props: t.props,
+      };
+    }
+    return { kind: "diff", pinned, left: t.left, right: t.right };
+  });
+  const active = s.tabs.findIndex((t) => t.id === s.active);
+  return { tabs, active: active < 0 ? null : active };
 }
 
 /** localStorage is 5 MB per origin; these keep a saved set far below that. */

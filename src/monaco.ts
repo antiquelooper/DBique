@@ -307,6 +307,11 @@ export function insertQueryText(tabId: string, kind: Kind, text: string) {
   }
 }
 
+/** Frees the text of a closed tab no editor ever opened on. */
+export function dropQueryText(tabId: string) {
+  monaco.editor.getModel(monaco.Uri.parse(tabId))?.dispose();
+}
+
 /** The text of a query tab's editor, "" while it has no model yet. */
 export function getQueryText(tabId: string): string {
   return monaco.editor.getModel(monaco.Uri.parse(tabId))?.getValue() ?? "";

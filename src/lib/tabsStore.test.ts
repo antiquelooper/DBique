@@ -6,6 +6,7 @@ import {
   add,
   find,
   type KeyTab,
+  mountedTabs,
   moveDb,
   parseSaved,
   patchQuery,
@@ -18,6 +19,7 @@ import {
   show,
   showKey,
   shownOf,
+  snapshotTabs,
   type Tab,
   targetOf,
 } from "./tabsStore.ts";
@@ -319,4 +321,82 @@ test("a run on a kept session sets the transaction from what the connection repo
     }),
     {},
   );
+});
+
+test("restored tabs mount when first shown, then stay until closed", () => {
+  // As restoring does: every tab added at once, the saved one shown.
+  const restored = show(
+    {
+      tabs: [query("a"), key("k", false), query("b")],
+      active: null,
+      recent: [],
+    },
+    "b",
+  );
+  let mounted = mountedTabs(restored, new Set());
+  assert.deepEqual([...mounted], ["b"]);
+  const switched = show(restored, "a");
+  mounted = mountedTabs(switched, mounted);
+  assert.deepEqual([...mounted], ["a", "b"]);
+  // Closing a never-shown tab and reopening it (a new tab, shown) mounts it then.
+  const closed = remove(switched, ["c1/k"]);
+  mounted = mountedTabs(closed, mounted);
+  assert.deepEqual([...mounted], ["a", "b"]);
+  mounted = mountedTabs(add(closed, key("k", false)), mounted);
+  assert.deepEqual([...mounted], ["a", "b", "c1/k"]);
+});
+
+test("a never-shown restored query tab saves the text and settings it came back with", () => {
+  const tabs: Tab[] = [
+    { ...query("q1"), title: "orders", db: "shop", pinned: true },
+    { ...query("q2", "c2"), db: "app", schema: "audit", keep: true, seq: 3 },
+    key("k", true),
+  ];
+  const s = show({ tabs, active: null, recent: [] }, "q1");
+  assert.deepEqual([...mountedTabs(s, new Set())], ["q1"]);
+  // Query text lives in a per-tab store keyed by tab id, filled on restore.
+  const texts = new Map([
+    ["q1", "SELECT 1"],
+    ["q2", "SELECT 2"],
+  ]);
+  const saved = snapshotTabs(s, (t) => texts.get(t.id) ?? "");
+  assert.deepEqual(saved, {
+    active: 0,
+    tabs: [
+      {
+        kind: "query",
+        pinned: true,
+        connId: "c1",
+        db: "shop",
+        title: "orders",
+        object: null,
+        seq: 1,
+        text: "SELECT 1",
+        schema: undefined,
+        keep: undefined,
+      },
+      {
+        kind: "query",
+        pinned: false,
+        connId: "c2",
+        db: "app",
+        title: null,
+        object: null,
+        seq: 3,
+        text: "SELECT 2",
+        schema: "audit",
+        keep: true,
+      },
+      {
+        kind: "key",
+        pinned: false,
+        connId: "c1",
+        db: "0",
+        key: "k",
+        type: "string",
+        preview: true,
+      },
+    ],
+  });
+  assert.deepEqual(parseSaved(JSON.parse(JSON.stringify(saved))), saved);
 });
