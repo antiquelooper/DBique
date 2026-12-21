@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { splitReply } from "../../lib/aiReply";
 import { api } from "../../lib/api";
 import type { Host } from "../../lib/host";
@@ -116,7 +116,6 @@ export function AiPanel({
       dropChat = null;
     };
   }, []);
-  const [draft, setDraft] = useState("");
   const listRef = useRef<HTMLOListElement>(null);
   // Notices dock between the messages and the input while this panel is shown.
   const dockRef = useRef<HTMLDivElement>(null);
@@ -220,13 +219,11 @@ export function AiPanel({
     ).catch((e) => host.notify(toAppError(e).message, "error"));
   };
 
-  const send = async () => {
-    const prompt = draft.trim();
-    if (!conn || !prompt || busy) return;
+  const send = async (prompt: string) => {
+    if (!conn || busy) return;
     const id = conn.id;
     pinned.current = true;
     append(id, { id: nextId++, role: "user", text: prompt }, true);
-    setDraft("");
     await ask(id, prompt);
   };
 
@@ -281,6 +278,22 @@ export function AiPanel({
     // The agent restarts, maybe updated with new models: ask for its list again next time.
     modelsStale.current = true;
   };
+
+  // Handlers that keep their identity across renders, so a streamed chunk or a keystroke does not
+  // re-render the finished messages or the compose box; they call this render's closures.
+  const latest = useRef({ send, run, stop, onInsert });
+  useEffect(() => {
+    latest.current = { send, run, stop, onInsert };
+  });
+  const actions = useMemo(
+    () => ({
+      send: (prompt: string) => latest.current.send(prompt),
+      run: (...args: Parameters<typeof run>) => latest.current.run(...args),
+      stop: () => latest.current.stop(),
+      insert: (query: string) => latest.current.onInsert(query),
+    }),
+    [],
+  );
 
   // The model picker: the agent's list is loaded the first time it is opened.
   const acp = settings?.provider === "acp";
@@ -449,91 +462,19 @@ export function AiPanel({
         {messages.map((m) =>
           // An answer shows once its first words are in; till then the pending line does.
           m.role === "reply" && m.end === "streaming" && !m.text ? null : (
-            <li key={m.id} className={`ai-msg ai-${m.role}`}>
-              {m.role === "user" && m.text}
-              {m.role === "reply" && (
-                <>
-                  <span className="ai-avatar" aria-hidden="true">
-                    <Icon name="sparkle" />
-                  </span>
-                  <div className="ai-reply-body">
-                    {splitReply(m.text).map((part, i) => {
-                      const key = `${m.id}:${i}`;
-                      const status = chat.runs[key];
-                      const target = part.db ?? db;
-                      // A card in an answer that did not finish may hold a cut query: it never runs.
-                      const rejected =
-                        !status && (m.end === "stopped" || m.end === "failed");
-                      return part.code ? (
-                        <div key={key} className="ai-block">
-                          {part.run && (
-                            <RunHead
-                              conn={conn}
-                              target={target}
-                              status={status}
-                              rejected={rejected}
-                              sendResults={settings?.sendResults ?? true}
-                            />
-                          )}
-                          <pre className="ai-code">
-                            <code>{part.text}</code>
-                          </pre>
-                          {status?.state === "failed" && (
-                            <div className="ai-run-error">{status.summary}</div>
-                          )}
-                          <div className="ai-actions">
-                            <button
-                              type="button"
-                              className="btn compact ghost"
-                              title={t("ai.insertTip")}
-                              onClick={() => onInsert(part.text)}
-                            >
-                              <Icon name="insert" />
-                              {t("ai.insert")}
-                            </button>
-                            <CopyButton text={part.text} />
-                            <span className="spacer" />
-                            {part.run && !status && !rejected && (
-                              <button
-                                type="button"
-                                className="btn compact primary"
-                                title={t("ai.runTip")}
-                                disabled={busy}
-                                onClick={() => run(key, part.text, target)}
-                              >
-                                <Icon name="play" />
-                                {t("run.run")}
-                              </button>
-                            )}
-                            {status?.state === "running" &&
-                              chat.request?.run && (
-                                <button
-                                  type="button"
-                                  className="btn compact danger"
-                                  title={t("run.stopTip")}
-                                  disabled={chat.request.stopping}
-                                  onClick={stop}
-                                >
-                                  <Icon name="stop" />
-                                  {t("ai.stop")}
-                                </button>
-                              )}
-                          </div>
-                        </div>
-                      ) : (
-                        <p key={key} className="ai-text">
-                          {part.text}
-                        </p>
-                      );
-                    })}
-                    {m.end === "stopped" && (
-                      <p className="ai-text muted">{t("ai.stopped")}</p>
-                    )}
-                  </div>
-                </>
-              )}
-              {m.role === "error" && <ErrorBox error={m.error} />}
-            </li>
+            <MessageItem
+              key={m.id}
+              message={m}
+              runs={chat.runs}
+              busy={busy}
+              request={chat.request}
+              conn={conn}
+              db={db}
+              sendResults={settings?.sendResults ?? true}
+              onInsert={actions.insert}
+              onRun={actions.run}
+              onStop={actions.stop}
+            />
           ),
         )}
         {busy && !streaming && (
@@ -542,61 +483,208 @@ export function AiPanel({
       </ol>
       <div className="ai-notices" ref={dockRef} />
 
-      <form
-        className="ai-compose"
-        onSubmit={(e) => {
-          e.preventDefault();
-          send();
-        }}
-      >
-        <textarea
-          rows={2}
-          aria-label={t("ai.compose")}
-          placeholder={conn ? t("ai.composeHint") : t("ai.composeNoConn")}
-          disabled={!conn}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            // isComposing: Enter that confirms an IME candidate (Korean, Japanese, …) must not send.
-            if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing
-            ) {
-              e.preventDefault();
-              send();
-            }
-          }}
-        />
-        <div className="ai-compose-foot">
-          <span className="ai-compose-hint">{t("ai.composeKeys")}</span>
-          {chat.request ? (
-            <button
-              type="button"
-              className="btn primary ai-send"
-              aria-label={t("ai.stop")}
-              title={chat.request.run ? t("run.stopTip") : t("ai.stopTip")}
-              disabled={chat.request.stopping}
-              onClick={stop}
-            >
-              <Icon name="stop" />
-            </button>
-          ) : (
-            <button
-              type="submit"
-              className="btn primary ai-send"
-              aria-label={t("ai.send")}
-              title={t("ai.sendTip")}
-              disabled={!conn || busy || !draft.trim()}
-            >
-              <Icon name="send" />
-            </button>
-          )}
-        </div>
-      </form>
+      <Compose
+        conn={conn}
+        busy={busy}
+        request={chat.request}
+        onSend={actions.send}
+        onStop={actions.stop}
+      />
     </aside>
   );
 }
+
+/** One message. Memoized: a streamed chunk re-renders only the answer it belongs to, and a
+ * finished answer is split into text and code blocks once. */
+const MessageItem = memo(function MessageItem({
+  message: m,
+  runs,
+  busy,
+  request,
+  conn,
+  db,
+  sendResults,
+  onInsert,
+  onRun,
+  onStop,
+}: {
+  message: Message;
+  runs: Chat["runs"];
+  busy: boolean;
+  request: Chat["request"];
+  conn: Connection | null;
+  db: string | null;
+  sendResults: boolean;
+  onInsert: (query: string) => void;
+  onRun: (key: string, query: string, database: string | null) => void;
+  onStop: () => void;
+}) {
+  const t = useT();
+  const parts = useMemo(
+    () => (m.role === "reply" ? splitReply(m.text) : []),
+    [m],
+  );
+  return (
+    <li className={`ai-msg ai-${m.role}`}>
+      {m.role === "user" && m.text}
+      {m.role === "reply" && (
+        <>
+          <span className="ai-avatar" aria-hidden="true">
+            <Icon name="sparkle" />
+          </span>
+          <div className="ai-reply-body">
+            {parts.map((part, i) => {
+              const key = `${m.id}:${i}`;
+              const status = runs[key];
+              const target = part.db ?? db;
+              // A card in an answer that did not finish may hold a cut query: it never runs.
+              const rejected =
+                !status && (m.end === "stopped" || m.end === "failed");
+              return part.code ? (
+                <div key={key} className="ai-block">
+                  {part.run && (
+                    <RunHead
+                      conn={conn}
+                      target={target}
+                      status={status}
+                      rejected={rejected}
+                      sendResults={sendResults}
+                    />
+                  )}
+                  <pre className="ai-code">
+                    <code>{part.text}</code>
+                  </pre>
+                  {status?.state === "failed" && (
+                    <div className="ai-run-error">{status.summary}</div>
+                  )}
+                  <div className="ai-actions">
+                    <button
+                      type="button"
+                      className="btn compact ghost"
+                      title={t("ai.insertTip")}
+                      onClick={() => onInsert(part.text)}
+                    >
+                      <Icon name="insert" />
+                      {t("ai.insert")}
+                    </button>
+                    <CopyButton text={part.text} />
+                    <span className="spacer" />
+                    {part.run && !status && !rejected && (
+                      <button
+                        type="button"
+                        className="btn compact primary"
+                        title={t("ai.runTip")}
+                        disabled={busy}
+                        onClick={() => onRun(key, part.text, target)}
+                      >
+                        <Icon name="play" />
+                        {t("run.run")}
+                      </button>
+                    )}
+                    {status?.state === "running" && request?.run && (
+                      <button
+                        type="button"
+                        className="btn compact danger"
+                        title={t("run.stopTip")}
+                        disabled={request.stopping}
+                        onClick={onStop}
+                      >
+                        <Icon name="stop" />
+                        {t("ai.stop")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p key={key} className="ai-text">
+                  {part.text}
+                </p>
+              );
+            })}
+            {m.end === "stopped" && (
+              <p className="ai-text muted">{t("ai.stopped")}</p>
+            )}
+          </div>
+        </>
+      )}
+      {m.role === "error" && <ErrorBox error={m.error} />}
+    </li>
+  );
+});
+
+/** The message box. Its draft lives here so typing re-renders only this form. */
+const Compose = memo(function Compose({
+  conn,
+  busy,
+  request,
+  onSend,
+  onStop,
+}: {
+  conn: Connection | null;
+  busy: boolean;
+  request: Chat["request"];
+  onSend: (prompt: string) => void;
+  onStop: () => void;
+}) {
+  const t = useT();
+  const [draft, setDraft] = useState("");
+  const send = () => {
+    const prompt = draft.trim();
+    if (!conn || !prompt || busy) return;
+    onSend(prompt);
+    setDraft("");
+  };
+  return (
+    <form
+      className="ai-compose"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
+      <textarea
+        rows={2}
+        aria-label={t("ai.compose")}
+        placeholder={conn ? t("ai.composeHint") : t("ai.composeNoConn")}
+        disabled={!conn}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          // isComposing: Enter that confirms an IME candidate (Korean, Japanese, …) must not send.
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            send();
+          }
+        }}
+      />
+      <div className="ai-compose-foot">
+        <span className="ai-compose-hint">{t("ai.composeKeys")}</span>
+        {request ? (
+          <button
+            type="button"
+            className="btn primary ai-send"
+            aria-label={t("ai.stop")}
+            title={request.run ? t("run.stopTip") : t("ai.stopTip")}
+            disabled={request.stopping}
+            onClick={onStop}
+          >
+            <Icon name="stop" />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="btn primary ai-send"
+            aria-label={t("ai.send")}
+            title={t("ai.sendTip")}
+            disabled={!conn || busy || !draft.trim()}
+          >
+            <Icon name="send" />
+          </button>
+        )}
+      </div>
+    </form>
+  );
+});
 
 /** A Run card's header: the question before the run (with PROD on a Production connection, and
  * whether the result goes to the AI), then how the run went. */
