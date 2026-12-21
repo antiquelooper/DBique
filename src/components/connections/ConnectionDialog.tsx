@@ -150,10 +150,7 @@ export function ConnectionDialog({
     if (conn) {
       api.connectionSecrets(conn.id).then(setSecrets, () => {});
       api.historyEnabled(conn.id).then(setHistory, () => {});
-      api.historyList(conn.id).then(
-        (l) => setRecorded(l.length),
-        () => {},
-      );
+      api.historyCount(conn.id).then(setRecorded, () => {});
     }
   }, [conn]);
 

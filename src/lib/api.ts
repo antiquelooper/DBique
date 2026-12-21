@@ -247,6 +247,7 @@ export const api = {
     invoke<void>("history_record", { id, entries }),
   /** Newest first, at most 1000. */
   historyList: (id: string) => invoke<HistoryEntry[]>("history_list", { id }),
+  historyCount: (id: string) => invoke<number>("history_count", { id }),
   historyClear: (id: string) => invoke<void>("history_clear", { id }),
   /** The user's choice; null = never chose (default: on, off for Production). */
   historyEnabled: (id: string) =>

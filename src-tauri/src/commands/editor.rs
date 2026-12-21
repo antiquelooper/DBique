@@ -7,7 +7,7 @@ use super::required;
 use crate::AppState;
 use crate::db::mysql::schema_names::{self, SchemaNames};
 use crate::db::{Session, postgres, sqlite};
-use crate::error::Result;
+use crate::error::{AppError, Result};
 use crate::history::{self, Entry};
 
 /// Records statements that ran, unless the connection's history is off.
@@ -18,7 +18,12 @@ pub async fn history_record(
     entries: Vec<Entry>,
 ) -> Result<()> {
     let conn = state.connection(&id)?;
-    history::record(&state.config_dir, &conn, entries).map(|_| ())
+    let dir = state.config_dir.clone();
+    // The append is synced to disk: keep that wait off the async runtime.
+    tauri::async_runtime::spawn_blocking(move || history::record(&dir, &conn, entries))
+        .await
+        .map_err(AppError::internal)?
+        .map(|_| ())
 }
 
 /// The connection's recorded statements, newest first (at most 1000).
@@ -26,6 +31,13 @@ pub async fn history_record(
 pub async fn history_list(state: State<'_, AppState>, id: String) -> Result<Vec<Entry>> {
     state.connection(&id)?;
     history::list(&state.config_dir, &id)
+}
+
+/// How many statements `history_list` would return.
+#[tauri::command]
+pub async fn history_count(state: State<'_, AppState>, id: String) -> Result<usize> {
+    state.connection(&id)?;
+    history::count(&state.config_dir, &id)
 }
 
 #[tauri::command]

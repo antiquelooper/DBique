@@ -413,6 +413,7 @@ pub fn run() {
             // Query history and completion names
             commands::editor::history_record,
             commands::editor::history_list,
+            commands::editor::history_count,
             commands::editor::history_clear,
             commands::editor::history_enabled,
             commands::editor::history_set_enabled,
