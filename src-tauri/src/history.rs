@@ -1,15 +1,15 @@
 //! Query history: what ran in a query tab, per connection. One JSON line per
 //! statement in `<config>/history/<connection id>.jsonl`, appended and synced, cut back to the
 //! newest `MAX_ENTRIES` once `TRIM_SLACK` more have piled up. Whether a connection records at
-//! all is a preference kept beside the files (`enabled.json`), on when unset. Production
-//! connections never record: their statements carry real data in their literals, and the
-//! file is plain text.
+//! all is a preference kept beside the files (`enabled.json`), on when unset, read once and then
+//! kept in memory (only this module writes it). Production connections never record: their
+//! statements carry real data in their literals, and the file is plain text.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +34,23 @@ static LOCK: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
 
 fn lock() -> MutexGuard<'static, BTreeMap<PathBuf, usize>> {
     LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+type Prefs = HashMap<String, bool>;
+
+/// Each config folder's `enabled.json` as last read or written, so recording a statement does
+/// not read the file. Its own lock: a preference check never waits behind a history file's sync.
+static PREFS: LazyLock<Mutex<HashMap<PathBuf, Prefs>>> = LazyLock::new(Default::default);
+
+/// The folder's preferences, read from the file the first time; the guard serializes changes.
+fn prefs(dir: &Path) -> Result<(MutexGuard<'static, HashMap<PathBuf, Prefs>>, PathBuf)> {
+    let mut all = PREFS.lock().unwrap_or_else(PoisonError::into_inner);
+    let path = prefs_file(dir);
+    if !all.contains_key(&path) {
+        let read = read_json::<Prefs>(&path)?.unwrap_or_default();
+        all.insert(path.clone(), read);
+    }
+    Ok((all, path))
 }
 
 /// One statement that ran.
@@ -149,15 +166,15 @@ fn io_err(path: &Path, e: std::io::Error) -> AppError {
 
 /// What the user chose for a connection: `None` = never chose, so the default applies.
 pub fn preference(dir: &Path, conn_id: &str) -> Result<Option<bool>> {
-    let prefs = read_json::<HashMap<String, bool>>(&prefs_file(dir))?;
-    Ok(prefs.and_then(|p| p.get(conn_id).copied()))
+    let (all, path) = prefs(dir)?;
+    Ok(all[&path].get(conn_id).copied())
 }
 
 /// Remembers the user's choice; `None` goes back to the default.
 pub fn set_preference(dir: &Path, conn_id: &str, enabled: Option<bool>) -> Result<()> {
-    let _guard = lock();
-    let path = prefs_file(dir);
-    let mut prefs = read_json::<HashMap<String, bool>>(&path)?.unwrap_or_default();
+    let (mut all, path) = prefs(dir)?;
+    // Changed on a copy: if the write fails, memory still matches the file.
+    let mut prefs = all[&path].clone();
     let changed = match enabled {
         Some(on) => prefs.insert(conn_id.to_string(), on) != Some(on),
         None => prefs.remove(conn_id).is_some(),
@@ -168,7 +185,9 @@ pub fn set_preference(dir: &Path, conn_id: &str, enabled: Option<bool>) -> Resul
     write_atomic(
         &path,
         &serde_json::to_vec_pretty(&prefs).map_err(AppError::internal)?,
-    )
+    )?;
+    all.insert(path, prefs);
+    Ok(())
 }
 
 /// Does this connection's history record: never for Production, else the user's choice (on by default).
@@ -259,20 +278,32 @@ fn trim(path: &Path) -> Result<usize> {
     Ok(MAX_ENTRIES)
 }
 
-/// The connection's history, newest first. A line a crash cut short is skipped.
-pub fn list(dir: &Path, conn_id: &str) -> Result<Vec<Entry>> {
+/// The history file's text; empty when nothing was recorded.
+fn read(dir: &Path, conn_id: &str) -> Result<String> {
     let path = file(dir, conn_id)?;
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(io_err(&path, e)),
-    };
-    Ok(text
-        .lines()
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(io_err(&path, e)),
+    }
+}
+
+/// The newest entries of a history file's text, newest first. A line a crash cut short is skipped.
+fn newest(text: &str) -> impl Iterator<Item = Entry> {
+    text.lines()
         .rev()
         .filter_map(|line| serde_json::from_str(line).ok())
         .take(MAX_ENTRIES)
-        .collect())
+}
+
+/// The connection's history, newest first. A line a crash cut short is skipped.
+pub fn list(dir: &Path, conn_id: &str) -> Result<Vec<Entry>> {
+    Ok(newest(&read(dir, conn_id)?).collect())
+}
+
+/// How many entries `list` would return, without handing them over.
+pub fn count(dir: &Path, conn_id: &str) -> Result<usize> {
+    Ok(newest(&read(dir, conn_id)?).count())
 }
 
 /// Deletes the connection's recorded statements (not its on/off choice).
@@ -427,5 +458,68 @@ mod tests {
             listed[1].statement,
             format!("q{}", MAX_ENTRIES + TRIM_SLACK - 2)
         );
+    }
+
+    #[test]
+    fn count_matches_what_list_returns() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(count(dir.path(), "c").unwrap(), 0);
+
+        append(dir.path(), "c", vec![entry("a"), entry("b")]).unwrap();
+        let path = file(dir.path(), "c").unwrap();
+        let mut text = fs::read_to_string(&path).unwrap();
+        text.push_str("{\"at\":2,\"db\":\"sh");
+        fs::write(&path, text).unwrap();
+        assert_eq!(count(dir.path(), "c").unwrap(), 2);
+
+        let rows = (0..MAX_ENTRIES + 5)
+            .map(|i| entry(&format!("q{i}")))
+            .collect();
+        append(dir.path(), "c", rows).unwrap();
+        assert_eq!(count(dir.path(), "c").unwrap(), MAX_ENTRIES);
+        assert_eq!(
+            count(dir.path(), "c").unwrap(),
+            list(dir.path(), "c").unwrap().len()
+        );
+    }
+
+    #[test]
+    fn preferences_are_read_once_and_changes_reach_the_next_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection {
+            attached: Vec::new(),
+            id: "c".into(),
+            name: "c".into(),
+            folder_id: None,
+            kind: crate::store::Kind::Sqlite,
+            host: String::new(),
+            port: 0,
+            username: None,
+            database: None,
+            tls: false,
+            tls_ca_file: None,
+            tls_skip_verify: false,
+            srv: false,
+            production: false,
+            read_only: false,
+            ssh: None,
+            auth_database: None,
+            file: None,
+        };
+        let ran = || vec![entry("SELECT 1")];
+
+        set_preference(dir.path(), "c", Some(false)).unwrap();
+        assert!(!record(dir.path(), &conn, ran()).unwrap());
+        set_preference(dir.path(), "c", Some(true)).unwrap();
+        assert!(record(dir.path(), &conn, ran()).unwrap());
+        set_preference(dir.path(), "c", None).unwrap();
+        assert!(record(dir.path(), &conn, ran()).unwrap());
+        set_preference(dir.path(), "c", Some(false)).unwrap();
+        assert!(!record(dir.path(), &conn, ran()).unwrap());
+
+        // Recording does not go back to the file: the app is its only writer.
+        fs::write(prefs_file(dir.path()), r#"{"c": true}"#).unwrap();
+        assert!(!record(dir.path(), &conn, ran()).unwrap());
+        assert_eq!(preference(dir.path(), "c").unwrap(), Some(false));
     }
 }
