@@ -14,7 +14,7 @@ export const AGENTS: {
   {
     id: "codex",
     name: "ChatGPT (Codex)",
-    command: "npx -y @agentclientprotocol/codex-acp@2.14.1",
+    command: "npx -y @agentclientprotocol/codex-acp@2.16.1",
     signIn: "ai.signInCodex",
   },
   {
