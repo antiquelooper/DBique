@@ -40,6 +40,7 @@ import {
   type DiffTab,
   find,
   type KeyTab,
+  mountedTabs,
   moveDb,
   nextSeq,
   patchKey,
@@ -54,6 +55,7 @@ import {
   show,
   showKey,
   shownOf,
+  snapshotTabs,
   type Tab,
   type TabInfo,
   tabConnIds,
@@ -75,6 +77,7 @@ import {
   starterQuery,
 } from "../../lib/util";
 import {
+  dropQueryText,
   editorFamily,
   editorTheme,
   getQueryText,
@@ -280,6 +283,9 @@ export function Workspace({
     setState(live.current);
   }, []);
   const editors = useRef(new Map<string, editor.IStandaloneCodeEditor>());
+  // Tabs rendered so far: restored tabs wait until first shown, then stay mounted.
+  const mounted = useRef(new Set<string>());
+  mounted.current = mountedTabs(state, mounted.current);
   // Query tabs whose result has unapplied edits.
   const dirty = useRef(new Set<string>());
   // A tab whose editor should take focus once it is shown (and mounted).
@@ -565,6 +571,8 @@ export function Workspace({
     stop(id);
     endSession(id, false);
     forgetCli(id);
+    // An editor disposes its own model; one never shown has only the model its text went into.
+    if (!editors.current.has(id)) dropQueryText(id);
     dirty.current.delete(id);
     running.current.delete(id);
     refreshers.current.delete(id);
@@ -989,53 +997,11 @@ export function Workspace({
       transactions: live.current.tabs.filter((t) => t.kind === "query" && t.txn)
         .length,
     }),
-    snapshot: () => {
-      const s = live.current;
-      const tabs = s.tabs.map((t): SavedTab => {
-        const pinned = t.pinned === true;
-        if (t.kind === "query") {
-          const kind = connById(t.connId)?.kind;
-          return {
-            kind: "query",
-            pinned,
-            connId: t.connId,
-            db: t.db,
-            title: t.title,
-            object: t.object,
-            seq: t.seq,
-            text: persistable(textOf(t.id, kind), kind),
-            schema: t.schema,
-            keep: t.keep,
-          };
-        }
-        if (t.kind === "key") {
-          return {
-            kind: "key",
-            pinned,
-            connId: t.connId,
-            db: t.db,
-            key: t.key,
-            type: t.type,
-            preview: t.preview,
-          };
-        }
-        if (t.kind === "panel") {
-          return {
-            kind: "panel",
-            pinned,
-            id: t.id,
-            connId: t.connId,
-            db: t.db,
-            title: t.title,
-            panel: t.panel,
-            props: t.props,
-          };
-        }
-        return { kind: "diff", pinned, left: t.left, right: t.right };
-      });
-      const active = s.tabs.findIndex((t) => t.id === s.active);
-      return { tabs, active: active < 0 ? null : active };
-    },
+    snapshot: () =>
+      snapshotTabs(live.current, (t) => {
+        const kind = connById(t.connId)?.kind;
+        return persistable(textOf(t.id, kind), kind);
+      }),
     restore: (saved) => {
       const tabs: Tab[] = [];
       let shown: string | null = null;
@@ -1532,8 +1498,9 @@ export function Workspace({
           </button>
           {!aiOpen && <WindowControls />}
         </header>
-        {/* Every tab stays mounted, hidden, so editors, results and key views survive switching. */}
+        {/* A shown tab stays mounted, hidden, so editors, results and key views survive switching. */}
         {state.tabs.map((t) => {
+          if (!mounted.current.has(t.id)) return null;
           const hidden = t.id !== state.active;
           if (t.kind === "diff") {
             const l = connById(t.left.connId);
