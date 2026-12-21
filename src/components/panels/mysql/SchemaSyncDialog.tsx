@@ -15,7 +15,7 @@ import { toAppError } from "../../../lib/util";
 import { CodePreview } from "../../CodePreview";
 import { Icon } from "../../Icon";
 import { ErrorBox, Modal } from "../../Modal";
-import type { Side } from "./SchemaDiff";
+import type { Side } from "./schemaSide";
 
 /** Where a column pairing is kept: B's table and A's column. */
 const pairKey = (table: string, column: string) => `${table}\0${column}`;

@@ -17,7 +17,7 @@ import { LANGUAGE } from "../../../monaco";
 import { CodePreview } from "../../CodePreview";
 import { Icon } from "../../Icon";
 import { ErrorBox, Modal } from "../../Modal";
-import type { Side } from "../mysql/SchemaDiff";
+import type { Side } from "../mysql/schemaSide";
 
 type Model = PgSchemaModel | SqliteSchemaModel;
 type Models = { a: Model; b: Model };

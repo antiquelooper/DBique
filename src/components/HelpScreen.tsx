@@ -2,6 +2,7 @@ import {
   Fragment,
   type KeyboardEvent as KeyEvent,
   type MouseEvent,
+  use,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -11,7 +12,13 @@ import {
 } from "react";
 import { useLang, useT } from "../lib/i18n";
 import { type Chord, chordOf, formatChord, sameChord } from "../lib/keymap";
-import { type ManualPage, manual, manualIndex, pageHtml } from "../lib/manual";
+import {
+  type ManualPage,
+  manual,
+  manualIndex,
+  manualLoaded,
+  pageHtml,
+} from "../lib/manual";
 import {
   HELP_TABS,
   type HelpTab,
@@ -82,6 +89,7 @@ export function HelpScreen({
   sidebarWidth: number;
 }) {
   const t = useT();
+  use(manualLoaded);
   const pages = manual(useLang());
   const body = useRef<HTMLDivElement>(null);
   const article = useRef<HTMLElement>(null);

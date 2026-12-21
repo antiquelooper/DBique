@@ -14,7 +14,6 @@ import {
 import type { Editing } from "../../lib/editing";
 import { bindEditorKeys } from "../../lib/editorKeys";
 import type { PanelFont } from "../../lib/fonts";
-import { formatMongo, formatSql } from "../../lib/format";
 import { persistable } from "../../lib/history";
 import type { Host, PanelSpec } from "../../lib/host";
 import { labelText, t, useT } from "../../lib/i18n";
@@ -88,10 +87,11 @@ import { ContextMenu, type MenuEntry } from "../ContextMenu";
 import { EditorHeader, HistoryToggle } from "../EditorHeader";
 import { HISTORY_PANEL, HistorySide } from "../HistoryPanel";
 import { EngineIcon, Icon, IconButton, KeyType } from "../Icon";
+import { lazyComponent } from "../lazyComponent";
 import { ErrorBox } from "../Modal";
 import { ENGINE_MENUS, joinGroups } from "../menus";
 import { PANELS } from "../panels";
-import { SchemaDiff, sideLabel } from "../panels/mysql/SchemaDiff";
+import { sideLabel } from "../panels/mysql/schemaSide";
 import { RedisCli } from "../panels/redis/RedisCli";
 import { RedisKeyView } from "../panels/redis/RedisKeyView";
 import { PanelRefresh } from "../panels/refresh";
@@ -110,6 +110,11 @@ import { trackStatement } from "../statementHighlight";
 import { TabList } from "../TabList";
 import { WindowControls } from "../WindowControls";
 import { useQueryRuns } from "./useQueryRuns";
+
+// Schema compare loads with its first tab, not with the app.
+const SchemaDiff = lazyComponent(() =>
+  import("../panels/mysql/SchemaDiff").then((m) => m.SchemaDiff),
+);
 
 export interface WorkspaceHandle {
   /** Shows a connection's most recent query tab, or opens one (in `newDb`). No-op while a tab of it is shown. */
@@ -644,7 +649,9 @@ export function Workspace({
   );
 
   /** Lays out the selection, or the whole editor, as one undoable edit; SQL it cannot parse stays. */
-  const format = (tabId: string, kind: Kind) => {
+  const format = async (tabId: string, kind: Kind) => {
+    // Imported on first use: the formatters are large and stay out of the startup bundle.
+    const { formatMongo, formatSql } = await import("../../lib/format");
     const ed = editors.current.get(tabId);
     const model = ed?.getModel();
     if (!ed || !model) return;

@@ -2,9 +2,14 @@ import { useCallback, useMemo, useState } from "react";
 import { api } from "../../../lib/api";
 import type { PanelProps } from "../../../lib/host";
 import { useT } from "../../../lib/i18n";
+import { lazyComponent } from "../../lazyComponent";
 import { ErrorBox } from "../../Modal";
 import { PanelBar, useLoad } from "./common";
-import { NewUserDialog } from "./NewUserDialog";
+
+// Loads on first open, keeping it out of the startup bundle.
+const NewUserDialog = lazyComponent(() =>
+  import("./NewUserDialog").then((m) => m.NewUserDialog),
+);
 
 /** usersInfo of one database at a time, and New user…. */
 export function UsersPanel({ conn, db, active, host }: PanelProps) {
