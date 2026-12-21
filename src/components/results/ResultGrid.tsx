@@ -48,6 +48,7 @@ import { wheelTurnsPage } from "../../lib/wheelPage";
 import { ContextMenu, type MenuEntry } from "../ContextMenu";
 import { Icon } from "../Icon";
 import { useStored } from "../Splitter";
+import { cellText, findCells, perCell, storedText } from "./gridText";
 import {
   ExportButton,
   type ExportSource,
@@ -118,10 +119,6 @@ const drawHeader: DataEditorProps["drawHeader"] = (args, draw) => {
   const c = args.column;
   if (!("rowMarker" in c) || c.rowMarker === undefined) draw();
 };
-
-/** Objects and arrays render as compact JSON. */
-export const cellText = (v: unknown) =>
-  typeof v === "object" ? JSON.stringify(v) : String(v);
 
 /**
  * Editor for editable text cells. Glide's own one saves the value it last rendered, so an Enter
@@ -414,6 +411,19 @@ export function ResultGrid({
     );
   };
 
+  // What painting and Find read of the stored cells, made once per result.
+  const cells = useMemo(() => {
+    const ncols = result.columns.length;
+    const text = perCell(ncols, (col, row) =>
+      storedText(result.rows[row]?.[col]),
+    );
+    return {
+      text,
+      lower: perCell(ncols, (col, row) => text(col, row).toLowerCase()),
+      panel: perCell(ncols, (col, row) => worthPanel(result.rows[row]?.[col])),
+    };
+  }, [result]);
+
   const target = edit?.target;
   const pending = edit?.pending;
   /** A cell's value as the grid shows it: a change not yet applied wins over the stored value. */
@@ -451,17 +461,22 @@ export function ResultGrid({
     tick: number;
   } | null>(null);
   const needle = useDeferredValue(find?.query ?? "").toLowerCase();
-  const matches = useMemo(() => {
-    const found: number[] = [];
-    if (!needle) return found;
-    for (let row = 0; row < result.rows.length; row++) {
+  // Only the changed cells' texts follow the pending changes; the stored ones are kept per result.
+  const editedTexts = useMemo(() => {
+    const texts = new Map<number, string>();
+    for (const row of pending?.cells.keys() ?? []) {
       for (let col = 0; col < ncols; col++) {
-        if (textAt(col, row).toLowerCase().includes(needle))
-          found.push(row * ncols + col);
+        if (valueAt(col, row).changed)
+          texts.set(row * ncols + col, textAt(col, row).toLowerCase());
       }
     }
-    return found;
-  }, [needle, result, ncols, textAt]);
+    return texts;
+  }, [pending, ncols, valueAt, textAt]);
+  const matches = useMemo(
+    () =>
+      findCells(result.rows.length, ncols, cells.lower, editedTexts, needle),
+    [needle, result, ncols, cells, editedTexts],
+  );
   const matchSet = useMemo(() => new Set(matches), [matches]);
   const current = Math.min(find?.at ?? 0, Math.max(0, matches.length - 1));
   const currentKey = find && matches.length > 0 ? matches[current] : undefined;
@@ -523,7 +538,7 @@ export function ResultGrid({
           themeOverride: { textDark: theme.textLight, ...tint },
         };
       }
-      const text = changed && target ? target.toText(v) : cellText(v);
+      const text = changed && target ? target.toText(v) : cells.text(col, row);
       return {
         kind: GridCellKind.Text,
         data: text,
@@ -532,7 +547,8 @@ export function ResultGrid({
         // Ctrl+C copies `displayData` unless this is set, which would copy the cut text.
         copyData: text,
         // Long and JSON values open the value panel instead of the viewer (unless something else claims them).
-        allowOverlay: editable || (!opensTest?.(v) && !worthPanel(v)),
+        // Not editable means not changed: `v` is the stored value.
+        allowOverlay: editable || (!opensTest?.(v) && !cells.panel(col, row)),
         readonly: !editable,
         // BIGINT and DECIMAL arrive as strings and a changed number as editor text, so the column's
         // kind decides; a number cell of a column without a kind (computed in SQLite) still counts.
@@ -557,6 +573,7 @@ export function ResultGrid({
       pending,
       opensTest,
       result,
+      cells,
     ],
   );
   // Changes not yet applied read like a diff: a changed cell shows the stored
@@ -578,9 +595,7 @@ export function ResultGrid({
       const pad = th.cellHorizontalPadding;
       const right = cell.contentAlign === "right";
       const now = cell.displayData;
-      const stored = result.rows[row]?.[col];
-      const full =
-        stored == null ? (stored === null ? "NULL" : "") : cellText(stored);
+      const full = cells.text(col, row);
       const was =
         full.length > MAX_DISPLAY ? `${full.slice(0, MAX_DISPLAY)}…` : full;
       // Glide sets a cell's text color only when it thinks it changed, so every canvas state
@@ -631,7 +646,7 @@ export function ResultGrid({
         ctx.restore();
       }
     },
-    [pending, valueAt, result, marks],
+    [pending, valueAt, marks, cells],
   );
   const getCellContent = useCallback(
     ([c, r]: Item): GridCell => dataCell(c, r),
@@ -814,7 +829,7 @@ export function ResultGrid({
             onCellActivated={([col, row]) => {
               const v = result.rows[row]?.[col];
               if (opens?.test(v)) opens.open(v);
-              else if (worthPanel(v) && !editableAt(col, row))
+              else if (cells.panel(col, row) && !editableAt(col, row))
                 setValueOpen(true);
               else explain(col, row);
             }}

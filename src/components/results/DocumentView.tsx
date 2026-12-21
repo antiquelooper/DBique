@@ -1,6 +1,7 @@
 import {
   type KeyboardEvent,
   type MouseEvent,
+  memo,
   type ReactNode,
   useCallback,
   useDeferredValue,
@@ -39,6 +40,7 @@ import {
   gridEntries,
 } from "../menus/mongoDocMenu";
 import { relaxed } from "../menus/mongoQuery";
+import { docFindText, docJsonText } from "./docText";
 import { gridEdit, gridEditEntries } from "./EditBar";
 import { ResultGrid } from "./ResultGrid";
 import { ExportButton, FindBar, stepIndex } from "./ResultTools";
@@ -339,32 +341,65 @@ function Field({
   );
 }
 
-/** Selecting and deleting cards; only an editable result has it. */
-interface CardSelect {
-  selected: boolean;
-  deleted: boolean;
-  onSelect: (e: {
-    ctrlKey: boolean;
-    metaKey: boolean;
-    shiftKey: boolean;
-  }) => void;
-  onDelete: () => void;
+type SelectKeys = { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean };
+
+/**
+ * What the cards ask of the view. It is one object for the view's lifetime, so a card
+ * re-renders only when its own document, marks or selection change.
+ */
+interface CardActions {
+  menus: Menus;
+  commit: (row: number, path: string, text: string) => void;
+  select: (row: number, e: SelectKeys) => void;
+  remove: (row: number) => void;
 }
 
 /** `shown` is the document as it will be once the pending changes are applied. */
-function DocCard({
+const DocCard = memo(function DocCard({
+  row,
   shown,
-  env,
-  select,
+  stored,
+  compare,
+  editable,
+  selectable,
+  selected,
+  deleted,
   found,
+  actions,
 }: {
+  row: number;
   shown: unknown;
-  env: CardEnv;
-  select?: CardSelect;
+  /** The stored document, to tell which fields changed. */
+  stored: unknown;
+  compare: boolean;
+  /** Fields can be typed into. */
+  editable: boolean;
+  /** Cards can be selected and deleted; only an editable result has it. */
+  selectable: boolean;
+  selected: boolean;
+  deleted: boolean;
   /** A find match, and the one the search is stepped to. */
   found?: "match" | "current";
+  actions: CardActions;
 }) {
   const t = useT();
+  const env: CardEnv = {
+    menus: actions.menus,
+    row,
+    stored,
+    compare,
+    commit: editable
+      ? (path, text) => actions.commit(row, path, text)
+      : undefined,
+  };
+  const select = selectable
+    ? {
+        selected,
+        deleted,
+        onSelect: (e: SelectKeys) => actions.select(row, e),
+        onDelete: () => actions.remove(row),
+      }
+    : undefined;
   const className = [
     "doc-card",
     select?.selected && "selected",
@@ -418,7 +453,10 @@ function DocCard({
       ))}
     </article>
   );
-}
+});
+
+/** A result without documents; one array, so the memos over it keep. */
+const NO_DOCS: unknown[] = [];
 
 const num = (n: number) => n.toLocaleString(locale());
 
@@ -470,8 +508,13 @@ export function DocumentView({
   /** The run's state and the result's facts, at the right end of the toolbar. */
   status?: ReactNode;
 }) {
-  const docs = result.documents ?? [];
+  const docs = result.documents ?? NO_DOCS;
   const pending = editing?.pending ?? NO_CHANGES;
+  // A row without changes keeps its stored document object, so its texts are printed once.
+  const shownDocs = useMemo(
+    () => docs.map((doc, row) => effective(doc, pending, row)),
+    [docs, pending],
+  );
   const [view, setView] = useState<View>("list");
   const [seen, setSeen] = useState(result);
   // Rows (positions in the result) of the selected cards, and where a Shift-click range starts.
@@ -489,7 +532,6 @@ export function DocumentView({
   } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const ctx = { conn, db, query, host };
-  const shownDoc = (row: number) => effective(docs[row], pending, row);
   // Find (Ctrl+F): the documents whose text holds the query, in the list and JSON views.
   const t = useT();
   useKeymap();
@@ -503,15 +545,11 @@ export function DocumentView({
   const matches = useMemo(
     () =>
       needle
-        ? docs.flatMap((doc, row) =>
-            JSON.stringify(relaxed(effective(doc, pending, row)))
-              .toLowerCase()
-              .includes(needle)
-              ? [row]
-              : [],
+        ? shownDocs.flatMap((doc, row) =>
+            docFindText(doc).includes(needle) ? [row] : [],
           )
         : [],
-    [needle, docs, pending],
+    [needle, shownDocs],
   );
   const matchRows = useMemo(() => new Set(matches), [matches]);
   const current = Math.min(find?.at ?? 0, Math.max(0, matches.length - 1));
@@ -546,7 +584,7 @@ export function DocumentView({
         y: e.clientY,
         items: joinGroups(
           editItems(row, path),
-          fieldEntries(ctx, path, value, [shownDoc(row)]),
+          fieldEntries(ctx, path, value, [shownDocs[row]]),
         ),
       });
     },
@@ -557,7 +595,7 @@ export function DocumentView({
         y: e.clientY,
         items: joinGroups(
           editItems(row),
-          documentEntries(ctx, [shownDoc(row)]),
+          documentEntries(ctx, [shownDocs[row]]),
         ),
       });
     },
@@ -565,10 +603,7 @@ export function DocumentView({
   // Rows of the table view number on from the pages before.
   const offset = paging ? paging.page * paging.pageSize : 0;
 
-  const select = (
-    row: number,
-    e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
-  ) => {
+  const select = (row: number, e: SelectKeys) => {
     const toggle = e.ctrlKey || e.metaKey;
     const rows = new Set(toggle ? selected : []);
     if (e.shiftKey && anchor.current >= 0) {
@@ -603,6 +638,23 @@ export function DocumentView({
       host.notify(e instanceof Error ? e.message : String(e), "error");
     }
   };
+  // The cards call this render's handlers through one lasting object (see CardActions).
+  const latest: CardActions = { menus, commit, select, remove };
+  const handlers = useRef(latest);
+  handlers.current = latest;
+  const actions = useMemo<CardActions>(
+    () => ({
+      menus: {
+        field: (e, row, path, value) =>
+          handlers.current.menus.field(e, row, path, value),
+        doc: (e, row) => handlers.current.menus.doc(e, row),
+      },
+      commit: (row, path, text) => handlers.current.commit(row, path, text),
+      select: (row, e) => handlers.current.select(row, e),
+      remove: (row) => handlers.current.remove(row),
+    }),
+    [],
+  );
 
   let body: ReactNode;
   if (view === "table") {
@@ -661,10 +713,7 @@ export function DocumentView({
               }
               onContextMenu={(e) => menus.doc(e, row)}
             >
-              {JSON.stringify(relaxed(shownDoc(row)), null, 2).replace(
-                /^/gm,
-                "  ",
-              )}
+              {docJsonText(shownDocs[row])}
               {i < docs.length - 1 ? ",\n" : "\n"}
             </span>
           );
@@ -682,33 +731,20 @@ export function DocumentView({
           const row = i;
           const deleted = pending.deleted.has(row);
           const replaced = pending.replaced.has(row);
-          const env: CardEnv = {
-            menus,
-            row,
-            stored: doc,
-            compare: pending.cells.has(row) || replaced,
-            // A replaced document is changed through Edit document (JSON) again.
-            commit:
-              editing && !deleted && !replaced
-                ? (path, text) => commit(row, path, text)
-                : undefined,
-          };
           return (
             <DocCard
               found={foundAt(row)}
               key={row}
-              shown={shownDoc(row)}
-              env={env}
-              select={
-                editing
-                  ? {
-                      selected: selected.has(row),
-                      deleted,
-                      onSelect: (e) => select(row, e),
-                      onDelete: () => remove(row),
-                    }
-                  : undefined
-              }
+              row={row}
+              shown={shownDocs[row]}
+              stored={doc}
+              compare={pending.cells.has(row) || replaced}
+              // A replaced document is changed through Edit document (JSON) again.
+              editable={!!editing && !deleted && !replaced}
+              selectable={!!editing}
+              selected={selected.has(row)}
+              deleted={deleted}
+              actions={actions}
             />
           );
         })}

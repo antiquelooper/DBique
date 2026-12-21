@@ -2,7 +2,7 @@ import Editor from "@monaco-editor/react";
 import type { editor } from "monaco-editor/editor";
 import { useEffect, useMemo, useState } from "react";
 import type { PanelFont } from "../../lib/fonts";
-import { locale, t, useT } from "../../lib/i18n";
+import { locale, t, useLang, useT } from "../../lib/i18n";
 import { useDark } from "../../lib/theme";
 import { editorFamily, editorTheme } from "../../monaco";
 import { Icon, IconButton } from "../Icon";
@@ -157,7 +157,13 @@ export function ValuePanel({
   const t = useT();
   const dark = useDark();
   const [copied, setCopied] = useState(false);
-  const shown = column === undefined ? null : describe(value, binary);
+  const lang = useLang();
+  // The grid re-renders on every selection and Find keystroke; parse and print only a new value.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the size note is in the current language.
+  const shown = useMemo(
+    () => (column === undefined ? null : describe(value, binary)),
+    [column, value, binary, lang],
+  );
   const wrap = shown?.wrap ?? true;
   const editorOptions = useMemo(
     () => options(font.family, font.size, wrap),
