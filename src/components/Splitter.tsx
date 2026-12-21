@@ -60,11 +60,13 @@ export function Splitter({
   // Moving toward the sized pane shrinks it.
   const sign = pane === "before" ? 1 : -1;
   const clamp = (n: number) => Math.round(Math.min(max, Math.max(min, n)));
+  const sized = (bar: HTMLElement) =>
+    (pane === "before"
+      ? bar.previousElementSibling
+      : bar.nextElementSibling) as HTMLElement | null;
   // Flex limits can render the pane smaller than `size` in a small window; start from what is shown.
   const shown = (bar: HTMLElement) => {
-    const el =
-      pane === "before" ? bar.previousElementSibling : bar.nextElementSibling;
-    const rect = el?.getBoundingClientRect();
+    const rect = sized(bar)?.getBoundingClientRect();
     return rect ? (vertical ? rect.width : rect.height) : size;
   };
 
@@ -74,15 +76,23 @@ export function Splitter({
     e.preventDefault();
     const bar = e.currentTarget;
     const start = vertical ? e.clientX : e.clientY;
+    const el = sized(bar);
     const from = shown(bar);
-    const move = (ev: globalThis.PointerEvent) =>
-      onResize(
-        clamp(from + sign * ((vertical ? ev.clientX : ev.clientY) - start)),
+    let next: number | undefined;
+    // The drag sizes the pane on the DOM so it re-renders nothing but what follows the pane's size
+    // (ResizeObservers); the owner gets the size, and stores it, once on release.
+    const move = (ev: globalThis.PointerEvent) => {
+      next = clamp(
+        from + sign * ((vertical ? ev.clientX : ev.clientY) - start),
       );
+      if (el) el.style[vertical ? "width" : "height"] = `${next}px`;
+      bar.setAttribute("aria-valuenow", String(next));
+    };
     const end = () => {
       bar.removeEventListener("pointermove", move);
       bar.removeEventListener("lostpointercapture", end);
       delete bar.dataset.dragging;
+      if (next !== undefined) onResize(next);
     };
     bar.setPointerCapture(e.pointerId);
     bar.dataset.dragging = "";
