@@ -1,5 +1,6 @@
 import {
   type MouseEvent,
+  memo,
   type PointerEvent,
   type ReactNode,
   useCallback,
@@ -27,6 +28,7 @@ import {
   placeFor,
   type TreeMove,
 } from "../../lib/treeOrder";
+import { sameRow } from "../../lib/treeRow";
 import type {
   AppError,
   Connection,
@@ -337,6 +339,10 @@ const flip = (ctx: Ctx, key: string) => (ctx.filter ?? ctx).toggle(key);
 const inside = (ctx: Ctx, key: string): Ctx =>
   ctx.filter && !ctx.filter.through.has(key) ? { ...ctx, filter: null } : ctx;
 
+/** The filter's regex when `name` has a hit: a row without one stays as it is while the filter is typed. */
+const hits = (ctx: Ctx, name: string) =>
+  ctx.filter && name.search(ctx.filter.re) >= 0 ? ctx.filter.re : undefined;
+
 type Link = "connected" | "failed";
 
 const LINK_LABEL: Record<Link, TextKey> = {
@@ -472,10 +478,29 @@ export function ConnectionTree({
       setLists((m) => new Map(m).set(listKey(connId, path), items)),
     [],
   );
-  const found = useMemo(() => {
-    const re = matcher(query);
-    return re && filterTree(tree, lists, re);
-  }, [tree, lists, query]);
+  // One regex per query: rows compare it to tell whether their marked hits changed.
+  const re = useMemo(() => matcher(query), [query]);
+  const found = useMemo(
+    () => re && filterTree(tree, lists, re),
+    [tree, lists, re],
+  );
+  // Rows that did not re-render keep an older `ctx`: what they call must act on the latest state.
+  const foundNow = useRef(found);
+  useEffect(() => {
+    foundNow.current = found;
+  });
+  const actionsNow = useRef(actions);
+  useEffect(() => {
+    actionsNow.current = actions;
+  });
+  // App passes new actions every render; rows call the latest through this one object.
+  const on = useMemo(
+    () =>
+      new Proxy({} as TreeActions, {
+        get: (_, name) => actionsNow.current[name as keyof TreeActions],
+      }),
+    [],
+  );
   const search = (text: string) => {
     setQuery(text);
     if (!text.trim()) setOverrides(new Map());
@@ -612,7 +637,7 @@ export function ConnectionTree({
           return next;
         });
       }
-      actions.move(item, to.parentId, to.before);
+      on.move(item, to.parentId, to.before);
     };
     const key = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") end();
@@ -656,7 +681,10 @@ export function ConnectionTree({
       open: overrides,
       toggle: (key) =>
         setOverrides((m) =>
-          new Map(m).set(key, !(m.get(key) ?? found.through.has(key))),
+          new Map(m).set(
+            key,
+            !(m.get(key) ?? foundNow.current?.through.has(key)),
+          ),
         ),
     },
     lists,
@@ -672,7 +700,7 @@ export function ConnectionTree({
     scrollDone,
     keyEpochs,
     refreshes,
-    actions,
+    actions: on,
     host,
     toggled,
     toggle,
@@ -918,20 +946,30 @@ function Items({
   );
 }
 
-function FolderItem({
-  folder,
-  depth,
-  ctx,
-}: {
+interface FolderItemProps {
   folder: Folder;
   depth: number;
   ctx: Ctx;
-}) {
+}
+
+function folderView({ folder, ctx }: FolderItemProps) {
+  const mark = ctx.drag?.over?.mark;
+  return {
+    open: isOpen(ctx, `f:${folder.id}`, true),
+    onPath: ctx.pathFolders.has(folder.id),
+    drop: mark?.id === folder.id ? mark.edge : null,
+    moving: ctx.drag?.item.id === folder.id,
+    filtering: ctx.filter !== null,
+    match: hits(ctx, folder.name),
+  };
+}
+
+const FolderItem = memo(function FolderItem(props: FolderItemProps) {
+  const { folder, depth, ctx } = props;
   const t = useT();
   const key = `f:${folder.id}`;
-  const open = isOpen(ctx, key, true);
+  const { open, onPath, drop, moving, match } = folderView(props);
   const on = ctx.actions;
-  const mark = ctx.drag?.over?.mark;
   return (
     // Dropped anywhere in the folder off its rows, a moved item goes into it.
     <li data-drop={folder.id} data-move="folder" data-id={folder.id}>
@@ -940,13 +978,9 @@ function FolderItem({
         open={open}
         icon={<Icon name="folder" />}
         label={folder.name}
-        match={ctx.filter?.re}
+        match={match}
         className={
-          [
-            ctx.pathFolders.has(folder.id) && "on-path",
-            mark?.id === folder.id && `drop-${mark.edge}`,
-            ctx.drag?.item.id === folder.id && "moving",
-          ]
+          [onPath && "on-path", drop && `drop-${drop}`, moving && "moving"]
             .filter(Boolean)
             .join(" ") || undefined
         }
@@ -1017,40 +1051,56 @@ function FolderItem({
       )}
     </li>
   );
-}
+}, sameRow(folderView));
 
-function ConnectionItem({
-  conn,
-  depth,
-  ctx,
-}: {
+interface ConnectionItemProps {
   conn: Connection;
   depth: number;
   ctx: Ctx;
-}) {
+}
+
+function connectionView({ conn, ctx }: ConnectionItemProps) {
+  const open = isOpen(ctx, `c:${conn.id}`);
+  const current = conn.id === ctx.activeId;
+  const mark = ctx.drag?.over?.mark;
+  return {
+    open,
+    current,
+    // The connection is the end of the path when nothing below it is shown: collapsed, no database
+    // in use, or (Redis) no key tab shown.
+    end:
+      current &&
+      (!open ||
+        (conn.kind === "redis"
+          ? !ctx.activeObject?.startsWith(`${conn.id}\0`)
+          : !ctx.pathDb)),
+    link: ctx.links.get(conn.id),
+    revealSeq:
+      ctx.revealed?.connId === conn.id && ctx.revealed.path.length === 0
+        ? ctx.revealed.seq
+        : null,
+    drop: mark?.id === conn.id ? mark.edge : null,
+    moving: ctx.drag?.item.id === conn.id,
+    filtering: ctx.filter !== null,
+    match: hits(ctx, conn.name),
+    // Its engine menu acts through it.
+    host: ctx.host,
+  };
+}
+
+const ConnectionItem = memo(function ConnectionItem(
+  props: ConnectionItemProps,
+) {
+  const { conn, depth, ctx } = props;
   const t = useT();
   const key = `c:${conn.id}`;
-  const open = isOpen(ctx, key);
-  const current = conn.id === ctx.activeId;
-  const link = ctx.links.get(conn.id);
-  // The connection is the end of the path when nothing below it is shown: collapsed, no database
-  // in use, or (Redis) no key tab shown.
-  const end =
-    current &&
-    (!open ||
-      (conn.kind === "redis"
-        ? !ctx.activeObject?.startsWith(`${conn.id}\0`)
-        : !ctx.pathDb));
+  const { open, current, end, link, revealSeq, drop, moving, match } =
+    connectionView(props);
   const on = ctx.actions;
   const li = useRef<HTMLLIElement>(null);
-  const revealSeq =
-    ctx.revealed?.connId === conn.id && ctx.revealed.path.length === 0
-      ? ctx.revealed.seq
-      : null;
   useEffect(() => {
     if (revealSeq !== null) li.current?.scrollIntoView({ block: "nearest" });
   }, [revealSeq]);
-  const mark = ctx.drag?.over?.mark;
   return (
     // Dropped off its row (on its tables or keys), a moved item goes into the connection's folder.
     <li
@@ -1064,14 +1114,14 @@ function ConnectionItem({
         open={open}
         icon={<EngineIcon kind={conn.kind} />}
         label={conn.name}
-        match={ctx.filter?.re}
+        match={match}
         className={
           [
             current && "on-path",
             end && "path-end",
             conn.production && "prod",
-            mark?.id === conn.id && `drop-${mark.edge}`,
-            ctx.drag?.item.id === conn.id && "moving",
+            drop && `drop-${drop}`,
+            moving && "moving",
           ]
             .filter(Boolean)
             .join(" ") || undefined
@@ -1178,7 +1228,7 @@ function ConnectionItem({
         ))}
     </li>
   );
-}
+}, sameRow(connectionView));
 
 function ObjectList({
   conn,
@@ -1223,25 +1273,18 @@ function ObjectList({
   );
 }
 
-function ObjectItem({
-  conn,
-  node,
-  depth,
-  ctx,
-}: {
+interface ObjectItemProps {
   conn: Connection;
   node: ObjectNode;
   depth: number;
   ctx: Ctx;
-}) {
-  const t = useT();
+}
+
+function objectView({ conn, node, ctx }: ObjectItemProps) {
   const id = `${conn.id}\0${node.path.join("\0")}`;
-  const key = `o:${id}`;
-  const open = isOpen(
-    ctx,
-    key,
-    conn.kind === "sqlite" && node.kind === "database",
-  );
+  const open =
+    !node.leaf &&
+    isOpen(ctx, `o:${id}`, conn.kind === "sqlite" && node.kind === "database");
   const current =
     node.kind === "database" &&
     conn.id === ctx.activeId &&
@@ -1251,20 +1294,56 @@ function ObjectItem({
   const below = !!ctx.activeObject?.startsWith(`${id}\0`);
   // A PostgreSQL schema is on the path when the shown tab's table is in it.
   const onPath = current || (node.kind === "schema" && below);
-  const end = isObject || (onPath && (!open || !below));
-  const on = ctx.actions;
   // Redis keys: the one a command revealed (`selectedKey`), and the one a reveal scrolls to.
+  const same = (k: KeyRef | null) =>
+    node.kind === "key" &&
+    k?.connId === conn.id &&
+    k.db === node.path[0] &&
+    k.key === node.name;
+  const { revealed } = ctx;
+  return {
+    open,
+    current,
+    onPath: onPath || isObject,
+    end: isObject || (onPath && (!open || !below)),
+    picked: same(ctx.selectedKey),
+    scrollSeq: same(ctx.scrollTo) ? (ctx.scrollTo?.seq ?? null) : null,
+    // A tab's "Reveal in sidebar" selects the row of its table, collection or database.
+    revealSeq:
+      revealed?.connId === conn.id &&
+      revealed.path.join("\0") === node.path.join("\0")
+        ? revealed.seq
+        : null,
+    // Whether a click closes an open database; a leaf's click does not ask.
+    activeHere:
+      !node.leaf && conn.id === ctx.activeId && ctx.activeObject !== null,
+    filtering: ctx.filter !== null,
+    match: hits(ctx, node.name),
+    // Its context menu acts through it.
+    host: ctx.host,
+  };
+}
+
+const ObjectItem = memo(function ObjectItem(props: ObjectItemProps) {
+  const { conn, node, depth, ctx } = props;
+  const t = useT();
+  const key = `o:${conn.id}\0${node.path.join("\0")}`;
+  const {
+    open,
+    current,
+    onPath,
+    end,
+    picked,
+    scrollSeq,
+    revealSeq,
+    activeHere,
+    match,
+  } = objectView(props);
+  const on = ctx.actions;
   const ref: KeyRef | null =
     node.kind === "key"
       ? { connId: conn.id, db: node.path[0], key: node.name }
       : null;
-  const same = (k: KeyRef | null) =>
-    ref !== null &&
-    k?.connId === ref.connId &&
-    k.db === ref.db &&
-    k.key === ref.key;
-  const picked = same(ctx.selectedKey);
-  const scrollSeq = same(ctx.scrollTo) ? (ctx.scrollTo?.seq ?? null) : null;
   const li = useRef<HTMLLIElement>(null);
   const { scrollDone } = ctx;
   useEffect(() => {
@@ -1272,12 +1351,6 @@ function ObjectItem({
     li.current?.scrollIntoView({ block: "nearest" });
     scrollDone();
   }, [scrollSeq, scrollDone]);
-  // A tab's "Reveal in sidebar" selects the row of its table, collection or database.
-  const revealSeq =
-    ctx.revealed?.connId === conn.id &&
-    ctx.revealed.path.join("\0") === node.path.join("\0")
-      ? ctx.revealed.seq
-      : null;
   useEffect(() => {
     if (revealSeq !== null) li.current?.scrollIntoView({ block: "nearest" });
   }, [revealSeq]);
@@ -1294,10 +1367,10 @@ function ObjectItem({
           )
         }
         label={node.name}
-        match={ctx.filter?.re}
+        match={match}
         className={
           [
-            (onPath || isObject) && "on-path",
+            onPath && "on-path",
             end && "path-end",
             // Following the shown tab (negative seqs) only scrolls; "Reveal in sidebar" also selects.
             (picked || (revealSeq !== null && revealSeq > 0)) && "selected",
@@ -1329,13 +1402,7 @@ function ObjectItem({
           }
           on.selectObject(conn, node);
           // An open database closes when it already is the current one, or cannot become it (the shown tab came from a table and keeps its database).
-          if (
-            !open ||
-            current ||
-            (conn.id === ctx.activeId && ctx.activeObject !== null)
-          ) {
-            flip(ctx, key);
-          }
+          if (!open || current || activeHere) flip(ctx, key);
         }}
         onDoubleClick={node.leaf ? () => on.openObject(conn, node) : undefined}
         onContextMenu={(e) =>
@@ -1353,7 +1420,7 @@ function ObjectItem({
           )
         }
       />
-      {open && !node.leaf && (
+      {open && (
         <ObjectList
           key={bumps(ctx, conn.id, node.path[0])}
           conn={conn}
@@ -1364,7 +1431,7 @@ function ObjectItem({
       )}
     </li>
   );
-}
+}, sameRow(objectView));
 
 interface Listing {
   items?: ObjectNode[];
@@ -1774,13 +1841,22 @@ function KeyFolderItems({ conn, db, folder, depth, ctx }: FolderProps) {
   );
 }
 
-function KeyFolderItem({ conn, db, folder, depth, ctx }: FolderProps) {
+function keyFolderView({ conn, db, folder, ctx }: FolderProps) {
+  return {
+    open: ctx.toggled.has(`k:${conn.id}\0${db}\0${folder.prefix}`),
+    // A folder holding the shown key tab's key is on its path; collapsed, it is the path's end.
+    onPath: !!ctx.activeObject?.startsWith(
+      `${conn.id}\0${db}\0${folder.prefix}`,
+    ),
+    // Its context menu acts through it.
+    host: ctx.host,
+  };
+}
+
+const KeyFolderItem = memo(function KeyFolderItem(props: FolderProps) {
+  const { conn, db, folder, depth, ctx } = props;
   const key = `k:${conn.id}\0${db}\0${folder.prefix}`;
-  const open = ctx.toggled.has(key);
-  // A folder holding the shown key tab's key is on its path; collapsed, it is the path's end.
-  const onPath = ctx.activeObject?.startsWith(
-    `${conn.id}\0${db}\0${folder.prefix}`,
-  );
+  const { open, onPath } = keyFolderView(props);
   return (
     <li>
       <Row
@@ -1812,4 +1888,4 @@ function KeyFolderItem({ conn, db, folder, depth, ctx }: FolderProps) {
       )}
     </li>
   );
-}
+}, sameRow(keyFolderView));
