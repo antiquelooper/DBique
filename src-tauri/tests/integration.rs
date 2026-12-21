@@ -4,7 +4,7 @@ use dbique_lib::db::mysql::dump as mysql_dump;
 use dbique_lib::db::redis::{
     KEY_LIMIT, KeyItem, VALUE_CAP, create_key_items, edit_key, key_info, key_page,
 };
-use dbique_lib::db::{ObjectKind, QueryResult, ROW_LIMIT, Session};
+use dbique_lib::db::{ObjectKind, QueryResult, ROW_LIMIT, Session, mongo};
 use dbique_lib::error::AppError;
 use dbique_lib::mcp::Server;
 use dbique_lib::secrets::Secrets;
@@ -480,7 +480,7 @@ async fn mongo_round_trip() {
     assert_eq!(found.columns, ["_id", "name", "big", "tags", "at"]);
     assert!(!found.truncated);
     assert_eq!(
-        found.rows,
+        mongo::table_rows(&found.columns, found.documents.as_deref().unwrap()),
         [
             vec![
                 json!(1),
@@ -522,7 +522,11 @@ async fn mongo_round_trip() {
         r#"{"aggregate": "it_docs", "pipeline": [{"$group": {"_id": null, "n": {"$sum": 1}}}], "cursor": {}}"#,
     )
     .await;
-    assert_eq!(grouped.rows[0][column(&grouped, "n")], json!(2));
+    assert_eq!(
+        mongo::table_rows(&grouped.columns, grouped.documents.as_deref().unwrap())[0]
+            [column(&grouped, "n")],
+        json!(2)
+    );
 
     let docs: Vec<String> = (10..1110).map(|i| format!(r#"{{"_id": {i}}}"#)).collect();
     run(
@@ -536,7 +540,7 @@ async fn mongo_round_trip() {
     .await;
     let capped = run(&session, &conn, r#"{"find": "it_docs"}"#).await;
     assert!(capped.truncated);
-    assert_eq!(capped.rows.len(), ROW_LIMIT);
+    assert_eq!(capped.row_count(), ROW_LIMIT);
 
     // The shell's syntax gives the same documents as the command it stands for.
     let by_shell = run(&session, &conn, "db.it_docs.find()").await;
@@ -1555,7 +1559,7 @@ async fn mongo_tools_collection_lifecycle() {
         .execute(&conn, r#"{"find": "log", "filter": {}}"#, Some(&db))
         .await
         .unwrap();
-    assert_eq!(kept.rows.len(), 3);
+    assert_eq!(kept.row_count(), 3);
 
     let stats = mt::db_stats(client, &db).await.unwrap();
     assert_eq!(mt_stat(&stats, "collections"), 2.0);
@@ -2343,20 +2347,20 @@ async fn mongo_tools_generated_queries_run_on_the_server() {
             r#"{{"find": "users", "filter": {filter}, "limit": 100}}"#
         ))
         .await;
-        assert_eq!(found.rows.len(), expected, "{filter}");
+        assert_eq!(found.row_count(), expected, "{filter}");
     }
     let sorted =
         run(r#"{"find": "users", "filter": {}, "sort": {"age": -1}, "limit": 100}"#.into()).await;
-    assert_eq!(sorted.rows.len(), 1);
+    assert_eq!(sorted.row_count(), 1);
     let agg = run(r#"{"aggregate": "users", "pipeline": [{"$match": {}}, {"$sort": {"age": 1}}], "cursor": {}}"#.into()).await;
-    assert_eq!(agg.rows.len(), 1);
+    assert_eq!(agg.row_count(), 1);
 
     // Follow ObjectId, then the editor statements by _id.
     let followed = run(format!(
         r#"{{"find": "users", "filter": {{"_id": {id}}}, "limit": 100}}"#
     ))
     .await;
-    assert_eq!(followed.rows.len(), 1);
+    assert_eq!(followed.row_count(), 1);
     let updated = run(format!(
         r#"{{"update": "users", "updates": [{{"q": {{"_id": {id}}}, "u": {{"$set": {{"name": "Zed", "age": {{"$numberInt": "40"}}, "big": {{"$numberLong": "5000000001"}}, "profile": {{"level": {{"$numberInt": "4"}}}}}}}}}}]}}"#
     ))
@@ -2395,13 +2399,13 @@ async fn mongo_tools_generated_queries_run_on_the_server() {
     }
     assert_eq!(mt_all(client, &db, "users").await.len(), 1);
     let tpl = run(r#"{"aggregate": "users", "pipeline": [{"$match": {}}, {"$group": {"_id": "$field", "count": {"$sum": 1}}}, {"$sort": {"count": -1}}], "cursor": {}}"#.into()).await;
-    assert_eq!(tpl.rows.len(), 1);
+    assert_eq!(tpl.row_count(), 1);
     let find = run(
         r#"{"find": "users", "filter": {}, "projection": {}, "sort": {"_id": -1}, "limit": 100}"#
             .into(),
     )
     .await;
-    assert_eq!(find.rows.len(), 1);
+    assert_eq!(find.row_count(), 1);
 
     mt::drop_database(client, &db).await.unwrap();
 }

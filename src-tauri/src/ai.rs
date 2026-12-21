@@ -1,5 +1,6 @@
 pub mod acp;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::pin::pin;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -11,7 +12,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use crate::db::QueryResult;
+use crate::db::{QueryResult, mongo};
 use crate::error::{AppError, Result};
 use crate::store::{AiSettings, Kind};
 
@@ -317,24 +318,27 @@ pub fn result_note(
             };
             note.push_str(&format!(
                 "It returned {} rows{more} with the columns: {}.\nThe values are not shared with you because {why}. The user sees them in DBique; do not guess them, ask the user if you need them.",
-                r.rows.len(),
+                r.row_count(),
                 r.columns.join(", ")
             ));
         }
         Ok(Some(r)) => {
             let more = if r.truncated { ", more exist" } else { "" };
-            note.push_str(&format!("It returned {} rows{more}:\n", r.rows.len()));
+            let count = r.row_count();
+            let shown = count.min(RESULT_ROWS);
+            let rows = match &r.documents {
+                Some(docs) => Cow::Owned(mongo::table_rows(&r.columns, &docs[..shown])),
+                None => Cow::Borrowed(&r.rows[..shown]),
+            };
+            note.push_str(&format!("It returned {count} rows{more}:\n"));
             note.push_str(&r.columns.join("\t"));
-            for row in r.rows.iter().take(RESULT_ROWS) {
+            for row in rows.iter() {
                 let cells: Vec<String> = row.iter().map(result_cell).collect();
                 note.push('\n');
                 note.push_str(&cells.join("\t"));
             }
-            if r.rows.len() > RESULT_ROWS {
-                note.push_str(&format!(
-                    "\n… {} more rows not shown",
-                    r.rows.len() - RESULT_ROWS
-                ));
+            if count > RESULT_ROWS {
+                note.push_str(&format!("\n… {} more rows not shown", count - RESULT_ROWS));
             }
         }
     }
@@ -784,6 +788,25 @@ mod tests {
         assert!(
             result_note("q", None, &Ok(None), None)
                 .ends_with("The user stopped it before it finished.")
+        );
+    }
+
+    #[test]
+    fn mongo_result_notes_show_the_table_of_the_documents() {
+        let result = Ok(Some(QueryResult {
+            columns: vec!["_id".into(), "big".into(), "name".into()],
+            documents: Some(vec![
+                json!({ "_id": { "$numberInt": "1" }, "big": { "$numberLong": "9007199254740993" } }),
+                json!({ "_id": { "$numberInt": "2" }, "name": "b" }),
+            ]),
+            ..Default::default()
+        }));
+        let note = result_note("db.c.find()", None, &result, None);
+        assert!(
+            note.ends_with(
+                "It returned 2 rows:\n_id\tbig\tname\n1\t9007199254740993\tNULL\n2\tNULL\tb"
+            ),
+            "{note}"
         );
     }
 

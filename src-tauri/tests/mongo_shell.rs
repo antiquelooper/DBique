@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use dbique_lib::db::mongo::exec::{self as mongo_exec, Runs};
 use dbique_lib::db::mysql::exec::{ScriptOptions, ScriptResult, Status};
-use dbique_lib::db::{QueryResult, Session, TotalKind};
+use dbique_lib::db::{QueryResult, RESULT_BYTE_LIMIT, Session, TotalKind};
 use dbique_lib::error::AppError;
 use dbique_lib::store::{Connection, Kind};
 use mongodb::Client;
@@ -462,14 +462,14 @@ async fn pages_of_a_thousand_documents_neither_overlap_nor_skip() {
             let result = fx.page("db.n.find()", page, size).await;
             let paging = result.paging.as_ref().unwrap();
             assert_eq!((paging.page, paging.page_size), (page, size));
-            assert!(result.rows.len() <= size);
+            assert!(result.row_count() <= size);
             seen.extend(ids(&result));
             if !paging.has_more {
                 assert_eq!(paging.total, Some(1000), "the last page knows the total");
                 assert_eq!(paging.total_kind, TotalKind::Exact);
                 break;
             }
-            assert_eq!(result.rows.len(), size);
+            assert_eq!(result.row_count(), size);
         }
         assert_eq!(seen, (0..1000).collect::<Vec<_>>(), "page size {size}");
     }
@@ -519,7 +519,7 @@ async fn pages_of_a_thousand_documents_neither_overlap_nor_skip() {
     let mut seen = Vec::new();
     for (page, rows) in [(0, 100), (1, 100), (2, 50)] {
         let result = fx.page("db.n.find().skip(10).limit(250)", page, 100).await;
-        assert_eq!(result.rows.len(), rows, "page {page}");
+        assert_eq!(result.row_count(), rows, "page {page}");
         let paging = result.paging.as_ref().unwrap();
         assert_eq!(paging.has_more, page < 2);
         if page == 0 {
@@ -530,12 +530,12 @@ async fn pages_of_a_thousand_documents_neither_overlap_nor_skip() {
     }
     assert_eq!(seen, (10..260).collect::<Vec<_>>());
     let beyond = fx.page("db.n.find().skip(10).limit(250)", 3, 100).await;
-    assert!(beyond.rows.is_empty());
+    assert_eq!(beyond.row_count(), 0);
     assert_eq!(beyond.paging.unwrap().total, None);
 
     // A page past the end is empty and knows nothing; the empty first page knows it is empty.
     let past = fx.page("db.n.find()", 99, 100).await;
-    assert!(past.rows.is_empty());
+    assert_eq!(past.row_count(), 0);
     let paging = past.paging.unwrap();
     assert!(!paging.has_more);
     assert_eq!(paging.total, None);
@@ -545,6 +545,38 @@ async fn pages_of_a_thousand_documents_neither_overlap_nor_skip() {
     // The same pages come from a JSON command document.
     let by_json = fx.page(r#"{"find": "n", "filter": {}}"#, 2, 100).await;
     assert_eq!(ids(&by_json), (200..300).collect::<Vec<_>>());
+    fx.finish().await;
+}
+
+#[tokio::test]
+async fn pages_stop_at_the_byte_budget_with_whole_documents() {
+    if !enabled() {
+        return;
+    }
+    let fx = fixture("bytes").await;
+    // 100 documents of one 1,000,000-byte string: the budget runs out inside document 68, which
+    // is kept.
+    const TEXT: usize = 1_000_000;
+    let whole = RESULT_BYTE_LIMIT.div_ceil(TEXT);
+    let text = "x".repeat(TEXT);
+    fx.client
+        .database(&fx.db)
+        .collection::<Document>("big")
+        .insert_many((0..100).map(|i| doc! { "_id": i, "v": text.as_str() }))
+        .await
+        .unwrap();
+
+    // A page the budget cut short: no next page reaches the documents past it.
+    let cut = fx.page("db.big.find()", 0, 100).await;
+    assert_eq!(ids(&cut), (0..whole as i64).collect::<Vec<_>>());
+    assert!(cut.truncated);
+    let paging = cut.paging.unwrap();
+    assert!(!paging.has_more && paging.total.is_none());
+
+    // The budget leaving out only the document asked for past the page: a whole page.
+    let full = fx.page("db.big.find()", 0, whole).await;
+    assert_eq!(ids(&full).len(), whole);
+    assert!(!full.truncated && full.paging.unwrap().has_more);
     fx.finish().await;
 }
 
@@ -797,12 +829,12 @@ async fn views_and_time_series_page_in_the_servers_order_and_are_counted() {
         .await
         .unwrap();
     let first = fx.page("db.readings.find()", 0, 10).await;
-    assert_eq!(first.rows.len(), 10);
+    assert_eq!(first.row_count(), 10);
     let paging = first.paging.unwrap();
     assert!(paging.has_more);
     assert_eq!(paging.total, Some(30));
     let last = fx.page("db.readings.find()", 2, 10).await;
-    assert_eq!(last.rows.len(), 10);
+    assert_eq!(last.row_count(), 10);
     fx.finish().await;
 }
 
