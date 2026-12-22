@@ -748,7 +748,7 @@ async function restoreIpc() {
  * visited, so its old flags are skipped.
  */
 const RENDER_HOOK = `(() => {
-  const perf = (window.__perf = { commits: 0, rendered: 0, names: {}, first: null, last: null, frame: null, armed: false });
+  const perf = (window.__perf = { commits: 0, rendered: 0, names: {}, first: null, last: null, frame: null, input: null, armed: false });
   const COMPONENTS = new Set([0, 1, 11, 14, 15]); // function, class, forwardRef, memo, simple memo
   const nameOf = (f) => {
     let t = f.type;
@@ -798,8 +798,14 @@ const RENDER_HOOK = `(() => {
       if (perf.armed && perf.first === null) perf.first = e.timeStamp;
     }, true);
   }
+  // Each key press and click, from the input to the paint that follows it (in steps of 8 ms).
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) {
+      if (perf.first !== null && e.startTime >= perf.first) perf.input = Math.max(perf.input ?? 0, e.duration);
+    }
+  }).observe({ type: "event", durationThreshold: 16 });
   perf.reset = () =>
-    Object.assign(perf, { commits: 0, rendered: 0, names: {}, first: null, last: null, frame: null, armed: true });
+    Object.assign(perf, { commits: 0, rendered: 0, names: {}, first: null, last: null, frame: null, input: null, armed: true });
 })();`;
 
 async function metrics(cdp) {
@@ -829,6 +835,7 @@ async function interaction(cdp, act) {
     commits: window.__perf.commits,
     rendered: window.__perf.rendered,
     wallMs: window.__perf.first === null || window.__perf.frame === null ? null : window.__perf.frame - window.__perf.first,
+    inputMs: window.__perf.input,
     top: Object.entries(window.__perf.names).sort((a, b) => b[1] - a[1]).slice(0, 8),
   })`);
   return {
@@ -837,6 +844,7 @@ async function interaction(cdp, act) {
     scriptMs: (after.ScriptDuration - before.ScriptDuration) * 1000,
     taskMs: (after.TaskDuration - before.TaskDuration) * 1000,
     wallMs: r.wallMs,
+    inputMs: r.inputMs,
     topComponents: Object.fromEntries(r.top),
   };
 }
@@ -883,6 +891,14 @@ async function key(cdp, k, code, vk, text) {
 const KEY_ROW = (name) =>
   `[...document.querySelectorAll("button.row-main")].find((b) => b.title.startsWith(${JSON.stringify(`${name}\n`)}))`;
 
+/** Runs `body` in the page with the open `perf` folder's `list` of keys and its `rowHeight`: the tree only holds the rows near the viewport. */
+const keyList = (body) => `(() => {
+  const folder = document.querySelector('button.row-main[title="perf:*"]');
+  const list = folder.closest("li").querySelector("ul");
+  const rowHeight = folder.parentElement.getBoundingClientRect().height;
+  ${body}
+})()`;
+
 async function renders() {
   return withApp(async ({ cdp }) => {
     await cdp.send("Page.enable");
@@ -914,7 +930,9 @@ async function renders() {
     );
     await until(`${REDIS_KEYS} key rows`, () =>
       cdp.ev(
-        `document.querySelectorAll('button.row-main[title^="perf:"]').length > ${REDIS_KEYS}`,
+        keyList(
+          `return list.getBoundingClientRect().height > ${REDIS_KEYS - 1} * rowHeight;`,
+        ),
       ),
     );
     await sleep(1000);
@@ -934,7 +952,14 @@ async function renders() {
       await mouse(cdp, "mouseReleased", bar, 0);
     });
 
+    // Its row exists once the list is scrolled to its place.
+    await cdp.ev(
+      keyList(
+        `list.closest(".tree-scroll").scrollBy(0, list.getBoundingClientRect().top + 2499 * rowHeight - innerHeight / 2);`,
+      ),
+    );
     const target = KEY_ROW("perf:2500");
+    await until("the row of perf:2500", () => cdp.ev(`!!${target}`));
     await center(cdp, target);
     await sleep(300);
     const keyClick = await interaction(cdp, () => click(cdp, target));
