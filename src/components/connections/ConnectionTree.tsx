@@ -5,6 +5,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -29,6 +30,7 @@ import {
   type TreeMove,
 } from "../../lib/treeOrder";
 import { sameRow } from "../../lib/treeRow";
+import { type RowRange, renderedRows, visibleRows } from "../../lib/treeWindow";
 import type {
   AppError,
   Connection,
@@ -917,6 +919,129 @@ function Note({
   );
 }
 
+/** Longer sibling lists render only the rows near the viewport. */
+const LONG_LIST = 500;
+
+/**
+ * The leaf rows of one list. A long one renders those near the viewport and gives the others' height
+ * to spacers. It also keeps the rows something needs while they are out of view: the first and last
+ * (Tab enters the list there), the focused one with its neighbours (Tab moves on from it), and the
+ * ones a reveal scrolls to (they scroll themselves into view).
+ */
+function LeafRows({
+  nodes,
+  before = 0,
+  conn,
+  depth,
+  ctx,
+}: {
+  nodes: ObjectNode[];
+  /** How many siblings come before these rows. */
+  before?: number;
+  conn: Connection;
+  depth: number;
+  ctx: Ctx;
+}) {
+  const count = nodes.length;
+  const long = count > LONG_LIST;
+  const top = useRef<HTMLLIElement>(null);
+  const [view, setView] = useState<
+    (RowRange & { rowHeight: number; focused: number }) | null
+  >(null);
+  useLayoutEffect(() => {
+    const start = top.current;
+    const scroller = start?.closest(".tree-scroll");
+    if (!long || !start || !scroller) return;
+    const measure = () => {
+      const row = start.nextElementSibling?.querySelector(".row");
+      const rowHeight = row?.getBoundingClientRect().height;
+      // Settings or Help cover the sidebar.
+      if (!rowHeight) return;
+      const box = scroller.getBoundingClientRect();
+      const li = document.activeElement?.closest("li");
+      const next = {
+        ...visibleRows(
+          box.top - start.getBoundingClientRect().top,
+          box.height,
+          rowHeight,
+          count,
+        ),
+        rowHeight,
+        focused:
+          li?.parentElement === start.parentElement
+            ? Number(li?.ariaPosInSet) - 1 - before
+            : -1,
+      };
+      // In this frame, before it paints: rendered later, the rows would show blank first.
+      flushSync(() =>
+        setView((v) =>
+          v?.from === next.from &&
+          v.to === next.to &&
+          v.rowHeight === next.rowHeight &&
+          v.focused === next.focused
+            ? v
+            : next,
+        ),
+      );
+    };
+    scroller.addEventListener("scroll", measure, { passive: true });
+    // The list also moves without a scroll: the sidebar resizes, rows above it open, the font changes.
+    const resized = new ResizeObserver(measure);
+    resized.observe(scroller);
+    const tree = start.closest(".tree");
+    if (tree) resized.observe(tree);
+    return () => {
+      scroller.removeEventListener("scroll", measure);
+      resized.disconnect();
+    };
+  }, [long, count, before]);
+
+  const item = (i: number) => (
+    <ObjectItem
+      key={nodes[i].path.join("\0")}
+      conn={conn}
+      node={nodes[i]}
+      depth={depth}
+      ctx={ctx}
+      at={long ? before + i + 1 : undefined}
+      of={long ? before + count : undefined}
+    />
+  );
+  if (!long) return nodes.map((_, i) => item(i));
+  const out = [<li key="top" ref={top} aria-hidden="true" />];
+  // Until the first row is measured there is no telling where the others go.
+  const rows = view
+    ? renderedRows(
+        view,
+        [
+          0,
+          count - 1,
+          view.focused - 1,
+          view.focused,
+          view.focused + 1,
+          nodes.findIndex((node) => isKey(ctx.scrollTo, conn, node)),
+          nodes.findIndex((node) => isRevealed(ctx, conn, node)),
+        ],
+        count,
+      )
+    : [0];
+  let next = 0;
+  for (const i of rows) {
+    if (view && i > next) {
+      out.push(
+        <li
+          key={`gap ${next}`}
+          aria-hidden="true"
+          style={{ height: (i - next) * view.rowHeight }}
+        />,
+      );
+    }
+    out.push(item(i));
+    next = i + 1;
+  }
+  return out;
+}
+
 function Items({
   parentId,
   depth,
@@ -1252,15 +1377,19 @@ function ObjectList({
     listing.items ??
     (listing.error ? undefined : ctx.lists.get(listKey(conn.id, path)));
   const shown = ctx.filter?.shown;
+  const nodes = shown
+    ? items?.filter((node) =>
+        shown.has(`o:${conn.id}\0${node.path.join("\0")}`),
+      )
+    : items;
   return (
     <ul>
       {status(depth, { items, error: listing.error }, t("tree.empty")) ??
-        items
-          ?.filter(
-            (node) =>
-              !shown || shown.has(`o:${conn.id}\0${node.path.join("\0")}`),
-          )
-          .map((node) => (
+        // Only leaves are all of one height; an open database or schema is as high as its list.
+        (nodes?.every((node) => node.leaf) ? (
+          <LeafRows nodes={nodes} conn={conn} depth={depth} ctx={ctx} />
+        ) : (
+          nodes?.map((node) => (
             <ObjectItem
               key={node.path.join("\0")}
               conn={conn}
@@ -1268,7 +1397,8 @@ function ObjectList({
               depth={depth}
               ctx={ctx}
             />
-          ))}
+          ))
+        ))}
     </ul>
   );
 }
@@ -1278,7 +1408,26 @@ interface ObjectItemProps {
   node: ObjectNode;
   depth: number;
   ctx: Ctx;
+  /** Its place among its siblings and their number, when not all of them are rendered. */
+  at?: number;
+  of?: number;
 }
+
+const isKey = (k: KeyRef | null, conn: Connection, node: ObjectNode) =>
+  node.kind === "key" &&
+  k?.connId === conn.id &&
+  k.db === node.path[0] &&
+  k.key === node.name;
+
+/** A tab's "Reveal in sidebar" selects the row of its table, collection or database. */
+const isRevealed = (
+  { revealed }: Ctx,
+  conn: Connection,
+  { path }: ObjectNode,
+) =>
+  revealed?.connId === conn.id &&
+  revealed.path.length === path.length &&
+  path.every((name, i) => name === revealed.path[i]);
 
 function objectView({ conn, node, ctx }: ObjectItemProps) {
   const id = `${conn.id}\0${node.path.join("\0")}`;
@@ -1294,26 +1443,17 @@ function objectView({ conn, node, ctx }: ObjectItemProps) {
   const below = !!ctx.activeObject?.startsWith(`${id}\0`);
   // A PostgreSQL schema is on the path when the shown tab's table is in it.
   const onPath = current || (node.kind === "schema" && below);
-  // Redis keys: the one a command revealed (`selectedKey`), and the one a reveal scrolls to.
-  const same = (k: KeyRef | null) =>
-    node.kind === "key" &&
-    k?.connId === conn.id &&
-    k.db === node.path[0] &&
-    k.key === node.name;
-  const { revealed } = ctx;
   return {
     open,
     current,
     onPath: onPath || isObject,
     end: isObject || (onPath && (!open || !below)),
-    picked: same(ctx.selectedKey),
-    scrollSeq: same(ctx.scrollTo) ? (ctx.scrollTo?.seq ?? null) : null,
-    // A tab's "Reveal in sidebar" selects the row of its table, collection or database.
-    revealSeq:
-      revealed?.connId === conn.id &&
-      revealed.path.join("\0") === node.path.join("\0")
-        ? revealed.seq
-        : null,
+    // Redis keys: the one a command revealed (`selectedKey`), and the one a reveal scrolls to.
+    picked: isKey(ctx.selectedKey, conn, node),
+    scrollSeq: isKey(ctx.scrollTo, conn, node)
+      ? (ctx.scrollTo?.seq ?? null)
+      : null,
+    revealSeq: isRevealed(ctx, conn, node) ? (ctx.revealed?.seq ?? null) : null,
     // Whether a click closes an open database; a leaf's click does not ask.
     activeHere:
       !node.leaf && conn.id === ctx.activeId && ctx.activeObject !== null,
@@ -1325,7 +1465,7 @@ function objectView({ conn, node, ctx }: ObjectItemProps) {
 }
 
 const ObjectItem = memo(function ObjectItem(props: ObjectItemProps) {
-  const { conn, node, depth, ctx } = props;
+  const { conn, node, depth, ctx, at, of } = props;
   const t = useT();
   const key = `o:${conn.id}\0${node.path.join("\0")}`;
   const {
@@ -1355,7 +1495,7 @@ const ObjectItem = memo(function ObjectItem(props: ObjectItemProps) {
     if (revealSeq !== null) li.current?.scrollIntoView({ block: "nearest" });
   }, [revealSeq]);
   return (
-    <li ref={li}>
+    <li ref={li} aria-posinset={at} aria-setsize={of}>
       <Row
         depth={depth}
         open={node.leaf ? undefined : open}
@@ -1828,15 +1968,13 @@ function KeyFolderItems({ conn, db, folder, depth, ctx }: FolderProps) {
           ctx={ctx}
         />
       ))}
-      {folder.keys.map((node) => (
-        <ObjectItem
-          key={node.name}
-          conn={conn}
-          node={node}
-          depth={depth}
-          ctx={ctx}
-        />
-      ))}
+      <LeafRows
+        nodes={folder.keys}
+        before={folder.folders.length}
+        conn={conn}
+        depth={depth}
+        ctx={ctx}
+      />
     </>
   );
 }
