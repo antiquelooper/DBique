@@ -53,7 +53,7 @@ PostgreSQL과 SQLite의 값 표시는 [PostgreSQL](13-postgres.md#값)과 [SQLit
 - 직접 쓴 `LIMIT`(`LIMIT 250`, `LIMIT 20, 30`)은 총 행 수를 제한합니다.
 - MySQL에서 아래 문장은 페이지 없이 최대 1000행을 보여 줍니다: `SHOW`, `EXPLAIN`, `DESCRIBE`, `CALL`, `INSERT`/`UPDATE`/`DELETE`, `SELECT … INTO`, `SELECT … FOR UPDATE`/`FOR SHARE`, `LIMIT @변수`처럼 숫자가 아닌 `LIMIT`.
 - 셀 데이터가 합쳐서 64 MiB를 넘으면 행 단위로 잘라 `결과가 많아 처음 N행만 보여 줍니다` 경고가 나옵니다.
-- 페이지를 넘기면 문장만 다시 실행하므로 앞의 `SET @x = …` 값이나 임시 테이블은 쓸 수 없습니다. MySQL에서는 한 스크립트에서 `@변수`를 읽거나, 임시 테이블(`CREATE TEMPORARY TABLE`)이나 `PREPARE` 뒤에 오는 둘째 이후 문장의 결과는 페이지 줄 대신 안내 한 줄이 나오고, 다음 페이지, **개수 세기**, 내보내기, 편집을 쓸 수 없습니다.
+- 페이지를 넘기면 문장만 다시 실행하므로 앞의 `SET @x = …` 값이나 임시 테이블은 쓸 수 없습니다. MySQL에서는 한 스크립트에서 `@변수`를 읽거나, 임시 테이블(`CREATE TEMPORARY TABLE`)이나 `PREPARE` 뒤에 오는 둘째 이후 문장의 결과는 페이지 줄 대신 안내 한 줄이 나오고, 다음 페이지, **개수 세기**, 내보내기, 편집을 쓸 수 없습니다. MySQL과 SQLite, PostgreSQL 탭에서 **연결 유지**를 켜면 앞의 값과 임시 테이블을 그대로 씁니다([쿼리 실행](03-query.md#연결-유지)).
 - **편집은 보이는 페이지에만** 걸립니다. 적용하지 않은 편집이 있으면 페이지나 페이지 크기를 바꿀 때 버려도 되는지 묻고, 적용하면 같은 페이지를 다시 가져옵니다.
 
 ## MongoDB 문서 보기

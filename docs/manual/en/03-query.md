@@ -55,6 +55,21 @@ LIMIT 50;
 - **`USE <db>` changes this tab's database.** The chip's name changes, and later statements and runs use that database. The name may be in backticks (`` `my db` ``). A result remembers the database it ran in, so paging and Count use it even if a `USE` came later.
 - Statements without a result table (`INSERT`, `UPDATE`, `DELETE`, etc.) show `Statement executed, N rows affected.`
 - Statements that change data run immediately without confirmation. Check the `WHERE` first.
+- When a run ends, its connection is reset. `SET`, `@variables`, temporary tables, and prepared statements do not carry over, and a transaction still open is **rolled back**. Turn on [Keep session](#keep-session) to keep them.
+
+### Keep session
+
+Turning on **Keep session** in the card header gives the tab a connection of its own. A transaction, `SET`, `@variables`, temporary tables, and prepared statements carry over between runs. The connection opens on the first run, and the toggle is restored with the tab. MariaDB works the same.
+
+- While a transaction is open, the header shows `Transaction open` with **Commit** and **Rollback**. It is the state the server reports: DDL such as `CREATE TABLE` commits the transaction, so the indicator goes away, and with `SET autocommit = 0` even reading a table opens one. When the server rolls back after a deadlock, `Transaction rolled back` appears.
+- Paging, **Count**, and result **Export** run on that connection too, so they see its temporary tables and uncommitted rows. Once the connection has ended, these and editing are off for the results it made: run again.
+- While a transaction is open, result editing is off (it would run on another connection). Results of a temporary table can never be edited.
+- An open transaction holds the locks on the rows it changed. Other tabs and programs that change the same rows wait until it ends.
+- **Stop** ends only the running statement. The connection and an open transaction stay.
+- Moving to another database with the database chip or `USE` keeps the connection.
+- Turning it off, closing the tab, disconnecting, saving the connection, quitting, or restarting for an update closes the connection and rolls back. With a transaction open, DBique asks first.
+- If the server dropped the connection (`wait_timeout`, `KILL`), the next run opens a new one and shows `Session lost`. The open transaction was rolled back, so the statements that follow run outside it.
+- Production confirmations and Read-only refusals work as before.
 
 ## MongoDB
 

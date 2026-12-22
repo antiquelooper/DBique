@@ -53,7 +53,7 @@ A `SELECT` that returns rows (including `WITH … SELECT` and `UNION`) has a pag
 - A `LIMIT` you wrote (`LIMIT 250`, `LIMIT 20, 30`) caps the total rows.
 - In MySQL, these run unpaged and show up to 1000 rows: `SHOW`, `EXPLAIN`, `DESCRIBE`, `CALL`, `INSERT`/`UPDATE`/`DELETE`, `SELECT … INTO`, `SELECT … FOR UPDATE`/`FOR SHARE`, and a non-numeric `LIMIT` such as `LIMIT @variable`.
 - If the cell data adds up to more than 64 MiB, rows are cut whole and the warning `Truncated: only the first N rows are shown` appears.
-- Paging re-runs only the statement, so values from an earlier `SET @x = …` and temporary tables are unavailable. In MySQL, in a script, the result of a second or later statement that reads an `@variable`, or that follows a temporary table (`CREATE TEMPORARY TABLE`) or `PREPARE`, shows one line of explanation instead of the page bar, with no next page, **Count**, export, or editing.
+- Paging re-runs only the statement, so values from an earlier `SET @x = …` and temporary tables are unavailable. In MySQL, in a script, the result of a second or later statement that reads an `@variable`, or that follows a temporary table (`CREATE TEMPORARY TABLE`) or `PREPARE`, shows one line of explanation instead of the page bar, with no next page, **Count**, export, or editing. With **Keep session** on, a MySQL, SQLite, or PostgreSQL tab goes on using those values and tables ([Running queries](03-query.md#keep-session)).
 - **Edits apply only to the visible page.** With unapplied edits, changing page or page size asks whether to discard them; applying refetches the same page.
 
 ## MongoDB document view
