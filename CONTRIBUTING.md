@@ -119,7 +119,7 @@ The backend is Rust (`src-tauri/`), the frontend React + TypeScript (`src/`).
 
 ## Builds, CI and releases
 
-`pnpm tauri build` writes installers for the OS you are on to `src-tauri/target/release/bundle/`: NSIS `.exe` and `.msi` on Windows, `.app` and `.dmg` on macOS, `.AppImage`, `.deb` and `.rpm` on Linux. Other platforms' installers have to be built on those platforms. The build also signs the updater artifacts, so it needs the updater key in `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`); without it, build with `pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'`.
+`pnpm tauri build` writes installers for the OS you are on to `src-tauri/target/release/bundle/`: an NSIS `.exe` on Windows, `.app` and `.dmg` on macOS, `.AppImage`, `.deb` and `.rpm` on Linux. Other platforms' installers have to be built on those platforms. The build also signs the updater artifacts, so it needs the updater key in `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`); without it, build with `pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'`.
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push to `main` and every pull request. On Ubuntu 22.04, macOS and Windows it runs the frontend checks, `cargo fmt`, `cargo clippy` and the unit tests, then builds the three platforms' bundles (macOS: arm64 + x86_64 universal, ad-hoc signed) and uploads them as workflow artifacts.
 

@@ -19,7 +19,7 @@
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": true,
-    "targets": "all",
+    "targets": ["nsis", "app", "dmg", "appimage", "deb", "rpm"],
     "publisher": "antiquelooper",
     "homepage": "https://github.com/antiquelooper/DBique",
     "copyright": "Copyright © 2026 antiquelooper",
@@ -36,10 +36,6 @@
         "uninstallerIcon": "icons/icon.ico",
         "languages": ["English", "Korean"],
         "installerHooks": "installer/hooks.nsh"
-      },
-      "wix": {
-        "bannerPath": "installer/banner.bmp",
-        "dialogImagePath": "installer/dialog.bmp"
       }
     },
     "macOS": {

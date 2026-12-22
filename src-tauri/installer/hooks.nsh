@@ -15,6 +15,7 @@ Var DBiqueIcon
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW DBiqueSetupShow
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE DBiqueSetupLeave
 ; Expanded here, so it names this file's folder.
+; rose.svg rendered on transparent at 48, 64, 96, 128, 192 and 256 px, as PNG frames.
 !define DBIQUE_ROSE "${__FILEDIR__}\rose.ico"
 ; The progress pages are only seen for a moment: no "Show details" button on them.
 ShowInstDetails nevershow
