@@ -53,13 +53,13 @@ export const tablesOf = (connId: string, db: string) =>
 /** MySQL, SQLite or MongoDB databases. */
 export const databasesOf = (connId: string) =>
   cached(keyOf(connId, "", "databases"), async () =>
-    (await api.listObjects(connId, [], null)).map((n) => n.name),
+    (await api.listObjects(connId, [])).map((n) => n.name),
   );
 
 /** MongoDB collection names of a database. */
 export const collectionsOf = (connId: string, db: string) =>
   cached(keyOf(connId, db, "collections"), async () =>
-    (await api.listObjects(connId, [db], null)).map((n) => n.name),
+    (await api.listObjects(connId, [db])).map((n) => n.name),
   );
 
 /** MongoDB: field paths and types of a collection, from a small sample. */

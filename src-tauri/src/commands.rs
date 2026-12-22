@@ -427,14 +427,9 @@ pub async fn list_objects(
     state: State<'_, AppState>,
     id: String,
     path: Vec<String>,
-    filter: Option<String>,
 ) -> Result<Vec<ObjectNode>> {
     let conn = state.connection(&id)?;
-    state
-        .session(&conn)
-        .await?
-        .list_objects(&conn, &path, filter.as_deref())
-        .await
+    state.session(&conn).await?.list_objects(&conn, &path).await
 }
 
 /// Runs the statements the editor cut out of its text, in order (MySQL, PostgreSQL and SQLite on

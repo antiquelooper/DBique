@@ -198,7 +198,7 @@ function DbChip({
       host={picker.host}
       // The tree's own listing, so the menu names what the tree shows (Redis: `db3`, with its key count).
       load={async () =>
-        (await api.listObjects(conn.id, [], null)).map((n) => ({
+        (await api.listObjects(conn.id, [])).map((n) => ({
           label:
             redis && n.meta && n.meta !== "0"
               ? `${n.name} (${n.meta})`
@@ -234,7 +234,7 @@ function SchemaChip({
           checked: schema === null,
           pick: () => picker.onPick(null),
         },
-        ...(await api.listObjects(conn.id, [db], null)).map((n) => ({
+        ...(await api.listObjects(conn.id, [db])).map((n) => ({
           label: n.name,
           checked: n.name === schema,
           pick: () => picker.onPick(n.name),

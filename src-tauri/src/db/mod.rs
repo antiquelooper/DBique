@@ -288,24 +288,19 @@ impl Session {
     }
 
     /// Lazy tree: `[]` lists the top level, `[db]` lists a database's tables, collections or
-    /// keys. `filter` narrows names: a Redis glob/substring, elsewhere a case-insensitive substring.
+    /// keys.
     pub async fn list_objects(
         &self,
         conn: &Connection,
         path: &[String],
-        filter: Option<&str>,
     ) -> Result<Vec<ObjectNode>> {
-        let filter = filter.filter(|f| !f.is_empty());
         match self {
             Self::MySql(pool) => mysql::list_objects(pool, path).await,
             Self::Postgres(db) => postgres::list_objects(db, path).await,
             Self::Mongo(client) => mongo::list_objects(client, path).await,
-            Self::Redis(manager) => {
-                return redis::list_objects(manager, target_db(conn, None), path, filter).await;
-            }
+            Self::Redis(manager) => redis::list_objects(manager, target_db(conn, None), path).await,
             Self::Sqlite(db) => sqlite::list_objects(db, path).await,
         }
-        .map(|nodes| retain_matching(nodes, filter))
     }
 
     /// Runs one query. `database` overrides the connection's default database. A read-only
@@ -370,15 +365,6 @@ fn single_level(path: &[String]) -> Result<Option<&str>> {
             "Path is too deep; only databases can be expanded".into(),
         )),
     }
-}
-
-/// Table and collection listings are small, so filtering after fetching is cheap enough.
-fn retain_matching(mut nodes: Vec<ObjectNode>, filter: Option<&str>) -> Vec<ObjectNode> {
-    if let Some(filter) = filter {
-        let needle = filter.to_lowercase();
-        nodes.retain(|n| n.name.to_lowercase().contains(&needle));
-    }
-    nodes
 }
 
 /// Integers beyond 2^53 lose precision in JS numbers, so they become strings.
@@ -541,23 +527,5 @@ mod tests {
             // Nothing is verified, so the file is not needed.
             assert_eq!(tls_ca_pem(&with(bad, true)).unwrap(), None);
         }
-    }
-
-    #[test]
-    fn filters_names_case_insensitively() {
-        let node = |name: &str| ObjectNode {
-            name: name.into(),
-            path: vec![name.into()],
-            kind: ObjectKind::Table,
-            leaf: true,
-            meta: None,
-        };
-        let nodes = vec![node("Orders"), node("order_items"), node("users")];
-        let names = |nodes: Vec<ObjectNode>| nodes.into_iter().map(|n| n.name).collect::<Vec<_>>();
-        assert_eq!(
-            names(retain_matching(nodes.clone(), Some("ORDER"))),
-            ["Orders", "order_items"]
-        );
-        assert_eq!(names(retain_matching(nodes, None)).len(), 3);
     }
 }

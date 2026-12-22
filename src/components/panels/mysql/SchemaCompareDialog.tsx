@@ -43,7 +43,7 @@ export function SchemaCompareDialog({
     setNames(null);
     setDb("");
     setError(null);
-    api.listObjects(connId, [], null).then(
+    api.listObjects(connId, []).then(
       (nodes) => {
         if (!live) return;
         const list = nodes.map((n) => n.path[0]);
@@ -69,7 +69,7 @@ export function SchemaCompareDialog({
     let live = true;
     setTables(null);
     setTable("");
-    api.listObjects(connId, [db], null).then(
+    api.listObjects(connId, [db]).then(
       (nodes) => {
         if (!live) return;
         const list = nodes.map((n) => n.name);

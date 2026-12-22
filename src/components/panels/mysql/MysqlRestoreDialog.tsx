@@ -99,7 +99,7 @@ export function MysqlRestoreDialog({
   useEffect(() => {
     let live = true;
     // Only to warn early; the server refuses a name that exists anyway.
-    api.listObjects(conn.id, [], null).then(
+    api.listObjects(conn.id, []).then(
       (nodes) => live && setExisting(nodes.map((n) => n.name.toLowerCase())),
       () => {},
     );

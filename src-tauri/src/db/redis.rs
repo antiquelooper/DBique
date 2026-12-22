@@ -129,12 +129,11 @@ pub async fn list_objects(
     manager: &ConnectionManager,
     default_db: Option<&str>,
     path: &[String],
-    filter: Option<&str>,
 ) -> Result<Vec<ObjectNode>> {
     let mut manager = manager.clone();
     match path {
         [] => list_databases(&mut manager, db_index(default_db)?).await,
-        [db] => Ok(list_keys(&manager, db, filter, LIST_BUDGET).await?.keys),
+        [db] => Ok(list_keys(&manager, db, None, LIST_BUDGET).await?.keys),
         _ => Err(AppError::Invalid("Redis keys have no children".into())),
     }
 }
