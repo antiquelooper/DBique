@@ -71,7 +71,7 @@ jobs:
         working-directory: src-tauri
 
   # Release bundles, kept as workflow artifacts; on a version tag also attached to a draft
-  # GitHub release, published by hand. Windows: NSIS .exe and WiX .msi. macOS: one universal
+  # GitHub release, published by hand. Windows: the NSIS .exe. macOS: one universal
   # (arm64 + x86_64) .dmg and .app, ad-hoc signed (bundle.macOS.signingIdentity "-"): without an
   # Apple Developer ID Gatekeeper still asks once ("Open Anyway"), but the app is not "damaged".
   # Linux: .AppImage, .deb and .rpm, built on the oldest runner for the oldest glibc.

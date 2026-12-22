@@ -6,11 +6,11 @@ A desktop database client for MySQL, PostgreSQL, SQLite, MongoDB, and Redis in o
 
 Download the file for your operating system from the GitHub Releases page.
 
-| Operating system                         | File                                       | Description                                                                            |
-| ---------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------- |
-| Windows 10/11 (64-bit)                   | `DBique_<version>_x64-setup.exe` or `.msi` | The installer.                                                                         |
-| macOS 11 or later (Apple Silicon, Intel) | `DBique_<version>_universal.dmg`           | Open it and drag DBique into the Applications folder.                                  |
-| Linux (x86_64)                           | `.AppImage`, `.deb`, `.rpm`                | `chmod +x` the AppImage, then run it. Install `.deb`/`.rpm` with your package manager. |
+| Operating system                         | File                             | Description                                                                            |
+| ---------------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------- |
+| Windows 10/11 (64-bit)                   | `DBique_<version>_x64-setup.exe` | The installer.                                                                         |
+| macOS 11 or later (Apple Silicon, Intel) | `DBique_<version>_universal.dmg` | Open it and drag DBique into the Applications folder.                                  |
+| Linux (x86_64)                           | `.AppImage`, `.deb`, `.rpm`      | `chmod +x` the AppImage, then run it. Install `.deb`/`.rpm` with your package manager. |
 
 - The downloads are not code-signed, so the operating system warns once. On Windows, click **More info › Run anyway** in SmartScreen. On macOS, click **Open Anyway** at the bottom of **System Settings › Privacy & Security**.
 - The Windows installer asks for the install folder and desktop shortcut; click **Install**. Its language follows Windows.
