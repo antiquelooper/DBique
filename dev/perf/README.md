@@ -98,7 +98,8 @@ long they take.
 
 Installs a React DevTools-style hook before the app loads and reloads the page. React calls it on
 every commit; it counts the function, class, `memo` and `forwardRef` components that rendered. Then
-it opens `perf-redis` and its `perf` folder, so the tree lists all 5000 keys, and measures:
+it opens `perf-redis` and its `perf` folder, so the tree lists all 5000 keys (only the rows near the
+viewport are in the DOM; the script scrolls to the one it clicks), and measures:
 
 - `drag`: 30 mouse moves dragging the sidebar splitter (out and back).
 - `keyClick`: one click on the key `perf:2500`, which previews it in a tab.
@@ -112,7 +113,11 @@ For each:
 - `scriptMs`, `taskMs`: Chromium's `ScriptDuration` and `TaskDuration` during the interaction,
   including the half-second quiet period that ends it.
 - `wallMs`: first input event until the frame after the last commit. Input events are about a frame
-  (16 ms) apart, so the drag and typing include that pacing.
+  (16 ms) apart, so the drag and typing include that pacing. A click's last commit shows the key's
+  value, so it includes reading that from Redis. The three filter letters take about 65 ms even
+  with no list open; `inputMs` shows how fast each one is.
+- `inputMs`: the slowest single key press or click until the next paint (Event Timing, in steps of
+  8 ms; empty when all took less than 16 ms), without the pacing and the later commits.
 
 `mountComponents` is the number of component renders of the first screen. The hook's own walk over
 each commit adds a little to the times.
