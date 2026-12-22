@@ -215,7 +215,7 @@ async fn connects_and_lists_databases_schemas_and_tables() {
     let names = |nodes: &[dbique_lib::db::ObjectNode]| -> Vec<String> {
         nodes.iter().map(|n| n.name.clone()).collect()
     };
-    let databases = session.list_objects(&c, &[], None).await.unwrap();
+    let databases = session.list_objects(&c, &[]).await.unwrap();
     let listed = names(&databases);
     assert!(listed.contains(&"shop".into()) && listed.contains(&"dbique".into()));
     assert!(
@@ -228,17 +228,14 @@ async fn connects_and_lists_databases_schemas_and_tables() {
         (ObjectKind::Database, false, vec!["shop".to_string()])
     );
 
-    let schemas = session
-        .list_objects(&c, &["shop".into()], None)
-        .await
-        .unwrap();
+    let schemas = session.list_objects(&c, &["shop".into()]).await.unwrap();
     assert_eq!(names(&schemas), ["analytics", "public"]);
     assert_eq!(schemas[1].kind, ObjectKind::Schema);
     assert_eq!(schemas[1].path, ["shop", "public"]);
     assert!(!schemas[1].leaf);
 
     let path = ["shop".to_string(), "public".to_string()];
-    let tables = session.list_objects(&c, &path, None).await.unwrap();
+    let tables = session.list_objects(&c, &path).await.unwrap();
     let shown: Vec<_> = tables
         .iter()
         .map(|n| (n.name.as_str(), n.meta.as_deref()))
@@ -260,14 +257,9 @@ async fn connects_and_lists_databases_schemas_and_tables() {
     );
     assert!(tables.iter().all(|n| n.kind == ObjectKind::Table && n.leaf));
     assert_eq!(tables[3].path, ["shop", "public", "orders"]);
-    let filtered = session.list_objects(&c, &path, Some("ORD")).await.unwrap();
-    assert_eq!(
-        names(&filtered),
-        ["order_items", "orders", "v_order_summary"]
-    );
     let analytics = ["shop".to_string(), "analytics".to_string()];
     assert_eq!(
-        names(&session.list_objects(&c, &analytics, None).await.unwrap()),
+        names(&session.list_objects(&c, &analytics).await.unwrap()),
         ["daily_sales"]
     );
 
@@ -1185,7 +1177,7 @@ async fn works_and_cancels_through_the_ssh_tunnel() {
         .await
         .unwrap();
     assert!(tunnel.is_some());
-    let databases = session.list_objects(&target, &[], None).await.unwrap();
+    let databases = session.list_objects(&target, &[]).await.unwrap();
     assert!(databases.iter().any(|d| d.name == "dbique"));
     // Another database gets a pool of its own, through the same tunnel.
     let r = session

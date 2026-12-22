@@ -258,9 +258,8 @@ export const api = {
   /** MySQL, SQLite or PostgreSQL tables, views and column types of a database, for completion. */
   schemaNames: (id: string, db: string) =>
     invoke<SchemaNames>("schema_names", { id, db }),
-  /** filter: Redis glob or substring for keys; elsewhere a case-insensitive name substring. */
-  listObjects: (id: string, path: string[], filter: string | null) =>
-    invoke<ObjectNode[]>("list_objects", { id, path, filter }),
+  listObjects: (id: string, path: string[]) =>
+    invoke<ObjectNode[]>("list_objects", { id, path }),
   /** MySQL: runs the statements in order on one connection. A failed statement is an outcome, not a rejection. `requestId` names the run for `cancelQuery`. */
   executeScript: (
     id: string,
@@ -1418,7 +1417,7 @@ export const api = {
 
   // Redis keys and tools
 
-  /** The keys of a database, filtered like `listObjects`, and whether the list stops short of them all. */
+  /** The keys of a database, and whether the list stops short of them all. filter: substring or glob. */
   redisListKeys: (id: string, db: string, filter: string | null) =>
     invoke<KeyList>("redis_list_keys", { id, db, filter }),
   /** Rejects with kind "notFound" when the key is gone. */

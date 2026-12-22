@@ -1608,7 +1608,7 @@ function useObjects(
             truncated,
             limit,
           }))
-      : api.listObjects(id, path, null).then((items) => ({ items }));
+      : api.listObjects(id, path).then((items) => ({ items }));
     load.then(
       (loaded) => {
         if (live) setListing(loaded);

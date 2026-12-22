@@ -794,7 +794,7 @@ async fn a_foreign_table_is_marked_shown_replayed_and_dropped_as_one() {
 
     let nodes = ctx
         .session
-        .list_objects(&conn(false), &[DATABASE.into(), s.clone()], None)
+        .list_objects(&conn(false), &[DATABASE.into(), s.clone()])
         .await
         .unwrap();
     let meta = |name: &str| nodes.iter().find(|n| n.name == name).unwrap().meta.clone();

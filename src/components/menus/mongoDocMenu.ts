@@ -122,7 +122,7 @@ export function documentEntries(ctx: DocContext, docs: unknown[]): MenuEntry[] {
 async function followObjectId(ctx: DocContext, path: string, id: unknown) {
   const db = dbOf(ctx);
   if (!db) return;
-  const nodes = await api.listObjects(ctx.conn.id, [db], null);
+  const nodes = await api.listObjects(ctx.conn.id, [db]);
   const names = nodes
     .filter((n) => n.kind === "collection")
     .map((n) => n.name)

@@ -109,7 +109,7 @@ export function NewUserDialog({
 
   useEffect(() => {
     let current = true;
-    api.listObjects(conn.id, [], null).then(
+    api.listObjects(conn.id, []).then(
       (nodes) => {
         if (!current) return;
         const names = nodes.map((n) => n.name);
@@ -128,7 +128,7 @@ export function NewUserDialog({
     let current = true;
     setTables([]);
     setTable("");
-    api.listObjects(conn.id, [database], null).then(
+    api.listObjects(conn.id, [database]).then(
       (nodes) => {
         if (!current) return;
         const names = nodes.map((n) => n.name);

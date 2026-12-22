@@ -2,7 +2,8 @@
 
 use dbique_lib::db::mysql::dump as mysql_dump;
 use dbique_lib::db::redis::{
-    KEY_LIMIT, KeyItem, VALUE_CAP, create_key_items, edit_key, key_info, key_page,
+    KEY_LIMIT, KeyItem, LIST_BUDGET, VALUE_CAP, create_key_items, edit_key, key_info, key_page,
+    list_keys,
 };
 use dbique_lib::db::{ObjectKind, QueryResult, ROW_LIMIT, Session, mongo};
 use dbique_lib::error::AppError;
@@ -135,24 +136,18 @@ async fn mysql_round_trip() {
         .unwrap_err();
     assert!(matches!(err, dbique_lib::error::AppError::Query(_)));
 
-    let dbs = session.list_objects(&conn, &[], None).await.unwrap();
+    let dbs = session.list_objects(&conn, &[]).await.unwrap();
     assert!(
         dbs.iter()
             .any(|n| n.name == "dbique" && n.kind == ObjectKind::Database && !n.leaf)
     );
     let tables = session
-        .list_objects(&conn, &["dbique".into()], None)
+        .list_objects(&conn, &["dbique".into()])
         .await
         .unwrap();
     let table = tables.iter().find(|n| n.name == "it_values").unwrap();
     assert_eq!(table.path, ["dbique", "it_values"]);
     assert!(table.leaf);
-    let filtered = session
-        .list_objects(&conn, &["dbique".into()], Some("IT_VAL"))
-        .await
-        .unwrap();
-    assert!(filtered.iter().all(|n| n.name.contains("it_val")));
-    assert!(filtered.iter().any(|n| n.name == "it_values"));
 
     let schema = session.schema_summary(&conn, None).await.unwrap();
     assert!(
@@ -551,10 +546,10 @@ async fn mongo_round_trip() {
         .unwrap_err();
     assert!(matches!(err, dbique_lib::error::AppError::Invalid(_)));
 
-    let dbs = session.list_objects(&conn, &[], None).await.unwrap();
+    let dbs = session.list_objects(&conn, &[]).await.unwrap();
     assert!(dbs.iter().any(|n| n.name == "dbique_it" && !n.leaf));
     let colls = session
-        .list_objects(&conn, &["dbique_it".into()], None)
+        .list_objects(&conn, &["dbique_it".into()])
         .await
         .unwrap();
     let coll = colls.iter().find(|n| n.name == "it_docs").unwrap();
@@ -628,7 +623,7 @@ async fn redis_round_trip() {
     assert!(matches!(err, dbique_lib::error::AppError::Query(_)));
 
     let mut keys: Vec<(String, Option<String>)> = session
-        .list_objects(&conn, &["2".into()], None)
+        .list_objects(&conn, &["2".into()])
         .await
         .unwrap()
         .into_iter()
@@ -651,19 +646,18 @@ async fn redis_round_trip() {
     let names = |nodes: Vec<dbique_lib::db::ObjectNode>| {
         nodes.into_iter().map(|n| n.name).collect::<Vec<_>>()
     };
-    let substring = session
-        .list_objects(&conn, &["2".into()], Some("ash"))
+    let manager = session.redis().unwrap();
+    let substring = list_keys(manager, "2", Some("ash"), LIST_BUDGET)
         .await
         .unwrap();
-    assert_eq!(names(substring), ["it:hash"]);
-    let glob = session
-        .list_objects(&conn, &["2".into()], Some("it:l*"))
+    assert_eq!(names(substring.keys), ["it:hash"]);
+    let glob = list_keys(manager, "2", Some("it:l*"), LIST_BUDGET)
         .await
         .unwrap();
-    assert_eq!(names(glob), ["it:list"]);
+    assert_eq!(names(glob.keys), ["it:list"]);
 
     // Databases: every configured one, each with its key count.
-    let dbs = session.list_objects(&conn, &[], None).await.unwrap();
+    let dbs = session.list_objects(&conn, &[]).await.unwrap();
     let db = |index: &str| dbs.iter().find(|n| n.path == [index]).unwrap();
     assert_eq!(db("0").name, "db0");
     assert_eq!(db("0").kind, ObjectKind::Database);
@@ -672,10 +666,10 @@ async fn redis_round_trip() {
     assert!(dbs.len() >= 16);
 
     // db0 holds the dev seed (read only here): user:1..5 are hashes.
-    let users = session
-        .list_objects(&conn, &["0".into()], Some("user:*"))
+    let users = list_keys(manager, "0", Some("user:*"), LIST_BUDGET)
         .await
-        .unwrap();
+        .unwrap()
+        .keys;
     assert!(!users.is_empty());
     assert!(users.iter().all(|n| n.meta.as_deref() == Some("hash")));
 
@@ -683,10 +677,7 @@ async fn redis_round_trip() {
         .map(|i| format!("it:k:{i} v"))
         .collect();
     run(&session, &conn, &format!("MSET {}", args.join(" "))).await;
-    let listed = session
-        .list_objects(&conn, &["2".into()], None)
-        .await
-        .unwrap();
+    let listed = session.list_objects(&conn, &["2".into()]).await.unwrap();
     assert_eq!(listed.len(), KEY_LIMIT);
 
     run(&session, &conn, "FLUSHDB").await;
@@ -3745,7 +3736,7 @@ mod mysql_tools_it {
         }
         // The tree tells views from tables by `meta`, so its menus can hide table-only items.
         let nodes = session
-            .list_objects(&conn, &[db.to_string()], None)
+            .list_objects(&conn, &[db.to_string()])
             .await
             .unwrap();
         let kinds: Vec<(&str, Option<&str>)> = nodes

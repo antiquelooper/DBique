@@ -26,7 +26,7 @@ export function ExtensionsPanel({ conn, db, host, font }: PanelProps) {
 
   const create = async (name: string) => {
     try {
-      const schemas = await api.listObjects(conn.id, [database], null);
+      const schemas = await api.listObjects(conn.id, [database]);
       const values = await host.prompt({
         title: t("pgroles.extCreateTitle", { name }),
         fields: [

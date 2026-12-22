@@ -19,7 +19,7 @@ export function UsersPanel({ conn, db, active, host }: PanelProps) {
   /** The user just created, highlighted in its database's list. */
   const [picked, setPicked] = useState<string | null>(null);
   const listDatabases = useCallback(
-    () => api.listObjects(conn.id, [], null),
+    () => api.listObjects(conn.id, []),
     [conn.id],
   );
   const databases = useLoad(listDatabases, active, null);

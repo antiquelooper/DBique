@@ -515,7 +515,7 @@ async fn the_tree_lists_each_key_once() {
     );
     // The tree's own entry point lists the same.
     let nodes = session
-        .list_objects(&conn(DB, false), &[DB.into()], Some("it_audit_redis:k:"))
+        .list_objects(&conn(DB, false), &[DB.into()])
         .await
         .unwrap();
     assert_eq!(nodes.len(), 3000);
