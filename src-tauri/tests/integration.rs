@@ -4885,10 +4885,138 @@ mod mysql_edit_it {
             report,
             EditReport {
                 updated: 2,
-                deleted: 1
+                deleted: 1,
+                inserted: 0
             }
         );
         assert_eq!(rows(&session, &conn, &db, all).await, expected);
+
+        drop_db(session, &conn, &db).await;
+    }
+
+    #[tokio::test]
+    async fn mysql_edit_adds_rows_after_deletes_and_updates() {
+        if !enabled() {
+            return;
+        }
+        let conn = root();
+        let session = Session::connect(&conn, Some(PASSWORD)).await.unwrap();
+        let pool = session.mysql().unwrap();
+        let seed = [
+            "TRUNCATE t",
+            "INSERT INTO t (code, name) VALUES ('a', 'one'), ('b', 'two')",
+        ];
+        let db = setup(
+            &session,
+            &conn,
+            "insert",
+            &[
+                "CREATE TABLE t (id INT AUTO_INCREMENT PRIMARY KEY, code VARCHAR(5) NOT NULL UNIQUE, \
+                 name VARCHAR(20) DEFAULT 'none', pic VARBINARY(4), qty INT NOT NULL DEFAULT (1 + 1), \
+                 twice INT GENERATED ALWAYS AS (qty * 2) STORED)",
+                "CREATE TABLE free (id INT AUTO_INCREMENT PRIMARY KEY, note TEXT)",
+            ],
+        )
+        .await;
+        exec_all(&session, &conn, &db, &seed).await;
+
+        // Sent new rows first: they still go in last, so 'a' is free again and then 'z' is.
+        let text = |column: &str, value: Value| json!({ "column": column, "kind": "text", "value": value });
+        let batch = edits(json!([
+            { "key": [], "insert": true, "set": [
+                text("code", json!("a")), text("name", Value::Null),
+                { "column": "pic", "kind": "binary", "value": "0x00ff" },
+            ] },
+            { "key": [], "insert": true, "set": [
+                text("code", json!("b")), text("name", json!("")),
+                { "column": "qty", "kind": "number", "value": "7" },
+            ] },
+            { "key": [], "insert": true, "set": [text("code", json!("it's"))] },
+            { "key": [int_key("id", &json!(2))], "set": [text("code", json!("z"))] },
+            { "key": [int_key("id", &json!(1))], "delete": true },
+        ]));
+        let all = "SELECT id, code, name, HEX(pic), qty, twice FROM t ORDER BY id";
+        let expected = vec![
+            vec![
+                json!(2),
+                json!("z"),
+                json!("two"),
+                Value::Null,
+                json!(2),
+                json!(4),
+            ],
+            vec![
+                json!(3),
+                json!("a"),
+                Value::Null,
+                json!("00FF"),
+                json!(2),
+                json!(4),
+            ],
+            vec![
+                json!(4),
+                json!("b"),
+                json!(""),
+                Value::Null,
+                json!(7),
+                json!(14),
+            ],
+            // Left out: neither NULL nor '', the default.
+            vec![
+                json!(5),
+                json!("it's"),
+                json!("none"),
+                Value::Null,
+                json!(2),
+                json!(4),
+            ],
+        ];
+        for statement in preview_sql(&db, "t", &batch).lines() {
+            run(&session, &conn, statement).await;
+        }
+        assert_eq!(rows(&session, &conn, &db, all).await, expected);
+        exec_all(&session, &conn, &db, &seed).await;
+        let report = apply(pool, &db, "t", &batch).await.unwrap();
+        assert_eq!(
+            report,
+            EditReport {
+                updated: 1,
+                deleted: 1,
+                inserted: 3
+            }
+        );
+        assert_eq!(rows(&session, &conn, &db, all).await, expected);
+
+        // The second new row fails: the delete and the first one are undone.
+        for (bad, reason) in [
+            (json!([text("code", json!("z"))]), "Duplicate entry"),
+            (json!([]), "doesn't have a default value"),
+            (
+                json!([text("code", json!("y")), { "column": "twice", "kind": "number", "value": "1" }]),
+                "generated column",
+            ),
+        ] {
+            let batch = edits(json!([
+                { "key": [int_key("id", &json!(3))], "delete": true },
+                { "key": [], "insert": true, "set": [text("code", json!("new"))] },
+                { "key": [], "insert": true, "set": bad },
+            ]));
+            let message = apply(pool, &db, "t", &batch).await.unwrap_err().to_string();
+            assert!(
+                message.contains("New row 2: ") && message.contains(reason),
+                "{message}"
+            );
+            assert_eq!(rows(&session, &conn, &db, all).await, expected);
+        }
+
+        // Nothing filled in is a row where nothing is required.
+        let empty = edits(json!([{ "key": [], "insert": true }]));
+        run(&session, &conn, &preview_sql(&db, "free", &empty)).await;
+        assert_eq!(apply(pool, &db, "free", &empty).await.unwrap().inserted, 1);
+        assert_eq!(
+            rows(&session, &conn, &db, "SELECT * FROM free").await,
+            vec![vec![json!(1), Value::Null], vec![json!(2), Value::Null]]
+        );
 
         drop_db(session, &conn, &db).await;
     }
@@ -5034,7 +5162,8 @@ mod mysql_edit_it {
             report,
             EditReport {
                 updated: 2,
-                deleted: 1
+                deleted: 1,
+                inserted: 0
             }
         );
         assert_eq!(
@@ -5138,7 +5267,8 @@ mod mysql_edit_it {
             report,
             EditReport {
                 updated: 2,
-                deleted: 1
+                deleted: 1,
+                inserted: 0
             }
         );
         assert_eq!(

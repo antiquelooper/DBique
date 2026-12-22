@@ -136,13 +136,18 @@ In the MySQL, PostgreSQL, and SQLite grids and the MongoDB document view you can
   - PostgreSQL: the server converts the text to the column type. Write `bytea` as hexadecimal after `0x`. Generated columns and `GENERATED ALWAYS` identity columns cannot be edited.
   - SQLite: in INTEGER, REAL, and NUMERIC columns, text that reads as a number is stored as a number; elsewhere it is stored as text. BLOB columns take only `0x…`. Generated columns cannot be edited.
   - MongoDB List: only single values (numbers, strings, dates, ObjectIds) are edited in place, and the **original BSON type is kept** (`abc` into an `int` is refused). For objects, arrays, and type changes, use right-click on the document → **Edit document (JSON)…** (`_id` cannot be changed). In Table, top-level fields are edited like cells.
+- **Adding rows** (MySQL, PostgreSQL, SQLite): **Add row** in the toolbar puts a green new row at the top of the grid; type into it as when editing a cell. A cell you leave alone is left out of the `INSERT`, and shows in italics what it will get.
+  - `auto` (auto-increment, identity, `rowid`), `default …`, `NULL`, or a red `required` (needs a value). Generated columns take no input.
+  - For an empty string, open the cell and confirm it with Enter; for NULL, use right-click → **Set to NULL**. **Clear input** leaves the cell alone again.
+  - Nothing can be applied while a `required` cell is empty. When a column missing from the result is required, **Add row** is off; hover it for the column.
+  - **Delete**, or right-click → **Remove new row**, drops a new row at once. Find does not search new rows.
 - **Deleting**: select a row (document card) and press **Delete**; it is marked red. Press again or use right-click → **Restore row** to undo.
 - **Revert cell** / **Revert field** / **Revert document** in the right-click menu undo an edit.
 - Pending changes show a yellow bar above the result. **Discard** throws everything away. **Review & apply…** (Ctrl+S; does nothing while a dialog is open or Settings or Help covers the screen) shows the SQL or Mongo commands and asks for confirmation; the confirm button is red if anything is being deleted.
 - Applying:
-  - MySQL, PostgreSQL, and SQLite use a single transaction. They check that each row matches exactly one row by its key; if even one fails, everything is **rolled back** and you are told which row.
+  - MySQL, PostgreSQL, and SQLite use a single transaction. They check that each row matches exactly one row by its key; if even one fails, everything is **rolled back** and you are told which row. Deletes run first, then updates, then new rows, which are called `New row 1`, `New row 2` from the top.
   - MongoDB first checks that every `_id` exists (if not, nothing is changed), then changes documents one at a time. If one fails, it stops there and tells you how many were applied.
-  - On success, the same query is re-run to refresh the result.
+  - On success, the same query is re-run to refresh the result. An added row may not be on the current page, depending on the order and conditions.
 - Re-running the query or closing the tab without applying asks whether to discard. Editing is unavailable while a query runs or a page loads.
 
 ## Error display

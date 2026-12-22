@@ -41,6 +41,7 @@ export const postgresEditing: EngineEditing = {
       primaryKey: info.key,
       nullable: info.nullable,
       locked: info.locked,
+      columns: info.columns,
       preview: (edits) => api.postgresEditPreview(schema, table, edits),
       apply: (edits) =>
         api.postgresApplyEdits(conn.id, db, schema, table, edits),

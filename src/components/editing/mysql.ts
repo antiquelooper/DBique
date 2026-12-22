@@ -20,7 +20,7 @@ export const mysqlEditing: EngineEditing = {
     ) {
       return { readOnly: t("edit.severalTables") };
     }
-    // Details only feed "Set to NULL"; without them the item is simply not offered.
+    // Without the details "Set to NULL" is not offered, and a new row's empty cells say nothing.
     const [{ primaryKey }, details] = await Promise.all([
       api.mysqlTableKeys(conn.id, db, table),
       api.mysqlTableDetails(conn.id, db, table).catch(() => null),
@@ -31,9 +31,16 @@ export const mysqlEditing: EngineEditing = {
       primaryKey,
       nullable: details?.columns.filter((c) => c.nullable).map((c) => c.name),
       // `EXTRA` says `VIRTUAL GENERATED` or `STORED GENERATED`; the server refuses a value for them.
+      // `DEFAULT_GENERATED` only marks a default that is an expression.
       locked: details?.columns
-        .filter((c) => /GENERATED/i.test(c.extra))
+        .filter((c) => /\b(VIRTUAL|STORED) GENERATED\b/i.test(c.extra))
         .map((c) => c.name),
+      columns: details?.columns.map((c) => ({
+        name: c.name,
+        auto: /\bauto_increment\b/i.test(c.extra),
+        default: c.default === "" ? "''" : c.default,
+        nullable: c.nullable,
+      })),
       preview: (edits) => api.mysqlEditPreview(db, table, edits),
       apply: (edits) => api.mysqlApplyEdits(conn.id, db, table, edits),
     });

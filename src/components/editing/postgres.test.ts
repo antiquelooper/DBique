@@ -28,6 +28,7 @@ const info = (over: Partial<PgEditInfo> = {}): PgEditInfo => ({
   key: ["id"],
   nullable: ["note"],
   locked: [],
+  columns: [],
   ...over,
 });
 

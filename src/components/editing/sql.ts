@@ -1,9 +1,15 @@
-import type { EditSupport, EditTarget, Pending } from "../../lib/editing";
+import type {
+  EditSupport,
+  EditTarget,
+  InsertTarget,
+  Pending,
+} from "../../lib/editing";
 import { locale, t } from "../../lib/i18n";
 import type {
   ColumnKind,
   MysqlEditReport,
   MysqlRowEdit,
+  NewCell,
   QueryResult,
 } from "../../lib/types";
 
@@ -27,6 +33,8 @@ export interface SqlTable {
   nullable?: string[];
   /** Columns no value can be written to. */
   locked?: string[];
+  /** What a new row gets in each column left out; absent (or one missing): the server decides. */
+  columns?: NewCell[];
   preview: (edits: MysqlRowEdit[]) => Promise<string>;
   apply: (edits: MysqlRowEdit[]) => Promise<MysqlEditReport>;
 }
@@ -78,23 +86,72 @@ export function sqlEditTarget(
     return { readOnly: t("edit.pkMissing", { columns: missing.join(", ") }) };
   }
 
-  // Deleted rows drop their cell edits; every row is found by its original key cells.
-  const edits = (p: Pending): MysqlRowEdit[] =>
-    [...new Set([...p.deleted, ...p.cells.keys()])]
+  // Every existing row is found by its original key cells.
+  const keyOf = (row: number) =>
+    pk.map(({ at, column, kind }) => ({
+      column,
+      kind,
+      value: result.rows[row][at],
+    }));
+  const change = (k: string, value: unknown) => {
+    const c = editable[Number(k)];
+    return c ? [{ ...c, value: value as string | null }] : [];
+  };
+  // Deleted rows drop their cell edits. The backend runs the rows in this order too, so the rows
+  // it names by number are the review's.
+  const edits = (p: Pending): MysqlRowEdit[] => [
+    ...[...p.deleted]
       .sort((a, b) => a - b)
-      .map((row) => {
-        const key = pk.map(({ at, column, kind }) => ({
-          column,
-          kind,
-          value: result.rows[row][at],
-        }));
-        if (p.deleted.has(row)) return { key, delete: true, set: [] };
-        const set = [...(p.cells.get(row) ?? [])].flatMap(([k, value]) => {
-          const c = editable[Number(k)];
-          return c ? [{ ...c, value: value as string | null }] : [];
-        });
-        return { key, delete: false, set };
-      });
+      .map((row) => ({ key: keyOf(row), delete: true, set: [] })),
+    ...[...p.cells]
+      .filter(([row]) => !p.deleted.has(row))
+      .sort(([a], [b]) => a - b)
+      .map(([row, cells]) => ({
+        key: keyOf(row),
+        delete: false,
+        set: [...cells].flatMap(([k, value]) => change(k, value)),
+      })),
+    ...p.added.map((cells) => ({
+      key: [],
+      delete: false,
+      insert: true,
+      // In the grid's column order, not the order of typing.
+      set: [...cells]
+        .sort(([a], [b]) => Number(a) - Number(b))
+        .flatMap(([k, value]) => change(k, value)),
+    })),
+  ];
+
+  const facts = new Map(table.columns?.map((c) => [fold(c.name), c]));
+  const needed = (c: NewCell) =>
+    !c.auto && c.default === null && !c.nullable && !locked.has(fold(c.name));
+  const factOf = (c: Column | null | undefined) =>
+    c ? facts.get(fold(c.column)) : undefined;
+  const shown = new Set(editable.flatMap((c) => (c ? [fold(c.column)] : [])));
+  const start = editable.findIndex((c) => c && !factOf(c)?.auto);
+  const insert: InsertTarget = {
+    missing: [...facts.values()]
+      .filter((c) => needed(c) && !shown.has(fold(c.name)))
+      .map((c) => c.name),
+    required: editable.flatMap((c, i) => {
+      const fact = factOf(c);
+      return fact && needed(fact) ? [String(i)] : [];
+    }),
+    first: Math.max(0, start),
+    hint: (col) => {
+      const fact = factOf(columns[col]);
+      if (fact?.auto) return t("edit.auto");
+      if (!fact || locked.has(fold(fact.name))) return "";
+      if (fact.default !== null) {
+        return t("edit.default", { value: fact.default });
+      }
+      return fact.nullable ? "NULL" : t("edit.required");
+    },
+    nullable: (key) => {
+      const fact = factOf(editable[Number(key)]);
+      return !!fact && fact.nullable && !fact.auto;
+    },
+  };
 
   const target: EditTarget = {
     gridKey: (col) => (editable[col] ? String(col) : null),
@@ -118,17 +175,20 @@ export function sqlEditTarget(
     },
     toText: (v) => (v === null ? "NULL" : String(v)),
     nullable: (key) => nullable.has(Number(key)),
+    insert,
     preview: (p) => table.preview(edits(p)),
     apply: async (p) => {
       const r = await table.apply(edits(p));
       const rows = (
         n: number,
-        one: "edit.updatedOne" | "edit.deletedOne",
-        many: "edit.updatedMany" | "edit.deletedMany",
+        one: "edit.updatedOne" | "edit.deletedOne" | "edit.insertedOne",
+        many: "edit.updatedMany" | "edit.deletedMany" | "edit.insertedMany",
       ) => (n === 1 ? t(one) : t(many, { n: n.toLocaleString(locale()) }));
       const parts = [
         r.updated > 0 && rows(r.updated, "edit.updatedOne", "edit.updatedMany"),
         r.deleted > 0 && rows(r.deleted, "edit.deletedOne", "edit.deletedMany"),
+        r.inserted > 0 &&
+          rows(r.inserted, "edit.insertedOne", "edit.insertedMany"),
       ].filter(Boolean);
       return `${name}: ${parts.join(", ")}`;
     },

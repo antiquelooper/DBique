@@ -3,7 +3,7 @@
 //! and the SQL it copies. Needs no server.
 
 use dbique_lib::db::mysql::ColumnKind;
-use dbique_lib::db::mysql::tools::edit::{Change, KeyValue, RowEdit};
+use dbique_lib::db::mysql::tools::edit::{Change, KeyValue, NewCell, RowEdit};
 use dbique_lib::db::mysql::tools::sql::{RowColumn, Statement};
 use dbique_lib::db::sqlite::tools::edit::{
     ReadOnly, apply, edit_info, preview_sql, row_sql, table_keys,
@@ -103,8 +103,8 @@ fn set(column: &str, kind: ColumnKind, value: Option<&str>) -> Change {
 fn update(key: Vec<KeyValue>, set: Vec<Change>) -> RowEdit {
     RowEdit {
         key,
-        delete: false,
         set,
+        ..RowEdit::default()
     }
 }
 
@@ -112,7 +112,15 @@ fn delete(key: Vec<KeyValue>) -> RowEdit {
     RowEdit {
         key,
         delete: true,
-        set: Vec::new(),
+        ..RowEdit::default()
+    }
+}
+
+fn insert(set: Vec<Change>) -> RowEdit {
+    RowEdit {
+        insert: true,
+        set,
+        ..RowEdit::default()
     }
 }
 
@@ -257,6 +265,196 @@ async fn applying_updates_and_deletes_in_one_transaction() {
         f.rows("SELECT x FROM plain ORDER BY rowid"),
         [["text:p"], ["text:Q"]]
     );
+}
+
+/// (name, automatic, default, takes NULL) of a table's columns.
+fn cells(columns: &[NewCell]) -> Vec<(&str, bool, Option<&str>, bool)> {
+    columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.auto, c.default.as_deref(), c.nullable))
+        .collect()
+}
+
+#[tokio::test]
+async fn new_rows_know_what_each_column_left_out_gets() {
+    let f = File::new(
+        "CREATE TABLE a (id INTEGER PRIMARY KEY, req TEXT NOT NULL, n INT NOT NULL DEFAULT 5,
+                         s TEXT DEFAULT 'x', z TEXT DEFAULT NULL, g INT AS (n * 2));
+         CREATE TABLE b (k TEXT PRIMARY KEY, v);
+         CREATE TABLE c (k INTEGER PRIMARY KEY, v) WITHOUT ROWID;
+         CREATE TABLE d (k TEXT PRIMARY KEY, v TEXT) STRICT;
+         CREATE TABLE e (k INTEGER PRIMARY KEY DESC);
+         CREATE TABLE f (k INT PRIMARY KEY);
+         CREATE TABLE h (rowid TEXT, v);",
+    );
+    let rowid = ("rowid", true, None, false);
+    for (table, expected) in [
+        (
+            "a",
+            vec![
+                ("id", true, None, true),
+                ("req", false, None, false),
+                ("n", false, Some("5"), false),
+                ("s", false, Some("'x'"), true),
+                ("z", false, None, true),
+                ("g", false, None, true),
+                rowid,
+            ],
+        ),
+        // An ordinary table's key may be NULL.
+        (
+            "b",
+            vec![("k", false, None, true), ("v", false, None, true), rowid],
+        ),
+        // Only an INTEGER PRIMARY KEY that is the rowid is automatic.
+        (
+            "c",
+            vec![("k", false, None, false), ("v", false, None, true), rowid],
+        ),
+        (
+            "d",
+            vec![("k", false, None, false), ("v", false, None, true), rowid],
+        ),
+        ("e", vec![("k", false, None, true), rowid]),
+        ("f", vec![("k", false, None, true), rowid]),
+        (
+            "h",
+            vec![("rowid", false, None, true), ("v", false, None, true)],
+        ),
+    ] {
+        let info = edit_info(&f.db, table.into(), &format!("SELECT * FROM {table}"))
+            .await
+            .unwrap();
+        assert_eq!(cells(&info.columns), expected, "{table}");
+    }
+}
+
+const NEW_ROWS: &str = "
+    CREATE TABLE t (id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT DEFAULT 'none',
+                    pic BLOB, n INTEGER NOT NULL DEFAULT 2, twice INT AS (n * 2) STORED);
+    INSERT INTO t (code, name) VALUES ('a', 'one'), ('b', 'two');
+    CREATE TABLE free (note TEXT);
+    CREATE TABLE odd (k TEXT PRIMARY KEY, v TEXT);
+";
+
+#[tokio::test]
+async fn new_rows_go_in_after_deletes_and_updates_and_the_preview_adds_the_same() {
+    use ColumnKind::{Binary, Number, Text};
+    let f = File::new(NEW_ROWS);
+    // Sent first, inserted last: 'a' and 'b' are free by then.
+    let edits = || {
+        vec![
+            insert(vec![
+                set("code", Text, Some("a")),
+                set("name", Text, None),
+                set("pic", Binary, Some("0x00FF")),
+            ]),
+            insert(vec![
+                set("code", Text, Some("b")),
+                set("name", Text, Some("")),
+                set("n", Number, Some("7")),
+            ]),
+            insert(vec![set("code", Text, Some("it's"))]),
+            update(
+                key("id", Number, json!(2)),
+                vec![set("code", Text, Some("z"))],
+            ),
+            delete(key("id", Number, json!(1))),
+        ]
+    };
+    let report = apply(&f.db, "t".into(), edits()).await.unwrap();
+    assert_eq!((report.updated, report.deleted, report.inserted), (1, 1, 3));
+    let all = "SELECT * FROM t ORDER BY id";
+    let applied = f.rows(all);
+    assert_eq!(
+        applied,
+        [
+            [
+                "integer:2",
+                "text:z",
+                "text:two",
+                "null",
+                "integer:2",
+                "integer:4"
+            ],
+            [
+                "integer:3",
+                "text:a",
+                "null",
+                "blob:[00, ff]",
+                "integer:2",
+                "integer:4"
+            ],
+            [
+                "integer:4",
+                "text:b",
+                "text:",
+                "null",
+                "integer:7",
+                "integer:14"
+            ],
+            // Left out: neither NULL nor '', the default.
+            [
+                "integer:5",
+                "text:it's",
+                "text:none",
+                "null",
+                "integer:2",
+                "integer:4"
+            ],
+        ]
+    );
+    let copy = File::new(NEW_ROWS);
+    rusqlite::Connection::open(copy.dir.path().join("t.db"))
+        .unwrap()
+        .execute_batch(&preview_sql("t", &edits()))
+        .unwrap();
+    assert_eq!(copy.rows(all), applied);
+
+    // The second new row fails: the delete and the first one are undone.
+    for (bad, reason) in [
+        (vec![set("code", Text, Some("z"))], "UNIQUE"),
+        (vec![], "NOT NULL"),
+        (
+            vec![
+                set("code", Text, Some("y")),
+                set("twice", Number, Some("1")),
+            ],
+            "generated column",
+        ),
+    ] {
+        let batch = vec![
+            delete(key("id", Number, json!(3))),
+            insert(vec![set("code", Text, Some("new"))]),
+            insert(bad),
+        ];
+        let message = apply(&f.db, "t".into(), batch)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("New row 2: ") && message.contains(reason),
+            "{message}"
+        );
+        assert_eq!(f.rows(all), applied);
+    }
+
+    // Nothing filled in is a row where nothing is required; a rowid may be given.
+    let batch = vec![
+        insert(vec![]),
+        insert(vec![set("rowid", Number, Some("9"))]),
+    ];
+    assert_eq!(
+        apply(&f.db, "free".into(), batch).await.unwrap().inserted,
+        2
+    );
+    assert_eq!(
+        f.rows("SELECT rowid, note FROM free"),
+        [["integer:1", "null"], ["integer:9", "null"]]
+    );
+    let null_key = vec![insert(vec![set("v", Text, Some("x"))])];
+    apply(&f.db, "odd".into(), null_key).await.unwrap();
+    assert_eq!(f.rows("SELECT * FROM odd"), [["null", "text:x"]]);
 }
 
 #[tokio::test]

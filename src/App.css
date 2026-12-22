@@ -4231,7 +4231,9 @@ code.about-path {
   flex-wrap: wrap;
 }
 
-/* Counts with a dot in the diff's own colors: amber for changes, red for deletions. */
+/* Counts with a dot in the diff's own colors: green for new rows, amber for changes, red for
+   deletions. */
+.edit-added,
 .edit-changed,
 .edit-deleted {
   display: inline-flex;
@@ -4241,6 +4243,12 @@ code.about-path {
   font-weight: 500;
 }
 
+.edit-empty {
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.edit-added::before,
 .edit-changed::before,
 .edit-deleted::before {
   content: "";
@@ -4248,6 +4256,10 @@ code.about-path {
   width: 7px;
   height: 7px;
   border-radius: 50%;
+}
+
+.edit-added::before {
+  background: var(--ok);
 }
 
 .edit-changed::before {

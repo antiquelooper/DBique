@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::db::ROW_LIMIT;
 use crate::db::mysql::ColumnKind;
-use crate::db::mysql::tools::edit::{EditReport, RowEdit, validate};
+use crate::db::mysql::tools::edit::{EditReport, NewCell, RowEdit, in_order, row_name, validate};
 use crate::db::mysql::tools::sql::{Condition, RowColumn, Statement, is_number};
 use crate::db::mysql::tools::{ForeignKeyRef, Referrer, TableKeys};
 use crate::db::postgres::quote_ident;
@@ -270,10 +270,29 @@ pub fn select_where(table: &str, conditions: &[Condition], limit: usize) -> Resu
 /// Renders one value of a statement: a literal for the preview, `?n` plus a bound value to apply.
 type Slot<'a> = &'a mut dyn FnMut(&Value, ColumnKind) -> String;
 
-/// The row's `UPDATE` or `DELETE` over its original key, without the closing `;`. Deleting wins
-/// over editing.
+/// The row's `INSERT`, or its `UPDATE` or `DELETE` over its original key, without the closing
+/// `;`. Deleting wins over editing.
 fn statement(table: &str, row: &RowEdit, slot: Slot<'_>) -> String {
     let target = quote_ident(table);
+    if row.insert {
+        if row.set.is_empty() {
+            return format!("INSERT INTO {target} DEFAULT VALUES");
+        }
+        let names: Vec<String> = row.set.iter().map(|c| quote_ident(&c.column)).collect();
+        let values: Vec<String> = row
+            .set
+            .iter()
+            .map(|c| {
+                let value = c.value.as_deref().map_or(Value::Null, Value::from);
+                slot(&value, c.kind)
+            })
+            .collect();
+        return format!(
+            "INSERT INTO {target} ({}) VALUES ({})",
+            names.join(", "),
+            values.join(", ")
+        );
+    }
     let head = if row.delete {
         format!("DELETE FROM {target}")
     } else {
@@ -295,12 +314,11 @@ fn statement(table: &str, row: &RowEdit, slot: Slot<'_>) -> String {
     format!("{head} WHERE {}", wheres.join(" AND "))
 }
 
-/// The statements `apply` runs, one per row, with values written as SQL literals. For the human
-/// to read: nothing here is ever executed.
+/// The statements `apply` runs, one per row and in its order, with values written as SQL
+/// literals. For the human to read: nothing here is ever executed.
 pub fn preview_sql(table: &str, edits: &[RowEdit]) -> String {
-    edits
-        .iter()
-        .map(|row| format!("{};", statement(table, row, &mut literal)))
+    in_order(edits)
+        .map(|(_, row)| format!("{};", statement(table, row, &mut literal)))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -310,7 +328,10 @@ pub fn preview_sql(table: &str, edits: &[RowEdit]) -> String {
 /// One column of a table, from `pragma_table_xinfo`.
 struct Col {
     name: String,
+    /// The declared type.
+    ty: String,
     not_null: bool,
+    default: Option<String>,
     /// Place in the primary key from 1; 0 outside it.
     pk: i64,
     /// Generated, or hidden in a virtual table: no statement writes it.
@@ -321,8 +342,8 @@ struct Col {
 fn columns(c: &Connection, table: &str) -> Result<Vec<Col>> {
     let mut stmt = c
         .prepare(
-            "SELECT name, \"notnull\", pk, hidden <> 0 FROM pragma_table_xinfo(?1, 'main') \
-             ORDER BY cid",
+            "SELECT name, \"notnull\", pk, hidden <> 0, type, dflt_value \
+             FROM pragma_table_xinfo(?1, 'main') ORDER BY cid",
         )
         .map_err(query_error)?;
     stmt.query_map([table], |row| {
@@ -331,6 +352,8 @@ fn columns(c: &Connection, table: &str) -> Result<Vec<Col>> {
             not_null: row.get(1)?,
             pk: row.get(2)?,
             hidden: row.get(3)?,
+            ty: row.get(4)?,
+            default: row.get(5)?,
         })
     })
     .and_then(Iterator::collect)
@@ -342,6 +365,48 @@ fn primary_key(cols: &[Col]) -> Vec<String> {
     let mut pk: Vec<&Col> = cols.iter().filter(|c| c.pk > 0).collect();
     pk.sort_by_key(|c| c.pk);
     pk.into_iter().map(|c| c.name.clone()).collect()
+}
+
+/// Whether `table`'s primary key is an INTEGER PRIMARY KEY, the rowid under its own name. Any
+/// other key, also of a WITHOUT ROWID table and `INTEGER PRIMARY KEY DESC`, has an index.
+fn rowid_key(c: &Connection, table: &str, cols: &[Col]) -> Result<bool> {
+    let mut pk = cols.iter().filter(|c| c.pk > 0);
+    if !pk
+        .next()
+        .is_some_and(|c| c.ty.eq_ignore_ascii_case("INTEGER"))
+        || pk.next().is_some()
+    {
+        return Ok(false);
+    }
+    c.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM pragma_index_list(?1, 'main') WHERE origin = 'pk')",
+        [table],
+        |row| row.get(0),
+    )
+    .map_err(query_error)
+}
+
+/// What a new row gets in each column left out, the rowid's own name included.
+fn new_cells(c: &Connection, table: &str, cols: Vec<Col>) -> Result<Vec<NewCell>> {
+    let rowid_key = rowid_key(c, table, &cols)?;
+    let hidden = cols.iter().any(|c| c.name.eq_ignore_ascii_case(ROWID));
+    let rowid = (!hidden).then(|| NewCell {
+        name: ROWID.into(),
+        auto: true,
+        default: None,
+        nullable: false,
+    });
+    Ok(cols
+        .into_iter()
+        .map(|c| NewCell {
+            auto: rowid_key && c.pk > 0,
+            default: c.default.filter(|d| !d.eq_ignore_ascii_case("NULL")),
+            // SQLite says NOT NULL for the key columns that are: STRICT and WITHOUT ROWID tables'.
+            nullable: !c.not_null,
+            name: c.name,
+        })
+        .chain(rowid)
+        .collect())
 }
 
 /// What finds one row: the primary key, else the rowid (a WITHOUT ROWID table always has a
@@ -653,6 +718,8 @@ pub struct EditInfo {
     pub nullable: Vec<String>,
     /// Columns no value can be written to: generated ones.
     pub locked: Vec<String>,
+    /// What a new row gets in each column left out; `rowid` counts as one.
+    pub columns: Vec<NewCell>,
 }
 
 impl EditInfo {
@@ -663,6 +730,7 @@ impl EditInfo {
             rowid: false,
             nullable: Vec::new(),
             locked: Vec::new(),
+            columns: Vec::new(),
         }
     }
 }
@@ -705,6 +773,7 @@ pub async fn edit_info(db: &Db, table: String, query: &str) -> Result<EditInfo> 
             // A key column must keep a value to find its row by.
             nullable: names(|c| !c.not_null && c.pk == 0),
             locked: names(|c| c.hidden),
+            columns: new_cells(c, &name, cols)?,
         })
     })
     .await
@@ -712,9 +781,9 @@ pub async fn edit_info(db: &Db, table: String, query: &str) -> Result<EditInfo> 
 
 // --- Applying ---
 
-/// Runs every edit in one transaction: each row's `UPDATE` or `DELETE` must change exactly one
-/// row (its key must still match). The first failure rolls everything back and names the row
-/// (1-based, in payload order).
+/// Runs every edit in one transaction, in the order of `in_order`: each statement must change
+/// exactly one row (an existing row's key must still match). The first failure rolls everything
+/// back and names the row (`row_name`).
 pub async fn apply(db: &Db, table: String, edits: Vec<RowEdit>) -> Result<EditReport> {
     validate(&edits)?;
     db.with(move |c| {
@@ -722,8 +791,10 @@ pub async fn apply(db: &Db, table: String, edits: Vec<RowEdit>) -> Result<EditRe
         let tx =
             Transaction::new_unchecked(c, TransactionBehavior::Immediate).map_err(query_error)?;
         let mut report = EditReport::default();
-        for (i, row) in edits.iter().enumerate() {
-            let n = i + 1;
+        for (i, row) in in_order(&edits) {
+            let failed = |why: &dyn std::fmt::Display| {
+                AppError::Query(format!("{}: {why}", row_name(&edits, i)))
+            };
             let mut values = Vec::new();
             let sql = statement(&table, row, &mut |value, kind| {
                 values.push(stored(value, kind));
@@ -731,25 +802,18 @@ pub async fn apply(db: &Db, table: String, edits: Vec<RowEdit>) -> Result<EditRe
             });
             let changed = tx
                 .execute(&sql, params_from_iter(&values))
-                .map_err(|e| AppError::Query(format!("Row {n}: {}", query_error(e))))?;
+                .map_err(|e| failed(&query_error(e)))?;
             match changed {
                 1 => {}
+                0 if row.insert => return Err(failed(&"a constraint or trigger skipped it")),
                 0 => {
-                    return Err(AppError::Query(format!(
-                        "Row {n}: no row matches its key any more, or a trigger skipped it"
-                    )));
+                    return Err(failed(
+                        &"no row matches its key any more, or a trigger skipped it",
+                    ));
                 }
-                _ => {
-                    return Err(AppError::Query(format!(
-                        "Row {n}: its key matches several rows"
-                    )));
-                }
+                _ => return Err(failed(&"its key matches several rows")),
             }
-            if row.delete {
-                report.deleted += 1;
-            } else {
-                report.updated += 1;
-            }
+            report.count(row);
         }
         tx.commit().map_err(query_error)?;
         Ok(report)
@@ -943,6 +1007,7 @@ mod tests {
                     value: json!("7"),
                 }],
                 delete: false,
+                insert: false,
                 set: vec![
                     Change {
                         column: "n".into(),
@@ -973,13 +1038,13 @@ mod tests {
                     value: json!(8),
                 }],
                 delete: true,
-                set: Vec::new(),
+                ..RowEdit::default()
             },
         ];
         assert_eq!(
             preview_sql("t", &edits),
-            "UPDATE \"t\" SET \"n\" = 12, \"s\" = '12', \"b\" = X'ff', \"z\" = NULL \
-             WHERE \"id\" = 7;\nDELETE FROM \"t\" WHERE \"id\" = 8;"
+            "DELETE FROM \"t\" WHERE \"id\" = 8;\nUPDATE \"t\" SET \"n\" = 12, \"s\" = '12', \
+             \"b\" = X'ff', \"z\" = NULL WHERE \"id\" = 7;"
         );
         let mut values = Vec::new();
         let sql = statement("t", &edits[0], &mut |value, kind| {

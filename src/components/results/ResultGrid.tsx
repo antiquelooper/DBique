@@ -1,6 +1,7 @@
 import {
+  AllCellRenderers,
   CompactSelection,
-  DataEditor,
+  DataEditorCore,
   type DataEditorProps,
   type DataEditorRef,
   type EditableGridCell,
@@ -10,6 +11,8 @@ import {
   type GridMouseEventArgs,
   type GridSelection,
   getMiddleCenterBias,
+  ImageWindowLoaderImpl,
+  InnerGridCellKind,
   type Item,
   type ProvideEditorCallback,
   type ProvideEditorComponent,
@@ -32,14 +35,23 @@ import {
   type WheelEvent,
 } from "react";
 import {
+  addRow,
   type EditTarget,
   type Pending,
   REVERT,
+  removeAdded,
+  setAdded,
   setCell,
   toggleDeleted,
 } from "../../lib/editing";
 import { familyList, type PanelFont } from "../../lib/fonts";
 import { dragSlice } from "../../lib/gridDrag";
+import {
+  gridRow,
+  moveSelection,
+  resultRow,
+  splitRows,
+} from "../../lib/gridRows";
 import { useT } from "../../lib/i18n";
 import { pressed, tip, useKeymap } from "../../lib/keymap";
 import { useDark } from "../../lib/theme";
@@ -57,7 +69,10 @@ import {
 } from "./ResultTools";
 import { jsonObject, VALUE_PANEL, ValuePanel } from "./ValuePanel";
 
-/** Where a grid menu opened: `row` is -1 on a column header; `rows`/`cols` are the selection. */
+/**
+ * Where a grid menu opened: `row` is -1 on a column header; `rows`/`cols` are the selection. Rows
+ * are the result's: new rows have a menu of their own (`GridEdit.newRowMenu`).
+ */
 export interface GridMenuAt {
   row: number;
   col: number;
@@ -75,7 +90,7 @@ const NO_SELECTION: GridSelection = {
 const span = (start: number, length: number) =>
   Array.from({ length }, (_, i) => start + i);
 
-/** Selected rows and columns: whole rows/columns first, else the current range. */
+/** Selected grid rows and columns: whole rows/columns first, else the current range. */
 function selected(sel: GridSelection): { rows: number[]; cols: number[] } {
   const range = sel.current?.range;
   return {
@@ -112,6 +127,11 @@ const RESIZE_EDGE = 6;
 
 /** Long values (binary hex, big documents) are cut for drawing; copy, Ctrl+C and the overlay keep the full text. */
 const MAX_DISPLAY = 500;
+const cut = (text: string) =>
+  text.length > MAX_DISPLAY ? `${text.slice(0, MAX_DISPLAY)}…` : text;
+
+// No cell shows an image, but the core editor asks for a loader.
+const IMAGES = new ImageWindowLoaderImpl();
 
 // The corner selects every row on a click, like a spreadsheet's; Glide's checkbox there only
 // shows on hover and reads as a stray control, so it is not drawn.
@@ -242,6 +262,8 @@ export interface GridEdit {
   target: EditTarget;
   pending: Pending;
   onChange: (p: Pending) => void;
+  /** Right-click items for new rows, by their numbers from the top. */
+  newRowMenu: (fresh: number[], cols: number[]) => MenuEntry[];
   /** An edit the engine refused (e.g. text that is not a number for a number field). */
   onReject: (message: string) => void;
   /** The user tried to edit a column that cannot be edited: `message` says why. */
@@ -310,17 +332,29 @@ export function ResultGrid({
   useKeymap();
   const opensTest = opens?.test;
   const grid = useRef<DataEditorRef>(null);
-  const [selection, setSelection] = useState<GridSelection>(NO_SELECTION);
+  const target = edit?.target;
+  const pending = edit?.pending;
+  const insert = target?.insert;
+  /** New rows, above the result's: a row the grid reports goes through `resultRow` first. */
+  const added = pending?.added.length ?? 0;
+  // Kept with the number of new rows it was made over, so it stays on its rows when that changes.
+  const [held, setHeld] = useState({ selection: NO_SELECTION, added: 0 });
+  const selection = useMemo(
+    () => moveSelection(held.selection, held.added, added, NO_SELECTION),
+    [held, added],
+  );
+  const setSelection = (selection: GridSelection) =>
+    setHeld({ selection, added });
   const [menuAt, setMenuAt] = useState<{
     x: number;
     y: number;
     items: MenuEntry[];
   } | null>(null);
   const closeMenu = useCallback(() => setMenuAt(null), []);
-  const openMenu = (x: number, y: number, at: GridMenuAt) => {
-    const items = menu?.(at) ?? [];
+  const openMenu = (x: number, y: number, items: MenuEntry[] = []) => {
     if (items.length > 0) setMenuAt({ x, y, items });
   };
+  /** `r` is a grid row. */
   const openCellMenu = (c: number, r: number, x: number, y: number) => {
     let sel = selection;
     // Right-clicking outside the selection selects that cell first, like a spreadsheet.
@@ -328,14 +362,26 @@ export function ResultGrid({
       sel = cellSelection(c, r);
       setSelection(sel);
     }
-    const { rows, cols } = selected(sel);
-    openMenu(x, y, {
-      row: r,
-      col: c,
-      rows: rows.includes(r) ? rows : [r],
-      cols: cols.includes(c) ? cols : [c],
-      range: sel.rows.length === 0 && sel.columns.length === 0,
-    });
+    const picked = selected(sel);
+    const { fresh, rows } = splitRows(
+      picked.rows.includes(r) ? picked.rows : [r],
+      added,
+    );
+    const cols = picked.cols.includes(c) ? picked.cols : [c];
+    const row = resultRow(r, added);
+    openMenu(
+      x,
+      y,
+      row === null
+        ? edit?.newRowMenu(fresh, cols)
+        : menu?.({
+            row,
+            col: c,
+            rows,
+            cols,
+            range: sel.rows.length === 0 && sel.columns.length === 0,
+          }),
+    );
   };
   const dark = useDark();
   // biome-ignore lint/correctness/useExhaustiveDependencies: readTheme reads CSS variables that change with the color scheme.
@@ -347,6 +393,8 @@ export function ResultGrid({
     return {
       edited: solidColor(css, "--edited"),
       deleted: solidColor(css, "--deleted-row"),
+      added: solidColor(css, "--ok-soft"),
+      ok: v("--ok"),
       find: solidColor(css, "--find"),
       findCurrent: solidColor(css, "--find-current"),
       danger: v("--danger"),
@@ -424,8 +472,7 @@ export function ResultGrid({
     };
   }, [result]);
 
-  const target = edit?.target;
-  const pending = edit?.pending;
+  // From here on `row` is a result row and `at` a grid row.
   /** A cell's value as the grid shows it: a change not yet applied wins over the stored value. */
   const valueAt = useCallback(
     (col: number, row: number) => {
@@ -485,8 +532,8 @@ export function ResultGrid({
   useEffect(() => {
     if (currentKey === undefined) return;
     const [col, row] = [currentKey % ncols, Math.floor(currentKey / ncols)];
-    grid.current?.scrollTo(col, row);
-    setSelection(cellSelection(col, row));
+    grid.current?.scrollTo(col, gridRow(row, added));
+    setSelection(cellSelection(col, gridRow(row, added)));
   }, [currentKey]);
   const closeFind = () => {
     setFind(null);
@@ -502,12 +549,60 @@ export function ResultGrid({
     "layout.valuePanelWidth",
     VALUE_PANEL.initial,
   );
-  const focusCell = selection.current?.cell;
-  const shown =
-    focusCell && focusCell[0] < ncols && focusCell[1] < result.rows.length
-      ? focusCell
-      : undefined;
+  const shown = useMemo(() => {
+    const [col, at] = selection.current?.cell ?? [ncols, 0];
+    if (col >= ncols) return undefined;
+    const row = resultRow(at, added);
+    if (row !== null) {
+      return row < result.rows.length
+        ? { col, v: valueAt(col, row).v }
+        : undefined;
+    }
+    // A cell left alone has no value to show, not even NULL.
+    const filled = pending?.added[at];
+    const key = target?.gridKey(col) ?? "";
+    return filled?.has(key) ? { col, v: filled.get(key) } : undefined;
+  }, [selection, ncols, added, result, valueAt, pending, target]);
 
+  /** A new row's cell: what was typed, or a hint of what the server puts there. */
+  const newCell = useCallback(
+    (col: number, at: number): TextCell => {
+      const key = target?.gridKey(col) ?? null;
+      const filled = pending?.added[at];
+      const base = {
+        kind: GridCellKind.Text as const,
+        allowOverlay: key !== null,
+        readonly: key === null,
+      };
+      if (key === null || !target || !filled?.has(key)) {
+        return {
+          ...base,
+          data: "",
+          displayData: cut(insert?.hint(col) ?? ""),
+          copyData: "",
+        };
+      }
+      const v = filled.get(key);
+      if (v === null) {
+        return {
+          ...base,
+          data: "",
+          displayData: "NULL",
+          themeOverride: { textDark: theme.textLight },
+        };
+      }
+      const text = target.toText(v);
+      return {
+        ...base,
+        data: text,
+        displayData: cut(text),
+        copyData: text,
+        contentAlign:
+          result.sources?.[col]?.kind === "number" ? "right" : "left",
+      };
+    },
+    [target, insert, pending, result, theme],
+  );
   const dataCell = useCallback(
     (col: number, row: number): TextCell => {
       const deleted = pending?.deleted.has(row) ?? false;
@@ -542,8 +637,7 @@ export function ResultGrid({
       return {
         kind: GridCellKind.Text,
         data: text,
-        displayData:
-          text.length > MAX_DISPLAY ? `${text.slice(0, MAX_DISPLAY)}…` : text,
+        displayData: cut(text),
         // Ctrl+C copies `displayData` unless this is set, which would copy the cut text.
         copyData: text,
         // Long and JSON values open the value panel instead of the viewer (unless something else claims them).
@@ -580,9 +674,33 @@ export function ResultGrid({
   // value struck through in red before the new one, a row to delete is struck through.
   const drawCell = useCallback<NonNullable<DataEditorProps["drawCell"]>>(
     (args, drawContent) => {
-      const { ctx, rect, theme: th, col, row, cell } = args;
+      const { ctx, rect, theme: th, col, cell } = args;
       if (cell.kind !== GridCellKind.Text) {
         drawContent();
+        return;
+      }
+      const row = resultRow(args.row, added);
+      if (row === null) {
+        const key = target?.gridKey(col) ?? "";
+        if (pending?.added[args.row]?.has(key)) {
+          drawContent();
+          return;
+        }
+        // Drawn here and not by the cell's theme, which its editor would take over.
+        const font = `italic ${th.baseFontStyle} ${th.fontFamily}`;
+        ctx.save();
+        ctx.font = font;
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+        ctx.fillStyle = insert?.required.includes(key)
+          ? marks.danger
+          : th.textLight;
+        ctx.fillText(
+          cell.displayData,
+          rect.x + th.cellHorizontalPadding,
+          rect.y + rect.height / 2 + getMiddleCenterBias(ctx, font),
+        );
+        ctx.restore();
         return;
       }
       const deleted = pending?.deleted.has(row) ?? false;
@@ -595,9 +713,7 @@ export function ResultGrid({
       const pad = th.cellHorizontalPadding;
       const right = cell.contentAlign === "right";
       const now = cell.displayData;
-      const full = cells.text(col, row);
-      const was =
-        full.length > MAX_DISPLAY ? `${full.slice(0, MAX_DISPLAY)}…` : full;
+      const was = cut(cells.text(col, row));
       // Glide sets a cell's text color only when it thinks it changed, so every canvas state
       // touched here is restored; a leaked fill would color the rest of the column.
       ctx.save();
@@ -646,20 +762,74 @@ export function ResultGrid({
         ctx.restore();
       }
     },
-    [pending, valueAt, marks, cells],
+    [pending, valueAt, marks, cells, target, insert, added],
   );
   const getCellContent = useCallback(
-    ([c, r]: Item): GridCell => dataCell(c, r),
-    [dataCell],
+    ([c, at]: Item): GridCell => {
+      const row = resultRow(at, added);
+      return row === null ? newCell(c, at) : dataCell(c, row);
+    },
+    [newCell, dataCell, added],
+  );
+  const rowTheme = useCallback(
+    (at: number) =>
+      resultRow(at, added) === null ? { bgCell: marks.added } : undefined,
+    [added, marks],
+  );
+  // A new row has a green + where the others have their number.
+  const renderers = useMemo(
+    () =>
+      AllCellRenderers.map((r): typeof r =>
+        r.kind === InnerGridCellKind.Marker
+          ? {
+              ...r,
+              draw: (args, cell) => {
+                if (resultRow(args.row, added) !== null) {
+                  r.draw(args, cell);
+                  return;
+                }
+                const { ctx, rect, theme: th } = args;
+                ctx.font = th.markerFontFull;
+                ctx.fillStyle = marks.ok;
+                ctx.fillText(
+                  "+",
+                  rect.x + rect.width / 2,
+                  rect.y +
+                    rect.height / 2 +
+                    getMiddleCenterBias(ctx, th.markerFontFull),
+                );
+              },
+            }
+          : r.kind === GridCellKind.Text
+            ? {
+                ...r,
+                // Screen readers hear NULL and a new row's hints too.
+                getAccessibilityString: (c) =>
+                  c.kind === GridCellKind.Text ? c.data || c.displayData : "",
+              }
+            : r,
+      ),
+    [added, marks],
   );
 
-  const onCellEdited = ([col, row]: Item, cell: EditableGridCell) => {
+  const addNewRow = (first: number) => {
+    if (!edit) return;
+    // First: a grid with nothing selected selects a cell of its own as it takes the focus.
+    grid.current?.focus();
+    edit.onChange(addRow(edit.pending));
+    setHeld({ selection: cellSelection(first, 0), added: added + 1 });
+    grid.current?.scrollTo(first, 0);
+  };
+
+  const onCellEdited = ([col, at]: Item, cell: EditableGridCell) => {
     const key = edit?.target.gridKey(col);
     if (!edit || key == null || cell.kind !== GridCellKind.Text) return;
-    const original = result.rows[row]?.[col];
+    const row = resultRow(at, added);
+    const original = row === null ? null : result.rows[row]?.[col];
     let next: Pending;
     // An empty editor on a NULL cell means '' (nothing typed equals NULL); only a missing field reverts to empty.
     if (
+      row !== null &&
       original !== null &&
       cell.data === (original === undefined ? "" : cellText(original))
     ) {
@@ -667,8 +837,11 @@ export function ResultGrid({
       next = setCell(edit.pending, row, key, REVERT);
     } else {
       try {
-        const value = edit.target.fromText(row, key, cell.data);
-        next = setCell(edit.pending, row, key, value);
+        const value = edit.target.fromText(row ?? -1, key, cell.data);
+        next =
+          row === null
+            ? setAdded(edit.pending, at, key, value)
+            : setCell(edit.pending, row, key, value);
       } catch (e) {
         edit.onReject(e instanceof Error ? e.message : String(e));
         return;
@@ -680,10 +853,12 @@ export function ResultGrid({
   // Double-click, Enter or typing on a cell that cannot be edited says why, once per cell for a while
   // (typing a word is not five notices). A row marked for deletion needs no explanation.
   const blockedAt = useRef({ cell: "", at: 0 });
-  const explain = (col: number, row: number) => {
-    if (!edit || editableAt(col, row) || edit.pending.deleted.has(row)) return;
+  const explain = (col: number, at: number) => {
+    const row = resultRow(at, added);
+    if (!edit || edit.target.gridKey(col) !== null) return;
+    if (row !== null && edit.pending.deleted.has(row)) return;
     const why = edit.target.why?.(col);
-    const cell = `${col}\0${row}`;
+    const cell = `${col}\0${at}`;
     const now = Date.now();
     if (
       !why ||
@@ -696,13 +871,15 @@ export function ResultGrid({
     edit.onBlocked(why);
   };
 
-  // Delete marks the selected rows (or the focused cell's row) for deletion instead of clearing cells.
+  // Delete marks the selected rows (or the focused cell's row) for deletion instead of clearing
+  // cells; new rows are just dropped.
   const onDelete = (sel: GridSelection): boolean => {
     if (!edit) return false;
-    let rows = selected(sel).rows;
+    let picked = selected(sel).rows;
     const cell = sel.current?.cell;
-    if (rows.length === 0 && cell) rows = [cell[1]];
-    edit.onChange(toggleDeleted(edit.pending, rows));
+    if (picked.length === 0 && cell) picked = [cell[1]];
+    const { fresh, rows } = splitRows(picked, added);
+    edit.onChange(toggleDeleted(removeAdded(edit.pending, fresh), rows));
     return false;
   };
 
@@ -793,6 +970,24 @@ export function ResultGrid({
         >
           {t("results.value")}
         </button>
+        {insert && (
+          <button
+            type="button"
+            className="btn compact ghost"
+            disabled={insert.missing.length > 0}
+            title={
+              insert.missing.length > 0
+                ? t("edit.missingRequired", {
+                    columns: insert.missing.join(", "),
+                  })
+                : undefined
+            }
+            onClick={() => addNewRow(insert.first)}
+          >
+            <Icon name="plus" />
+            {t("results.addRow")}
+          </button>
+        )}
         <span className="spacer" />
         {source && <ExportButton source={source} />}
         {status}
@@ -816,22 +1011,30 @@ export function ResultGrid({
             openCellMenu(cell[0], cell[1], b.x + 8, b.y + b.height);
           }}
         >
-          <DataEditor
+          <DataEditorCore
             ref={grid}
+            renderers={renderers}
+            imageWindowLoader={IMAGES}
             columns={columns}
-            rows={result.rows.length}
+            rows={gridRow(result.rows.length, added)}
             getCellContent={getCellContent}
+            getRowThemeOverride={rowTheme}
             getCellsForSelection
             gridSelection={selection}
             onGridSelectionChange={setSelection}
             onCellEdited={edit ? onCellEdited : undefined}
             onItemHovered={onHover}
-            onCellActivated={([col, row]) => {
+            onCellActivated={([col, at]) => {
+              const row = resultRow(at, added);
+              if (row === null) {
+                explain(col, at);
+                return;
+              }
               const v = result.rows[row]?.[col];
               if (opens?.test(v)) opens.open(v);
               else if (cells.panel(col, row) && !editableAt(col, row))
                 setValueOpen(true);
-              else explain(col, row);
+              else explain(col, at);
             }}
             onKeyDown={
               edit
@@ -860,13 +1063,11 @@ export function ResultGrid({
               const cols = selection.columns.hasIndex(col)
                 ? selection.columns.toArray()
                 : [col];
-              openMenu(e.bounds.x + e.localEventX, e.bounds.y + e.localEventY, {
-                row: -1,
-                col,
-                rows: [],
-                cols,
-                range: false,
-              });
+              openMenu(
+                e.bounds.x + e.localEventX,
+                e.bounds.y + e.localEventY,
+                menu?.({ row: -1, col, rows: [], cols, range: false }),
+              );
             }}
             onColumnResize={(_col, size, index) =>
               setWidths((w) => ({ ...w, [index]: size }))
@@ -877,7 +1078,7 @@ export function ResultGrid({
             rowMarkers={{
               // Clickable numbers select the row (and dragging down them the rows between).
               kind: "clickable-number",
-              startIndex: rowOffset + 1,
+              startIndex: gridRow(rowOffset + 1, -added),
               width: markerWidth,
             }}
             smoothScrollX
@@ -890,9 +1091,9 @@ export function ResultGrid({
         </div>
         {valueOpen && (
           <ValuePanel
-            column={shown && result.columns[shown[0]]}
-            value={shown && valueAt(shown[0], shown[1]).v}
-            binary={!!shown && result.sources?.[shown[0]]?.kind === "binary"}
+            column={shown && result.columns[shown.col]}
+            value={shown?.v}
+            binary={!!shown && result.sources?.[shown.col]?.kind === "binary"}
             font={font}
             width={valueWidth}
             onResize={setValueWidth}

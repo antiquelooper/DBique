@@ -24,6 +24,7 @@ async function prepare(
   sources: ReturnType<typeof source>[],
   pk = ["id"],
   generated: string[] = [],
+  more: object[] = [],
 ) {
   const sent: MysqlRowEdit[][] = [];
   Object.assign(api, {
@@ -37,6 +38,7 @@ async function prepare(
           nullable: true,
           extra: "STORED GENERATED",
         })),
+        ...more,
       ],
     }),
     mysqlEditPreview: async (_d: string, _t: string, edits: MysqlRowEdit[]) => {
@@ -107,6 +109,43 @@ test("a deleted row sends only its key; binary cells take only 0x hex", async ()
   assert.equal(target.fromText(0, "2", "0xAB01"), "0xAB01");
   assert.throws(() => target.fromText(0, "2", "AB01"));
   assert.throws(() => target.fromText(0, "2", "0xABC"));
+});
+
+test("a default that is an expression is no generated column, and a new row shows it", async () => {
+  const column = (name: string, value: string | null, extra: string) => ({
+    name,
+    nullable: false,
+    default: value,
+    extra,
+  });
+  const { support } = await prepare(
+    ["id", "at", "empty", "touched"].map((name) => source(name, "text")),
+    ["id"],
+    [],
+    [
+      column(
+        "at",
+        "CURRENT_TIMESTAMP",
+        "DEFAULT_GENERATED on update CURRENT_TIMESTAMP",
+      ),
+      column("empty", "", ""),
+      // Filled on UPDATE only: an INSERT still needs a value.
+      column("touched", null, "on update CURRENT_TIMESTAMP"),
+    ],
+  );
+  assert.ok("target" in support);
+  const { insert, gridKey } = support.target;
+  assert.equal(gridKey(1), "1");
+  assert.deepEqual(
+    [0, 1, 2, 3].map((col) => insert?.hint(col)),
+    [
+      t("edit.auto"),
+      t("edit.default", { value: "CURRENT_TIMESTAMP" }),
+      t("edit.default", { value: "''" }),
+      t("edit.required"),
+    ],
+  );
+  assert.deepEqual(insert?.required, ["3"]);
 });
 
 test("a generated column is not editable and says why when the user tries", async () => {

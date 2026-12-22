@@ -17,6 +17,7 @@ Keys marked `(default)` can be changed in **Settings → Keyboard**; for the rul
 | Search in results                             | Result grid, Mongo document view                  | `Ctrl+F` (default)                                                                                       |
 | View a cell's whole value                     | Result grid                                       | Double-click the cell                                                                                    |
 | Edit a result value / mark a row for deletion | Result grid, Mongo document view                  | Double-click a cell / `Delete` ([Viewing results](04-results.md))                                        |
+| Add a row to a result                         | Result grid (MySQL, PostgreSQL, SQLite)           | **Add row** in the toolbar ([Viewing results](04-results.md))                                            |
 | Review and apply edits                        | Result grid, Mongo document view                  | `Ctrl+S` (default)                                                                                       |
 | Close a tab                                   | Tab bar                                           | The tab's `×`, a middle-click, `Ctrl+W` (default)                                                        |
 | Reopen a closed tab                           | Workspace                                         | `Ctrl+Shift+T` (default)                                                                                 |

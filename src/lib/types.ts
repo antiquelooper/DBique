@@ -691,12 +691,25 @@ export interface MysqlChange {
 export interface MysqlRowEdit {
   key: MysqlKeyValue[];
   delete: boolean;
+  /** A new row: no key, and `set` holds only the columns filled in. */
+  insert?: boolean;
   set: MysqlChange[];
 }
 
 export interface MysqlEditReport {
   updated: number;
   deleted: number;
+  inserted: number;
+}
+
+/** What a new row gets in a column its INSERT leaves out. */
+export interface NewCell {
+  name: string;
+  /** The server numbers it: AUTO_INCREMENT, identity, serial, SQLite's rowid. */
+  auto: boolean;
+  /** The default as the server writes it; null: none, or NULL. */
+  default: string | null;
+  nullable: boolean;
 }
 
 // Table structure edits
@@ -1776,6 +1789,7 @@ export interface PgEditInfo {
   nullable: string[];
   /** Columns the server does not let a value be written to (generated, `GENERATED ALWAYS`). */
   locked: string[];
+  columns: NewCell[];
 }
 
 // --- PostgreSQL session ---
@@ -2165,4 +2179,6 @@ export interface SqliteEditInfo {
   nullable: string[];
   /** Generated columns: no value can be written to them. */
   locked: string[];
+  /** The table's columns, and `rowid` where it has one. */
+  columns: NewCell[];
 }
