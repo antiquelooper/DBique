@@ -14,7 +14,7 @@ use tokio_postgres::types::ToSql;
 use super::sources::row_key;
 use crate::db::ROW_LIMIT;
 use crate::db::mysql::ColumnKind;
-use crate::db::mysql::tools::edit::{EditReport, RowEdit, validate};
+use crate::db::mysql::tools::edit::{EditReport, NewCell, RowEdit, in_order, row_name, validate};
 use crate::db::mysql::tools::sql::{Condition, RowColumn, Statement, is_number};
 use crate::db::postgres::{Db, error_text, pg_error, quote_ident, text};
 use crate::db::protect::postgres_statements;
@@ -260,9 +260,28 @@ fn where_clause(row: &RowEdit, slot: Slot<'_>) -> String {
     format!(" WHERE {}", terms.join(" AND "))
 }
 
-/// The row's `UPDATE` or `DELETE`, without the closing `;`. Deleting wins over editing.
+/// The row's `INSERT`, `UPDATE` or `DELETE`, without the closing `;`. Deleting wins over editing.
 fn statement(schema: &str, table: &str, row: &RowEdit, slot: Slot<'_>) -> String {
     let target = table_ref(Some(schema), table);
+    if row.insert {
+        if row.set.is_empty() {
+            return format!("INSERT INTO {target} DEFAULT VALUES");
+        }
+        let names: Vec<String> = row.set.iter().map(|c| quote_ident(&c.column)).collect();
+        let values: Vec<String> = row
+            .set
+            .iter()
+            .map(|c| {
+                let value = c.value.as_deref().map_or(Value::Null, Value::from);
+                slot(&c.column, &value, c.kind)
+            })
+            .collect();
+        return format!(
+            "INSERT INTO {target} ({}) VALUES ({})",
+            names.join(", "),
+            values.join(", ")
+        );
+    }
     let head = if row.delete {
         format!("DELETE FROM {target}")
     } else {
@@ -283,12 +302,11 @@ fn statement(schema: &str, table: &str, row: &RowEdit, slot: Slot<'_>) -> String
     head + &where_clause(row, slot)
 }
 
-/// The statements `apply` runs, one per row, with values written as SQL literals. For the human
-/// to read: nothing here is ever executed.
+/// The statements `apply` runs, one per row and in its order, with values written as SQL
+/// literals. For the human to read: nothing here is ever executed.
 pub fn preview_sql(schema: &str, table: &str, edits: &[RowEdit]) -> String {
-    edits
-        .iter()
-        .map(|row| {
+    in_order(edits)
+        .map(|(_, row)| {
             let sql = statement(schema, table, row, &mut |_, value, kind| {
                 literal(value, kind)
             });
@@ -336,10 +354,15 @@ struct Col {
     /// explicit cast would cut a longer text to fit, while the assignment into the column
     /// refuses it.
     ty: String,
+    /// The column's own NOT NULL or its domain's.
     not_null: bool,
     generated: bool,
     /// `GENERATED ALWAYS AS IDENTITY`.
     always: bool,
+    /// An identity of either kind, or a default that reads a sequence (`serial`).
+    auto: bool,
+    /// The column's default, else its domain's.
+    default: Option<String>,
 }
 
 impl Col {
@@ -357,13 +380,26 @@ struct Relation {
 }
 
 async fn relation(c: &Client, schema: &str, table: &str) -> Result<Option<Relation>> {
+    // A domain takes its base domain's default when it is made, but not its NOT NULL.
     const COLUMNS: &str = "SELECT c.relkind::text, a.attname::text, \
-         pg_catalog.format_type(a.atttypid, NULL), a.attnotnull, \
-         a.attgenerated <> '', a.attidentity = 'a' \
+         pg_catalog.format_type(a.atttypid, NULL), \
+         a.attnotnull OR EXISTS ( \
+           WITH RECURSIVE d AS ( \
+             SELECT t.typtype, t.typnotnull, t.typbasetype \
+             UNION ALL \
+             SELECT b.typtype, b.typnotnull, b.typbasetype \
+             FROM d JOIN pg_catalog.pg_type b ON b.oid = d.typbasetype \
+             WHERE d.typtype = 'd') \
+           SELECT 1 FROM d WHERE typtype = 'd' AND typnotnull), \
+         a.attgenerated <> '', a.attidentity = 'a', a.attidentity <> '', \
+         CASE WHEN a.attgenerated = '' THEN \
+           COALESCE(pg_catalog.pg_get_expr(f.adbin, f.adrelid), t.typdefault) END \
          FROM pg_catalog.pg_class c \
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
          JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 \
            AND NOT a.attisdropped \
+         JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
+         LEFT JOIN pg_catalog.pg_attrdef f ON f.adrelid = c.oid AND f.adnum = a.attnum \
          WHERE n.nspname = $1::text AND c.relname = $2::text \
          ORDER BY a.attnum";
     let rows = c
@@ -377,12 +413,18 @@ async fn relation(c: &Client, schema: &str, table: &str) -> Result<Option<Relati
     let columns = rows
         .iter()
         .map(|row| {
+            let identity: bool = row.try_get(6).map_err(AppError::internal)?;
+            let default: Option<String> = row.try_get(7).map_err(AppError::internal)?;
+            // `DEFAULT NULL` is kept only to hide a domain's default: `NULL::the_domain`.
+            let default = default.filter(|d| !d.starts_with("NULL::"));
             Ok(Col {
                 name: text(row, 1)?,
                 ty: text(row, 2)?,
                 not_null: row.try_get(3).map_err(AppError::internal)?,
                 generated: row.try_get(4).map_err(AppError::internal)?,
                 always: row.try_get(5).map_err(AppError::internal)?,
+                auto: identity || default.as_ref().is_some_and(|d| d.starts_with("nextval(")),
+                default,
             })
         })
         .collect::<Result<_>>()?;
@@ -415,6 +457,8 @@ pub struct EditInfo {
     pub nullable: Vec<String>,
     /// Columns the server will not let a value be written to.
     pub locked: Vec<String>,
+    /// What a new row gets in each column left out.
+    pub columns: Vec<NewCell>,
 }
 
 impl EditInfo {
@@ -424,6 +468,7 @@ impl EditInfo {
             key: Vec::new(),
             nullable: Vec::new(),
             locked: Vec::new(),
+            columns: Vec::new(),
         }
     }
 }
@@ -506,6 +551,16 @@ pub async fn edit_info(
             key: row_key(c, schema, table).await?,
             nullable: names(|c| !c.not_null),
             locked: names(Col::locked),
+            columns: relation
+                .columns
+                .into_iter()
+                .map(|c| NewCell {
+                    name: c.name,
+                    auto: c.auto,
+                    default: c.default,
+                    nullable: !c.not_null,
+                })
+                .collect(),
         })
     })
     .await
@@ -598,17 +653,17 @@ fn check_columns(
             .find(|c| !types.contains_key(*c));
         if let Some(column) = missing {
             return Err(AppError::Query(format!(
-                "Row {}: {schema}.{table} has no column {column} any more",
-                i + 1
+                "{}: {schema}.{table} has no column {column} any more",
+                row_name(edits, i)
             )));
         }
     }
     Ok(())
 }
 
-/// Runs every edit in one transaction: each row's `UPDATE` or `DELETE` must change exactly one
-/// row (its key must still match). The first failure rolls everything back and names the row
-/// (1-based, in payload order).
+/// Runs every edit in one transaction, in the order of `in_order`: each statement must change
+/// exactly one row (an existing row's key must still match). The first failure rolls everything
+/// back and names the row (`row_name`).
 pub async fn apply(
     db: &Db,
     database: Option<&str>,
@@ -650,33 +705,26 @@ async fn write(
     edits: &[RowEdit],
 ) -> Result<EditReport> {
     let mut report = EditReport::default();
-    for (i, row) in edits.iter().enumerate() {
-        let n = i + 1;
+    for (i, row) in in_order(edits) {
+        let failed = |why: &str| AppError::Query(format!("{}: {why}", row_name(edits, i)));
         let (sql, values) = bound(types, |slot| statement(schema, table, row, slot));
         let params: Vec<&(dyn ToSql + Sync)> =
             values.iter().map(|v| v as &(dyn ToSql + Sync)).collect();
         let changed = c
             .execute(&sql, &params)
             .await
-            .map_err(|e| AppError::Query(format!("Row {n}: {}", error_text(&e, None))))?;
+            .map_err(|e| failed(&error_text(&e, None)))?;
         match changed {
             1 => {}
+            0 if row.insert => return Err(failed("a trigger or rule skipped it")),
             0 => {
-                return Err(AppError::Query(format!(
-                    "Row {n}: no row matches its key any more, or a trigger skipped it"
-                )));
+                return Err(failed(
+                    "no row matches its key any more, or a trigger skipped it",
+                ));
             }
-            _ => {
-                return Err(AppError::Query(format!(
-                    "Row {n}: its key matches several rows"
-                )));
-            }
+            _ => return Err(failed("its key matches several rows")),
         }
-        if row.delete {
-            report.deleted += 1;
-        } else {
-            report.updated += 1;
-        }
+        report.count(row);
     }
     Ok(report)
 }
@@ -707,9 +755,34 @@ mod tests {
     fn update(key: Vec<KeyValue>, set: Vec<Change>) -> RowEdit {
         RowEdit {
             key,
-            delete: false,
             set,
+            ..RowEdit::default()
         }
+    }
+
+    #[test]
+    fn an_insert_casts_like_an_update_and_an_empty_one_takes_the_defaults() {
+        let types: HashMap<String, String> = [("a\"b".to_string(), "integer".to_string())].into();
+        let row = |set| RowEdit {
+            insert: true,
+            set,
+            ..RowEdit::default()
+        };
+        let filled = row(vec![
+            set("a\"b", ColumnKind::Number, Some("12")),
+            set("note", ColumnKind::Text, None),
+        ]);
+        let (sql, values) = bound(&types, |slot| statement("s", "t", &filled, slot));
+        assert_eq!(
+            sql,
+            "INSERT INTO \"s\".\"t\" (\"a\"\"b\", \"note\") VALUES ($1::text::integer, $2::text::text)"
+        );
+        assert_eq!(values, [Some("12".to_string()), None]);
+        assert_eq!(
+            preview_sql("s", "t", &[row(vec![]), filled]),
+            "INSERT INTO \"s\".\"t\" DEFAULT VALUES;\n\
+             INSERT INTO \"s\".\"t\" (\"a\"\"b\", \"note\") VALUES (12, NULL);"
+        );
     }
 
     fn keyed(pk: &[&str]) -> Layout {

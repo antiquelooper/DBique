@@ -32,14 +32,17 @@ pub struct Change {
     pub value: Option<String>,
 }
 
-/// One row to update or delete, found by the original values of its key.
-#[derive(Debug, Deserialize)]
+/// One row to update or delete, found by the original values of its key, or to insert.
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RowEdit {
     pub key: Vec<KeyValue>,
     /// Delete the row; `set` is ignored then.
     #[serde(default)]
     pub delete: bool,
+    /// Insert a new row: it has no key, and a column missing from `set` is left to the server.
+    #[serde(default)]
+    pub insert: bool,
     #[serde(default)]
     pub set: Vec<Change>,
 }
@@ -49,6 +52,51 @@ pub struct RowEdit {
 pub struct EditReport {
     pub updated: u64,
     pub deleted: u64,
+    pub inserted: u64,
+}
+
+impl EditReport {
+    pub(crate) fn count(&mut self, row: &RowEdit) {
+        *(if row.insert {
+            &mut self.inserted
+        } else if row.delete {
+            &mut self.deleted
+        } else {
+            &mut self.updated
+        }) += 1;
+    }
+}
+
+/// What a new row gets in a column its INSERT leaves out.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewCell {
+    pub name: String,
+    /// The server numbers it: identity, serial, SQLite's rowid.
+    pub auto: bool,
+    /// The default as the server writes it; `None` when there is none, or it is NULL.
+    pub default: Option<String>,
+    pub nullable: bool,
+}
+
+/// The edits with their places in the payload, in the order they run: deletes, updates, then
+/// inserts, so a new row can take a unique value that a deleted row held.
+pub(crate) fn in_order(edits: &[RowEdit]) -> impl Iterator<Item = (usize, &RowEdit)> {
+    let pick = |keep: fn(&RowEdit) -> bool| edits.iter().enumerate().filter(move |(_, e)| keep(e));
+    pick(|e| e.delete)
+        .chain(pick(|e| !e.delete && !e.insert))
+        .chain(pick(|e| e.insert))
+}
+
+/// What messages call the edit at `i` of the payload, from 1 as the user counts: a new row by its
+/// place among the new rows, any other by its place in the payload.
+pub(crate) fn row_name(edits: &[RowEdit], i: usize) -> String {
+    if edits[i].insert {
+        let n = edits[..=i].iter().filter(|e| e.insert).count();
+        format!("New row {n}")
+    } else {
+        format!("Row {}", i + 1)
+    }
 }
 
 /// A binary cell is `0x` and an even number of hex digits.
@@ -67,18 +115,25 @@ pub(crate) fn hex_bytes(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// Refuses what cannot be a sound edit. Rows are numbered from 1 in messages, as the user counts.
+/// Refuses what cannot be a sound edit, naming the row.
 pub fn validate(edits: &[RowEdit]) -> Result<()> {
     if edits.is_empty() {
         return Err(AppError::Invalid("There are no changes to apply".into()));
     }
     for (i, row) in edits.iter().enumerate() {
-        check_row(row).map_err(|why| AppError::Invalid(format!("Row {}: {why}", i + 1)))?;
+        check_row(row)
+            .map_err(|why| AppError::Invalid(format!("{}: {why}", row_name(edits, i))))?;
     }
     Ok(())
 }
 
 fn check_row(row: &RowEdit) -> std::result::Result<(), String> {
+    if row.insert {
+        if row.delete || !row.key.is_empty() {
+            return Err("a new row has no key and cannot be deleted".into());
+        }
+        return check_set(row);
+    }
     if row.key.is_empty() {
         return Err("it has no key columns".into());
     }
@@ -94,6 +149,10 @@ fn check_row(row: &RowEdit) -> std::result::Result<(), String> {
     if row.set.is_empty() {
         return Err("it has nothing to change".into());
     }
+    check_set(row)
+}
+
+fn check_set(row: &RowEdit) -> std::result::Result<(), String> {
     row.set
         .iter()
         .try_for_each(|c| check_cell(&c.column, c.kind, c.value.as_deref()))
@@ -128,9 +187,25 @@ fn where_clause(row: &RowEdit, slot: Slot<'_>) -> String {
     format!(" WHERE {}", terms.join(" AND "))
 }
 
-/// The row's `UPDATE` or `DELETE`, without the closing `;`. Deleting wins over editing.
+/// The row's `INSERT`, `UPDATE` or `DELETE`, without the closing `;`. Deleting wins over editing.
 fn statement(db: &str, table: &str, row: &RowEdit, slot: Slot<'_>) -> String {
     let target = table_ref(Some(db), table);
+    if row.insert {
+        let names: Vec<String> = row.set.iter().map(|c| quote_ident(&c.column)).collect();
+        let values: Vec<String> = row
+            .set
+            .iter()
+            .map(|c| {
+                let value = c.value.as_deref().map_or(Value::Null, Value::from);
+                slot(&value, c.kind)
+            })
+            .collect();
+        return format!(
+            "INSERT INTO {target} ({}) VALUES ({})",
+            names.join(", "),
+            values.join(", ")
+        );
+    }
     let head = if row.delete {
         format!("DELETE FROM {target}")
     } else {
@@ -147,12 +222,11 @@ fn statement(db: &str, table: &str, row: &RowEdit, slot: Slot<'_>) -> String {
     head + &where_clause(row, slot)
 }
 
-/// The statements `apply` runs, one per row, with values written as SQL literals. For the human
-/// to read: nothing here is ever executed.
+/// The statements `apply` runs, one per row and in its order, with values written as SQL
+/// literals. For the human to read: nothing here is ever executed.
 pub fn preview_sql(db: &str, table: &str, edits: &[RowEdit]) -> String {
-    edits
-        .iter()
-        .map(|row| format!("{};", statement(db, table, row, &mut literal)))
+    in_order(edits)
+        .map(|(_, row)| format!("{};", statement(db, table, row, &mut literal)))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -194,9 +268,9 @@ fn bound(build: impl FnOnce(Slot<'_>) -> String) -> (String, Params) {
     (sql, Params::Positional(values))
 }
 
-/// Runs every edit in one transaction: each row's key must still match exactly one row (counted
-/// under a lock, so nobody changes it in between), then its `UPDATE` or `DELETE` runs. The first
-/// failure rolls everything back and names the row (1-based, in payload order).
+/// Runs every edit in one transaction, in the order of `in_order`: an existing row's key must
+/// still match exactly one row (counted under a lock, so nobody changes it in between), then its
+/// statement runs. The first failure rolls everything back and names the row (`row_name`).
 pub async fn apply(pool: &Pool, db: &str, table: &str, edits: &[RowEdit]) -> Result<EditReport> {
     validate(edits)?;
     let mut c = get_conn(pool).await?;
@@ -224,38 +298,30 @@ async fn run(
 ) -> Result<EditReport> {
     let target = table_ref(Some(db), table);
     let mut report = EditReport::default();
-    for (i, row) in edits.iter().enumerate() {
-        let n = i + 1;
-        let server = |e: mysql_async::Error| AppError::Query(format!("Row {n}: {e}"));
-        let (count, key) = bound(|slot| {
-            format!(
-                "SELECT COUNT(*) FROM {target}{} FOR UPDATE",
-                where_clause(row, slot)
-            )
-        });
-        match exec_row::<u64, _, _>(tx, count, key)
-            .await
-            .map_err(|e| AppError::Query(format!("Row {n}: {e}")))?
-        {
-            Some(1) => {}
-            Some(0) | None => {
-                return Err(AppError::Query(format!(
-                    "Row {n}: no row matches its primary key any more"
-                )));
-            }
-            Some(_) => {
-                return Err(AppError::Query(format!(
-                    "Row {n}: its primary key matches several rows"
-                )));
+    for (i, row) in in_order(edits) {
+        let failed =
+            |why: &dyn std::fmt::Display| AppError::Query(format!("{}: {why}", row_name(edits, i)));
+        if !row.insert {
+            let (count, key) = bound(|slot| {
+                format!(
+                    "SELECT COUNT(*) FROM {target}{} FOR UPDATE",
+                    where_clause(row, slot)
+                )
+            });
+            match exec_row::<u64, _, _>(tx, count, key)
+                .await
+                .map_err(|e| failed(&e))?
+            {
+                Some(1) => {}
+                Some(0) | None => {
+                    return Err(failed(&"no row matches its primary key any more"));
+                }
+                Some(_) => return Err(failed(&"its primary key matches several rows")),
             }
         }
         let (sql, values) = bound(|slot| statement(db, table, row, slot));
-        tx.exec_drop(sql, values).await.map_err(&server)?;
-        if row.delete {
-            report.deleted += 1;
-        } else {
-            report.updated += 1;
-        }
+        tx.exec_drop(sql, values).await.map_err(|e| failed(&e))?;
+        report.count(row);
     }
     Ok(report)
 }
@@ -285,8 +351,68 @@ mod tests {
     fn update(key: Vec<KeyValue>, set: Vec<Change>) -> RowEdit {
         RowEdit {
             key,
-            delete: false,
             set,
+            ..RowEdit::default()
+        }
+    }
+
+    fn insert(set: Vec<Change>) -> RowEdit {
+        RowEdit {
+            insert: true,
+            set,
+            ..RowEdit::default()
+        }
+    }
+
+    #[test]
+    fn an_insert_names_only_the_columns_filled_in() {
+        let row = insert(vec![
+            set("na`me", ColumnKind::Text, Some("")),
+            set("note", ColumnKind::Text, None),
+            set("pic", ColumnKind::Binary, Some("0x00ff")),
+        ]);
+        assert_eq!(
+            preview_sql("d", "t", &[row, insert(vec![])]),
+            "INSERT INTO `d`.`t` (`na``me`, `note`, `pic`) VALUES ('', NULL, X'00ff');\n\
+             INSERT INTO `d`.`t` () VALUES ();"
+        );
+    }
+
+    #[test]
+    fn deletes_run_first_and_inserts_last_and_new_rows_are_counted_apart() {
+        let id = |n: i32| vec![key("id", ColumnKind::Number, json!(n))];
+        let edits = [
+            insert(vec![set("a", ColumnKind::Text, Some("x"))]),
+            update(id(1), vec![set("a", ColumnKind::Text, Some("y"))]),
+            insert(vec![]),
+            RowEdit {
+                key: id(2),
+                delete: true,
+                ..RowEdit::default()
+            },
+        ];
+        assert_eq!(
+            preview_sql("d", "t", &edits),
+            "DELETE FROM `d`.`t` WHERE `id` = 2;\n\
+             UPDATE `d`.`t` SET `a` = 'y' WHERE `id` = 1;\n\
+             INSERT INTO `d`.`t` (`a`) VALUES ('x');\n\
+             INSERT INTO `d`.`t` () VALUES ();"
+        );
+        let names: Vec<String> = (0..4).map(|i| row_name(&edits, i)).collect();
+        assert_eq!(names, ["New row 1", "Row 2", "New row 2", "Row 4"]);
+    }
+
+    #[test]
+    fn validate_takes_an_empty_new_row_but_not_one_with_a_key() {
+        validate(&[insert(vec![])]).unwrap();
+        let mut keyed = insert(vec![]);
+        keyed.key = vec![key("id", ColumnKind::Number, json!(1))];
+        let mut deleted = insert(vec![]);
+        deleted.delete = true;
+        let bad_hex = insert(vec![set("pic", ColumnKind::Binary, Some("ff"))]);
+        for bad in [keyed, deleted, bad_hex] {
+            let message = validate(&[insert(vec![]), bad]).unwrap_err().to_string();
+            assert!(message.starts_with("New row 2: "), "{message}");
         }
     }
 
@@ -335,13 +461,13 @@ mod tests {
             RowEdit {
                 key: keys(),
                 delete: true,
-                set: vec![],
+                ..RowEdit::default()
             },
         ];
         assert_eq!(
             preview_sql("d", "t", &rows),
-            "UPDATE `d`.`t` SET `v` = 'new' WHERE `a` = 9007199254740993 AND `b` = 'x' AND `c` = X'00ff';\n\
-             DELETE FROM `d`.`t` WHERE `a` = 9007199254740993 AND `b` = 'x' AND `c` = X'00ff';"
+            "DELETE FROM `d`.`t` WHERE `a` = 9007199254740993 AND `b` = 'x' AND `c` = X'00ff';\n\
+             UPDATE `d`.`t` SET `v` = 'new' WHERE `a` = 9007199254740993 AND `b` = 'x' AND `c` = X'00ff';"
         );
     }
 
@@ -351,6 +477,7 @@ mod tests {
             key: vec![key("id", ColumnKind::Number, json!(1))],
             delete: true,
             set: vec![set("name", ColumnKind::Text, Some("ignored"))],
+            ..RowEdit::default()
         };
         assert_eq!(
             preview_sql("d", "t", std::slice::from_ref(&row)),
