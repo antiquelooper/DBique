@@ -697,75 +697,23 @@ async fn run_page(
     })
 }
 
-/// The first batch of `command` and, while it is short of `want` (a batch holds at most 16 MiB),
-/// more batches, until the documents taken pass `RESULT_BYTE_LIMIT`; the cursor is closed
-/// afterwards. `true`: the budget left documents out.
+/// The first `want` documents of `command`, or fewer when those taken reach `RESULT_BYTE_LIMIT`.
+/// A document is taken whole: the budget is checked before the next one. `true`: the budget left
+/// documents out. The driver's cursor reads the later batches (one holds at most 16 MiB), since
+/// the server only accepts a `getMore` from the session its cursor was opened in.
 async fn fetch(database: &Database, command: Document, want: usize) -> Ran<(Vec<Document>, bool)> {
-    let mut reply = database.run_command(command).await?;
-    let Ok(cursor) = reply.get_document_mut("cursor") else {
-        return Err(AppError::Query("The server returned no cursor".into()).into());
-    };
-    let mut id = cursor.get_i64("id").unwrap_or(0);
-    let ns = cursor.get_str("ns").unwrap_or_default().to_string();
+    let mut cursor = database.run_cursor_command(command).await?;
     let mut docs = Vec::new();
     let mut bytes = 0;
-    let mut over_budget = take_within(
-        &mut docs,
-        &mut bytes,
-        take_batch(cursor, "firstBatch"),
-        want,
-        RESULT_BYTE_LIMIT,
-    );
-    while !over_budget && docs.len() < want && id != 0 {
-        let Some((_, collection)) = ns.split_once('.') else {
-            break;
-        };
-        let mut more = database
-            .run_command(doc! {
-                "getMore": id,
-                "collection": collection,
-                "batchSize": (want - docs.len()) as i64,
-            })
-            .await?;
-        let Ok(cursor) = more.get_document_mut("cursor") else {
-            break;
-        };
-        id = cursor.get_i64("id").unwrap_or(0);
-        over_budget = take_within(
-            &mut docs,
-            &mut bytes,
-            take_batch(cursor, "nextBatch"),
-            want,
-            RESULT_BYTE_LIMIT,
-        );
-    }
-    if id != 0 {
-        kill_cursor(database, &ns, id).await;
-    }
-    Ok((docs, over_budget))
-}
-
-/// Moves documents of `batch` to `docs` up to `want`, or until those taken hold `limit` bytes
-/// (counted in `bytes`). A document is taken whole: the budget is checked before the next one.
-/// `true`: the budget left a document out.
-fn take_within(
-    docs: &mut Vec<Document>,
-    bytes: &mut usize,
-    batch: Vec<Document>,
-    want: usize,
-    limit: usize,
-) -> bool {
-    for doc in batch {
-        if docs.len() == want {
-            break;
+    while docs.len() < want && cursor.advance().await? {
+        if bytes >= RESULT_BYTE_LIMIT {
+            return Ok((docs, true));
         }
-        if *bytes >= limit {
-            return true;
-        }
-        *bytes += doc.values().map(value_bytes).sum::<usize>();
+        let doc = cursor.deserialize_current()?;
+        bytes += doc.values().map(value_bytes).sum::<usize>();
         docs.push(doc);
     }
-    false
+    Ok((docs, false))
 }
 
 /// The text and binary bytes a value holds, which is what the SQL engines count of their cells.
@@ -921,42 +869,13 @@ mod tests {
     }
 
     #[test]
-    fn documents_are_taken_whole_until_the_byte_budget_runs_out() {
-        // 15 bytes each: 10 of text, 5 of binary in a nested document; numbers count nothing.
-        let batch = |ids: std::ops::Range<i32>| -> Vec<Document> {
-            ids.map(|i| {
-                let bin = mongodb::bson::Binary {
-                    subtype: mongodb::bson::spec::BinarySubtype::Generic,
-                    bytes: vec![0; 5],
-                };
-                doc! { "_id": i, "s": "x".repeat(10), "n": { "b": bin, "f": 1.5 } }
-            })
-            .collect()
+    fn text_and_binary_count_toward_the_byte_budget_at_any_depth() {
+        let bin = mongodb::bson::Binary {
+            subtype: mongodb::bson::spec::BinarySubtype::Generic,
+            bytes: vec![0; 5],
         };
-        let ids = |docs: &[Document]| {
-            docs.iter()
-                .map(|d| d.get_i32("_id").unwrap())
-                .collect::<Vec<_>>()
-        };
-
-        // The budget of 40 runs out inside the third document, which is kept.
-        let (mut docs, mut bytes) = (Vec::new(), 0);
-        assert!(take_within(&mut docs, &mut bytes, batch(0..5), 10, 40));
-        assert_eq!((ids(&docs), bytes), (vec![0, 1, 2], 45));
-
-        // Enough documents first: the budget left nothing out.
-        let (mut docs, mut bytes) = (Vec::new(), 0);
-        assert!(!take_within(&mut docs, &mut bytes, batch(0..5), 2, 40));
-        assert_eq!(ids(&docs), [0, 1]);
-        let (mut docs, mut bytes) = (Vec::new(), 0);
-        assert!(!take_within(&mut docs, &mut bytes, batch(0..3), 10, 40));
-        assert_eq!(ids(&docs), [0, 1, 2]);
-
-        // The count goes on over the batches of a cursor.
-        let (mut docs, mut bytes) = (Vec::new(), 0);
-        assert!(!take_within(&mut docs, &mut bytes, batch(0..2), 10, 40));
-        assert!(take_within(&mut docs, &mut bytes, batch(2..4), 10, 40));
-        assert_eq!(ids(&docs), [0, 1, 2]);
+        let doc = doc! { "_id": 1, "s": "x".repeat(10), "n": { "b": [bin, "yy"], "f": 1.5 } };
+        assert_eq!(value_bytes(&Bson::Document(doc)), 17);
     }
 
     #[test]

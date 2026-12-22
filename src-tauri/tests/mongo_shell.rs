@@ -548,36 +548,45 @@ async fn pages_of_a_thousand_documents_neither_overlap_nor_skip() {
     fx.finish().await;
 }
 
-#[tokio::test]
+// On a worker thread, as the app runs commands: there the driver may not have its session back in
+// the pool when the next command starts, so a page that read its later batches outside the
+// session of its cursor failed on some runs. The test's own thread never shows it.
+#[tokio::test(flavor = "multi_thread")]
 async fn pages_stop_at_the_byte_budget_with_whole_documents() {
     if !enabled() {
         return;
     }
-    let fx = fixture("bytes").await;
-    // 100 documents of one 1,000,000-byte string: the budget runs out inside document 68, which
-    // is kept.
-    const TEXT: usize = 1_000_000;
-    let whole = RESULT_BYTE_LIMIT.div_ceil(TEXT);
-    let text = "x".repeat(TEXT);
-    fx.client
-        .database(&fx.db)
-        .collection::<Document>("big")
-        .insert_many((0..100).map(|i| doc! { "_id": i, "v": text.as_str() }))
-        .await
-        .unwrap();
+    tokio::spawn(async {
+        let fx = fixture("bytes").await;
+        // 100 documents of one 1,000,000-byte string: the budget runs out inside document 68,
+        // which is kept.
+        const TEXT: usize = 1_000_000;
+        let whole = RESULT_BYTE_LIMIT.div_ceil(TEXT);
+        let text = "x".repeat(TEXT);
+        fx.client
+            .database(&fx.db)
+            .collection::<Document>("big")
+            .insert_many((0..100).map(|i| doc! { "_id": i, "v": text.as_str() }))
+            .await
+            .unwrap();
 
-    // A page the budget cut short: no next page reaches the documents past it.
-    let cut = fx.page("db.big.find()", 0, 100).await;
-    assert_eq!(ids(&cut), (0..whole as i64).collect::<Vec<_>>());
-    assert!(cut.truncated);
-    let paging = cut.paging.unwrap();
-    assert!(!paging.has_more && paging.total.is_none());
+        for _ in 0..8 {
+            // A page the budget cut short: no next page reaches the documents past it.
+            let cut = fx.page("db.big.find()", 0, 100).await;
+            assert_eq!(ids(&cut), (0..whole as i64).collect::<Vec<_>>());
+            assert!(cut.truncated);
+            let paging = cut.paging.unwrap();
+            assert!(!paging.has_more && paging.total.is_none());
+        }
 
-    // The budget leaving out only the document asked for past the page: a whole page.
-    let full = fx.page("db.big.find()", 0, whole).await;
-    assert_eq!(ids(&full).len(), whole);
-    assert!(!full.truncated && full.paging.unwrap().has_more);
-    fx.finish().await;
+        // The budget leaving out only the document asked for past the page: a whole page.
+        let full = fx.page("db.big.find()", 0, whole).await;
+        assert_eq!(ids(&full).len(), whole);
+        assert!(!full.truncated && full.paging.unwrap().has_more);
+        fx.finish().await;
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
