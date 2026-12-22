@@ -44,6 +44,8 @@ export interface ResultSet {
   schema?: string | null;
   /** It needs the session of the script that made it: no other page, Count or Export can reproduce it. */
   sessionBound?: boolean;
+  /** MySQL: the tab's kept session made it, so only that session can reproduce it (`sessionOver`). */
+  kept?: boolean;
 }
 
 /** What a query tab shows: the outcome of its last run. */
@@ -168,6 +170,16 @@ export function buildRun(statements: string[], res: ScriptResult): Run {
     cancelled: res.cancelled || undefined,
     rolledBack: res.rolledBack || undefined,
     lost: res.lost || undefined,
+  };
+}
+
+/** `run` once the kept session that made its results is gone: nothing says which of them read its variables or temporary tables, so none is read again. */
+export function sessionOver(run: Run): Run {
+  return {
+    ...run,
+    sets: run.sets.map((s) =>
+      s.kept ? { ...s, kept: undefined, sessionBound: true } : s,
+    ),
   };
 }
 

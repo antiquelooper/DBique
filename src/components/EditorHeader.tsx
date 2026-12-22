@@ -36,7 +36,7 @@ export interface SchemaPicker {
   onPick: (schema: string | null) => void;
 }
 
-/** PostgreSQL, SQLite: the Keep session toggle and, while a transaction is open on that session, its Commit and Rollback. */
+/** MySQL, PostgreSQL, SQLite: the Keep session toggle and, while a transaction is open on that session, its Commit and Rollback. */
 export interface SessionControls {
   keep: boolean;
   /** A run or a page is out: the session is in use. */

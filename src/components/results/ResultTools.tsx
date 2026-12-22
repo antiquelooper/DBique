@@ -86,6 +86,11 @@ async function exportResult(
                 db ?? null,
                 query,
                 format,
+                {
+                  schema: null,
+                  keep: keep ?? null,
+                  resumed: resumed === true,
+                },
               );
       if (!r) return null;
       const text = t(r.capped ? "results.exportedCapped" : "results.exported", {

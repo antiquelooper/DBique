@@ -282,9 +282,13 @@ export const api = {
   /** Stops the run `requestId` (KILL QUERY); false when it already finished. */
   cancelQuery: (id: string, requestId: string) =>
     invoke<boolean>("cancel_query", { id, requestId }),
-  /** How many rows one MySQL SELECT returns in all (30 s limit on the server). */
-  mysqlCountResult: (id: string, query: string, database: string | null) =>
-    invoke<number>("mysql_count_result", { id, query, database }),
+  /** How many rows one MySQL SELECT returns in all (30 s limit on the server). `setup`: the query tab's kept session. */
+  mysqlCountResult: (
+    id: string,
+    query: string,
+    database: string | null,
+    setup: SessionSetup,
+  ) => invoke<number>("mysql_count_result", { id, query, database, setup }),
   /** How many rows one SQLite read statement returns in all (stopped after 30 s). `setup`: the query tab's kept session. */
   sqliteCountResult: (
     id: string,
@@ -674,6 +678,31 @@ export const api = {
   /** COMMIT or ROLLBACK on the connection the tab keeps; whether a transaction is still open. */
   postgresFinishSession: (id: string, tab: string, commit: boolean) =>
     invoke<boolean>("postgres_finish_session", { id, tab, commit }),
+
+  // MySQL session
+  /** Like `executeScript` for a MySQL query tab: `setup` says whether it keeps its session. */
+  mysqlRunScript: (
+    id: string,
+    requestId: string,
+    statements: string[],
+    database: string | null,
+    options: ScriptOptions,
+    setup: SessionSetup,
+  ) =>
+    invoke<ScriptResult>("mysql_run_script", {
+      id,
+      requestId,
+      statements,
+      database,
+      options,
+      setup,
+    }),
+  /** Closes the connection the tab keeps, rolling back what it had open. */
+  mysqlEndSession: (id: string, tab: string) =>
+    invoke<void>("mysql_end_session", { id, tab }),
+  /** COMMIT or ROLLBACK on the connection the tab keeps; whether a transaction is still open. */
+  mysqlFinishSession: (id: string, tab: string, commit: boolean) =>
+    invoke<boolean>("mysql_finish_session", { id, tab, commit }),
 
   // SQLite session
   /** Like `executeScript` for a SQLite query tab: `setup` says whether it keeps its session. */
@@ -1154,13 +1183,14 @@ export const api = {
       format,
       title: t("common.dialog.exportTable"),
     }),
-  /** Runs the statement of a result again and streams all its rows to a native save dialog's file; null when the user cancels. `cancelQuery(id, requestId)` stops it. */
+  /** Runs the statement of a result again and streams all its rows to a native save dialog's file; null when the user cancels. `cancelQuery(id, requestId)` stops it. `setup`: on the query tab's kept session. */
   mysqlExportQuery: (
     id: string,
     requestId: string,
     database: string | null,
     query: string,
     format: ResultFormat,
+    setup: SessionSetup,
   ) =>
     invoke<ResultExportReport | null>("mysql_export_query", {
       id,
@@ -1169,6 +1199,7 @@ export const api = {
       query,
       format,
       title: t("common.dialog.exportResult", { format: FORMAT_NAME[format] }),
+      setup,
     }),
   /** Opens a native file dialog; null when the user cancels. Step one of a CSV import. */
   mysqlImportPick: (id: string, database: string, table: string) =>

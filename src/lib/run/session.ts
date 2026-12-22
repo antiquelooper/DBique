@@ -13,7 +13,8 @@ const LEAVES_STATE = /^\s*(create\s+temporary\s+table|prepare)\b/i;
 /**
  * Whether the result of `statements[index]` needs the session its script ran in: it reads a user
  * variable, or an earlier statement made a temporary table or a prepared statement. Fetching
- * another page, counting or exporting it runs the statement on a fresh connection, where that is gone.
+ * another page, counting or exporting it runs the statement on a fresh connection, where that is gone
+ * (a tab that keeps its session runs it on that one instead, and does not ask).
  * The first statement of a run starts a fresh session either way.
  */
 export function dependsOnSession(statements: string[], index: number) {

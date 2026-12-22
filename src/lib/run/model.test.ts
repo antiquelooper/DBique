@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { QueryResult, StatementOutcome } from "../types.ts";
-import { buildRun, LOG, withPage } from "./model.ts";
+import { buildRun, LOG, sessionOver, withPage } from "./model.ts";
 
 const result = (over: Partial<QueryResult> = {}): QueryResult => ({
   columns: ["a"],
@@ -242,4 +242,19 @@ test("notices the server raised past the cap are counted in the log entry", () =
   });
   assert.equal(run.log[0].noticesDropped, 2900);
   assert.equal("noticesDropped" in run.log[1], false);
+});
+
+test("once a kept session is over, only the results it made are out of reach", () => {
+  const run = buildRun(["SELECT @x", "SELECT 1"], {
+    outcomes: [ok(), ok()],
+    cancelled: false,
+  });
+  run.sets[0].kept = true;
+  assert.deepEqual(
+    sessionOver(run).sets.map((s) => [s.kept, s.sessionBound]),
+    [
+      [undefined, true],
+      [undefined, undefined],
+    ],
+  );
 });

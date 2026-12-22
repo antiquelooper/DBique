@@ -19,7 +19,7 @@ function explain(statement: string): string | null {
   return EXPLAINABLE.test(sql) ? `EXPLAIN ${sql}` : null;
 }
 
-/** MySQL (-07, -34): statements split on `;`, run on one connection, in pages. */
+/** MySQL: statements split on `;`, run on one connection (the one the tab keeps, when it keeps its session), in pages. */
 export const mysqlRunner: EngineRunner = {
   scripts: true,
   statementAt,
@@ -28,9 +28,21 @@ export const mysqlRunner: EngineRunner = {
   sessionBound: dependsOnSession,
   explain,
   selects: usedDb,
-  run: ({ connId, db }, requestId, statements, options) =>
-    api.executeScript(connId, requestId, statements, db, options),
+  run: ({ connId, db, keep, resumed }, requestId, statements, options) =>
+    api.mysqlRunScript(connId, requestId, statements, db, options, {
+      schema: null,
+      keep: keep ?? null,
+      resumed: resumed === true,
+    }),
   cancel: (connId, requestId) => api.cancelQuery(connId, requestId),
-  count: ({ connId, db }, statement) =>
-    api.mysqlCountResult(connId, statement, db),
+  count: ({ connId, db, keep, resumed }, statement) =>
+    api.mysqlCountResult(connId, statement, db, {
+      schema: null,
+      keep: keep ?? null,
+      resumed: resumed === true,
+    }),
+  session: {
+    end: api.mysqlEndSession,
+    finish: api.mysqlFinishSession,
+  },
 };
