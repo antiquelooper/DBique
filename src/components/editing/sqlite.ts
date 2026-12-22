@@ -40,6 +40,7 @@ export const sqliteEditing: EngineEditing = {
       primaryKey: info.key,
       nullable: info.nullable,
       locked: info.locked,
+      columns: info.columns,
       preview: (edits) => api.sqliteEditPreview(table, edits),
       apply: (edits) => api.sqliteApplyEdits(conn.id, table, edits),
     });

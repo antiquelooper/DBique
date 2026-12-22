@@ -10,10 +10,13 @@ import {
   type EditContext,
   type Editing,
   type EditSupport,
+  emptyRequired,
   hasChanges,
   NO_CHANGES,
   type Pending,
   REVERT,
+  removeAdded,
+  setAdded,
   setCell,
   toggleDeleted,
 } from "../../lib/editing";
@@ -143,6 +146,38 @@ function editMenuEntries(
   return items;
 }
 
+/** Right-click items on new rows: `fresh` are their numbers, `cols` the grid columns picked. */
+function newRowEntries(
+  { target, pending, setPending }: Editing,
+  fresh: readonly number[],
+  cols: readonly number[],
+): MenuEntry[] {
+  const keys = cols.map(target.gridKey).filter((k): k is string => k !== null);
+  // The cells of `keys` in every picked row, all set to one value.
+  const fill = (value: null | typeof REVERT) => () =>
+    setPending(
+      fresh.reduce(
+        (p, at) => keys.reduce((q, k) => setAdded(q, at, k, value), p),
+        pending,
+      ),
+    );
+  const items: MenuEntry[] = [];
+  if (keys.length > 0 && keys.every((k) => target.insert?.nullable(k))) {
+    items.push({ label: t("edit.setNull"), onSelect: fill(null) });
+  }
+  if (fresh.some((at) => keys.some((k) => pending.added[at]?.has(k)))) {
+    items.push({ label: t("edit.clearCell"), onSelect: fill(REVERT) });
+  }
+  items.push({
+    label: t(fresh.length === 1 ? "edit.removeRow" : "edit.removeRows", {
+      n: fresh.length.toLocaleString(locale()),
+    }),
+    danger: true,
+    onSelect: () => setPending(removeAdded(pending, fresh)),
+  });
+  return items;
+}
+
 /**
  * Notices sit in the window's bottom-right corner, where the bar's buttons are. While the bar
  * shows, they stack above it instead (`--notice-lift`, read by `.notices`), so a failed apply's
@@ -170,7 +205,7 @@ function useNoticeLift(bar: RefObject<HTMLElement | null>, on: boolean) {
   }, [bar, on]);
 }
 
-/** "3 cells changed · 1 row to delete [Discard] [Review & apply…]", under an edited result. */
+/** "1 new row, 3 cells changed · 1 to delete [Discard] [Review & apply…]", under an edited result. */
 export function EditBar({
   editing,
   conn,
@@ -192,11 +227,12 @@ export function EditBar({
   useKeymap();
   useLang();
   const { kind } = conn;
-  const { cells, replaced, deleted } = changeCount(pending);
+  const { cells, replaced, deleted, added } = changeCount(pending);
   const dirty = hasChanges(pending);
+  const empty = target.insert ? emptyRequired(pending, target.insert) : 0;
 
   const review = async () => {
-    if (busy || !dirty) return;
+    if (busy || !dirty || empty > 0) return;
     setBusy(true);
     try {
       const text = await target.preview(pending);
@@ -255,12 +291,26 @@ export function EditBar({
   ].filter(Boolean);
   return (
     <div className="edit-bar" role="status" ref={bar}>
+      {added > 0 && (
+        <span className="edit-added">
+          {t(added === 1 ? "edit.newRowOne" : "edit.newRowMany", {
+            n: added.toLocaleString(locale()),
+          })}
+        </span>
+      )}
       {changed.length > 0 && (
         <span className="edit-changed">{changed.join(" · ")}</span>
       )}
       {deleted > 0 && (
         <span className="edit-deleted">
           {t("edit.toDelete", { n: deleted.toLocaleString(locale()) })}
+        </span>
+      )}
+      {empty > 0 && (
+        <span className="edit-empty">
+          {t(empty === 1 ? "edit.emptyOne" : "edit.emptyMany", {
+            n: empty.toLocaleString(locale()),
+          })}
         </span>
       )}
       <span className="spacer" />
@@ -276,7 +326,7 @@ export function EditBar({
       <button
         type="button"
         className="btn primary"
-        disabled={busy}
+        disabled={busy || empty > 0}
         title={tip(t("keymap.tipReview"), "common.applyEdits")}
         onClick={review}
       >
@@ -297,6 +347,7 @@ export function gridEdit(
         target: editing.target,
         pending: editing.pending,
         onChange: editing.setPending,
+        newRowMenu: (fresh, cols) => newRowEntries(editing, fresh, cols),
         onReject: (message) => host.notify(message, "error"),
         onBlocked: (message) => host.notify(message),
       }

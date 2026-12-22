@@ -29,6 +29,7 @@ const info = (over: Partial<SqliteEditInfo> = {}): SqliteEditInfo => ({
   rowid: false,
   nullable: ["note"],
   locked: [],
+  columns: [],
   ...over,
 });
 

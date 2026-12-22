@@ -631,7 +631,7 @@ export const api = {
       table,
       query,
     }),
-  /** The UPDATE/DELETE statements `postgresApplyEdits` runs, as text to review. Needs no connection. */
+  /** The statements `postgresApplyEdits` runs, as text to review. Needs no connection. */
   postgresEditPreview: (schema: string, table: string, edits: MysqlRowEdit[]) =>
     invoke<string>("postgres_edit_preview", { schema, table, edits }),
   /** Applies edits of a result grid in one transaction; rejects, changing nothing, naming the failed row. */
@@ -934,7 +934,7 @@ export const api = {
   /** Whether the result of `query` can be edited as `table`, and what its columns allow. */
   sqliteEditInfo: (id: string, table: string, query: string) =>
     invoke<SqliteEditInfo>("sqlite_edit_info", { id, table, query }),
-  /** The UPDATE/DELETE statements `sqliteApplyEdits` runs, as text to review. Needs no connection. */
+  /** The statements `sqliteApplyEdits` runs, as text to review. Needs no connection. */
   sqliteEditPreview: (table: string, edits: MysqlRowEdit[]) =>
     invoke<string>("sqlite_edit_preview", { table, edits }),
   /** Applies edits of a result grid in one transaction; rejects, changing nothing, naming the failed row. */
@@ -1223,7 +1223,7 @@ export const api = {
     limit: number,
   ) =>
     invoke<string>("mysql_where_sql", { database, table, conditions, limit }),
-  /** The UPDATE/DELETE statements `mysqlApplyEdits` runs, as text to review. Needs no connection. */
+  /** The statements `mysqlApplyEdits` runs, as text to review. Needs no connection. */
   mysqlEditPreview: (database: string, table: string, edits: MysqlRowEdit[]) =>
     invoke<string>("mysql_edit_preview", { database, table, edits }),
   /** Applies edits of a result grid in one transaction; rejects, changing nothing, naming the failed row. */
