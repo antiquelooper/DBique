@@ -15,6 +15,7 @@ import {
   buildRun,
   IDLE,
   type Run,
+  sessionOver,
   singleRun,
   withPage,
   withTotal,
@@ -163,8 +164,13 @@ export function useQueryRuns({
         ...set,
         db: dbs[set.statement],
         schema: tab.schema ?? null,
-        sessionBound: runner.sessionBound?.(statements, set.statement),
+        ...(tab.keep
+          ? { kept: runner.sessionBound !== undefined }
+          : {
+              sessionBound: runner.sessionBound?.(statements, set.statement),
+            }),
       }));
+      if (res.ended) run = sessionOver(run);
       const last = dbs[dbs.length - 1];
       if (last && last !== dbs[0]) moved = last;
     } catch (e) {
@@ -283,16 +289,18 @@ export function useQueryRuns({
       patchQuery(s, tabId, { run: { ...tab.run, running: true, requestId } }),
     );
     let fetched: QueryResult | undefined;
+    let over = false;
     let session: Partial<QueryTab> = {};
     try {
-      const res = await runner.run(
+      const target = targetOf(
+        tab,
+        c,
         // A result remembers its database: a script may have moved on with `use`.
-        targetOf(
-          tab,
-          c,
-          set.result.mongo?.database ?? set.db ?? tab.db ?? c.database ?? null,
-          set.schema ?? null,
-        ),
+        set.result.mongo?.database ?? set.db ?? tab.db ?? c.database ?? null,
+        set.schema ?? null,
+      );
+      const res = await runner.run(
+        set.kept ? { ...target, resumed: true } : target,
         requestId,
         [set.sql],
         {
@@ -302,9 +310,11 @@ export function useQueryRuns({
         },
       );
       const outcome = res.outcomes[0];
-      fetched = outcome?.result ?? undefined;
+      over = set.kept === true && res.lost === true;
+      // From a new session, without the variables and tables of the one that made the result.
+      fetched = over ? undefined : (outcome?.result ?? undefined);
       session = sessionOf(tab, res);
-      if (outcome?.error) host.notify(outcome.error.message, "error");
+      if (outcome?.error && !over) host.notify(outcome.error.message, "error");
       if (res.lost) host.notify(t("pgsession.lost"), "error");
     } catch (e) {
       host.notify(toAppError(e).message, "error");
@@ -313,7 +323,8 @@ export function useQueryRuns({
     update((s) => {
       const cur = find(s, tabId);
       if (cur?.kind !== "query") return s;
-      const run = fetched ? withPage(cur.run, index, fetched) : cur.run;
+      let run = fetched ? withPage(cur.run, index, fetched) : cur.run;
+      if (over) run = sessionOver(run);
       return patchQuery(s, tabId, {
         run: { ...run, running: false, requestId: undefined },
         ...session,
@@ -341,13 +352,14 @@ export function useQueryRuns({
     const target = tab?.kind === "query" ? runnerFor(tab) : null;
     if (tab?.kind !== "query" || !set || !target?.runner.count) return;
     try {
+      const at = targetOf(
+        tab,
+        target.c,
+        set.db ?? tab.db ?? target.c.database ?? null,
+        set.schema ?? null,
+      );
       const total = await target.runner.count(
-        targetOf(
-          tab,
-          target.c,
-          set.db ?? tab.db ?? target.c.database ?? null,
-          set.schema ?? null,
-        ),
+        set.kept ? { ...at, resumed: true } : at,
         set.sql,
       );
       update((s) => {
@@ -438,10 +450,25 @@ export function useQueryRuns({
 
   /** The header's Keep session toggle; turning it off ends the session. */
   const setKeep = async (tabId: string, keep: boolean) => {
+    const kept = () => {
+      const tab = find(live.current, tabId);
+      return tab?.kind === "query" && tab.run.sets.some((set) => set.kept);
+    };
+    // A result only that session can reproduce is no longer edited once it ends.
+    if (!keep && kept() && !(await discardOk(tabId, t("run.discardPage")))) {
+      return;
+    }
     if (!keep && !(await endSession(tabId))) return;
-    update((s) =>
-      patchQuery(s, tabId, { keep, txn: undefined, opened: undefined }),
-    );
+    update((s) => {
+      const tab = find(s, tabId);
+      if (tab?.kind !== "query") return s;
+      return patchQuery(s, tabId, {
+        keep,
+        txn: undefined,
+        opened: undefined,
+        run: keep ? tab.run : sessionOver(tab.run),
+      });
+    });
   };
 
   /** Commit or Rollback of the open transaction of a tab's kept session. */

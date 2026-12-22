@@ -67,7 +67,7 @@ export interface QueryTab {
   db?: string;
   /** PostgreSQL: the schema put first in `search_path` for the tab's runs; unset follows the server. It belongs to `db`: another database clears it. */
   schema?: string;
-  /** PostgreSQL, SQLite: the tab runs on a connection of its own, which carries a transaction, settings and temporary tables from run to run. */
+  /** MySQL, PostgreSQL, SQLite: the tab runs on a connection of its own, which carries a transaction, settings and temporary tables from run to run. */
   keep?: boolean;
   /** Kept session: a transaction is open on it. Never saved. */
   txn?: boolean;

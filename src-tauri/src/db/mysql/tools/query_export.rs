@@ -10,14 +10,15 @@ use std::time::Instant;
 
 use mysql_async::consts::ColumnType;
 use mysql_async::prelude::*;
-use mysql_async::{Column, QueryResult, TextProtocol, Value as MyValue};
+use mysql_async::{Column, Conn, QueryResult, TextProtocol, Value as MyValue};
 use serde_json::{Map, Value as Json};
 
 use super::csv;
 use super::transfer::csv_field;
 use crate::db::mysql::dump::NOT_WRITTEN;
 use crate::db::mysql::exec::Job;
-use crate::db::mysql::{ColumnKind, cell, column_kind, get_conn, stop_stream, use_db};
+use crate::db::mysql::{ColumnKind, Db, cell, column_kind, get_conn, stop_stream, use_db};
+use crate::db::postgres::session::Setup;
 use crate::db::protect;
 use crate::db::result_export::{Cell, ResultExportReport, ResultFormat, ResultWriter, number};
 use crate::error::{AppError, Result};
@@ -50,10 +51,53 @@ pub async fn export_query(
     ensure_read_only(query)?;
     // Cancelled while the save dialog was open.
     job.check()?;
-    let started = Instant::now();
     let mut c = get_conn(pool).await?;
     job.on(pool, &c);
     use_db(&mut c, db).await?;
+    export_on(pool, &mut c, query, format, path, cap, job).await
+}
+
+/// `export_query` for a tab: on the connection kept for it when it keeps its session, which the
+/// export leaves as it was.
+#[allow(clippy::too_many_arguments)]
+pub async fn export_query_with(
+    db: &Db,
+    database: Option<&str>,
+    query: &str,
+    format: ResultFormat,
+    path: &Path,
+    cap: u64,
+    job: &Job,
+    setup: &Setup,
+) -> Result<ResultExportReport> {
+    let Some(tab) = &setup.keep else {
+        return export_query(db, database, query, format, path, cap, job).await;
+    };
+    ensure_read_only(query)?;
+    let slot = db.slot(tab);
+    let mut slot = slot.lock().await;
+    let kept = db.open_to_read(&mut slot, setup.resumed).await?;
+    let open = kept.transaction;
+    kept.use_db(database).await?;
+    job.on(db, &kept.conn);
+    let exported = export_on(db, &mut kept.conn, query, format, path, cap, job).await;
+    job.over().await;
+    kept.restore(open).await;
+    exported
+}
+
+async fn export_on(
+    pool: &mysql_async::Pool,
+    c: &mut Conn,
+    query: &str,
+    format: ResultFormat,
+    path: &Path,
+    cap: u64,
+    job: &Job,
+) -> Result<ResultExportReport> {
+    // Cancelled while it waited for its connection: `Stop` found no statement to kill.
+    job.check()?;
+    let started = Instant::now();
     let id = c.id();
     // A slow statement can be cancelled before its first row.
     let started_query = c.query_iter(query).await.map_err(AppError::query);
@@ -64,10 +108,16 @@ pub async fn export_query(
             "The statement returns no rows to export".into(),
         ));
     }
-    let mut w = ResultWriter::create(path, format).await?;
+    let mut w = match ResultWriter::create(path, format).await {
+        Ok(w) => w,
+        Err(e) => {
+            stop_stream(pool, id, query, &mut result).await;
+            return Err(e);
+        }
+    };
     let outcome = stream(&mut result, &cols, &mut w, cap).await;
     // The cap or a failure ends the export with rows still to come: have the server stop sending
-    // them instead of the pool reading them all when the connection goes back.
+    // them instead of reading them all before the connection is used again.
     if !matches!(outcome, Ok(false)) {
         stop_stream(pool, id, query, &mut result).await;
     }

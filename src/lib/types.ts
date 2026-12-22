@@ -1788,7 +1788,7 @@ export interface Notice {
   message: string;
 }
 
-/** How a PostgreSQL or SQLite query tab's statements run. */
+/** How a MySQL, PostgreSQL or SQLite query tab's statements run. */
 export interface SessionSetup {
   /** PostgreSQL: put first in `search_path` while they run. */
   schema: string | null;

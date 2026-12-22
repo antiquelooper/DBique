@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::ops::Deref;
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -11,7 +12,12 @@ use std::time::{Duration, Instant};
 use mysql_async::{Conn, Error as MyError, Pool, prelude::Queryable};
 use serde::{Deserialize, Serialize};
 
-use super::{get_conn, is_legacy_mariadb, kill_query, run_on, timed_select, use_db};
+use super::session::{in_transaction, transaction_flag};
+use super::{
+    Db, get_conn, is_legacy_mariadb, kill_query, quote_ident, run_on, timed_select, use_db,
+};
+use crate::db::postgres::exec::Ran;
+use crate::db::postgres::session::Setup;
 use crate::db::{Paging, QueryResult, ROW_LIMIT, TotalKind, elapsed_ms, protect};
 use crate::error::{AppError, Result};
 use crate::store::{Connection, Kind as Engine};
@@ -22,6 +28,9 @@ pub const MAX_RESULT_SETS: usize = 20;
 const ER_QUERY_INTERRUPTED: u16 = 1317;
 /// The server's "duplicate column name", which a derived table (the `COUNT(*)` wrapper) refuses.
 const ER_DUP_FIELDNAME: u16 = 1060;
+/// Failures that take the whole open transaction back: a deadlock, and a lock wait timeout on a
+/// server with `innodb_rollback_on_timeout`.
+const ROLLS_BACK: [u16; 2] = [1213, 1205];
 /// Server-side limit for `Count`, so a count over a huge table gives up instead of hanging.
 const COUNT_TIMEOUT_MS: u32 = 30_000;
 
@@ -49,6 +58,9 @@ struct Running {
     /// Set by `cancel`; checked between statements so a `Stop` that lands between two
     /// statements (when `KILL QUERY` finds nothing to kill) still ends the script.
     cancelled: AtomicBool,
+    /// MySQL: held while `cancel` sends its `KILL QUERY`, and true once the run is over, after
+    /// which it sends none.
+    over: tokio::sync::Mutex<bool>,
 }
 
 impl Job {
@@ -58,6 +70,12 @@ impl Job {
         // A job runs on one pool; a second call keeps the first.
         let _ = self.0.pool.set(pool.clone());
         self.0.conn_id.store(c.id(), Ordering::SeqCst);
+    }
+
+    /// Waits for a `KILL QUERY` on its way and lets no later one out, so none can hit the next
+    /// statement on a connection that outlives the run.
+    pub(super) async fn over(&self) {
+        *self.0.over.lock().await = true;
     }
 
     /// Notes the SQLite connection the run's statements go to, for `stop`'s interrupt.
@@ -265,6 +283,20 @@ pub async fn run_script(
     statements: &[String],
     options: ScriptOptions,
 ) -> Result<ScriptResult> {
+    refuse_writes(conn, statements)?;
+    let job = runs.start(request_id);
+    let mut c = get_conn(pool).await?;
+    job.on(pool, &c);
+    use_db(&mut c, db).await?;
+    let (outcomes, _) = run_all(pool, &mut c, &job, statements, options, None).await;
+    Ok(ScriptResult {
+        outcomes,
+        cancelled: job.cancelled(),
+        rolled_back: false,
+    })
+}
+
+fn refuse_writes(conn: &Connection, statements: &[String]) -> Result<()> {
     if conn.read_only
         && statements
             .iter()
@@ -272,22 +304,170 @@ pub async fn run_script(
     {
         return Err(protect::refused(conn));
     }
+    Ok(())
+}
+
+/// `run_script` for a tab: on the connection kept for it when it keeps its session. That
+/// connection is not reset, and a transaction the script leaves open stays open
+/// (`Ran::transaction`, as the server reports it). `Stop` ends the statement, not the session.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with(
+    db: &Db,
+    runs: &Runs,
+    conn: &Connection,
+    request_id: &str,
+    database: Option<&str>,
+    statements: &[String],
+    options: ScriptOptions,
+    setup: &Setup,
+) -> Result<Ran> {
+    let Some(tab) = &setup.keep else {
+        let script = run_script(db, runs, conn, request_id, database, statements, options).await?;
+        return Ok(Ran {
+            script,
+            transaction: false,
+            lost: false,
+            ended: false,
+        });
+    };
+    refuse_writes(conn, statements)?;
     let job = runs.start(request_id);
-    let mut c = get_conn(pool).await?;
-    job.on(pool, &c);
-    use_db(&mut c, db).await?;
+    let slot = db.slot(tab);
+    // Held to the end: the runs, pages, counts and exports of a tab never overlap.
+    let mut slot = slot.lock().await;
+    let (kept, lost) = db.open(&mut slot, setup.resumed).await?;
+    if let Err(e) = kept.use_db(database).await {
+        // Nothing ran, so the loss is still to be told.
+        if lost {
+            *slot = None;
+        }
+        return Err(e);
+    }
+    // Only now: a `Stop` while another of the tab's calls held the connection must not hit that.
+    job.on(db, &kept.conn);
+    kept.temporary |= statements
+        .iter()
+        .any(|s| names(s, &["temporary", "call", "execute"]));
+    let temporary = Some(kept.temporary);
+    let (outcomes, rolled_back) =
+        run_all(db, &mut kept.conn, &job, statements, options, temporary).await;
+    if statements
+        .iter()
+        .any(|s| names(s, &["use", "database", "schema"]))
+    {
+        kept.database = None;
+    }
+    // Before `over`, so `Stop` still ends a statement whose rows are being read away.
+    let mut alive = kept.look().await;
+    job.over().await;
+    let cancelled = job.cancelled();
+    if alive && cancelled {
+        // Takes a kill that came after the statement had ended.
+        alive = kept.look().await;
+    }
+    let transaction = kept.transaction;
+    if !alive {
+        *slot = None;
+    }
+    Ok(Ran {
+        script: ScriptResult {
+            outcomes,
+            cancelled,
+            rolled_back,
+        },
+        transaction,
+        lost: lost || !alive,
+        ended: !alive,
+    })
+}
+
+/// Whether one of `words` is a word of `sql`, outside strings and comments. What an executable
+/// comment holds is not looked into: it counts as any word.
+fn names(sql: &str, words: &[&str]) -> bool {
+    sql.contains("/*!")
+        || sql.contains("/*M!")
+        || tokenize(sql).iter().any(|t| {
+            t.kind == Kind::Word
+                && words
+                    .iter()
+                    .any(|w| sql[t.start..t.end].eq_ignore_ascii_case(w))
+        })
+}
+
+/// A temporary table hides a table of the same name, but only on its own connection. Edits and
+/// menus work on another one, so columns that come from it lose their origin instead of pointing
+/// at the hidden table.
+async fn drop_temporary_sources(c: &mut Conn, result: &mut QueryResult) {
+    let mut seen: HashMap<(String, String), bool> = HashMap::new();
+    for source in result.sources.iter_mut().flatten() {
+        let (Some(db), Some(table)) = (&source.db, &source.table) else {
+            continue;
+        };
+        let key = (db.clone(), table.clone());
+        let temporary = match seen.get(&key) {
+            Some(known) => *known,
+            None => {
+                let sql = format!(
+                    "SHOW CREATE TABLE {}.{}",
+                    quote_ident(db),
+                    quote_ident(table)
+                );
+                // One that cannot be told is taken for temporary: editing is off, nothing worse.
+                let temporary = match run_on(None, c, &sql, 1).await {
+                    Ok(shown) => shown
+                        .rows
+                        .first()
+                        .and_then(|row| row.get(1)?.as_str())
+                        .is_none_or(|ddl| ddl.starts_with("CREATE TEMPORARY")),
+                    Err(_) => true,
+                };
+                seen.insert(key, temporary);
+                temporary
+            }
+        };
+        if temporary {
+            (source.db, source.table, source.alias, source.column) = (None, None, None, None);
+        }
+    }
+}
+
+/// The statements in order on one connection, until the first failure (unless
+/// `continue_on_error`) or `Stop`. `kept_session`: the connection is a tab's own, and whether it
+/// may hold temporary tables. `true`: a failed statement took the transaction open on it back.
+async fn run_all(
+    pool: &Pool,
+    c: &mut Conn,
+    job: &Job,
+    statements: &[String],
+    options: ScriptOptions,
+    kept_session: Option<bool>,
+) -> (Vec<StatementOutcome>, bool) {
     // One extra row tells whether another page exists, and the whole stays within the row cap.
     let size = options.page_size.clamp(1, ROW_LIMIT - 1);
     let mut outcomes = Vec::with_capacity(statements.len());
     let mut kept = 0;
+    let mut rolled_back = false;
     for sql in statements {
         if job.cancelled() {
             break;
         }
+        let in_txn = transaction_flag(c);
+        // Killing a locking read past the row cap would leave the rest of its rows unlocked in
+        // a transaction that goes on.
+        let locks = kept_session.is_some() && names(sql, &["update", "share"]);
         let started = Instant::now();
-        let ran = run_page(pool, &mut c, sql, options.page, size).await;
+        let mut ran = run_page(pool, c, sql, options.page, size, locks).await;
         let elapsed_ms = elapsed_ms(started);
         let stopping = job.cancelled();
+        match &mut ran {
+            Ok(result) if kept_session == Some(true) => drop_temporary_sources(c, result).await,
+            // The error says nothing of the transaction, so the server is asked.
+            Err(MyError::Server(e)) if kept_session.is_some() => {
+                let open = in_transaction(c).await;
+                rolled_back |= in_txn && open == Some(false) && ROLLS_BACK.contains(&e.code);
+            }
+            _ => {}
+        }
         let (outcome, go_on) = match ran {
             Ok(result) if stopping && slept_through_kill(&result) => (
                 StatementOutcome {
@@ -331,11 +511,7 @@ pub async fn run_script(
             break;
         }
     }
-    Ok(ScriptResult {
-        outcomes,
-        cancelled: job.cancelled(),
-        rolled_back: false,
-    })
+    (outcomes, rolled_back)
 }
 
 /// `SELECT SLEEP(n)` that `KILL QUERY` cut short does not fail: the server returns the row `1`
@@ -347,18 +523,19 @@ fn slept_through_kill(result: &QueryResult) -> bool {
 }
 
 /// One statement, as page `page` of `size` rows when it is a plain SELECT (`page_sql`), else
-/// whole up to the row cap.
+/// whole up to the row cap (`to_end`: past it the statement is not killed but runs to its end).
 async fn run_page(
     pool: &Pool,
     c: &mut Conn,
     sql: &str,
     page: usize,
     size: usize,
+    to_end: bool,
 ) -> std::result::Result<QueryResult, MyError> {
     let Some(paged) = page_sql(sql, page, size) else {
-        return run_on(pool, c, sql, ROW_LIMIT).await;
+        return run_on((!to_end).then_some(pool), c, sql, ROW_LIMIT).await;
     };
-    let mut result = run_on(pool, c, &paged, size + 1).await?;
+    let mut result = run_on(Some(pool), c, &paged, size + 1).await?;
     let has_more = result.rows.len() > size;
     result.rows.truncate(size);
     // The query asks for at most `size + 1` rows, so `truncated` is left only by the byte
@@ -387,6 +564,10 @@ pub async fn cancel(runs: &Runs, request_id: &str) -> Result<bool> {
         return Ok(false);
     };
     running.cancelled.store(true, Ordering::SeqCst);
+    let over = running.over.lock().await;
+    if *over {
+        return Ok(false);
+    }
     let id = running.conn_id.load(Ordering::SeqCst);
     if let (Some(pool), true) = (running.pool.get(), id != 0) {
         kill_query(pool, id).await?;
@@ -397,19 +578,43 @@ pub async fn cancel(runs: &Runs, request_id: &str) -> Result<bool> {
 /// How many rows `sql` returns in all, by `SELECT COUNT(*)` over it, within 30 s.
 pub async fn count_rows(pool: &Pool, db: Option<&str>, sql: &str) -> Result<u64> {
     let mut c = get_conn(pool).await?;
-    let query = count_sql(sql, is_legacy_mariadb(&mut c).await?)
-        .ok_or_else(|| AppError::Invalid("Only a plain SELECT statement can be counted".into()))?;
     use_db(&mut c, db).await?;
-    match run_on(pool, &mut c, &query, ROW_LIMIT).await {
+    count_on(pool, &mut c, sql).await
+}
+
+/// `count_rows` for a tab: on the connection kept for it when it keeps its session, which the
+/// count leaves as it was.
+pub async fn count_rows_with(
+    db: &Db,
+    database: Option<&str>,
+    sql: &str,
+    setup: &Setup,
+) -> Result<u64> {
+    let Some(tab) = &setup.keep else {
+        return count_rows(db, database, sql).await;
+    };
+    let slot = db.slot(tab);
+    let mut slot = slot.lock().await;
+    let kept = db.open_to_read(&mut slot, setup.resumed).await?;
+    let open = kept.transaction;
+    kept.use_db(database).await?;
+    let counted = count_on(db, &mut kept.conn, sql).await;
+    kept.restore(open).await;
+    counted
+}
+
+/// The time limit belongs to the count's statement alone, so the session keeps none of it.
+async fn count_on(pool: &Pool, c: &mut Conn, sql: &str) -> Result<u64> {
+    let query = count_sql(sql, is_legacy_mariadb(c).await?)
+        .ok_or_else(|| AppError::Invalid("Only a plain SELECT statement can be counted".into()))?;
+    match run_on(Some(pool), c, &query, ROW_LIMIT).await {
         Ok(result) => result
             .rows
             .first()
             .and_then(|row| row.first())
             .and_then(serde_json::Value::as_u64)
             .ok_or_else(|| AppError::internal("The server returned no count")),
-        Err(MyError::Server(e)) if e.code == ER_DUP_FIELDNAME => {
-            count_streamed(pool, &mut c, sql).await
-        }
+        Err(MyError::Server(e)) if e.code == ER_DUP_FIELDNAME => count_streamed(pool, c, sql).await,
         Err(e) => Err(AppError::query(e)),
     }
 }
@@ -419,20 +624,23 @@ pub async fn count_rows(pool: &Pool, db: Option<&str>, sql: &str) -> Result<u64>
 /// kept. The same 30 s limit as the wrapper's; past it the statement is killed.
 async fn count_streamed(pool: &Pool, c: &mut Conn, sql: &str) -> Result<u64> {
     let id = c.id();
-    let counted = tokio::time::timeout(Duration::from_millis(COUNT_TIMEOUT_MS.into()), async {
+    let mut counting = pin!(async {
         let mut result = c.query_iter(sql).await?;
         let mut rows = 0;
         while result.next().await?.is_some() {
             rows += 1;
         }
         Ok::<u64, MyError>(rows)
-    })
-    .await;
-    match counted {
+    });
+    let limit = Duration::from_millis(COUNT_TIMEOUT_MS.into());
+    match tokio::time::timeout(limit, counting.as_mut()).await {
         Ok(rows) => rows.map_err(AppError::query),
         Err(_) => {
             // `c` is still ours here, so the kill cannot hit a later user of the connection.
-            let _ = kill_query(pool, id).await;
+            // Seen to its end: given up halfway, the driver takes the connection for broken.
+            if kill_query(pool, id).await.is_ok() {
+                let _ = counting.await;
+            }
             Err(AppError::query("Counting took longer than 30 s"))
         }
     }
@@ -684,6 +892,21 @@ mod tests {
 
     fn page(sql: &str, page: usize, size: usize) -> String {
         page_sql(sql, page, size).unwrap_or_else(|| panic!("not pageable: {sql}"))
+    }
+
+    #[test]
+    fn names_a_word_of_the_code_and_not_of_strings_comments_or_longer_words() {
+        for sql in [
+            "USE shop",
+            "select 1; use `a`",
+            "/*!50000 USE shop */",
+            "/*M! x */",
+        ] {
+            assert!(names(sql, &["use"]), "{sql}");
+        }
+        for sql in ["INSERT INTO users VALUES ('use')", "SELECT `use` -- use"] {
+            assert!(!names(sql, &["use"]), "{sql}");
+        }
     }
 
     #[test]

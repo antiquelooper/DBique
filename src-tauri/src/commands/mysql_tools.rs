@@ -22,6 +22,7 @@ use crate::db::mysql::tools::{
     self as mysql_tools, DatabaseInfo, Generate, Grants, ProcessList, ServerInfo, TableDetails,
     TableKeys, Users,
 };
+use crate::db::postgres::session::Setup;
 use crate::db::result_export::{ROW_CAP, ResultExportReport, ResultFormat};
 use crate::db::target_db;
 use crate::error::Result;
@@ -421,7 +422,7 @@ pub async fn mysql_export_table(
 
 /// Runs the statement of a result again and writes its whole result (not just the rows the grid
 /// holds) to a file the user picks. `None` if they cancel. `request_id` names the export for
-/// `cancel_query`.
+/// `cancel_query`. `setup`: the query tab's kept session, which it then runs on.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn mysql_export_query(
@@ -433,20 +434,22 @@ pub async fn mysql_export_query(
     query: String,
     format: ResultFormat,
     title: String,
+    setup: Option<Setup>,
 ) -> Result<Option<ResultExportReport>> {
     required(&request_id, "Request id")?;
     required(&query, "Query")?;
     // Before the dialog: a statement that cannot be exported should not ask for a file.
     query_export::ensure_read_only(&query)?;
     let conn = state.connection(&id)?;
-    let pool = state.session(&conn).await?.mysql()?.clone();
+    let mysql = state.session(&conn).await?.mysql_db()?.clone();
     let job = state.runs.start(&request_id);
     let name = format.file_name("result");
     let Some(path) = pick_path(&window, &title, format.filter(), Some(name)).await? else {
         return Ok(None);
     };
     let db = target_db(&conn, database.as_deref());
-    query_export::export_query(&pool, db, &query, format, &path, ROW_CAP, &job)
+    let setup = setup.unwrap_or_default();
+    query_export::export_query_with(&mysql, db, &query, format, &path, ROW_CAP, &job, &setup)
         .await
         .map(Some)
 }

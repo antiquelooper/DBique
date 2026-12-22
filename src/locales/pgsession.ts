@@ -1,4 +1,4 @@
-// PostgreSQL notices and tab schema; kept sessions (PostgreSQL, SQLite).
+// PostgreSQL notices and tab schema; kept sessions (MySQL, PostgreSQL, SQLite).
 export const en = {
   "pgsession.noticesTip": "The server reported notices",
   "pgsession.noticesMoreOne": "1 more notice not shown",

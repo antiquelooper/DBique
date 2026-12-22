@@ -496,8 +496,8 @@ export function Workspace({
 
   /**
    * A kept PostgreSQL session cannot follow its tab to another database: it ends first, asking
-   * when a transaction is open. False: the user kept it, so the tab stays where it is. A SQLite
-   * file is one database, so its session stays.
+   * when a transaction is open. False: the user kept it, so the tab stays where it is. A MySQL
+   * session moves along (`USE`), and a SQLite file is one database, so those stay.
    */
   const endMovedSession = async (tabId: string, db: string) => {
     const tab = find(live.current, tabId);
@@ -505,8 +505,7 @@ export function Workspace({
     if (
       tab?.kind !== "query" ||
       !tab.keep ||
-      !c ||
-      c.kind === "sqlite" ||
+      c?.kind !== "postgres" ||
       (tab.db ?? homeDb(c)) === db
     ) {
       return true;
@@ -1847,7 +1846,7 @@ const QueryPane = memo(function QueryPane({
   onDb: (tabId: string, db: string) => void;
   /** PostgreSQL: the schema chip picked `schema` (null: the server's) in `db`. */
   onSchema: (tabId: string, db: string, schema: string | null) => void;
-  /** The Keep session toggle (PostgreSQL, SQLite). */
+  /** The Keep session toggle (MySQL, PostgreSQL, SQLite). */
   onKeep: (tabId: string, keep: boolean) => void;
   /** Kept session: Commit (`true`) or Rollback of its open transaction. */
   onFinish: (tabId: string, commit: boolean) => void;
@@ -2212,11 +2211,11 @@ function ResultArea({
           grid?.({ ...at, conn, db: origin.db, query, result, host }) ?? [],
         )
       }
-      // Export reruns the statement through the engine's exporter. SQLite's runs on the tab's
-      // kept session; PostgreSQL's reads on another connection, which does not see what a kept
-      // transaction changed, so it waits for that to end.
+      // Export reruns the statement through the engine's exporter. MySQL's and SQLite's run on
+      // the tab's kept session; PostgreSQL's reads on another connection, which does not see
+      // what a kept transaction changed, so it waits for that to end.
       source={
-        set.sessionBound || (inTransaction && conn.kind !== "sqlite")
+        set.sessionBound || (inTransaction && conn.kind === "postgres")
           ? undefined
           : {
               conn,
@@ -2225,7 +2224,7 @@ function ResultArea({
               query,
               host,
               keep: target.keep,
-              resumed: target.resumed,
+              resumed: set.kept || target.resumed,
             }
       }
     />

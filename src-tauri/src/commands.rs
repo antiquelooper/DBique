@@ -4,6 +4,7 @@
 pub mod about;
 pub mod editor;
 pub mod mongo_tools;
+pub mod mysql_session;
 pub mod mysql_tools;
 pub mod postgres_dump;
 pub mod postgres_edit;
@@ -518,21 +519,24 @@ pub async fn cancel_query(
     }
 }
 
-/// How many rows one SELECT statement returns in all, for the result's `Count`.
+/// How many rows one SELECT statement returns in all, for the result's `Count`. `setup`: the
+/// query tab's kept session, when it has one.
 #[tauri::command]
 pub async fn mysql_count_result(
     state: State<'_, AppState>,
     id: String,
     query: String,
     database: Option<String>,
+    setup: Option<db::postgres::session::Setup>,
 ) -> Result<u64> {
     required(&query, "Query")?;
     let conn = state.connection(&id)?;
     let session = state.session(&conn).await?;
-    mysql_exec::count_rows(
-        session.mysql()?,
+    mysql_exec::count_rows_with(
+        session.mysql_db()?,
         db::target_db(&conn, database.as_deref()),
         &query,
+        &setup.unwrap_or_default(),
     )
     .await
 }
