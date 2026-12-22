@@ -178,7 +178,8 @@ impl TotalKind {
 /// so callers clone it out of the session cache instead of holding the cache lock.
 #[derive(Clone)]
 pub enum Session {
-    MySql(mysql_async::Pool),
+    /// A pool, and the connections query tabs keep.
+    MySql(mysql::Db),
     /// A pool per database, opened as each is first used.
     Postgres(postgres::Db),
     Mongo(mongodb::Client),
@@ -223,8 +224,13 @@ impl Session {
 
     /// The MySQL pool, for the MySQL-only dump, restore and schema commands.
     pub fn mysql(&self) -> Result<&mysql_async::Pool> {
+        self.mysql_db().map(|db| &**db)
+    }
+
+    /// The MySQL pool with the connections query tabs keep, for the commands of a query tab.
+    pub fn mysql_db(&self) -> Result<&mysql::Db> {
         match self {
-            Self::MySql(pool) => Ok(pool),
+            Self::MySql(db) => Ok(db),
             _ => Err(AppError::Invalid("This needs a MySQL connection".into())),
         }
     }
@@ -265,9 +271,10 @@ impl Session {
 
     pub async fn close(self) {
         match self {
-            // Best effort: the server drops the connections anyway once the socket closes.
-            Self::MySql(pool) => {
-                let _ = pool.disconnect().await;
+            Self::MySql(db) => {
+                db.close();
+                // Best effort: the server drops the connections anyway once the socket closes.
+                let _ = mysql_async::Pool::clone(&db).disconnect().await;
             }
             Self::Postgres(db) => db.close(),
             Self::Sqlite(db) => db.close(),

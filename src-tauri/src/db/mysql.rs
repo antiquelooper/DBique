@@ -1,14 +1,18 @@
 pub mod dump;
 pub mod exec;
 pub mod schema_names;
+pub mod session;
 pub mod tools;
 
+use std::collections::HashMap;
 use std::fmt::Write;
+use std::ops::Deref;
+use std::sync::{Arc, Mutex};
 
 use mysql_async::consts::ColumnType;
 use mysql_async::prelude::*;
 use mysql_async::{
-    ChangeUserOpts, Column, Conn, OptsBuilder, Params, Pool, Row, SslOpts, TextProtocol,
+    ChangeUserOpts, Column, Conn, Opts, OptsBuilder, Params, Pool, Row, SslOpts, TextProtocol,
 };
 use serde::Serialize;
 use serde_json::Value as Json;
@@ -29,7 +33,25 @@ pub(super) const BINARY_CHARSET: u16 = 63;
 pub(super) const SYSTEM_SCHEMAS: [&str; 4] =
     ["mysql", "sys", "information_schema", "performance_schema"];
 
-pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Pool> {
+/// A connection's session: the pool everything borrows from, and the connections query tabs keep
+/// beside it.
+#[derive(Clone)]
+pub struct Db {
+    pool: Pool,
+    /// What the pool connects with, for the kept connections.
+    opts: Opts,
+    kept: Arc<Mutex<HashMap<String, session::Slot>>>,
+}
+
+impl Deref for Db {
+    type Target = Pool;
+
+    fn deref(&self) -> &Pool {
+        &self.pool
+    }
+}
+
+pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Db> {
     let mut opts = OptsBuilder::default()
         .ip_or_hostname(conn.host.clone())
         .tcp_port(conn.port)
@@ -62,8 +84,8 @@ pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Pool> 
         // only from queries typed in the editor.
         setup.push("SET SESSION TRANSACTION READ ONLY".into());
     }
-    opts = opts.setup(setup);
-    let pool = Pool::new(opts);
+    let opts = Opts::from(opts.setup(setup));
+    let pool = Pool::new(opts.clone());
     let no_user = conn.username.as_deref().is_none_or(|u| u.trim().is_empty());
     ping(&pool).await.map_err(|e| match e {
         // Without a user name MySQL 8 does not refuse the login: it asks for `sha256_password`,
@@ -78,7 +100,11 @@ pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Pool> 
         }
         e => e,
     })?;
-    Ok(pool)
+    Ok(Db {
+        pool,
+        opts,
+        kept: Arc::default(),
+    })
 }
 
 /// Session modes under which the SQL this app builds and splits means something else: with
@@ -444,7 +470,7 @@ pub(super) async fn use_db(c: &mut Conn, db: Option<&str>) -> Result<()> {
 pub async fn execute(pool: &Pool, query: &str, db: Option<&str>) -> Result<QueryResult> {
     let mut c = get_conn(pool).await?;
     use_db(&mut c, db).await?;
-    run_on(pool, &mut c, query, ROW_LIMIT)
+    run_on(Some(pool), &mut c, query, ROW_LIMIT)
         .await
         .map_err(AppError::query)
 }
@@ -478,9 +504,10 @@ pub(super) async fn stop_stream(
 
 /// The first result set of `query` on `c` (server connection `c.id()`), at most `limit` rows
 /// (`truncated` says there were more). The server's error comes back unmapped so a script can tell
-/// a cancelled statement (error 1317) and a dead connection from an ordinary failure.
+/// a cancelled statement (error 1317) and a dead connection from an ordinary failure. `pool` is
+/// what kills the statement past the limit; without one it runs to its end.
 pub(super) async fn run_on(
-    pool: &Pool,
+    pool: Option<&Pool>,
     c: &mut Conn,
     query: &str,
     limit: usize,
@@ -500,8 +527,11 @@ pub(super) async fn run_on(
     while let Some(row) = result.next().await? {
         // Whole rows only: the budget is checked before a row is taken, so a cell is never cut.
         if rows.len() == limit || bytes >= RESULT_BYTE_LIMIT {
-            // The rest of the result would be read and thrown away otherwise.
-            stop_stream(pool, id, query, &mut result).await;
+            match pool {
+                // The rest of the result would be read and thrown away otherwise.
+                Some(pool) => stop_stream(pool, id, query, &mut result).await,
+                None => while result.next().await?.is_some() {},
+            }
             truncated = true;
             break;
         }

@@ -10,8 +10,9 @@
 use std::time::Duration;
 
 use dbique_lib::db::Session;
-use dbique_lib::db::mysql::exec::{Runs, ScriptOptions, Status};
+use dbique_lib::db::mysql::exec::{Runs, ScriptOptions, Status, run_with};
 use dbique_lib::db::postgres::exec::{cancel, run_script};
+use dbique_lib::db::postgres::session::Setup;
 use dbique_lib::error::AppError;
 use dbique_lib::store::{Connection, Kind, Ssh, SshAuth};
 
@@ -68,6 +69,9 @@ async fn works(conn: &Connection) {
     if conn.kind == Kind::Postgres {
         cancels(&session, conn).await;
     }
+    if conn.kind == Kind::Mysql {
+        keeps(&session, conn).await;
+    }
     session.close().await;
     drop(tunnel);
 }
@@ -91,6 +95,32 @@ async fn cancels(session: &Session, conn: &Connection) {
     );
     assert!(stopped);
     assert_eq!(ran.unwrap().outcomes[0].status, Status::Cancelled);
+}
+
+/// The connection a MySQL tab keeps goes through the tunnel over TLS like the pool's.
+async fn keeps(session: &Session, conn: &Connection) {
+    let db = session.mysql_db().unwrap();
+    let runs = Runs::default();
+    let setup = Setup {
+        keep: Some("tab".into()),
+        ..Default::default()
+    };
+    let options = ScriptOptions {
+        continue_on_error: false,
+        page_size: 100,
+        page: 0,
+    };
+    let run = async |sql: &str| {
+        let statements = [sql.to_string()];
+        let ran = run_with(db, &runs, conn, "keep", None, &statements, options, &setup)
+            .await
+            .unwrap();
+        ran.script.outcomes[0].result.clone().unwrap()
+    };
+    run("SET @x = 1").await;
+    assert_eq!(run("SELECT @x").await.rows[0][0], 1);
+    let cipher = run("SHOW SESSION STATUS LIKE 'Ssl_cipher'").await;
+    assert_ne!(cipher.rows[0][1], "", "not encrypted");
 }
 
 async fn refusal(conn: &Connection) -> String {

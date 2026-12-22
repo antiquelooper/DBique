@@ -82,9 +82,10 @@ impl Sessions {
     fn close(&mut self, id: &str) -> bool {
         *self.epochs.entry(id.to_string()).or_default() += 1;
         let open = self.open.remove(id);
-        // What PostgreSQL and SQLite tabs keep rolls back and closes now, not when the last
-        // clone of the session (a run still going holds one) is gone.
+        // What MySQL, PostgreSQL and SQLite tabs keep rolls back and closes now, not when the
+        // last clone of the session (a run still going holds one) is gone.
         match open.as_ref().map(|open| &open.session) {
+            Some(Session::MySql(db)) => db.close(),
             Some(Session::Postgres(db)) => db.close(),
             Some(Session::Sqlite(db)) => db.close(),
             _ => {}
@@ -517,6 +518,10 @@ pub fn run() {
             commands::postgres_session::postgres_run_script,
             commands::postgres_session::postgres_end_session,
             commands::postgres_session::postgres_finish_session,
+            // MySQL session
+            commands::mysql_session::mysql_run_script,
+            commands::mysql_session::mysql_end_session,
+            commands::mysql_session::mysql_finish_session,
             // SQLite session
             commands::sqlite_session::sqlite_run_script,
             commands::sqlite_session::sqlite_end_session,
