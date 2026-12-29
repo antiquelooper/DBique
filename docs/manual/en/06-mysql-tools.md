@@ -362,10 +362,14 @@ Tables of `mysql`, `sys`, `information_schema` and `performance_schema` (the ser
 
 They appear when the connection is saved as **MariaDB**. If it is saved as MySQL, choose the MariaDB card in the connection's **Edit**.
 
-| Right-click | Menu                 | What it does                                                   |
-| ----------- | -------------------- | -------------------------------------------------------------- |
-| A database  | **Create sequence…** | Only the name is required; empty fields use the server default |
-| A sequence  | **Set next number…** | Can also go back. **Numbers already in use can come up again** |
+| Right-click              | Menu                         | What it does                                                                                 |
+| ------------------------ | ---------------------------- | -------------------------------------------------------------------------------------------- |
+| A database               | **Create sequence…**         | Only the name is required; empty fields use the server default                               |
+| A sequence               | **Set next number…**         | Can also go back. **Numbers already in use can come up again**                               |
+| A system-versioned table | **Row history**              | Current and old rows in a new tab, with the period each was valid (`ROW_START`, `ROW_END`)   |
+| A system-versioned table | **Rows at a point in time…** | The rows as of a time (the server's time zone) in a new tab. A date alone means its midnight |
+
+Results with old rows (`FOR SYSTEM_TIME`) cannot be edited in the grid.
 
 ## Result grid right-click menu
 

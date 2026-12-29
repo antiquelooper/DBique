@@ -171,6 +171,8 @@ function objectMenu(
   const noun =
     node.meta === "view" || node.meta === "sequence" ? node.meta : "table";
   const isTable = noun === "table";
+  // The server refuses to truncate a table that keeps its old rows.
+  const truncates = isTable && node.meta !== "versioned";
   const nounText = t(
     noun === "view"
       ? "menus.nounView"
@@ -286,7 +288,7 @@ function objectMenu(
           t("menus.renameFailed"),
         ),
       },
-      ...(isTable
+      ...(truncates
         ? [
             {
               label: t("menus.truncate"),

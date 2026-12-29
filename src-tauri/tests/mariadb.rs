@@ -541,7 +541,7 @@ async fn mariadb_sequences_and_versioned_tables_are_told_apart() {
         meta,
         [
             ("a_uses", None),
-            ("price", None),
+            ("price", Some("versioned")),
             ("z_seq", Some("sequence"))
         ]
     );
@@ -1051,5 +1051,41 @@ async fn mariadb_sequences_are_made_and_restarted() {
     assert_eq!(next().await, 7);
     mariadb::restart_sequence(pool, a, "s", "3").await.unwrap();
     assert_eq!(next().await, 3);
+    ctx.done().await;
+}
+
+#[tokio::test]
+async fn mariadb_row_history_is_listed() {
+    let Some(ctx) = Ctx::new("versions").await else {
+        return;
+    };
+    let (pool, a) = (ctx.pool(), ctx.a.as_str());
+
+    ctx.many(
+        a,
+        &[
+            "CREATE TABLE plain (id INT PRIMARY KEY, v INT) WITH SYSTEM VERSIONING",
+            "CREATE TABLE named (id INT PRIMARY KEY, v INT, \
+             since TIMESTAMP(6) GENERATED ALWAYS AS ROW START, \
+             till TIMESTAMP(6) GENERATED ALWAYS AS ROW END, \
+             PERIOD FOR SYSTEM_TIME (since, till)) WITH SYSTEM VERSIONING",
+        ],
+    )
+    .await;
+    for table in ["plain", "named"] {
+        ctx.many(
+            a,
+            &[
+                &format!("INSERT INTO {table} (id, v) VALUES (1, 1)"),
+                &format!("UPDATE {table} SET v = 2"),
+            ],
+        )
+        .await;
+        let sql = mariadb::history_sql(pool, a, table).await.unwrap();
+        let r = ctx.sql(a, &sql).await;
+        assert_eq!(r.columns.len(), 4, "{sql}");
+        let versions: Vec<_> = r.rows.iter().map(|row| row[1].clone()).collect();
+        assert_eq!(versions, [1, 2], "{sql}");
+    }
     ctx.done().await;
 }

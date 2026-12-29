@@ -559,6 +559,7 @@ pub fn run() {
             commands::mysql_tools::mysql_generate,
             commands::mysql_tools::mariadb_create_sequence,
             commands::mysql_tools::mariadb_restart_sequence,
+            commands::mysql_tools::mariadb_history_sql,
             commands::mysql_tools::mysql_table_details,
             commands::mysql_tools::mysql_table_def,
             commands::mysql_tools::mysql_alter_preview,

@@ -3,13 +3,17 @@ import type { EngineEditing } from "../../lib/editing";
 import { t } from "../../lib/i18n";
 import { sqlEditTarget } from "./sql";
 
+/** MariaDB: reads old versions of the rows. Their key is the current row's, so an edit would change that one. */
+const READS_HISTORY = /\bfor\s+system_time\b/i;
+
 /**
  * MySQL result editing. A result is editable when its columns come from one table
  * (computed ones just stay read-only) and hold that table's whole primary key (see
  * `sqlEditTarget`).
  */
 export const mysqlEditing: EngineEditing = {
-  prepare: async ({ conn, result }) => {
+  prepare: async ({ conn, query, result }) => {
+    if (READS_HISTORY.test(query)) return { readOnly: t("edit.history") };
     const sources = result.sources ?? [];
     const own = sources.filter((s) => s.db && s.table && s.column);
     const first = own[0];

@@ -3,6 +3,7 @@ import type { Host, PromptField } from "../../lib/host";
 import { type TextKey, t } from "../../lib/i18n";
 import { confirmAction, confirmProduction } from "../../lib/protect";
 import type { Connection } from "../../lib/types";
+import { mysqlIdent } from "../../lib/util";
 import { type EngineMenus, joinGroups } from ".";
 import { attempt } from "./attempt";
 import { mysqlMenus, SYSTEM_SCHEMAS } from "./mysql";
@@ -30,19 +31,39 @@ export const mariadbMenus: EngineMenus = {
   object: (conn, node, host) => {
     const [db, name] = node.path;
     return joinGroups(
-      node.meta === "sequence"
+      node.meta === "versioned"
         ? [
             {
-              label: t("menus.restartSequence"),
-              disabled: conn.readOnly,
+              label: t("menus.rowHistory"),
               onSelect: attempt(
                 host,
-                () => restartSequence(conn, db, name, host),
-                t("menus.restartSequenceFailed"),
+                async () =>
+                  host.runQuery(
+                    conn.id,
+                    await api.mariadbHistorySql(conn.id, db, name),
+                    { db, title: t("menus.rowHistoryTab", { name }) },
+                  ),
+                t("menus.rowHistoryFailed"),
               ),
             },
+            {
+              label: t("menus.asOf"),
+              onSelect: () => void openAsOf(conn, db, name, host),
+            },
           ]
-        : [],
+        : node.meta === "sequence"
+          ? [
+              {
+                label: t("menus.restartSequence"),
+                disabled: conn.readOnly,
+                onSelect: attempt(
+                  host,
+                  () => restartSequence(conn, db, name, host),
+                  t("menus.restartSequenceFailed"),
+                ),
+              },
+            ]
+          : [],
       mysqlMenus.object?.(conn, node, host) ?? [],
     );
   },
@@ -118,4 +139,37 @@ async function restartSequence(
   if (!ok) return;
   await api.mariadbRestartSequence(conn.id, db, name, next);
   host.notify(t("menus.restartedSequence", { name: `${db}.${name}`, next }));
+}
+
+const TIME = /^\d{4}-\d\d-\d\d( \d\d:\d\d(:\d\d(\.\d{1,6})?)?)?$/;
+
+/** The table as it was at a time the user gives. */
+async function openAsOf(
+  conn: Connection,
+  db: string,
+  table: string,
+  host: Host,
+) {
+  const values = await host.prompt({
+    title: t("menus.asOfTitle", { name: `${db}.${table}` }),
+    fields: [
+      {
+        name: "time",
+        label: t("menus.asOfTime"),
+        placeholder: "2026-01-31 09:00:00",
+        required: true,
+      },
+    ],
+    submitLabel: t("menus.asOfOpen"),
+    validate: (v) => (TIME.test(v.time.trim()) ? null : t("menus.asOfInvalid")),
+  });
+  if (!values) return;
+  const given = values.time.trim();
+  // The server takes no TIMESTAMP literal without a time.
+  const time = given.includes(" ") ? given : `${given} 00:00:00`;
+  host.runQuery(
+    conn.id,
+    `SELECT * FROM ${mysqlIdent(db)}.${mysqlIdent(table)}\nFOR SYSTEM_TIME AS OF TIMESTAMP '${time}';`,
+    { db, title: `${table} @ ${time}` },
+  );
 }
