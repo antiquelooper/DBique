@@ -157,6 +157,15 @@ fn mysql_reads(words: &[String]) -> bool {
             .windows(2)
             .any(|w| w[0] == "into" && (w[1] == "outfile" || w[1] == "dumpfile"))
     };
+    // MariaDB's sequence functions take or set the next number.
+    if has("nextval")
+        || has("setval")
+        || words
+            .windows(3)
+            .any(|w| w[0] == "next" && w[1] == "value" && w[2] == "for")
+    {
+        return false;
+    }
     match first {
         "select" | "table" | "values" => !into_file(),
         // A CTE can only lead SELECT, UPDATE or DELETE; INSERT/REPLACE take it after their
@@ -1039,10 +1048,15 @@ mod tests {
             "SELECT 1 --\u{1} DELETE FROM t",
             "SELECT 1 --\u{7f} DELETE FROM t",
             "SELECT 1 --",
+            "SELECT next, value FROM t",
         ] {
             assert!(!sql(read), "{read}");
         }
         for write in [
+            "SELECT NEXTVAL(s)",
+            "SELECT NEXT VALUE FOR s",
+            "SELECT SETVAL(s, 5)",
+            "WITH c AS (SELECT nextval(d.s)) SELECT * FROM c",
             "INSERT INTO t VALUES (1)",
             "update t set a = 1",
             "DELETE FROM t",
