@@ -1,4 +1,5 @@
 pub mod cli;
+pub mod docs;
 pub mod mem;
 mod tls;
 pub mod tools;

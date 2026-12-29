@@ -5657,22 +5657,37 @@ button.editor-chip:hover:not(:disabled) {
   font-family: var(--font-ui);
 }
 
+/* Over the end of the transcript, not above it: its height changes with every key typed, and the
+   transcript must not move with it. */
 .cli-menu {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: calc(100% + 1px);
+  left: 0;
   display: flex;
-  flex: none;
   flex-wrap: wrap;
-  gap: 2px 12px;
-  margin: 0;
-  padding: 4px 12px;
+  gap: 2px 4px;
+  padding: 4px 8px;
   border-top: 1px solid var(--border);
   background: var(--bg-alt);
-  color: var(--muted);
-  font-family: var(--font-mono);
-  list-style: none;
 }
 
-.cli-menu .current {
+.cli-choice {
+  padding: 0 4px;
+  border: 0;
   border-radius: 3px;
+  background: none;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: inherit;
+}
+
+.cli-choice:hover {
+  background: var(--hover);
+}
+
+.cli-choice[aria-selected="true"] {
   background: var(--sel);
   color: var(--text-strong);
 }
@@ -5699,6 +5714,7 @@ button.editor-chip:hover:not(:disabled) {
 }
 
 .cli-input {
+  position: relative;
   display: flex;
   flex: none;
   align-items: flex-start;

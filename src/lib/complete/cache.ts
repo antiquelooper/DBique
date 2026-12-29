@@ -1,5 +1,5 @@
 import { api } from "../api";
-import type { MongoSchema, SchemaNames } from "../types";
+import type { CommandDoc, MongoSchema, SchemaNames } from "../types";
 
 // Schema names for completion, fetched on first use and kept per connection and
 // database. Cleared when the tree refreshes or a statement changed the schema, and after a while,
@@ -12,11 +12,15 @@ const SAMPLE = 100;
 type Entry = { at: number; value: Promise<unknown>; refreshing?: boolean };
 const store = new Map<string, Entry>();
 
-function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
+function cached<T>(
+  key: string,
+  load: () => Promise<T>,
+  ttl = TTL_MS,
+): Promise<T> {
   const hit = store.get(key);
   if (hit) {
     // Expired: serve the old names now and reload behind them, one reload at a time.
-    if (Date.now() - hit.at >= TTL_MS && !hit.refreshing) {
+    if (Date.now() - hit.at >= ttl && !hit.refreshing) {
       hit.refreshing = true;
       load().then(
         (fresh) => {
@@ -66,6 +70,14 @@ export const collectionsOf = (connId: string, db: string) =>
 export const fieldsOf = (connId: string, db: string, collection: string) =>
   cached<MongoSchema>(keyOf(connId, db, `fields\0${collection}`), () =>
     api.mongoSchemaAnalysis(connId, db, collection, SAMPLE),
+  );
+
+/** Redis: the server's commands. They do not expire: only another server has others. */
+export const commandDocsOf = (connId: string) =>
+  cached<CommandDoc[]>(
+    keyOf(connId, "", "commands"),
+    () => api.redisCommandDocs(connId),
+    Number.POSITIVE_INFINITY,
   );
 
 /** Forgets what is cached for a connection, for one database of it, or (no arguments) for everything. */

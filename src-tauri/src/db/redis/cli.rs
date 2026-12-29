@@ -124,8 +124,10 @@ pub fn refuse(tokens: &[Vec<u8>]) -> Result<()> {
                 .into(),
         )),
         "MULTI" | "EXEC" | "DISCARD" | "WATCH" | "UNWATCH" | "HELLO" | "RESET" | "QUIT"
-        | "BLPOP" | "BRPOP" | "BLMOVE" | "BRPOPLPUSH" | "BLMPOP" | "BZPOPMIN" | "BZPOPMAX"
-        | "BZMPOP" | "WAIT" | "WAITAOF" | "SYNC" | "PSYNC" => Err(shared(&name)),
+        | "BLPOP" | "BRPOP" | "BLMOVE" | "BLMOVEM" | "BRPOPLPUSH" | "BLMPOP" | "BZPOPMIN"
+        | "BZPOPMAX" | "BZMPOP" | "BZMOVE" | "WAIT" | "WAITAOF" | "SYNC" | "PSYNC" => {
+            Err(shared(&name))
+        }
         "CLIENT" if has("REPLY") => Err(shared(&name)),
         "XREAD" | "XREADGROUP" if has("BLOCK") => Err(shared(&name)),
         _ => Ok(()),
@@ -1030,6 +1032,8 @@ mod tests {
             "HELLO 2",
             "BLPOP q 0",
             "BZPOPMIN z 0",
+            "BLMOVEM a b LEFT RIGHT 0",
+            "BZMOVE a b MIN 0",
             "CLIENT REPLY OFF",
             "XREAD BLOCK 0 STREAMS s $",
             "XREADGROUP GROUP g c COUNT 1 block 10 STREAMS s >",

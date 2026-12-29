@@ -217,16 +217,16 @@ SCAN 0 MATCH user:* COUNT 100
 SET greeting "hello world"
 ```
 
-| Action                         | How                                                                                                                                                       |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Run                            | `Enter` (an `Enter` that only confirms an IME character, e.g. Korean, does not run)                                                                       |
-| New line                       | `Shift+Enter`                                                                                                                                             |
-| Previous/next command          | `↑` / `↓` (on the first/last line of the input). Going all the way down returns to what you were typing                                                   |
-| Search history                 | `Ctrl+R` → type a search term (case-insensitive). `Ctrl+R` again for older commands, `Enter` to bring it to the input line (does not run), `Esc` to close |
-| Complete command and key names | `Tab`                                                                                                                                                     |
-| Clear the screen               | `Ctrl+L`, type `clear`, or the **Clear** icon in the card header (does not go to the server)                                                              |
-| Clear history                  | **Clear history** in the tool row                                                                                                                         |
-| Run several commands at once   | Paste several lines, or write several with `Shift+Enter`, then press `Enter`                                                                              |
+| Action                       | How                                                                                                                                                       |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Run                          | `Enter` (an `Enter` that only confirms an IME character, e.g. Korean, does not run)                                                                       |
+| New line                     | `Shift+Enter`                                                                                                                                             |
+| Previous/next command        | `↑` / `↓` (on the first/last line of the input). Going all the way down returns to what you were typing                                                   |
+| Search history               | `Ctrl+R` → type a search term (case-insensitive). `Ctrl+R` again for older commands, `Enter` to bring it to the input line (does not run), `Esc` to close |
+| Complete commands and keys   | `Tab`. The candidates shown as you type can also be clicked; `Esc` closes them                                                                            |
+| Clear the screen             | `Ctrl+L`, type `clear`, or the **Clear** icon in the card header (does not go to the server)                                                              |
+| Clear history                | **Clear history** in the tool row                                                                                                                         |
+| Run several commands at once | Paste several lines, or write several with `Shift+Enter`, then press `Enter`                                                                              |
 
 ### Input rules
 
@@ -277,8 +277,10 @@ Commands that read a whole collection are turned into equivalent paged commands 
 ### History and completion
 
 - History keeps the last **500** commands per connection on this computer (the app's localStorage); repeating a command keeps it once. **Values inside commands (passwords, tokens, etc.) are stored exactly as typed.** Clear them with **Clear history** (a confirmation appears). The screen (response log) disappears when you close the tab; only the input line's text comes back when tabs are restored.
-- `Tab` on the first word completes the **command name**. With several candidates it fills in the common part and lists them above the input line; more `Tab`s cycle through them. The command list contains only core commands, so commands of newer servers or modules may be missing (you can still type them).
-- `Tab` on the **first argument** of a command that takes a key (`GET`, `HGETALL`, `DEL`, etc.) completes the **key name** (the first 20 names of `SCAN MATCH prefix*`, in order). Keys containing spaces are quoted.
+- Candidates appear above the input line as you type (20 at most): **commands** for the first word, **subcommands** for the second word of a command like `CONFIG`, and after that the **options** (`NX`, `EX`, etc.) that start with what you typed. `Esc` closes them until you change the text. While they are shown, `Enter` still **runs what you typed** and `↑`/`↓` are still the history.
+- `Tab` completes the word. With several candidates it fills in the common part, and more `Tab`s cycle through them.
+- `Tab` on the **first argument** of a command that takes a key (`GET`, `HGETALL`, `OBJECT ENCODING`, etc.) completes the **key name** (the first 20 names of `SCAN MATCH prefix*`, in order). Keys containing spaces are quoted. Key names are looked up only when you press `Tab`.
+- The commands are read from the server (`COMMAND DOCS`), so those of modules are included. On servers before Redis 7.0, or for a user who may not run it, only core commands and key names are completed.
 
 ### Commands that cannot be used, and safeguards
 

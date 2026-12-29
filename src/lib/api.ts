@@ -13,6 +13,7 @@ import type {
   Charset,
   ClientsPage,
   CliOutput,
+  CommandDoc,
   CommandInfo,
   Condition,
   Connection,
@@ -1487,6 +1488,9 @@ export const api = {
     db: string | null,
     cursor: string | null = null,
   ) => invoke<CliOutput>("redis_cli", { id, line, db, cursor }),
+  /** The commands the CLI's completion offers; empty when the server does not tell (before 7.0, ACL). */
+  redisCommandDocs: (id: string) =>
+    invoke<CommandDoc[]>("redis_command_docs", { id }),
 
   // Redis tools. Every `db` is the database number as a string.
 
