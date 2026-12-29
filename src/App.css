@@ -459,6 +459,36 @@ samp {
   min-height: 0;
 }
 
+/* Unseen while it only waits for an IME; over its cell once text arrives. */
+.ime-entry {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ime-entry.open {
+  width: auto;
+  max-width: 400px;
+  height: auto;
+  max-height: 200px;
+  padding: 3px 8px;
+  box-shadow: 0 0 0 1px var(--text-strong);
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+  opacity: 1;
+  pointer-events: auto;
+  field-sizing: content;
+}
+
 .placeholder {
   margin: auto;
   color: var(--faint);
