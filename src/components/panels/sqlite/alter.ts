@@ -23,6 +23,7 @@ export function toEditable(def: SqliteTableDef): MysqlTableDef {
       comment: "",
       collation: null,
       srid: null,
+      check: null,
     })),
     primaryKey: def.primaryKey,
     indexes: def.indexes.map((i) => ({

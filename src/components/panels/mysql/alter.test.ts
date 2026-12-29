@@ -24,6 +24,7 @@ const col = (name: string, columnType = "int"): MysqlColumnDef => ({
   comment: "",
   collation: null,
   srid: null,
+  check: null,
 });
 
 const loaded: MysqlTableDef = {

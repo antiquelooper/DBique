@@ -327,6 +327,7 @@ export function addColumn(
       comment: "",
       collation: null,
       srid: null,
+      check: null,
     },
   };
   const at =
