@@ -1,6 +1,6 @@
 # MySQL tools
 
-Right-click a MySQL connection, database, table, or result grid to use these tools. They appear only on MySQL connections.
+Right-click a MySQL connection, database, table, or result grid to use these tools. They appear only on MySQL connections. MariaDB connects with the same engine (**MySQL / MariaDB**) and has the same features (tested on 11.4 and 12.3).
 
 > **Safety note**
 >
@@ -118,6 +118,7 @@ On failure, the partially written file is deleted.
 Triggers, routines, and events are written with the `sql_mode` at creation (and `time_zone` for events); `DEFINER` is omitted.
 
 - With **Selected tables**, only the chosen tables and their triggers are included. **Views are not included**, and routines and events are included for the whole database regardless of the selection (if turned on).
+- MariaDB sequences are written before the tables, with their next number. With **Selected tables** they are left out, like views. A system-versioned table is written with its **current rows only**, without the history.
 - A file made with the default options has no `CREATE DATABASE`, because you choose the target when restoring.
 - Data is consistent as of one point in time (InnoDB) and tables are not locked. Even a large database does not use much memory.
 - The account must be able to read the tables. Without permission to read routine, event, or trigger definitions (`SHOW_ROUTINE`, `EVENT`, `TRIGGER`, …), it fails on those objects; turn those options off if you do not need them.
@@ -218,6 +219,7 @@ If a table has a column only in A and a column only in B, one may be the same co
 - A spatial column's `SRID` is synced too. If B is MySQL 5.7, SRIDs are left out with a note.
 - An index column's `DESC` is synced too. MySQL 5.7 and MariaDB before 10.8 cannot store it, so on such a B the index is made ascending with a note.
 - Between servers of different versions (say A on MySQL 8.x, B on 5.7), existing tables and columns that use a collation B lacks (`utf8mb4_0900_ai_ci`, …) keep B's collation, reported as `Table …: B has no collation …`. A new table or view using such a collation would be refused by the server, so its item **starts out off** with the reason. If you need it, fix it with **Open in query tab** and run it there.
+- MariaDB sequences and system-versioned tables are not synced, reported as `Table … was left out`. If a new table uses a sequence, create the sequence in B first.
 - In a view's body, A's database name becomes B's only where a backticked name is followed by `.`; strings and comments stay as they are.
 
 Good to know:
@@ -245,7 +247,7 @@ Information about one table (or view), in a tab.
 
 #### Editing the table structure
 
-**Edit** turns Summary, Columns, and Indexes into input fields. Changes accumulate and are confirmed and applied as **a single `ALTER TABLE` statement**. Tables of system schemas such as `mysql` and `sys` cannot be edited.
+**Edit** turns Summary, Columns, and Indexes into input fields. Changes accumulate and are confirmed and applied as **a single `ALTER TABLE` statement**. Tables of system schemas such as `mysql` and `sys`, and MariaDB's system-versioned tables, cannot be edited.
 
 > **Warning**: `ALTER TABLE` **cannot be undone**, takes long on a large table, and may lock the table meanwhile. Back up with **Dump…** first.
 

@@ -21,6 +21,7 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 use self::routines::Kind;
 use super::exec::Job;
 use super::tools::fresh_stats;
+use super::tools::sync::unqualify;
 use super::{
     ColumnKind, column_kind, exec_rows, get_conn, kill_query, query_row, quote_ident, use_db,
 };
@@ -83,7 +84,8 @@ impl InsertMode {
 #[serde(rename_all = "camelCase")]
 pub struct DumpOptions {
     pub content: DumpContent,
-    /// Only these base tables (and the triggers on them); `None` is every table and the views.
+    /// Only these base tables (and the triggers on them); `None` is every table, the views and
+    /// the sequences.
     pub tables: Option<Vec<String>>,
     /// `DROP … IF EXISTS` before each object; rows alone have nothing to drop.
     pub drop_objects: bool,
@@ -137,6 +139,8 @@ pub struct DumpReport {
     pub path: String,
     pub tables: u64,
     pub views: u64,
+    /// MariaDB only.
+    pub sequences: u64,
     pub triggers: u64,
     /// Procedures and functions.
     pub routines: u64,
@@ -260,8 +264,16 @@ impl Picks {
     }
 }
 
-/// Base tables and views of `db`, each in name order.
-async fn list_names(c: &mut Conn, db: &str) -> Result<(Vec<String>, Vec<String>)> {
+/// What `information_schema.TABLES` lists of a database, each kind in name order.
+#[derive(Default)]
+struct Names {
+    /// MariaDB only.
+    sequences: Vec<String>,
+    tables: Vec<String>,
+    views: Vec<String>,
+}
+
+async fn list_names(c: &mut Conn, db: &str) -> Result<Names> {
     let rows: Vec<(String, String)> = exec_rows(
         c,
         "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES \
@@ -269,12 +281,18 @@ async fn list_names(c: &mut Conn, db: &str) -> Result<(Vec<String>, Vec<String>)
         (db,),
     )
     .await?;
-    let (views, tables): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(_, kind)| kind == "VIEW");
-    let names = |rows: Vec<(String, String)>| rows.into_iter().map(|(name, _)| name).collect();
-    Ok((names(tables), names(views)))
+    let mut names = Names::default();
+    for (name, kind) in rows {
+        match kind.as_str() {
+            "VIEW" => names.views.push(name),
+            "SEQUENCE" => names.sequences.push(name),
+            _ => names.tables.push(name),
+        }
+    }
+    Ok(names)
 }
 
-/// The statement text of `SHOW CREATE TABLE` or `SHOW CREATE VIEW`.
+/// The statement text of `SHOW CREATE TABLE`, `SHOW CREATE VIEW` or `SHOW CREATE SEQUENCE`.
 pub(super) async fn show_create(c: &mut Conn, kind: &str, db: &str, name: &str) -> Result<String> {
     let row = query_row::<Row>(
         c,
@@ -368,7 +386,7 @@ pub async fn dump_plan(pool: &Pool, db: &str) -> Result<DumpPlan> {
     let views = rows.iter().filter(|row| row.1 == "VIEW").count() as u64;
     let tables = rows
         .into_iter()
-        .filter(|row| row.1 != "VIEW")
+        .filter(|row| !matches!(row.1.as_str(), "VIEW" | "SEQUENCE"))
         .map(|(name, _, rows, data, index)| DumpTable {
             name,
             rows: rows.unwrap_or(0),
@@ -439,8 +457,7 @@ async fn dump_to(
         c.query_drop(setup).await.map_err(AppError::query)?;
     }
     // Before the file exists, so a table that is gone does not truncate the user's file either.
-    let (tables, views) = list_names(c, db).await?;
-    let plan = select_objects(tables, views, options)?;
+    let plan = select_objects(list_names(c, db).await?, options)?;
     job.check()?;
     let tmp = part_path(path);
     let file = File::create(&tmp)
@@ -452,24 +469,18 @@ async fn dump_to(
     settle_part(&tmp, path, outcome).await
 }
 
-/// What a dump writes, resolved against what the database holds.
-struct Plan {
-    tables: Vec<String>,
-    views: Vec<String>,
-}
-
-/// The tables and views `options` asks for. Views come only with structure and every table.
-fn select_objects(tables: Vec<String>, views: Vec<String>, options: &DumpOptions) -> Result<Plan> {
+/// What a dump writes, resolved against what the database holds. Views come only with structure
+/// and every table, sequences only with every table.
+fn select_objects(mut names: Names, options: &DumpOptions) -> Result<Names> {
     let Some(wanted) = &options.tables else {
-        let views = if options.structure() {
-            views
-        } else {
-            Vec::new()
-        };
-        return Ok(Plan { tables, views });
+        if !options.structure() {
+            names.views.clear();
+        }
+        return Ok(names);
     };
     let wanted: HashSet<&str> = wanted.iter().map(String::as_str).collect();
-    let tables: Vec<String> = tables
+    let tables: Vec<String> = names
+        .tables
         .into_iter()
         .filter(|table| wanted.contains(table.as_str()))
         .collect();
@@ -482,9 +493,9 @@ fn select_objects(tables: Vec<String>, views: Vec<String>, options: &DumpOptions
             "Table {missing} does not exist; choose the tables again"
         )));
     }
-    Ok(Plan {
+    Ok(Names {
         tables,
-        views: Vec::new(),
+        ..Names::default()
     })
 }
 
@@ -515,13 +526,14 @@ async fn write_dump(
     c: &mut Conn,
     db: &str,
     options: &DumpOptions,
-    plan: &Plan,
+    plan: &Names,
     mut w: BufWriter<File>,
     job: &Job,
 ) -> Result<DumpReport> {
     let mut report = DumpReport {
         tables: plan.tables.len() as u64,
         views: plan.views.len() as u64,
+        sequences: plan.sequences.len() as u64,
         ..DumpReport::default()
     };
     put(
@@ -534,6 +546,10 @@ async fn write_dump(
     .await?;
     if options.create_database {
         put(&mut w, database_header(c, db).await?).await?;
+    }
+    // Before the tables: a column default may take its value from one.
+    for sequence in &plan.sequences {
+        dump_sequence(c, db, sequence, options, &mut w).await?;
     }
     for table in &plan.tables {
         // `KILL QUERY` stops the table being read; this stops a cancel that came between two.
@@ -639,6 +655,35 @@ fn table_ddl(table: &str, create: &str, options: &DumpOptions) -> String {
     }
 }
 
+/// A sequence with the structure, and where it stands with the data, as `mariadb-dump` writes it.
+async fn dump_sequence(
+    c: &mut Conn,
+    db: &str,
+    sequence: &str,
+    options: &DumpOptions,
+    w: &mut BufWriter<File>,
+) -> Result<()> {
+    let name = quote_ident(sequence);
+    let mut text = String::new();
+    if options.structure() {
+        if options.drop_objects {
+            text = format!("DROP SEQUENCE IF EXISTS {name};\n");
+        }
+        text += &show_create(c, "SEQUENCE", db, sequence).await?;
+        text += ";\n";
+    }
+    if options.data() {
+        let from = format!(
+            "SELECT next_not_cached_value FROM {}.{name}",
+            quote_ident(db)
+        );
+        if let Some(next) = query_row::<String>(c, from).await? {
+            text += &format!("DO SETVAL({name}, {next}, 0);\n");
+        }
+    }
+    put(w, text + "\n").await
+}
+
 /// Drop, create and rows of one table, as the options say, streamed; returns the row count.
 async fn dump_table(
     c: &mut Conn,
@@ -648,7 +693,7 @@ async fn dump_table(
     w: &mut BufWriter<File>,
 ) -> Result<u64> {
     if options.structure() {
-        let create = show_create(c, "TABLE", db, table).await?;
+        let create = unqualify(&show_create(c, "TABLE", db, table).await?, db);
         put(w, table_ddl(table, &create, options)).await?;
     }
     if options.data() {
@@ -907,15 +952,23 @@ pub struct SchemaDdl {
     pub total: usize,
 }
 
-/// `CREATE` statements of all tables, then all views (or just `table`, a table or a view), each in
-/// name order and terminated by `;`, for comparing two databases: no AUTO_INCREMENT counter, no
-/// view DEFINER. Capped at `SCHEMA_OBJECT_LIMIT` objects; `shown` and `total` say when it is.
+/// `CREATE` statements of all sequences, all tables, then all views (or just `table`, one of
+/// them), each in name order and terminated by `;`, for comparing two databases: no
+/// AUTO_INCREMENT counter, no view DEFINER. Capped at `SCHEMA_OBJECT_LIMIT` objects; `shown` and
+/// `total` say when it is.
 pub async fn schema_ddl(pool: &Pool, db: &str, table: Option<&str>) -> Result<SchemaDdl> {
     let mut c = get_conn(pool).await?;
     use_db(&mut c, Some(db)).await?;
-    let (mut tables, mut views) = list_names(&mut c, db).await?;
+    let names = list_names(&mut c, db).await?;
+    let mut views = names.views;
+    let mut tables: Vec<(&str, String)> = names
+        .sequences
+        .into_iter()
+        .map(|name| ("SEQUENCE", name))
+        .chain(names.tables.into_iter().map(|name| ("TABLE", name)))
+        .collect();
     if let Some(only) = table {
-        tables.retain(|t| t == only);
+        tables.retain(|(_, t)| t == only);
         views.retain(|v| v == only);
         if tables.is_empty() && views.is_empty() {
             return Err(AppError::NotFound(format!("{db}.{only} not found")));
@@ -924,9 +977,9 @@ pub async fn schema_ddl(pool: &Pool, db: &str, table: Option<&str>) -> Result<Sc
     let total = tables.len() + views.len();
     let (table_count, view_count) = within_limit(tables.len(), views.len(), SCHEMA_OBJECT_LIMIT);
     let mut statements = Vec::new();
-    for table in tables.iter().take(table_count) {
-        let ddl = show_create(&mut c, "TABLE", db, table).await?;
-        statements.push(strip_auto_increment(&ddl));
+    for (kind, name) in tables.iter().take(table_count) {
+        let ddl = show_create(&mut c, kind, db, name).await?;
+        statements.push(strip_auto_increment(&unqualify(&ddl, db)));
     }
     for view in views.iter().take(view_count) {
         let ddl = show_create(&mut c, "VIEW", db, view).await?;
@@ -1162,12 +1215,15 @@ mod tests {
     }
 
     #[test]
-    fn picks_the_selected_tables_and_drops_the_views() {
+    fn picks_the_selected_tables_and_drops_the_views_and_sequences() {
         let names = |list: &[&str]| -> Vec<String> { list.iter().map(|s| s.to_string()).collect() };
         let pick = |tables: Option<&[&str]>, content| {
             select_objects(
-                names(&["a", "b", "c"]),
-                names(&["v"]),
+                Names {
+                    sequences: names(&["s"]),
+                    tables: names(&["a", "b", "c"]),
+                    views: names(&["v"]),
+                },
                 &DumpOptions {
                     content,
                     tables: tables.map(names),
@@ -1182,9 +1238,11 @@ mod tests {
         );
         let data = pick(None, DumpContent::Data).unwrap();
         assert!(data.views.is_empty(), "views have no rows to dump");
+        assert_eq!(data.sequences, names(&["s"]), "a sequence has a position");
         // Table order stays by name, not by the order they were ticked; no views.
         let some = pick(Some(&["c", "a", "a"]), DumpContent::Both).unwrap();
-        assert_eq!((some.tables, some.views), (names(&["a", "c"]), Vec::new()));
+        assert_eq!(some.tables, names(&["a", "c"]));
+        assert!(some.views.is_empty() && some.sequences.is_empty());
         let err = pick(Some(&["a", "gone"]), DumpContent::Both).err().unwrap();
         assert!(
             matches!(&err, AppError::NotFound(m) if m.contains("gone")),

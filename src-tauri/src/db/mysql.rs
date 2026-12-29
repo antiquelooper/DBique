@@ -376,8 +376,8 @@ pub async fn list_objects(pool: &Pool, path: &[String]) -> Result<Vec<ObjectNode
             name,
             kind: ObjectKind::Table,
             leaf: true,
-            // Lets the tree menus tell views from tables.
-            meta: (kind == "VIEW").then(|| "view".to_string()),
+            // Lets the tree menus tell views and MariaDB's sequences from tables.
+            meta: matches!(kind.as_str(), "VIEW" | "SEQUENCE").then(|| kind.to_lowercase()),
         })
         .collect(),
     })

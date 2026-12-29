@@ -191,7 +191,7 @@ pub async fn kill(pool: &Pool, id: u64, connection: bool) -> Result<()> {
 pub struct UserAccount {
     pub user: String,
     pub host: String,
-    /// `None` on servers without the column (MariaDB).
+    /// `None` when the server does not tell.
     pub locked: Option<bool>,
     pub expired: Option<bool>,
     pub plugin: Option<String>,
@@ -206,11 +206,20 @@ pub struct Users {
 pub async fn users(pool: &Pool) -> Result<Users> {
     let mut c = get_conn(pool).await?;
     let limit = USER_LIMIT + 1;
+    // MariaDB (10.4+) keeps the lock in the JSON of `global_priv` only.
+    let (locked, from) = if is_mariadb(&mut c).await? {
+        (
+            "JSON_VALUE(p.Priv, '$.account_locked') IN ('1', 'true')",
+            "mysql.user u LEFT JOIN mysql.global_priv p ON p.User = u.User AND p.Host = u.Host",
+        )
+    } else {
+        ("u.account_locked = 'Y'", "mysql.user u")
+    };
     let full = query_rows::<(String, String, Option<i64>, Option<i64>, Option<String>)>(
         &mut c,
         format!(
-            "SELECT User, Host, account_locked = 'Y', password_expired = 'Y', plugin \
-             FROM mysql.user ORDER BY User, Host LIMIT {limit}"
+            "SELECT u.User, u.Host, {locked}, u.password_expired = 'Y', u.plugin \
+             FROM {from} ORDER BY u.User, u.Host LIMIT {limit}"
         ),
     )
     .await;
@@ -225,7 +234,7 @@ pub async fn users(pool: &Pool) -> Result<Users> {
                 plugin,
             })
             .collect(),
-        // Servers without those columns (MariaDB) fail the query; whatever else went wrong
+        // Older servers without those columns fail the query; whatever else went wrong
         // (no privilege on mysql.user) fails the plain list too and is reported from there.
         Err(_) => query_rows::<(String, String)>(
             &mut c,
@@ -434,7 +443,8 @@ pub async fn database_info(pool: &Pool, db: &str) -> Result<DatabaseInfo> {
     let (tables, views, rows, data_bytes, index_bytes) =
         exec_row::<(u64, u64, u64, u64, u64), _, _>(
             &mut c,
-            "SELECT CAST(COALESCE(SUM(TABLE_TYPE = 'BASE TABLE'), 0) AS UNSIGNED), \
+            "SELECT CAST(COALESCE(SUM(TABLE_TYPE IN ('BASE TABLE', 'SYSTEM VERSIONED')), 0) \
+         AS UNSIGNED), \
          CAST(COALESCE(SUM(TABLE_TYPE = 'VIEW'), 0) AS UNSIGNED), \
          CAST(COALESCE(SUM(TABLE_ROWS), 0) AS UNSIGNED), \
          CAST(COALESCE(SUM(DATA_LENGTH), 0) AS UNSIGNED), \
@@ -457,7 +467,8 @@ pub async fn database_info(pool: &Pool, db: &str) -> Result<DatabaseInfo> {
         &mut c,
         "SELECT TABLE_NAME, ENGINE, TABLE_ROWS, DATA_LENGTH, INDEX_LENGTH, TABLE_COLLATION, \
          CAST(UPDATE_TIME AS CHAR), TABLE_COMMENT FROM information_schema.TABLES \
-         WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME",
+         WHERE TABLE_SCHEMA = ? AND TABLE_TYPE IN ('BASE TABLE', 'SYSTEM VERSIONED') \
+         ORDER BY TABLE_NAME",
         db,
     )
     .await?;
@@ -579,7 +590,16 @@ pub async fn drop_database(pool: &Pool, db: &str) -> Result<()> {
 
 // --- Tables ---
 
-/// `TABLE` or `VIEW`, as `SHOW CREATE` and `DROP` spell it.
+/// A `TABLE_TYPE` as `SHOW CREATE` and `DROP` spell it. MariaDB adds `SEQUENCE` and
+/// `SYSTEM VERSIONED`, a table that keeps its old rows.
+fn object_word(table_type: &str) -> &'static str {
+    match table_type {
+        "VIEW" => "VIEW",
+        "SEQUENCE" => "SEQUENCE",
+        _ => "TABLE",
+    }
+}
+
 async fn table_kind(c: &mut Conn, db: &str, table: &str) -> Result<&'static str> {
     let kind = exec_row::<String, _, _>(
         c,
@@ -589,7 +609,7 @@ async fn table_kind(c: &mut Conn, db: &str, table: &str) -> Result<&'static str>
     )
     .await?
     .ok_or_else(|| AppError::NotFound(format!("Table {db}.{table} not found")))?;
-    Ok(if kind == "VIEW" { "VIEW" } else { "TABLE" })
+    Ok(object_word(&kind))
 }
 
 async fn primary_key(c: &mut Conn, db: &str, table: &str) -> Result<Vec<String>> {
@@ -843,7 +863,7 @@ pub struct IndexDetail {
 pub struct TableDetails {
     pub schema: String,
     pub name: String,
-    /// `BASE TABLE` or `VIEW`.
+    /// `BASE TABLE`, `VIEW`, or MariaDB's `SEQUENCE` and `SYSTEM VERSIONED`.
     pub kind: String,
     pub engine: Option<String>,
     pub collation: Option<String>,
@@ -972,13 +992,7 @@ pub async fn table_details(pool: &Pool, db: &str, table: &str) -> Result<TableDe
 
     let foreign_keys = foreign_keys(&mut c, db, table).await?;
     let referenced_by = referrers(&mut c, db, table).await?;
-    let ddl = show_create(
-        &mut c,
-        if kind == "VIEW" { "VIEW" } else { "TABLE" },
-        db,
-        table,
-    )
-    .await?;
+    let ddl = show_create(&mut c, object_word(&kind), db, table).await?;
     Ok(TableDetails {
         schema: db.to_string(),
         name: table.to_string(),
@@ -1028,7 +1042,7 @@ pub async fn truncate_table(pool: &Pool, db: &str, table: &str) -> Result<()> {
         .map_err(AppError::query)
 }
 
-/// `DROP TABLE` or `DROP VIEW`, whichever the object is.
+/// `DROP TABLE`, `DROP VIEW` or `DROP SEQUENCE`, whichever the object is.
 pub async fn drop_table(pool: &Pool, db: &str, table: &str) -> Result<()> {
     alter::refuse_system(db)?;
     let mut c = get_conn(pool).await?;

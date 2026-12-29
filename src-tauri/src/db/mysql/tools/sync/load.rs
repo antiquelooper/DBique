@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use mysql_async::Pool;
 
-use super::{ForeignKeyDef, SchemaDefs, Skipped, TableSchema, ViewSchema};
+use super::{ForeignKeyDef, SchemaDefs, Skipped, TableSchema, ViewSchema, unqualify};
 use crate::db::mysql::dump::{
     SCHEMA_OBJECT_LIMIT, order_views, show_create, strip_auto_increment, strip_definer,
     view_dependencies,
@@ -103,7 +103,8 @@ pub async fn schema_defs(
         match def {
             Ok(def) => {
                 let create_sql = if with_create {
-                    strip_auto_increment(&show_create(&mut c, "TABLE", db, &name).await?)
+                    let ddl = show_create(&mut c, "TABLE", db, &name).await?;
+                    strip_auto_increment(&unqualify(&ddl, db))
                 } else {
                     String::new()
                 };

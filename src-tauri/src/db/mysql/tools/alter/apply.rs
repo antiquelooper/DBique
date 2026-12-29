@@ -10,7 +10,8 @@ use super::{TableDef, create_statement, diff, invalid, refuse_system, script};
 use crate::db::mysql::tools::sql::table_ref;
 use crate::db::mysql::tools::{SCAN_LIMIT_MS, fresh_stats};
 use crate::db::mysql::{
-    exec_row, get_conn, is_legacy_mariadb, keeps_desc_indexes, query_row, quote_ident, timed_select,
+    exec_row, get_conn, is_legacy_mariadb, keeps_desc_indexes, query_row, quote_ident,
+    timed_select, use_db,
 };
 use crate::error::{AppError, Result};
 
@@ -124,6 +125,8 @@ pub async fn apply(
         return Err(invalid("There are no changes to apply"));
     }
     let mut c = get_conn(pool).await?;
+    // A default that takes its value from a sequence names it without the database.
+    use_db(&mut c, Some(db)).await?;
     refuse_desc(&mut c, desired).await?;
     fresh_stats(&mut c).await;
     let live = load(&mut c, db, table).await?;

@@ -1,6 +1,6 @@
 # Getting started
 
-A desktop database client for MySQL, PostgreSQL, SQLite, MongoDB, and Redis in one window.
+A desktop database client for MySQL, MariaDB, PostgreSQL, SQLite, MongoDB, and Redis in one window.
 
 ## Installation
 

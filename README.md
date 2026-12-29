@@ -6,7 +6,7 @@
 
 <p align="center">
   <em>An antique compass for modern databases.</em><br>
-  A lightweight desktop client for <b>MySQL</b>, <b>PostgreSQL</b>, <b>SQLite</b>, <b>MongoDB</b>, and <b>Redis</b>. The AI assistant drafts queries; you decide what runs.
+  A lightweight desktop client for <b>MySQL</b>, <b>MariaDB</b>, <b>PostgreSQL</b>, <b>SQLite</b>, <b>MongoDB</b>, and <b>Redis</b>. The AI assistant drafts queries; you decide what runs.
 </p>
 
 <p align="center">
@@ -36,7 +36,7 @@ Download the file for your OS from [Releases](https://github.com/antiquelooper/D
 ## Features
 
 - **Connections**: nested folders, SSH tunnels, TLS with your own CA, a production guard that confirms every write, encrypted export and import, live status dots
-- **MySQL**: SQL editor with autocomplete, paged result grid with in-place editing, dump and restore, schema compare and sync, table tools
+- **MySQL and MariaDB**: SQL editor with autocomplete, paged result grid with in-place editing, dump and restore, schema compare and sync, table tools
 - **PostgreSQL**: same SQL editor and paged result grid with in-place editing, table tools, export and CSV import, schema compare and sync, dump and restore, roles, LISTEN/NOTIFY, extensions
 - **SQLite**: open or create a database file, same SQL editor and paged result grid with in-place editing, table tools, export and CSV import, integrity check, vacuum and backup
 - **MongoDB**: `db.users.find({})`-style statements (JSON command documents work too), document view, schema view, export and import

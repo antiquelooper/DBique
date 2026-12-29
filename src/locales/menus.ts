@@ -69,6 +69,7 @@ export const en = {
   "menus.generateFailed": "Generate failed",
   "menus.nounTable": "table",
   "menus.nounView": "view",
+  "menus.nounSequence": "sequence",
   "menus.serverInfo": "Server info",
   "menus.processList": "Process list",
   "menus.usersGrants": "Users & grants",
@@ -111,6 +112,8 @@ export const en = {
   "menus.dropNounTitle": "Drop {noun}",
   "menus.dropTableText": "Permanently deletes table {name} and its data.",
   "menus.dropViewText": "Permanently deletes view {name}.",
+  "menus.dropSequenceText":
+    "Permanently deletes sequence {name}. Tables that take their numbers from it can no longer do so.",
   "menus.droppedNoun": "Dropped {noun} {name}",
   "menus.importHeader": "First row is a header",
   "menus.importEmptyNull": "Empty fields are NULL",
@@ -492,6 +495,7 @@ export const ko: Record<keyof typeof en, string> = {
   "menus.generateFailed": "SQL 만들기에 실패했습니다",
   "menus.nounTable": "테이블",
   "menus.nounView": "뷰",
+  "menus.nounSequence": "시퀀스",
   "menus.serverInfo": "서버 정보",
   "menus.processList": "프로세스 목록",
   "menus.usersGrants": "사용자와 권한",
@@ -534,6 +538,8 @@ export const ko: Record<keyof typeof en, string> = {
   "menus.dropNounTitle": "{noun} 삭제",
   "menus.dropTableText": "테이블 {name}을(를) 데이터와 함께 영구히 삭제합니다.",
   "menus.dropViewText": "뷰 {name}을(를) 영구히 삭제합니다.",
+  "menus.dropSequenceText":
+    "시퀀스 {name}을(를) 영구히 삭제합니다. 이 시퀀스로 번호를 매기는 테이블은 더 이상 번호를 받지 못합니다.",
   "menus.droppedNoun": "{noun}을(를) 삭제했습니다: {name}",
   "menus.importHeader": "첫 행이 헤더",
   "menus.importEmptyNull": "빈 필드는 NULL",

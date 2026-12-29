@@ -168,9 +168,16 @@ function objectMenu(
   host: Host,
 ): MenuEntry[] {
   const [db, table] = node.path;
-  const view = node.meta === "view";
-  const noun = view ? "view" : "table";
-  const nounText = t(view ? "menus.nounView" : "menus.nounTable");
+  const noun =
+    node.meta === "view" || node.meta === "sequence" ? node.meta : "table";
+  const isTable = noun === "table";
+  const nounText = t(
+    noun === "view"
+      ? "menus.nounView"
+      : noun === "sequence"
+        ? "menus.nounSequence"
+        : "menus.nounTable",
+  );
   const generate = (what: SqlTemplate): MenuEntry => {
     const label =
       what === "create" ? `CREATE ${noun.toUpperCase()}` : what.toUpperCase();
@@ -235,9 +242,9 @@ function objectMenu(
         label: t("menus.generate"),
         items: [
           generate("select"),
-          ...(view
-            ? []
-            : [generate("insert"), generate("update"), generate("delete")]),
+          ...(isTable
+            ? [generate("insert"), generate("update"), generate("delete")]
+            : []),
           generate("create"),
         ],
       },
@@ -255,9 +262,8 @@ function objectMenu(
           exportAs("sql", "SQL INSERTs…"),
         ],
       },
-      ...(view
-        ? []
-        : [
+      ...(isTable
+        ? [
             {
               label: t("menus.importCsv"),
               disabled: conn.readOnly,
@@ -267,7 +273,8 @@ function objectMenu(
                 t("menus.importFailed"),
               ),
             },
-          ]),
+          ]
+        : []),
     ],
     [
       {
@@ -279,9 +286,8 @@ function objectMenu(
           t("menus.renameFailed"),
         ),
       },
-      ...(view
-        ? []
-        : [
+      ...(isTable
+        ? [
             {
               label: t("menus.truncate"),
               danger: true,
@@ -304,7 +310,8 @@ function objectMenu(
                 t("menus.truncateFailed"),
               ),
             },
-          ]),
+          ]
+        : []),
       {
         label: t("menus.dropNoun", { noun: nounText }),
         danger: true,
@@ -314,9 +321,14 @@ function objectMenu(
           async () => {
             const ok = await confirmAction(host, conn, {
               title: t("menus.dropNounTitle", { noun: nounText }),
-              message: t(view ? "menus.dropViewText" : "menus.dropTableText", {
-                name: `${db}.${table}`,
-              }),
+              message: t(
+                noun === "view"
+                  ? "menus.dropViewText"
+                  : noun === "sequence"
+                    ? "menus.dropSequenceText"
+                    : "menus.dropTableText",
+                { name: `${db}.${table}` },
+              ),
               confirmLabel: t("menus.dropNounTitle", { noun: nounText }),
               typed: table,
             });

@@ -21,6 +21,9 @@ export function dumpSummary(db: string, r: DumpReport) {
   const objects = [
     unit(r.tables, "dump.tableOne", "dump.tableMany"),
     unit(r.views, "dump.viewOne", "dump.viewMany"),
+    ...(r.sequences
+      ? [unit(r.sequences, "dump.sequenceOne", "dump.sequenceMany")]
+      : []),
     ...(r.triggers
       ? [unit(r.triggers, "dump.triggerOne", "dump.triggerMany")]
       : []),

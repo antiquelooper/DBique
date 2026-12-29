@@ -6,7 +6,7 @@
 
 <p align="center">
   <em>An antique compass for modern databases.</em><br>
-  <b>MySQL</b>, <b>PostgreSQL</b>, <b>SQLite</b>, <b>MongoDB</b>, <b>Redis</b>를 한 곳에서 다루는 가벼운 데스크톱 클라이언트입니다.<br>
+  <b>MySQL</b>, <b>MariaDB</b>, <b>PostgreSQL</b>, <b>SQLite</b>, <b>MongoDB</b>, <b>Redis</b>를 한 곳에서 다루는 가벼운 데스크톱 클라이언트입니다.<br>
   AI 어시스턴트가 쿼리를 써 주지만, 실행할지는 늘 사용자가 정합니다.
 </p>
 
@@ -37,7 +37,7 @@
 ## 주요 기능
 
 - **커넥션**: 폴더 안에 폴더로 정리, SSH 터널, 직접 지정한 CA로 TLS 접속, 운영 DB 보호(쓰기 작업마다 확인), 암호화한 내보내기와 가져오기, 연결 상태 표시
-- **MySQL**: 자동 완성되는 SQL 에디터, 페이지 단위로 넘기는 결과 표와 그 자리에서 고치기, 덤프와 복원, 스키마 비교와 동기화, 테이블 도구
+- **MySQL, MariaDB**: 자동 완성되는 SQL 에디터, 페이지 단위로 넘기는 결과 표와 그 자리에서 고치기, 덤프와 복원, 스키마 비교와 동기화, 테이블 도구
 - **PostgreSQL**: 같은 SQL 에디터, 페이지 단위로 넘기는 결과 표와 그 자리에서 고치기, 테이블 도구, 내보내기와 CSV 가져오기, 스키마 비교와 동기화, 덤프와 복원, 역할, LISTEN/NOTIFY, 확장
 - **SQLite**: 데이터베이스 파일 열기와 새로 만들기, 같은 SQL 에디터, 페이지 단위로 넘기는 결과 표와 그 자리에서 고치기, 테이블 도구, 내보내기와 CSV 가져오기, 무결성 검사, vacuum과 백업
 - **MongoDB**: `db.users.find({})` 형태의 문장 실행(JSON 명령 문서도 가능), 문서 보기, 스키마 보기, 내보내기와 가져오기

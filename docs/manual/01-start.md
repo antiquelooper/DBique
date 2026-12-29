@@ -1,6 +1,6 @@
 # 시작하기
 
-MySQL, PostgreSQL, SQLite, MongoDB, Redis를 한 화면에서 다루는 데스크톱 데이터베이스 클라이언트입니다.
+MySQL, MariaDB, PostgreSQL, SQLite, MongoDB, Redis를 한 화면에서 다루는 데스크톱 데이터베이스 클라이언트입니다.
 
 ## 설치
 

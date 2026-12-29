@@ -171,7 +171,7 @@ export interface ObjectNode {
   kind: ObjectKind;
   /** True when the node has no children (tables, collections, keys). */
   leaf: boolean;
-  /** MySQL and SQLite: "view" for a view; PostgreSQL also "matview" and "foreign" (foreign table). Redis: a key's type ("hash", "ReJSON-RL", …) or a database's key count. */
+  /** MySQL and SQLite: "view" for a view, "sequence" for a MariaDB sequence; PostgreSQL also "matview" and "foreign" (foreign table). Redis: a key's type ("hash", "ReJSON-RL", …) or a database's key count. */
   meta: string | null;
 }
 
@@ -305,6 +305,8 @@ export interface DumpReport {
   path: string;
   tables: number;
   views: number;
+  /** MariaDB only. */
+  sequences: number;
   triggers: number;
   /** Procedures and functions. */
   routines: number;
@@ -581,7 +583,7 @@ export interface IndexDetail {
 export interface TableDetails {
   schema: string;
   name: string;
-  /** "BASE TABLE" or "VIEW". */
+  /** "BASE TABLE", "VIEW", or MariaDB's "SEQUENCE" and "SYSTEM VERSIONED". */
   kind: string;
   engine: string | null;
   collation: string | null;

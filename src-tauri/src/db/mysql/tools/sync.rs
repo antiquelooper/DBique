@@ -279,8 +279,17 @@ fn view_parts(sql: &str, from_db: &str, to_db: &str) -> Result<(String, String)>
 /// `body` with each `` `from`. `` qualifier made `` `to`. ``; string literals, other quoted names
 /// and comments stay as they are.
 fn requalify(body: &str, from: &str, to: &str) -> String {
+    replace_qualifier(body, from, &format!("{}.", quote_ident(to)))
+}
+
+/// `body` without its `` `db`. `` qualifiers. MariaDB names the database of a sequence in a column
+/// default (``nextval(`db`.`seq`)``), so a table made elsewhere would go on using that one.
+pub(in crate::db::mysql) fn unqualify(body: &str, db: &str) -> String {
+    replace_qualifier(body, db, "")
+}
+
+fn replace_qualifier(body: &str, from: &str, to: &str) -> String {
     let from = quote_ident(from);
-    let to = format!("{}.", quote_ident(to));
     let bytes = body.as_bytes();
     let mut out = String::with_capacity(body.len());
     let (mut i, mut copied) = (0, 0);
@@ -291,7 +300,7 @@ fn requalify(body: &str, from: &str, to: &str) -> String {
                 let end = skip_quoted(bytes, i, b'`', false);
                 if body[i..end] == from && bytes.get(end) == Some(&b'.') {
                     out.push_str(&body[copied..i]);
-                    out.push_str(&to);
+                    out.push_str(to);
                     copied = end + 1;
                 }
                 i = end;

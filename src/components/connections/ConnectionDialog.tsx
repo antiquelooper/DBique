@@ -479,7 +479,7 @@ export function ConnectionDialog({
                     onChange={() => changeKind(k)}
                   />
                   <EngineIcon kind={k} />
-                  {KIND_LABEL[k]}
+                  {k === "mysql" ? "MySQL / MariaDB" : KIND_LABEL[k]}
                   <span className="engine-check" aria-hidden="true">
                     <Icon name="check" />
                   </span>

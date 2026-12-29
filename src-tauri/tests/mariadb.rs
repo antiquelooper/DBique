@@ -1,14 +1,14 @@
 //! The MySQL features against a MariaDB server. Skipped unless DBIQUE_MARIADB=host:port is set
-//! (`docker run -d -e MARIADB_ROOT_PASSWORD=dbique -p 33309:3306 mariadb:11.4`, then
-//! `DBIQUE_MARIADB=127.0.0.1:33309`). Every test works in its own `it_mariadb_<name>_a` / `_b`
-//! databases and `it_mariadb_<name>_*` accounts and drops them first and last.
+//! (the `mariadb` service of dev/docker-compose.yml is `127.0.0.1:33309`). Every test works in its
+//! own `it_mariadb_<name>_a` / `_b` databases and `it_mariadb_<name>_*` accounts and drops them
+//! first and last.
 //!
 //! MariaDB differs from MySQL where this app reads the catalog: `uca1400` collations without a
 //! character set (a NULL where the code read a String, which used to abort the process), a ninth
 //! `Progress` column in the process list, column defaults that are SQL text, password hashes in
 //! `SHOW GRANTS`.
 
-use dbique_lib::db::mysql::dump::{dump_plan, schema_ddl};
+use dbique_lib::db::mysql::dump::{dump, dump_plan, restore, schema_ddl};
 use dbique_lib::db::mysql::exec::Job;
 use dbique_lib::db::mysql::schema_names;
 use dbique_lib::db::mysql::tools::alter::{self, ColumnDefault};
@@ -499,6 +499,138 @@ async fn mariadb_generated_user_script_carries_no_credentials() {
     for (user, host, _) in accounts {
         ctx.sql("mysql", &format!("DROP USER IF EXISTS '{user}'@'{host}'"))
             .await;
+    }
+    ctx.done().await;
+}
+
+/// Sequences and system-versioned tables are neither `BASE TABLE` nor `VIEW` in the catalog.
+#[tokio::test]
+async fn mariadb_sequences_and_versioned_tables_are_told_apart() {
+    let Some(ctx) = Ctx::new("kinds").await else {
+        return;
+    };
+    let (pool, a, b) = (ctx.pool(), ctx.a.as_str(), ctx.b.as_str());
+    ctx.many(
+        a,
+        &[
+            "CREATE SEQUENCE z_seq START WITH 100 INCREMENT BY 10",
+            // Before the sequence it uses by name; the text looks like a qualifier and is none.
+            &format!(
+                "CREATE TABLE a_uses (id INT PRIMARY KEY DEFAULT NEXTVAL(z_seq), \
+                 note VARCHAR(60) DEFAULT '`{a}`.x')"
+            ),
+            "INSERT INTO a_uses () VALUES ()",
+            "CREATE TABLE price (id INT PRIMARY KEY, amount INT) WITH SYSTEM VERSIONING",
+            "INSERT INTO price VALUES (1, 10), (2, 20)",
+            "UPDATE price SET amount = 11 WHERE id = 1",
+            "DELETE FROM price WHERE id = 2",
+        ],
+    )
+    .await;
+
+    let nodes = list_objects(pool, std::slice::from_ref(&ctx.a))
+        .await
+        .unwrap();
+    let meta: Vec<_> = nodes
+        .iter()
+        .map(|n| (n.name.as_str(), n.meta.as_deref()))
+        .collect();
+    assert_eq!(
+        meta,
+        [
+            ("a_uses", None),
+            ("price", None),
+            ("z_seq", Some("sequence"))
+        ]
+    );
+    let info = tools::database_info(pool, a).await.unwrap();
+    assert_eq!((info.tables, info.table_list.len()), (2, 2));
+    let sequence = tools::table_details(pool, a, "z_seq").await.unwrap();
+    assert!(
+        sequence.ddl.starts_with("CREATE SEQUENCE"),
+        "{}",
+        sequence.ddl
+    );
+    for (name, what) in [("price", "system-versioned"), ("z_seq", "sequence")] {
+        let refused = alter::load::table_def(pool, a, name).await.unwrap_err();
+        assert!(refused.to_string().contains(what), "{refused}");
+    }
+    // The sync leaves both out and says so.
+    let defs = ctx.defs(a, true).await;
+    let skipped: Vec<_> = defs.skipped.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(skipped, ["price", "z_seq"]);
+
+    let plan = dump_plan(pool, a).await.unwrap();
+    let tables: Vec<_> = plan.tables.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(tables, ["a_uses", "price"]);
+    let file = std::env::temp_dir().join(format!("{a}.sql"));
+    let report = dump(pool, a, &file).await.unwrap();
+    assert_eq!((report.tables, report.sequences, report.rows), (2, 1, 2));
+    let before = ctx
+        .rows(&format!("SELECT next_not_cached_value FROM {a}.z_seq"))
+        .await;
+    restore(pool, b, &file).await.unwrap();
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(
+        ctx.rows(&format!("SELECT next_not_cached_value FROM {b}.z_seq"))
+            .await,
+        before
+    );
+    let created = ctx.rows(&format!("SHOW CREATE TABLE {b}.a_uses")).await;
+    let created = created[0][1].as_str().unwrap();
+    assert!(
+        created.contains(&format!("nextval(`{b}`.`z_seq`)"))
+            && created.contains(&format!("'`{a}`.x'")),
+        "{created}"
+    );
+    assert_eq!(
+        ctx.rows(&format!("SELECT id, amount FROM {b}.price")).await,
+        ctx.rows(&format!("SELECT id, amount FROM {a}.price")).await
+    );
+
+    // A synced table takes its numbers from its own database too, and then nothing differs.
+    ctx.sql(b, "DROP TABLE a_uses").await;
+    ctx.sync_b().await;
+    assert_eq!(ctx.sync_b().await, Vec::<String>::new());
+    ctx.sql(b, "INSERT INTO a_uses (note) VALUES ('synced')")
+        .await;
+    assert_eq!(
+        ctx.rows(&format!("SELECT next_not_cached_value FROM {a}.z_seq"))
+            .await,
+        before
+    );
+    tools::drop_table(pool, b, "z_seq").await.unwrap();
+    ctx.done().await;
+}
+
+#[tokio::test]
+async fn mariadb_accounts_show_their_lock_and_expiry() {
+    let Some(ctx) = Ctx::new("accounts").await else {
+        return;
+    };
+    let accounts = [
+        ("it_mariadb_accounts_locked", "ACCOUNT LOCK", true, false),
+        ("it_mariadb_accounts_old", "PASSWORD EXPIRE", false, true),
+        ("it_mariadb_accounts_plain", "", false, false),
+    ];
+    for (user, option, ..) in accounts {
+        ctx.sql("mysql", &format!("DROP USER IF EXISTS {user}"))
+            .await;
+        ctx.sql(
+            "mysql",
+            &format!("CREATE USER {user} IDENTIFIED BY 'x' {option}"),
+        )
+        .await;
+    }
+    let users = tools::users(ctx.pool()).await.unwrap().items;
+    for (user, _, locked, expired) in accounts {
+        let found = users.iter().find(|u| u.user == user).unwrap();
+        assert_eq!(
+            (found.locked, found.expired),
+            (Some(locked), Some(expired)),
+            "{user}"
+        );
+        ctx.sql("mysql", &format!("DROP USER {user}")).await;
     }
     ctx.done().await;
 }
