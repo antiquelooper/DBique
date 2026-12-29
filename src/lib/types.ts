@@ -1213,6 +1213,16 @@ export type CliJoin =
   /** Like append, minus elements already shown (SCAN may repeat one). */
   | "union";
 
+/** A command or subcommand of the server (`redis_command_docs`), names in upper case. */
+export interface CommandDoc {
+  name: string;
+  /** The first argument (after the subcommand) is a key. */
+  key: boolean;
+  /** Every word its arguments may hold (`NX`, `EX`, …), in the order the server documents them. */
+  options: string[];
+  subcommands: CommandDoc[];
+}
+
 /** What `redis_cli` returns for one command line. */
 export interface CliOutput {
   reply: Reply;

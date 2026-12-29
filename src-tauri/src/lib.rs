@@ -642,6 +642,7 @@ pub fn run() {
             commands::redis_tools::redis_key_copy_to,
             commands::redis_tools::redis_command_info,
             commands::redis_cli::redis_cli,
+            commands::redis_cli::redis_command_docs,
             commands::redis_mem::redis_mem_start,
             commands::redis_mem::redis_mem_poll,
             commands::redis_mem::redis_mem_stop,

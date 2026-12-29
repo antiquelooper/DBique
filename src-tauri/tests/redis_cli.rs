@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use dbique_lib::db::Session;
 use dbique_lib::db::redis::cli::{CliOutput, Join, Reply, run};
+use dbique_lib::db::redis::docs::{self, CommandDoc};
 use dbique_lib::error::AppError;
 use dbique_lib::store::{Connection, Kind};
 
@@ -574,6 +575,39 @@ async fn refused_commands_leave_the_shared_connection_alone() {
         "ok"
     );
     clean(&session).await;
+}
+
+#[tokio::test]
+async fn the_server_documents_its_commands_for_completion() {
+    if !enabled() {
+        return;
+    }
+    let session = Session::connect(&conn(), Some(PASSWORD)).await.unwrap();
+    let docs = docs::read(session.redis().unwrap()).await.unwrap();
+    let find = |docs: &'_ [CommandDoc], name: &str| docs.iter().position(|d| d.name == name);
+    let get = |name: &str| &docs[find(&docs, name).unwrap_or_else(|| panic!("{name}"))];
+
+    let set = get("SET");
+    assert!(set.key);
+    for option in ["NX", "XX", "EX", "KEEPTTL"] {
+        assert!(set.options.iter().any(|o| o == option), "SET {option}");
+    }
+    let config = get("CONFIG");
+    let config_get = &config.subcommands[find(&config.subcommands, "GET").unwrap()];
+    assert!(!config.key && !config_get.key);
+    for (command, sub) in [
+        ("OBJECT", "ENCODING"),
+        ("MEMORY", "USAGE"),
+        ("XINFO", "STREAM"),
+    ] {
+        let subs = &get(command).subcommands;
+        assert!(subs[find(subs, sub).unwrap()].key, "{command} {sub}");
+    }
+    assert!(get("MSET").key && get("CLEAR").options.is_empty());
+    assert!(!get("XREAD").options.iter().any(|o| o == "BLOCK"));
+    for refused in ["SUBSCRIBE", "MONITOR", "MULTI", "BLPOP"] {
+        assert_eq!(find(&docs, refused), None, "{refused}");
+    }
 }
 
 #[tokio::test]

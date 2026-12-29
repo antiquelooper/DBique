@@ -1,11 +1,12 @@
-//! The Redis CLI's command. Thin: check the connection allows it,
-//! then call `db::redis::cli`.
+//! The Redis CLI's commands. Thin: check the connection allows it,
+//! then call `db::redis::cli` or `db::redis::docs`.
 
 use tauri::State;
 
 use super::required;
 use crate::AppState;
 use crate::db::redis::cli::{self as redis_cli, CliOutput};
+use crate::db::redis::docs::{self, CommandDoc};
 use crate::db::{self, protect};
 use crate::error::Result;
 
@@ -33,4 +34,11 @@ pub async fn redis_cli(
         cursor.as_deref(),
     )
     .await
+}
+
+/// What the CLI's completion offers on this server; empty when the server does not tell.
+#[tauri::command]
+pub async fn redis_command_docs(state: State<'_, AppState>, id: String) -> Result<Vec<CommandDoc>> {
+    let conn = state.connection(&id)?;
+    docs::read(state.session(&conn).await?.redis()?).await
 }

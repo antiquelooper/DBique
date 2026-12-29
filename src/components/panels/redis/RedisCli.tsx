@@ -4,12 +4,14 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { api } from "../../../lib/api";
+import { commandDocsOf } from "../../../lib/complete/cache";
 import type { PanelFont } from "../../../lib/fonts";
 import { onHistoryCleared, recordHistory } from "../../../lib/history";
 import type { Host } from "../../../lib/host";
@@ -18,10 +20,11 @@ import { actionOf, keysOf, pressed, tip, useKeymap } from "../../../lib/keymap";
 import { openKeyNamed } from "../../../lib/openKey";
 import { confirmWrite } from "../../../lib/protect";
 import {
-  commandCandidates,
+  CHOICES,
   commonPrefix,
   inCase,
   prefixPattern,
+  suggestAt,
   type Target,
   targetAt,
 } from "../../../lib/redisCli/complete";
@@ -58,7 +61,7 @@ import {
   patchEntry,
   pushEntry,
 } from "../../../lib/redisCli/transcript";
-import type { CommandInfo, Connection } from "../../../lib/types";
+import type { CommandDoc, CommandInfo, Connection } from "../../../lib/types";
 import { redisArg, toAppError } from "../../../lib/util";
 import { EditorHeader, HistoryToggle } from "../../EditorHeader";
 import { IconButton } from "../../Icon";
@@ -66,9 +69,6 @@ import { ResultGrid } from "../../results/ResultGrid";
 
 /** Stands in a hint for an action that has no shortcut. */
 const DASH = "–";
-
-/** Keys Tab offers at most. */
-const KEY_CHOICES = 20;
 
 /** The Redis query tab: a transcript of commands and replies, and the line to type the next. */
 export const RedisCli = memo(function RedisCli({
@@ -138,13 +138,15 @@ export const RedisCli = memo(function RedisCli({
   const [reverse, setReverse] = useState<{ query: string; at: number } | null>(
     null,
   );
-  const [menu, setMenu] = useState<{
-    target: Target;
-    items: string[];
-    index: number;
-    /** What was typed before the first Tab: a lowercase command keeps its case. */
-    typed: string;
-  } | null>(null);
+  const [menu, setMenu] = useState<Menu | null>(null);
+  // The server's commands; empty until they arrive, and when the server does not tell.
+  const [docs, setDocs] = useState<CommandDoc[]>([]);
+  const docsAsked = useRef(false);
+  // The input as the user's last keystroke left it: what is listed while typing belongs to it.
+  const [typing, setTyping] = useState<{ text: string; caret: number } | null>(
+    null,
+  );
+  const listId = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   // The database the next command runs in. It follows a SELECT at once, before the tab's db prop does.
@@ -157,6 +159,7 @@ export const RedisCli = memo(function RedisCli({
   const caret = useRef<number | null>(null);
   const text = tab.input;
   const setText = (value: string, at = value.length) => {
+    setTyping(null);
     caret.current = at;
     setCliInput(tabId, value);
   };
@@ -202,6 +205,8 @@ export const RedisCli = memo(function RedisCli({
     try {
       const out = await api.redisCli(conn.id, line, at);
       record(null);
+      // The connection works: ask again for what an earlier failure or an edit of it took away.
+      void loadDocs();
       setEntries((es) => patchEntry(es, id, (e) => addPage(e, out)));
       // What it did to the tab's database and the sidebar's keys; a failed lookup only skips that.
       const info = await api.redisCommandInfo(line).catch(() => null);
@@ -322,7 +327,19 @@ export const RedisCli = memo(function RedisCli({
     [conn, host],
   );
 
-  // --- Tab completion ---
+  // --- Completion ---
+
+  /** The server's commands, asked once per connection; none when it cannot be reached. */
+  const loadDocs = () => {
+    docsAsked.current = true;
+    return commandDocsOf(conn.id).then(
+      (found) => {
+        setDocs(found);
+        return found;
+      },
+      () => [],
+    );
+  };
 
   const keysStarting = async (prefix: string): Promise<string[]> => {
     try {
@@ -335,44 +352,52 @@ export const RedisCli = memo(function RedisCli({
         out.reply.t === "array"
           ? out.reply.v.flatMap((r) => (r.t === "bulk" && !r.bin ? [r.v] : []))
           : [];
-      return keys.sort().slice(0, KEY_CHOICES);
+      return keys.sort().slice(0, CHOICES);
     } catch {
       return [];
     }
   };
+
+  /** Puts `word` in place of the target, the caret after it. */
+  const fill = (value: string, target: Target, word: string) =>
+    setText(
+      value.slice(0, target.start) + word + value.slice(target.end),
+      target.start + word.length,
+    );
 
   const complete = async (el: HTMLTextAreaElement) => {
     // A menu is open: Tab walks through its items.
     if (menu) {
       const index = (menu.index + 1) % menu.items.length;
       const word = wordFor(menu.target.kind, menu.items[index], menu.typed);
-      const next =
-        el.value.slice(0, menu.target.start) +
-        word +
-        el.value.slice(menu.target.end);
       setMenu({
         ...menu,
         index,
         target: { ...menu.target, end: menu.target.start + word.length },
       });
-      setText(next, menu.target.start + word.length);
+      fill(el.value, menu.target, word);
       return;
     }
-    const target = targetAt(el.value, el.selectionStart);
+    const value = el.value;
+    const at = el.selectionStart;
+    let target = targetAt(value, at, docs);
+    // A command name needs no server; what comes after it is the server's to say.
+    if (docs.length === 0 && target?.kind !== "command") {
+      target = targetAt(value, at, await loadDocs());
+    }
     if (!target) return;
     const items =
-      target.kind === "command"
-        ? commandCandidates(target.prefix, KEY_CHOICES)
-        : await keysStarting(target.prefix);
-    if (items.length === 0) return;
-    const typed = el.value.slice(target.start, target.end);
-    // One candidate completes the word; several complete what they share and list the rest.
-    const word =
-      wordFor(target.kind, commonPrefix(items), typed) +
-      (items.length === 1 ? " " : "");
-    const next =
-      el.value.slice(0, target.start) + word + el.value.slice(target.end);
-    setText(next, target.start + word.length);
+      target.kind === "key" ? await keysStarting(target.prefix) : target.items;
+    // Typed on while the server was asked: the target is no longer there.
+    if (items.length === 0 || el.value !== value) return;
+    const typed = value.slice(target.start, target.end);
+    // One candidate completes the word; several complete what they share, if anything, and list
+    // the rest.
+    const shared = commonPrefix(items);
+    let word = typed;
+    if (items.length === 1) word = `${wordFor(target.kind, shared, typed)} `;
+    else if (shared !== "") word = wordFor(target.kind, shared, typed);
+    fill(value, target, word);
     if (items.length > 1) {
       setMenu({
         target: { ...target, end: target.start + word.length },
@@ -381,6 +406,20 @@ export const RedisCli = memo(function RedisCli({
         typed,
       });
     }
+  };
+
+  // What is listed above the input: Tab's candidates, or else what fits the word being typed.
+  let list = menu;
+  if (!list && !reverse && typing && typing.text === text) {
+    const target = suggestAt(text, typing.caret, docs);
+    if (target) {
+      const typed = text.slice(target.start, target.end);
+      list = { target, items: target.items, index: -1, typed };
+    }
+  }
+  const closeList = () => {
+    setMenu(null);
+    setTyping(null);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -394,11 +433,17 @@ export const RedisCli = memo(function RedisCli({
       void complete(el);
       return;
     }
+    if (e.key === "Escape" && list) {
+      e.preventDefault();
+      closeList();
+      return;
+    }
     if (menu && e.key !== "Shift") setMenu(null);
     // Only a bare arrow also moves the caret; with a modifier the key is the user's own.
     const bare = !(e.ctrlKey || e.altKey || e.metaKey || e.shiftKey);
     if (action === "redis.run") {
       e.preventDefault();
+      closeList();
       void submit(el.value);
     } else if (action === "redis.newline") {
       e.preventDefault();
@@ -412,6 +457,7 @@ export const RedisCli = memo(function RedisCli({
       setEntries([]);
     } else if (action === "redis.searchHistory") {
       e.preventDefault();
+      closeList();
       setReverse({ query: "", at: -1 });
     } else if (
       action === "redis.historyPrev" &&
@@ -499,18 +545,6 @@ export const RedisCli = memo(function RedisCli({
                 />
               ))}
             </div>
-            {menu && (
-              <ul className="cli-menu" aria-label={tr("rediscli.completions")}>
-                {menu.items.map((item, i) => (
-                  <li
-                    key={item}
-                    className={i === menu.index ? "current" : undefined}
-                  >
-                    {item}
-                  </li>
-                ))}
-              </ul>
-            )}
             {reverse && (
               <div className="cli-search">
                 <span className="cli-dim">({tr("rediscli.search")})</span>
@@ -548,6 +582,39 @@ export const RedisCli = memo(function RedisCli({
               </div>
             )}
             <div className="cli-input">
+              {list && (
+                <div
+                  id={listId}
+                  role="listbox"
+                  className="cli-menu"
+                  aria-label={tr("rediscli.completions")}
+                >
+                  {list.items.map((item, i) => (
+                    <button
+                      key={item}
+                      id={`${listId}-${i}`}
+                      type="button"
+                      role="option"
+                      className="cli-choice"
+                      aria-selected={i === list.index}
+                      // The keyboard stays in the input, where Tab walks the list.
+                      tabIndex={-1}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        const { target, typed } = list;
+                        fill(
+                          text,
+                          target,
+                          `${wordFor(target.kind, item, typed)} `,
+                        );
+                        setMenu(null);
+                      }}
+                    >
+                      {item}
+                    </button>
+                  ))}
+                </div>
+              )}
               <span className="cli-prompt">db{db}&gt;</span>
               <textarea
                 className="cli-textarea"
@@ -562,9 +629,30 @@ export const RedisCli = memo(function RedisCli({
                   newline: keysOf("redis.newline") || DASH,
                 })}
                 aria-label={tr("rediscli.title")}
+                aria-autocomplete="list"
+                aria-controls={list ? listId : undefined}
+                aria-activedescendant={
+                  list && list.index >= 0
+                    ? `${listId}-${list.index}`
+                    : undefined
+                }
                 onChange={(e) => {
+                  const el = e.target;
+                  // Not a paste, an undo or an IME composition.
+                  const typed = /^(insertText|deleteContent|deleteWord)/.test(
+                    (e.nativeEvent as InputEvent).inputType,
+                  );
                   setMenu(null);
-                  setCliInput(tabId, e.target.value);
+                  setTyping(
+                    typed ? { text: el.value, caret: el.selectionStart } : null,
+                  );
+                  setCliInput(tabId, el.value);
+                  if (typed && !docsAsked.current) void loadDocs();
+                }}
+                onSelect={(e) => {
+                  // The caret left the word the list is for.
+                  if (typing && e.currentTarget.selectionStart !== typing.caret)
+                    setTyping(null);
                 }}
                 onKeyDown={onKeyDown}
                 onPaste={(e) => {
@@ -588,6 +676,16 @@ export const RedisCli = memo(function RedisCli({
     </div>
   );
 });
+
+/** The candidates listed above the input. */
+interface Menu {
+  target: Target;
+  items: string[];
+  /** The one Tab put in the input; -1: none yet. */
+  index: number;
+  /** What was typed before the first Tab: a lowercase command keeps its case. */
+  typed: string;
+}
 
 /** A completion as it goes into the input: a key is quoted when it needs it, a command keeps the case being typed. */
 function wordFor(kind: Target["kind"], name: string, typed = ""): string {

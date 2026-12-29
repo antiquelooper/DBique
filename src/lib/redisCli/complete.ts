@@ -1,9 +1,13 @@
-// Tab completion in the Redis CLI: command names from a static list, key names of
-// the first argument of the commands that take one (looked up by the CLI with a SCAN).
+import type { CommandDoc } from "../types";
 
-// ponytail: a static list of the core commands, so commands of newer servers and modules are not
-// offered; upgrade by caching `COMMAND DOCS` per connection when that matters. The commands the
-// CLI refuses (Pub/Sub, MONITOR, MULTI, blocking pops) are left out on purpose.
+// Completion in the Redis CLI: commands, subcommands and options from what the server documents,
+// and key names where a key goes (looked up by the CLI with a SCAN).
+
+/** Candidates offered at most. */
+export const CHOICES = 20;
+
+// The fallback for servers without COMMAND DOCS (before 7.0, or an ACL that refuses it): the core
+// commands. The ones the CLI refuses (Pub/Sub, MONITOR, MULTI, blocking pops) are left out.
 export const COMMANDS: readonly string[] =
   `ACL APPEND AUTH BGREWRITEAOF BGSAVE BITCOUNT BITFIELD
 BITOP BITPOS CLEAR CLIENT CLUSTER COMMAND CONFIG COPY DBSIZE DEBUG DECR DECRBY DEL DUMP ECHO EVAL
@@ -24,7 +28,7 @@ ZLEXCOUNT ZMPOP ZMSCORE ZPOPMAX ZPOPMIN ZRANDMEMBER ZRANGE ZRANGEBYLEX ZRANGEBYS
 ZREM ZREMRANGEBYLEX ZREMRANGEBYRANK ZREMRANGEBYSCORE ZREVRANGE ZREVRANGEBYLEX ZREVRANGEBYSCORE
 ZREVRANK ZSCAN ZSCORE ZUNION ZUNIONSTORE`.split(/\s+/);
 
-/** Commands whose first argument is a key. */
+/** Commands whose first argument is a key, also for modules that do not document theirs. */
 const TAKES_KEY: ReadonlySet<string> = new Set(
   `APPEND BITCOUNT BITFIELD BITPOS COPY DECR DECRBY DEL DUMP EXISTS EXPIRE EXPIREAT EXPIRETIME GET
 GETBIT GETDEL GETEX GETRANGE GETSET HDEL HEXISTS HEXPIRE HGET HGETALL HINCRBY HINCRBYFLOAT HKEYS
@@ -39,13 +43,15 @@ ZRANGEBYSCORE ZRANK ZREM ZREMRANGEBYLEX ZREMRANGEBYRANK ZREMRANGEBYSCORE ZREVRAN
 ZREVRANGEBYSCORE ZREVRANK ZSCAN ZSCORE`.split(/\s+/),
 );
 
-/** What Tab completes: the text in `start`..`end` of the input, which starts with `prefix`. */
+/** What is completed: the text in `start`..`end` of the input, which starts with `prefix`. */
 export interface Target {
   start: number;
   end: number;
   /** What was typed up to the caret, without an opening quote. */
   prefix: string;
-  kind: "command" | "key";
+  kind: "command" | "subcommand" | "option" | "key";
+  /** The names that start with `prefix` (any case); none for a key, which only the server knows. */
+  items: string[];
 }
 
 interface Token {
@@ -77,10 +83,15 @@ function words(line: string): Token[] {
 }
 
 /**
- * What Tab completes at `caret` of `text`: the command name (first word of the caret's line), or
- * the key (second word of a command that takes one). `null` elsewhere. Only the caret's line counts.
+ * What is completed at `caret` of `text`: the command, its subcommand, the key when that is the
+ * first argument, or else an option the line does not have yet. An option needs a first letter that
+ * fits: the word is more often a value. `null` elsewhere. Only the caret's line counts.
  */
-export function targetAt(text: string, caret: number): Target | null {
+export function targetAt(
+  text: string,
+  caret: number,
+  docs: readonly CommandDoc[] = [],
+): Target | null {
   const lineStart = caret === 0 ? 0 : text.lastIndexOf("\n", caret - 1) + 1;
   const lineEnd = text.indexOf("\n", caret);
   const line = text.slice(lineStart, lineEnd < 0 ? text.length : lineEnd);
@@ -91,25 +102,60 @@ export function targetAt(text: string, caret: number): Target | null {
   const position = index >= 0 ? index : all.filter((w) => w.end < at).length;
   const typed = line.slice(word.start, at);
   const quoted = /^["']/.test(typed);
-  const target = (kind: Target["kind"]): Target => ({
-    start: lineStart + word.start,
-    end: lineStart + word.end,
-    prefix: quoted ? typed.slice(1) : typed,
-    kind,
-  });
-  if (position === 0) return quoted ? null : target("command");
-  if (position === 1) {
-    const name = line.slice(all[0].start, all[0].end).toUpperCase();
-    if (TAKES_KEY.has(name)) return target("key");
+  const target = (
+    kind: Target["kind"],
+    names: readonly string[] = [],
+  ): Target => {
+    const up = typed.toUpperCase();
+    return {
+      start: lineStart + word.start,
+      end: lineStart + word.end,
+      prefix: quoted ? typed.slice(1) : typed,
+      kind,
+      items: names.filter((n) => n.startsWith(up)).slice(0, CHOICES),
+    };
+  };
+  if (position === 0) {
+    if (quoted) return null;
+    const names = docs.length > 0 ? docs.map((d) => d.name) : COMMANDS;
+    return target("command", names);
   }
-  return null;
+  const upper = all.map((w) => line.slice(w.start, w.end).toUpperCase());
+  let doc = docs.find((d) => d.name === upper[0]);
+  let takesKey = doc?.key || TAKES_KEY.has(upper[0]);
+  let first = 1;
+  if (doc && doc.subcommands.length > 0) {
+    if (position === 1) {
+      if (quoted) return null;
+      const names = doc.subcommands.map((d) => d.name);
+      return target("subcommand", names);
+    }
+    doc = doc.subcommands.find((d) => d.name === upper[1]);
+    takesKey = doc?.key ?? false;
+    first = 2;
+  }
+  if (position === first && takesKey) return target("key");
+  if (!doc || quoted || typed === "") return null;
+  const used = new Set(upper.filter((_, i) => i !== index));
+  const option = target(
+    "option",
+    doc.options.filter((o) => !used.has(o)),
+  );
+  return option.items.length > 0 ? option : null;
 }
 
-/** Command names that start with `prefix` (any case), in alphabetical order. */
-export const commandCandidates = (prefix: string, limit = 20): string[] => {
-  const up = prefix.toUpperCase();
-  return COMMANDS.filter((c) => c.startsWith(up)).slice(0, limit);
-};
+/** What to list while the user types: nothing for a key (a SCAN), or when the word is complete. */
+export function suggestAt(
+  text: string,
+  caret: number,
+  docs: readonly CommandDoc[],
+): Target | null {
+  const target = targetAt(text, caret, docs);
+  if (!target || target.items.length === 0) return null;
+  if (target.kind === "command" && target.prefix === "") return null;
+  const word = text.slice(target.start, target.end).toUpperCase();
+  return target.items.length === 1 && target.items[0] === word ? null : target;
+}
 
 /** `name` in the case the user is typing: all-lowercase input gets a lowercase name. */
 export const inCase = (typed: string, name: string) =>
