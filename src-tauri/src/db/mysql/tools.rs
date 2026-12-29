@@ -195,6 +195,8 @@ pub struct UserAccount {
     pub locked: Option<bool>,
     pub expired: Option<bool>,
     pub plugin: Option<String>,
+    /// A MariaDB role, which has no host.
+    pub role: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -207,18 +209,26 @@ pub async fn users(pool: &Pool) -> Result<Users> {
     let mut c = get_conn(pool).await?;
     let limit = USER_LIMIT + 1;
     // MariaDB (10.4+) keeps the lock in the JSON of `global_priv` only.
-    let (locked, from) = if is_mariadb(&mut c).await? {
+    let (locked, role, from) = if is_mariadb(&mut c).await? {
         (
             "JSON_VALUE(p.Priv, '$.account_locked') IN ('1', 'true')",
+            "u.is_role = 'Y'",
             "mysql.user u LEFT JOIN mysql.global_priv p ON p.User = u.User AND p.Host = u.Host",
         )
     } else {
-        ("u.account_locked = 'Y'", "mysql.user u")
+        ("u.account_locked = 'Y'", "0", "mysql.user u")
     };
-    let full = query_rows::<(String, String, Option<i64>, Option<i64>, Option<String>)>(
+    let full = query_rows::<(
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+        i64,
+    )>(
         &mut c,
         format!(
-            "SELECT u.User, u.Host, {locked}, u.password_expired = 'Y', u.plugin \
+            "SELECT u.User, u.Host, {locked}, u.password_expired = 'Y', u.plugin, {role} \
              FROM {from} ORDER BY u.User, u.Host LIMIT {limit}"
         ),
     )
@@ -226,12 +236,13 @@ pub async fn users(pool: &Pool) -> Result<Users> {
     let items: Vec<UserAccount> = match full {
         Ok(rows) => rows
             .into_iter()
-            .map(|(user, host, locked, expired, plugin)| UserAccount {
+            .map(|(user, host, locked, expired, plugin, role)| UserAccount {
                 user,
                 host,
                 locked: Some(locked.unwrap_or(0) != 0),
                 expired: Some(expired.unwrap_or(0) != 0),
                 plugin,
+                role: role != 0,
             })
             .collect(),
         // Older servers without those columns fail the query; whatever else went wrong
@@ -248,6 +259,7 @@ pub async fn users(pool: &Pool) -> Result<Users> {
             locked: None,
             expired: None,
             plugin: None,
+            role: false,
         })
         .collect(),
     };
@@ -264,18 +276,22 @@ pub struct Grants {
 
 pub async fn grants(pool: &Pool, user: &str, host: &str) -> Result<Grants> {
     let mut c = get_conn(pool).await?;
+    // Only a MariaDB role has no host; `'name'@''` would mean an account at any host.
+    let role = host.is_empty() && is_mariadb(&mut c).await?;
+    let name = if role {
+        quote_ident(user)
+    } else {
+        sql::account(user, host)
+    };
     // MariaDB and MySQL 5.7 print the password hash into the `GRANT USAGE` line; the panel,
     // its copy button and the template have no use for it.
-    let grants: Vec<String> = query_rows::<String>(
-        &mut c,
-        format!("SHOW GRANTS FOR {}", sql::account(user, host)),
-    )
-    .await?
-    .iter()
-    .map(|grant| sql::without_credentials(grant))
-    .collect();
+    let grants: Vec<String> = query_rows::<String>(&mut c, format!("SHOW GRANTS FOR {name}"))
+        .await?
+        .iter()
+        .map(|grant| sql::without_credentials(grant))
+        .collect();
     Ok(Grants {
-        script: sql::user_script(user, host, &grants),
+        script: sql::user_script(&name, role, &grants),
         grants,
     })
 }

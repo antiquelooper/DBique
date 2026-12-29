@@ -48,7 +48,7 @@ The result of `SHOW FULL PROCESSLIST`. Up to 1000 rows.
 
 ### Users & grants
 
-The account list from `mysql.user`. Locked accounts get a `locked` badge and accounts with expired passwords get `expired`. Filter with the `Search accounts` box. Without permission to read `mysql.user`, an error appears.
+The account list from `mysql.user`. Locked accounts get a `locked` badge, accounts with expired passwords get `expired`, and MariaDB roles get `role`. Filter with the `Search accounts` box. Without permission to read `mysql.user`, an error appears.
 
 - Choose an account to see its privileges (`SHOW GRANTS`). **Copy grants** copies them.
 - **Generate CREATE USER / GRANT** puts the `CREATE USER` and `GRANT` statements into a new editor tab without running them. The password is a `<password>` placeholder; the hash is not included.

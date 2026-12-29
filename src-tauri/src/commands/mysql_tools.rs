@@ -70,7 +70,7 @@ pub async fn mysql_grants(
     user: String,
     host: String,
 ) -> Result<Grants> {
-    required(&host, "Host")?;
+    // No host: a MariaDB role.
     mysql_tools::grants(&pool(&state, &id).await?, &user, &host).await
 }
 
