@@ -182,14 +182,14 @@ export function TablePanel({
   useEffect(() => {
     if (!active || !editing || !dirty) return;
     const onKey = (e: KeyboardEvent) => {
-      if (shortcutFree(e) && pressed(e, "common.applyEdits", "mysql")) {
+      if (shortcutFree(e) && pressed(e, "common.applyEdits", conn.kind)) {
         e.preventDefault();
         void reviewRef.current();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, editing, dirty]);
+  }, [active, editing, dirty, conn.kind]);
 
   const changes = edit ? describeChanges(edit.state, edit.def) : [];
 

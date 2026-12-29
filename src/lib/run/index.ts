@@ -11,6 +11,7 @@ export type { EngineRunner, Range, RunTarget } from "./types";
 /** How each engine runs the editor's text; see `EngineRunner`. */
 export const RUNNERS: Record<Kind, EngineRunner> = {
   mysql: mysqlRunner,
+  mariadb: mysqlRunner,
   postgres: postgresRunner,
   sqlite: sqliteRunner,
   mongodb: mongoRunner,

@@ -70,6 +70,7 @@
     0 1px 2px rgba(15, 15, 15, 0.07), 0 6px 18px rgba(15, 15, 15, 0.1);
   --warn: #8a5f00;
   --mysql: #4479a1;
+  --mariadb: #a4603f;
   --postgres: #4169e1;
   --sqlite: #003b57;
   --mongodb: #47a248;
@@ -132,6 +133,7 @@
   --warn: #e5b84c;
   /* The brand #4479a1 is too dim on the dark panel for the thin-lined dolphin. */
   --mysql: #6fa3d1;
+  --mariadb: #d0906e;
   /* The brand #4169e1 is dark against the panel; the elephant needs a lighter blue to read. */
   --postgres: #7c9cf5;
   /* The brand #003b57 is navy, close to the dark panel itself; this is the feather's light blue. */
@@ -3748,6 +3750,10 @@ code.about-path {
   color: var(--mysql);
 }
 
+.engine-mariadb {
+  color: var(--mariadb);
+}
+
 .engine-postgres {
   color: var(--postgres);
 }
@@ -4986,8 +4992,8 @@ button.editor-chip:hover:not(:disabled) {
    right as engine cards, a 6-column grid and switches. Only the right side scrolls. */
 
 .modal.conn-dialog {
-  /* 702px at 13px: the section list plus room for the five engine cards in one row. */
-  width: calc(var(--fs) * 54);
+  /* 767px at 13px: the section list plus room for the six engine cards in one row. */
+  width: calc(var(--fs) * 59);
 }
 
 /* The dialog's body holds the list and the pane side by side, so it is not the label/field grid. */
@@ -5109,7 +5115,7 @@ button.editor-chip:hover:not(:disabled) {
 /* Engine choice: radios drawn as cards, the logo over its name, a check on the picked one. */
 .engines {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
 }
 

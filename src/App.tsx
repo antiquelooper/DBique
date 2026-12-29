@@ -56,7 +56,7 @@ import type {
   RestoreReport,
   Tree,
 } from "./lib/types";
-import { databaseOf, homeDb, redisDb, toAppError } from "./lib/util";
+import { databaseOf, engineOf, homeDb, redisDb, toAppError } from "./lib/util";
 
 // Screens and dialogs nobody sees at startup load on first open, keeping them out of the
 // startup bundle.
@@ -1279,7 +1279,7 @@ export default function App() {
         <SchemaCompareDialog
           source={{ conn: dialog.conn, db: dialog.db, table: dialog.table }}
           connections={tree.connections.filter(
-            (c) => c.kind === dialog.conn.kind,
+            (c) => engineOf(c.kind) === engineOf(dialog.conn.kind),
           )}
           onClose={close}
           onCompare={(other) => {
@@ -1384,7 +1384,7 @@ export default function App() {
           }}
         />
       )}
-      {dialog?.type === "dump" && dialog.conn.kind === "mysql" && (
+      {dialog?.type === "dump" && engineOf(dialog.conn.kind) === "mysql" && (
         <MysqlDumpDialog
           conn={dialog.conn}
           db={dialog.db}

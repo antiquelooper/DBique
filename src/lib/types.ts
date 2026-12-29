@@ -1,6 +1,12 @@
 // TS mirrors of the Rust IPC types (serde camelCase). Change both sides in the same commit.
 
-export type Kind = "mysql" | "mongodb" | "redis" | "sqlite" | "postgres";
+export type Kind =
+  | "mysql"
+  | "mariadb"
+  | "mongodb"
+  | "redis"
+  | "sqlite"
+  | "postgres";
 
 export interface Folder {
   /** Empty string = new folder; the backend assigns a UUID. */

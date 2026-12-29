@@ -508,7 +508,7 @@ pub async fn cancel_query(
     // MySQL, MongoDB and SQLite jobs hold what they cancel through; only PostgreSQL needs the
     // current session, so the others stay stoppable after the connection was edited.
     match conn.kind {
-        Kind::Mysql => mysql_exec::cancel(&state.runs, &request_id).await,
+        Kind::Mysql | Kind::Mariadb => mysql_exec::cancel(&state.runs, &request_id).await,
         Kind::Postgres => {
             let session = state.session(&conn).await?;
             postgres_exec::cancel(session.postgres()?, &state.runs, &request_id).await

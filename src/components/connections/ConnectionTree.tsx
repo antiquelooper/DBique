@@ -40,7 +40,7 @@ import type {
   SessionStatus,
   Tree,
 } from "../../lib/types";
-import { connAddress, redisDb, toAppError } from "../../lib/util";
+import { connAddress, engineOf, redisDb, toAppError } from "../../lib/util";
 import { ContextMenu, type MenuEntry } from "../ContextMenu";
 import { EngineIcon, Icon, IconButton, KeyType } from "../Icon";
 import { ErrorBox } from "../Modal";
@@ -97,7 +97,7 @@ function objectMenu(
   return joinGroups(
     [{ label: t("tabs.new"), onSelect: () => on.newQuery(conn, db) }],
     // A SQLite dump and restore are of `main`: a restore file's names are unqualified.
-    conn.kind === "mysql" ||
+    engineOf(conn.kind) === "mysql" ||
       conn.kind === "postgres" ||
       (conn.kind === "sqlite" && db === "main")
       ? [
@@ -107,7 +107,7 @@ function objectMenu(
             disabled: conn.readOnly,
             onSelect: () => on.restoreDatabase(conn, db),
           },
-          ...(conn.kind === "mysql"
+          ...(engineOf(conn.kind) === "mysql"
             ? [
                 {
                   label: t("tree.compare"),

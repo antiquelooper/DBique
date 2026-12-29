@@ -35,6 +35,7 @@ const KINDS = Object.keys(DEFAULT_PORT) as Kind[];
 
 const DATABASE_HINT: Record<Exclude<Kind, "sqlite">, TextKey> = {
   mysql: "conn.hint.mysql",
+  mariadb: "conn.hint.mysql",
   postgres: "conn.hint.postgres",
   mongodb: "conn.hint.mongodb",
   redis: "conn.hint.redis",
@@ -479,7 +480,7 @@ export function ConnectionDialog({
                     onChange={() => changeKind(k)}
                   />
                   <EngineIcon kind={k} />
-                  {k === "mysql" ? "MySQL / MariaDB" : KIND_LABEL[k]}
+                  {KIND_LABEL[k]}
                   <span className="engine-check" aria-hidden="true">
                     <Icon name="check" />
                   </span>

@@ -44,7 +44,7 @@ impl Ctx {
             id: String::new(),
             name: "it".into(),
             folder_id: None,
-            kind: Kind::Mysql,
+            kind: Kind::Mariadb,
             host,
             port,
             username: Some("root".into()),

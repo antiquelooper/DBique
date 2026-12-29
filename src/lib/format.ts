@@ -2,6 +2,7 @@ import js from "js-beautify/js/src/javascript/index.js";
 import {
   type DialectOptions,
   formatDialect,
+  mariadb,
   mysql,
   postgresql,
   sqlite,
@@ -41,6 +42,7 @@ const withOperators = (base: DialectOptions): DialectOptions => ({
 });
 const DIALECTS = {
   mysql: withOperators(mysql),
+  mariadb: withOperators(mariadb),
   postgres: withOperators(postgresql),
   sqlite: withOperators(sqlite),
 };
@@ -53,8 +55,9 @@ export function formatSql(
   sql: string,
   kind: keyof typeof DIALECTS = "mysql",
 ): Formatted {
-  // Only MySQL has DELIMITER: elsewhere such a line is the user's own text, which the parser reports.
-  if (kind === "mysql" && DELIMITER_LINE.test(sql)) return { delimiter: true };
+  // Only MySQL and MariaDB have DELIMITER: elsewhere such a line is the user's own text, which the parser reports.
+  if ((kind === "mysql" || kind === "mariadb") && DELIMITER_LINE.test(sql))
+    return { delimiter: true };
   try {
     return {
       // formatDialect, not format({ language }): the bundle then carries only these grammars.

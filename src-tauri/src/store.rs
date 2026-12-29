@@ -29,6 +29,8 @@ pub struct Folder {
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Mysql,
+    /// Same driver, commands and tools as `Mysql`; where the two differ the server's version tells.
+    Mariadb,
     Postgres,
     Mongodb,
     Redis,

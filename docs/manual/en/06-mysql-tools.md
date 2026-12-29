@@ -1,6 +1,6 @@
-# MySQL tools
+# MySQL and MariaDB tools
 
-Right-click a MySQL connection, database, table, or result grid to use these tools. They appear only on MySQL connections. MariaDB connects with the same engine (**MySQL / MariaDB**) and has the same features (tested on 11.4 and 12.3).
+Right-click a MySQL or MariaDB connection, database, table, or result grid to use these tools. Both engines have the same ones, and their schemas can be compared and synced with each other. MariaDB is tested on 10.6, 10.11, 11.4, and 12.3.
 
 > **Safety note**
 >

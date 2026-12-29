@@ -143,14 +143,14 @@ export function NewTablePanel({
   useEffect(() => {
     if (!active || table === "") return;
     const onKey = (e: KeyboardEvent) => {
-      if (shortcutFree(e) && pressed(e, "common.applyEdits", "mysql")) {
+      if (shortcutFree(e) && pressed(e, "common.applyEdits", conn.kind)) {
         e.preventDefault();
         void reviewRef.current();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, table]);
+  }, [active, table, conn.kind]);
 
   const changes = describeChanges(state, EMPTY);
 
