@@ -782,6 +782,10 @@ export function Workspace({
     (tabId: string) => commands.current.explain(tabId),
     [],
   );
+  const onAnalyze = useCallback(
+    (tabId: string) => commands.current.explain(tabId, true),
+    [],
+  );
   const onStop = useCallback(
     (tabId: string) => commands.current.stop(tabId),
     [],
@@ -1633,6 +1637,7 @@ export function Workspace({
               onRun={onRun}
               onRunAll={onRunAll}
               onExplain={onExplain}
+              onAnalyze={onAnalyze}
               onStop={onStop}
               onDirty={onDirty}
               onRerun={onRerun}
@@ -1820,6 +1825,7 @@ const QueryPane = memo(function QueryPane({
   onRun,
   onRunAll,
   onExplain,
+  onAnalyze,
   onStop,
   host,
 }: {
@@ -1867,6 +1873,7 @@ const QueryPane = memo(function QueryPane({
   onRun: (tabId: string) => void;
   onRunAll: (tabId: string) => void;
   onExplain: (tabId: string) => void;
+  onAnalyze: (tabId: string) => void;
   onStop: (tabId: string) => void;
   host: Host;
 }) {
@@ -1963,6 +1970,7 @@ const QueryPane = memo(function QueryPane({
               onRun={() => onRun(tab.id)}
               onRunAll={() => onRunAll(tab.id)}
               onExplain={() => onExplain(tab.id)}
+              onAnalyze={() => onAnalyze(tab.id)}
               onStop={() => onStop(tab.id)}
               onToggleContinue={onToggleContinue}
             >

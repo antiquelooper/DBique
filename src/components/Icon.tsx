@@ -30,6 +30,8 @@ const PATHS = {
   gear: "M12.73 6.73L14.42 6.98L14.42 9.02L12.73 9.27A4.9 4.9 0 0 1 12.24 10.45L13.26 11.82L11.82 13.26L10.45 12.24A4.9 4.9 0 0 1 9.27 12.73L9.02 14.42L6.98 14.42L6.73 12.73A4.9 4.9 0 0 1 5.55 12.24L4.18 13.26L2.74 11.82L3.76 10.45A4.9 4.9 0 0 1 3.27 9.27L1.58 9.02L1.58 6.98L3.27 6.73A4.9 4.9 0 0 1 3.76 5.55L2.74 4.18L4.18 2.74L5.55 3.76A4.9 4.9 0 0 1 6.73 3.27L6.98 1.58L9.02 1.58L9.27 3.27A4.9 4.9 0 0 1 10.45 3.76L11.82 2.74L13.26 4.18L12.24 5.55A4.9 4.9 0 0 1 12.73 6.73zM10 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0z",
   play: "M5 3.5v9l7-4.5z",
   playAll: "M2.5 3.5v9l5-4.5zM8.5 3.5v9l5-4.5z",
+  // A stopwatch: ANALYZE runs the statement and shows what it took.
+  analyze: "M8 4.5a5 5 0 1 1 0 10a5 5 0 0 1 0-10zM8 7v2.7l1.8 1M6.5 1.8h3",
   // A plan tree: EXPLAIN shows how the statement would run.
   explain: "M2.5 3h5v3h-5zM8.5 10h5v3h-5zM5 6v5.5h3.5",
   // ✕ then →: a failed statement, and the run goes on past it.

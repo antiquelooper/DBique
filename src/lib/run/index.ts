@@ -1,4 +1,5 @@
 import type { Kind } from "../types";
+import { mariadbRunner } from "./mariadb";
 import { mongoRunner } from "./mongo";
 import { mysqlRunner } from "./mysql";
 import { postgresRunner } from "./postgres";
@@ -11,7 +12,7 @@ export type { EngineRunner, Range, RunTarget } from "./types";
 /** How each engine runs the editor's text; see `EngineRunner`. */
 export const RUNNERS: Record<Kind, EngineRunner> = {
   mysql: mysqlRunner,
-  mariadb: mysqlRunner,
+  mariadb: mariadbRunner,
   postgres: postgresRunner,
   sqlite: sqliteRunner,
   mongodb: mongoRunner,

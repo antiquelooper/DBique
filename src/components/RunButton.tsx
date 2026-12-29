@@ -6,8 +6,8 @@ import type { Kind } from "../lib/types";
 import { Icon, IconButton } from "./Icon";
 
 /**
- * The editor header's run controls: Run all, Explain and the Continue on errors toggle as icons,
- * then `children` (the History toggle), then the one primary button: Run (the statement under
+ * The editor header's run controls: Run all, Explain, Analyze (MariaDB) and the Continue on errors
+ * toggle as icons, then `children` (the History toggle), then the one primary button: Run (the statement under
  * the caret or the selection). While something runs and the engine can stop it, Run is a red
  * Stop button of the same width.
  */
@@ -19,6 +19,7 @@ export function RunButton({
   onRun,
   onRunAll,
   onExplain,
+  onAnalyze,
   onStop,
   onToggleContinue,
   children,
@@ -30,6 +31,7 @@ export function RunButton({
   onRun: () => void;
   onRunAll: () => void;
   onExplain: () => void;
+  onAnalyze: () => void;
   onStop: () => void;
   onToggleContinue: () => void;
   children?: ReactNode;
@@ -52,6 +54,14 @@ export function RunButton({
               label={tip(t("run.explain"), editorAction(kind, "explain"))}
               disabled={running}
               onClick={onExplain}
+            />
+          )}
+          {runner.analyze && (
+            <IconButton
+              icon="analyze"
+              label={t("run.analyze")}
+              disabled={running}
+              onClick={onAnalyze}
             />
           )}
           <IconButton

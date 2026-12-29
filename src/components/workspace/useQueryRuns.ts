@@ -227,24 +227,29 @@ export function useQueryRuns({
   const executeAll = (tabId: string) =>
     runStatements(tabId, editorStatements(tabId, true));
 
-  /** Runs the explanation of the statement under the caret (or the one selected). */
-  const explain = (tabId: string) => {
+  /**
+   * Runs the explanation of the statement under the caret (or the one selected). `real`: runs the
+   * statement itself, for the plan it took (`runner.analyze`).
+   */
+  const explain = (tabId: string, real = false) => {
     const tab = find(live.current, tabId);
     const target = tab?.kind === "query" ? runnerFor(tab) : null;
     const runner = target?.runner;
-    if (!runner?.explain) return;
+    const text = real ? runner?.analyze : runner?.explain;
+    if (!text) return;
     const statements = editorStatements(tabId, false);
-    const explained =
-      statements.length === 1 ? runner.explain(statements[0]) : null;
+    const explained = statements.length === 1 ? text(statements[0]) : null;
     if (explained) runStatements(tabId, [explained]);
     else {
       host.notify(
         t(
           statements.length > 1
             ? "run.explainOne"
-            : target?.c.kind === "mongodb"
-              ? "mongoshell.explainNo"
-              : "run.explainNo",
+            : real
+              ? "run.analyzeNo"
+              : target?.c.kind === "mongodb"
+                ? "mongoshell.explainNo"
+                : "run.explainNo",
         ),
         "error",
       );
