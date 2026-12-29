@@ -54,6 +54,8 @@ export interface EngineRunner {
   sessionBound?: (statements: string[], index: number) => boolean;
   /** The text that explains `statement`, or `null` when it cannot be explained. Absent: no explain. */
   explain?: (statement: string) => string | null;
+  /** The text that runs `statement` and shows the plan it took, or `null` when it does more than read. Absent: no such button. */
+  analyze?: (statement: string) => string | null;
   /**
    * The database `statement` switches the session to when it succeeds (MySQL `USE db`): what runs
    * after it runs there, and the tab goes on in it. Absent: the engine reports it (MongoDB).

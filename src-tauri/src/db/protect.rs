@@ -183,6 +183,14 @@ fn mysql_reads(words: &[String]) -> bool {
             [a, rest @ ..] if a == "analyze" => mysql_reads(rest),
             _ => true,
         },
+        // MariaDB's `ANALYZE [FORMAT=JSON] <statement>` runs the statement; `ANALYZE TABLE` writes.
+        "analyze" => match &words[1..] {
+            [f, v, rest @ ..] if f == "format" && matches!(v.as_str(), "traditional" | "json") => {
+                mysql_reads(rest)
+            }
+            [w, ..] if w == "table" => false,
+            rest => !rest.is_empty() && mysql_reads(rest),
+        },
         "set" => match words.get(1).map(String::as_str) {
             // MariaDB's `SET STATEMENT var=val FOR <statement>` runs the statement.
             Some("statement") => words
@@ -1048,6 +1056,8 @@ mod tests {
             "SELECT 1 --\u{1} DELETE FROM t",
             "SELECT 1 --\u{7f} DELETE FROM t",
             "SELECT 1 --",
+            "ANALYZE SELECT * FROM t",
+            "ANALYZE FORMAT=JSON SELECT * FROM t",
             "SELECT next, value FROM t",
         ] {
             assert!(!sql(read), "{read}");
@@ -1057,6 +1067,11 @@ mod tests {
             "SELECT NEXT VALUE FOR s",
             "SELECT SETVAL(s, 5)",
             "WITH c AS (SELECT nextval(d.s)) SELECT * FROM c",
+            "ANALYZE UPDATE t SET a = 1",
+            "ANALYZE FORMAT=JSON DELETE FROM t",
+            "ANALYZE TABLE t",
+            "ANALYZE LOCAL TABLE t",
+            "ANALYZE SELECT NEXTVAL(s)",
             "INSERT INTO t VALUES (1)",
             "update t set a = 1",
             "DELETE FROM t",

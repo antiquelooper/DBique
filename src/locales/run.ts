@@ -4,10 +4,12 @@ export const en = {
   "run.runTip": "Run the statement at the cursor, or the selection",
   "run.runAll": "Run all",
   "run.explain": "Explain current",
+  "run.analyze": "Analyze current: runs the query and shows the plan it took",
   "run.continueOnError": "Continue on errors",
   "run.stop": "Stop",
   "run.stopTip": "Stop the running query",
   "run.explainOne": "Select one statement to explain.",
+  "run.analyzeNo": "Only queries that read can be analyzed: it runs them.",
   "run.explainNo":
     "Only SELECT, INSERT, UPDATE, DELETE and REPLACE can be explained.",
   "run.formatFailed": "Not formatted: {error}",
@@ -79,10 +81,14 @@ export const ko: Record<keyof typeof en, string> = {
   "run.runTip": "커서의 문장 또는 선택 부분 실행",
   "run.runAll": "모두 실행",
   "run.explain": "현재 문장 EXPLAIN",
+  "run.analyze":
+    "현재 문장 ANALYZE: 쿼리를 실행하고 실제 실행 계획을 보여 줍니다",
   "run.continueOnError": "오류가 나도 계속",
   "run.stop": "중지",
   "run.stopTip": "실행 중인 쿼리 중지",
   "run.explainOne": "EXPLAIN할 문장 하나를 선택하세요.",
+  "run.analyzeNo":
+    "읽기만 하는 쿼리만 ANALYZE할 수 있습니다. 쿼리를 실제로 실행합니다.",
   "run.explainNo":
     "SELECT, INSERT, UPDATE, DELETE, REPLACE만 EXPLAIN할 수 있습니다.",
   "run.formatFailed": "정렬하지 못했습니다: {error}",
