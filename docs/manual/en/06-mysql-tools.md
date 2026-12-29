@@ -225,7 +225,8 @@ If a table has a column only in A and a column only in B, one may be the same co
 
 Good to know:
 
-- Triggers, procedures, functions, events, privileges, partitions, and `CHECK` constraints are not compared.
+- Triggers, procedures, functions, events, privileges, and partitions are not compared.
+- A column's `CHECK` is synced only when both sides are MariaDB. A `CHECK` on the table that differs is only reported. If either side is MySQL, A's `CHECK`s are not carried over, with a note, and B keeps its own.
 - If you choose only some items, changes that depend on each other (placing after a new column, dropping and recreating an index of the same name) may fail on the server, after earlier statements are already applied.
 - Databases with more than 2000 tables and views combined are refused. Compare table by table.
 - A's `SHOW CREATE` statements are used as they are, so syntax B's server does not know fails when run.

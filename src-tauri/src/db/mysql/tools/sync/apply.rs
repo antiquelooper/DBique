@@ -118,6 +118,7 @@ mod tests {
                 },
                 foreign_keys: Vec::new(),
                 create_sql: String::new(),
+                checks: Vec::new(),
             }],
             views: Vec::new(),
             sequences: Vec::new(),
@@ -125,7 +126,7 @@ mod tests {
             collations: Vec::new(),
             srids: false,
             desc_indexes: false,
-            sequences_known: false,
+            mariadb: false,
         }
     }
 

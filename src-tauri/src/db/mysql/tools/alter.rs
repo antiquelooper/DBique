@@ -18,6 +18,7 @@ use std::fmt::Write;
 use serde::{Deserialize, Serialize};
 
 use super::sql::{quote_str, table_ref};
+use super::sync::skip_quoted;
 use crate::db::mysql::{SYSTEM_SCHEMAS, quote_ident};
 use crate::error::{AppError, Result};
 
@@ -79,6 +80,10 @@ pub struct ColumnDef {
     /// `REF_SYSTEM_ID`). `None` takes any.
     #[serde(default)]
     pub srid: Option<u32>,
+    /// MariaDB only: the expression of the `CHECK` that is part of the column. Every `MODIFY` and
+    /// `CHANGE` has to repeat it, or the server drops it. A `JSON` column has `json_valid(…)`.
+    #[serde(default)]
+    pub check: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -568,7 +573,41 @@ fn column_sql(c: &ColumnDef, table_collation: Option<&str>) -> Result<String> {
     if !c.comment.is_empty() {
         let _ = write!(s, " COMMENT {}", quote_str(&c.comment));
     }
+    // `json_valid(…)` is what makes a text column JSON; as another type it is JSON no more.
+    if let Some(e) = &c.check
+        && (is_text_type(&c.column_type) || *e != format!("json_valid({})", quote_ident(&c.name)))
+    {
+        check_expression(e)?;
+        let _ = write!(s, " CHECK ({})", e.trim());
+    }
     Ok(s)
+}
+
+/// `expression` with the columns it names called what `names` (old name → new) says.
+pub(super) fn rename_in(expression: &str, names: &HashMap<String, String>) -> String {
+    let bytes = expression.as_bytes();
+    let (mut out, mut i, mut copied) = (String::with_capacity(bytes.len()), 0, 0);
+    while i < bytes.len() {
+        match bytes[i] {
+            q @ (b'\'' | b'"') => i = skip_quoted(bytes, i, q, true),
+            b'`' => {
+                let end = skip_quoted(bytes, i, b'`', false);
+                let name = expression[i..end]
+                    .trim_start_matches('`')
+                    .trim_end_matches('`')
+                    .replace("``", "`");
+                if let Some(new) = names.get(&key(&name)) {
+                    out.push_str(&expression[copied..i]);
+                    out.push_str(&quote_ident(new));
+                    copied = end;
+                }
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&expression[copied..]);
+    out
 }
 
 fn index_part(c: &IndexColumn) -> Result<String> {
@@ -746,6 +785,8 @@ fn same_def(a: &ColumnDef, b: &ColumnDef) -> bool {
         && a.comment == b.comment
         && collation_same
         && a.srid == b.srid
+        && a.check.as_deref().map(|e| squash(e, false))
+            == b.check.as_deref().map(|e| squash(e, false))
 }
 
 /// A column type as compared: `squash`ed, and an integer type without its display width, which
@@ -1146,6 +1187,17 @@ pub fn diff(current: &TableDef, desired: &TableDef) -> Result<Plan> {
 
     // Columns.
     let (origin, dropped) = match_columns(&cur, &des)?;
+    // The server renames columns in the checks it keeps, but not in the one a CHANGE repeats.
+    let names: HashMap<String, String> = des
+        .columns
+        .iter()
+        .filter_map(|c| Some((key(c.renamed_from.as_ref()?), c.name.clone())))
+        .collect();
+    if !names.is_empty() {
+        for c in cur.columns.iter_mut().chain(&mut des.columns) {
+            c.check = c.check.as_ref().map(|e| rename_in(e, &names));
+        }
+    }
     let mut drop_indexes: Vec<Clause> = Vec::new();
     let mut drop_columns: Vec<Clause> = Vec::new();
     let mut changes: Vec<Clause> = Vec::new();
@@ -1382,6 +1434,7 @@ mod tests {
             comment: String::new(),
             collation: None,
             srid: None,
+            check: None,
         }
     }
 
@@ -1472,6 +1525,41 @@ mod tests {
         assert_eq!(clauses(&b, &t).len(), 1);
         t.columns[2].column_type = "tinyint".into();
         assert_eq!(clauses(&b, &t).len(), 1);
+    }
+
+    #[test]
+    fn a_column_keeps_its_check_through_every_change() {
+        let mut t = base();
+        t.columns[2].check = Some("`qty` > 0 and `qty` <> '`qty`'".into());
+        let mut d = t.clone();
+        assert!(diff(&t, &d).unwrap().is_empty());
+        d.columns[2].comment = "x".into();
+        assert_eq!(
+            clauses(&t, &d),
+            ["MODIFY COLUMN `qty` int NOT NULL COMMENT 'x' CHECK (`qty` > 0 and `qty` <> '`qty`')"]
+        );
+        // Renamed: the check has to name the column as it is called afterwards.
+        d.columns[2].comment = String::new();
+        d.columns[2].name = "n".into();
+        d.columns[2].renamed_from = Some("qty".into());
+        assert_eq!(
+            clauses(&t, &d),
+            ["CHANGE COLUMN `qty` `n` int NOT NULL CHECK (`n` > 0 and `n` <> '`qty`')"]
+        );
+        d.columns[2].check = Some("1) , DROP COLUMN `id`".into());
+        assert!(diff(&t, &d).is_err());
+    }
+
+    #[test]
+    fn a_json_column_stops_checking_for_json_when_it_becomes_another_type() {
+        let mut t = base();
+        t.columns[1].column_type = "longtext".into();
+        t.columns[1].check = Some("json_valid(`name`)".into());
+        let mut d = t.clone();
+        d.columns[1].comment = "x".into();
+        assert!(clauses(&t, &d)[0].ends_with("COMMENT 'x' CHECK (json_valid(`name`))"));
+        d.columns[1].column_type = "date".into();
+        assert!(!clauses(&t, &d)[0].contains("CHECK"));
     }
 
     #[test]

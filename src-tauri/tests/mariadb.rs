@@ -871,3 +871,96 @@ async fn pool_summary(ctx: &Ctx) -> String {
         .await
         .unwrap()
 }
+
+/// MariaDB drops the CHECK of a column from a `MODIFY` that does not repeat it.
+#[tokio::test]
+async fn mariadb_edits_and_syncs_keep_the_checks_of_columns() {
+    let Some(ctx) = Ctx::new("checks").await else {
+        return;
+    };
+    let (pool, a) = (ctx.pool(), ctx.a.as_str());
+    ctx.many(
+        a,
+        &[
+            "CREATE TABLE t (id INT PRIMARY KEY, a INT CHECK (a > 0 AND a <> 7), \
+           b INT CHECK (b > a), doc JSON, CONSTRAINT top CHECK (b < 100))",
+        ],
+    )
+    .await;
+    ctx.many(
+        &ctx.b,
+        &["CREATE TABLE t (id INT PRIMARY KEY, a INT, b INT CHECK (b > 5), doc LONGTEXT)"],
+    )
+    .await;
+    let checks = async |db: &str| {
+        ctx.rows(&format!(
+            "SELECT CONSTRAINT_NAME, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS \
+             WHERE CONSTRAINT_SCHEMA = '{db}' ORDER BY CONSTRAINT_NAME"
+        ))
+        .await
+    };
+    let before = checks(a).await;
+    assert_eq!(before.len(), 4, "{before:?}");
+
+    let def = alter::load::table_def(pool, a, "t").await.unwrap();
+    let mut edited = def.clone();
+    for c in &mut edited.columns {
+        c.comment = "edited".into();
+    }
+    alter::apply::apply(pool, a, "t", &def, &edited)
+        .await
+        .unwrap();
+    assert_eq!(checks(a).await, before);
+
+    // Two columns renamed at once, one of them named in the other's check.
+    let def = alter::load::table_def(pool, a, "t").await.unwrap();
+    let mut renamed = def.clone();
+    for (at, to) in [(1, "low"), (3, "json")] {
+        let c = &mut renamed.columns[at];
+        c.renamed_from = Some(std::mem::replace(&mut c.name, to.into()));
+    }
+    alter::apply::apply(pool, a, "t", &def, &renamed)
+        .await
+        .unwrap();
+    let after = format!("{:?}", checks(a).await);
+    for part in [
+        "`low` > 0",
+        "`b` > `low`",
+        "json_valid(`json`)",
+        "`b` < 100",
+    ] {
+        assert!(after.contains(part), "{part}: {after}");
+    }
+
+    // B gets A's checks, with its columns paired as renamed.
+    let (from, to) = (ctx.defs(a, true).await, ctx.defs(&ctx.b, false).await);
+    let options = SyncOptions {
+        renames: [("a", "low"), ("doc", "json")]
+            .map(|(from, to)| sync::ColumnPair {
+                table: "t".into(),
+                from: from.into(),
+                to: to.into(),
+            })
+            .into(),
+        ..SyncOptions::default()
+    };
+    let plan = sync::plan(&from, &to, &options).unwrap();
+    assert!(
+        plan.notes.iter().any(|n| n.contains("top")),
+        "{:?}",
+        plan.notes
+    );
+    let ids: Vec<String> = plan.items.iter().map(|i| i.id.clone()).collect();
+    let report = sync::apply::apply(pool, &ctx.b, &from, &to, &options, &ids, &Job::default())
+        .await
+        .unwrap();
+    assert_eq!(report.error, None, "{:?}", report.statements);
+    let synced = format!("{:?}", checks(&ctx.b).await);
+    for part in ["`low` > 0", "`b` > `low`", "json_valid(`json`)"] {
+        assert!(synced.contains(part), "{part}: {synced}");
+    }
+    ctx.sql(&ctx.b, "ALTER TABLE t ADD CONSTRAINT top CHECK (b < 100)")
+        .await;
+    ctx.assert_clean().await;
+    ctx.done().await;
+}

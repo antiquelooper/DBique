@@ -68,6 +68,7 @@ fn column_from_row(row: ColumnRow, mariadb: bool) -> ColumnDef {
         comment,
         collation,
         srid: None,
+        check: None,
     }
 }
 
@@ -167,7 +168,8 @@ async fn index_rows(c: &mut Conn, db: &str, names: Option<&[String]>) -> Result<
     }
 }
 
-/// One table's definition from its catalog rows; `srids` are its columns' SRIDs by name.
+/// One table's definition from its catalog rows; `srids` and `checks` are its columns' by name.
+#[allow(clippy::too_many_arguments)]
 fn assemble(
     db: &str,
     table: &str,
@@ -176,6 +178,7 @@ fn assemble(
     options: TableOptions,
     mariadb: bool,
     srids: Option<&HashMap<String, u32>>,
+    mut checks: HashMap<String, String>,
 ) -> Result<TableDef> {
     let mut primary_key = Vec::new();
     let mut indexes: Vec<IndexDef> = Vec::new();
@@ -225,6 +228,7 @@ fn assemble(
                     *expression = unqualify(expression, db);
                 }
                 column.srid = srids.and_then(|s| s.get(&column.name)).copied();
+                column.check = checks.remove(&column.name);
                 column
             })
             .collect(),
@@ -277,7 +281,21 @@ pub(super) async fn load(c: &mut Conn, db: &str, table: &str) -> Result<TableDef
     let srids = srid_columns(c, db, Some(&only), mariadb)
         .await
         .unwrap_or_default();
-    assemble(db, table, columns, rows, options, mariadb, srids.get(table))
+    let checks = if mariadb {
+        column_checks(checks(c, db, Some(&only)).await?)
+    } else {
+        HashMap::new()
+    };
+    assemble(
+        db,
+        table,
+        columns,
+        rows,
+        options,
+        mariadb,
+        srids.get(table),
+        checks.into_values().next().unwrap_or_default(),
+    )
 }
 
 /// Every base table of `db` (or just those of `names`) with its definition, in name order, read
@@ -315,6 +333,11 @@ pub(in crate::db::mysql::tools) async fn load_many(
         indexes.entry(row.0.clone()).or_default().push(row);
     }
     let srids = srid_columns(c, db, names, mariadb).await;
+    let mut checks = if mariadb {
+        column_checks(checks(c, db, names).await?)
+    } else {
+        HashMap::new()
+    };
     let tables = tables
         .into_iter()
         .map(|(name, kind, engine, collation, comment, auto_increment)| {
@@ -336,6 +359,7 @@ pub(in crate::db::mysql::tools) async fn load_many(
                 options,
                 mariadb,
                 srids.as_ref().and_then(|s| s.get(&name)),
+                checks.remove(&name).unwrap_or_default(),
             );
             (name, def)
         })
@@ -374,6 +398,64 @@ async fn srid_columns(
         out.entry(table).or_default().insert(column, srid);
     }
     Some(out)
+}
+
+/// A `CHECK` of a MariaDB table.
+pub(in crate::db::mysql::tools) struct CheckRow {
+    pub table: String,
+    /// The column's name when it is part of a column.
+    pub name: String,
+    pub expression: String,
+    pub of_column: bool,
+}
+
+/// MariaDB only: every `CHECK` of the tables in `scope`.
+pub(in crate::db::mysql::tools) async fn checks(
+    c: &mut Conn,
+    db: &str,
+    names: Option<&[String]>,
+) -> Result<Vec<CheckRow>> {
+    let (filter, params) = scope("", db, names);
+    let filter = filter.replacen("TABLE_SCHEMA", "CONSTRAINT_SCHEMA", 1);
+    let query = |of_column: &str| {
+        format!(
+            "SELECT TABLE_NAME, CONSTRAINT_NAME, CHECK_CLAUSE, {of_column} \
+             FROM information_schema.CHECK_CONSTRAINTS k WHERE {filter} \
+             ORDER BY TABLE_NAME, CONSTRAINT_NAME"
+        )
+    };
+    let rows: Vec<(String, String, String, i64)> =
+        match exec_rows(c, query("LEVEL = 'Column'"), params.clone()).await {
+            Ok(rows) => rows,
+            // LEVEL is 10.5.10+. Before it, a column's check is the one with the column's name.
+            Err(_) => {
+                let named = "EXISTS (SELECT 1 FROM information_schema.COLUMNS n \
+                             WHERE n.TABLE_SCHEMA = k.CONSTRAINT_SCHEMA \
+                             AND n.TABLE_NAME = k.TABLE_NAME \
+                             AND n.COLUMN_NAME = k.CONSTRAINT_NAME)";
+                exec_rows(c, query(named), params).await?
+            }
+        };
+    Ok(rows
+        .into_iter()
+        .map(|(table, name, expression, of_column)| CheckRow {
+            table,
+            name,
+            expression,
+            of_column: of_column != 0,
+        })
+        .collect())
+}
+
+/// Table → column → its `CHECK`.
+fn column_checks(rows: Vec<CheckRow>) -> HashMap<String, HashMap<String, String>> {
+    let mut out: HashMap<String, HashMap<String, String>> = HashMap::new();
+    for row in rows.into_iter().filter(|r| r.of_column) {
+        out.entry(row.table)
+            .or_default()
+            .insert(row.name, row.expression);
+    }
+    out
 }
 
 /// The table as it is now.

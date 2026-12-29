@@ -53,6 +53,9 @@ pub struct TableSchema {
     /// B lacks is created from it.
     #[serde(default)]
     pub create_sql: String,
+    /// MariaDB only: the `CHECK`s that are no part of a column, as (name, expression).
+    #[serde(default)]
+    pub checks: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -112,9 +115,9 @@ pub struct SchemaDefs {
     /// The server keeps `DESC` index parts (MySQL 5.7 and MariaDB before 10.8 do not).
     #[serde(default)]
     pub desc_indexes: bool,
-    /// The server has sequences (MariaDB).
+    /// The server is MariaDB: it has sequences, and `CHECK`s that are part of a column.
     #[serde(default)]
-    pub sequences_known: bool,
+    pub mariadb: bool,
 }
 
 // --- The plan ---
@@ -354,7 +357,7 @@ fn replace_qualifier(body: &str, from: &str, to: &str) -> String {
 
 /// One past the closing quote of the quoted text that opens at `at`. A doubled quote stays
 /// inside, and with `escapes` so does a character after a backslash.
-fn skip_quoted(bytes: &[u8], at: usize, quote: u8, escapes: bool) -> usize {
+pub(super) fn skip_quoted(bytes: &[u8], at: usize, quote: u8, escapes: bool) -> usize {
     let mut i = at + 1;
     while i < bytes.len() {
         if escapes && bytes[i] == b'\\' {
@@ -715,6 +718,7 @@ fn foreign_key_items(
 fn alter_plan(
     a: &TableSchema,
     b: &TableSchema,
+    source: &SchemaDefs,
     target: &SchemaDefs,
     renames: &[&ColumnPair],
     notes: &mut Vec<String>,
@@ -734,6 +738,15 @@ fn alter_plan(
             .ok_or_else(|| invalid(format!("Column {} does not exist in {}", r.to, a.name)))?;
         column.renamed_from = Some(r.from.clone());
     }
+    // `diff` takes checks that name columns as B does.
+    let names = renames
+        .iter()
+        .map(|r| (key(&r.to), r.from.clone()))
+        .collect();
+    for c in &mut desired.columns {
+        c.check = c.check.as_ref().map(|e| alter::rename_in(e, &names));
+    }
+    fit_checks(&mut desired, b, source, target, notes);
     fit(&mut desired, b, target, notes);
     alter::diff(&b.def, &desired)
 }
@@ -803,6 +816,58 @@ fn fit(desired: &mut TableDef, b: &TableSchema, target: &SchemaDefs, notes: &mut
             ));
         }
     }
+}
+
+/// A `CHECK` that is part of a column is MariaDB's alone. MySQL would take it as a constraint of the
+/// table, once more with every sync; and an A that is MySQL says nothing about B's.
+fn fit_checks(
+    desired: &mut TableDef,
+    b: &TableSchema,
+    source: &SchemaDefs,
+    target: &SchemaDefs,
+    notes: &mut Vec<String>,
+) {
+    if source.mariadb && target.mariadb {
+        return;
+    }
+    let mut left = Vec::new();
+    for column in &mut desired.columns {
+        let was = column.renamed_from.as_deref().unwrap_or(&column.name);
+        let kept = b.def.columns.iter().find(|x| key(&x.name) == key(was));
+        if column.check.is_some() {
+            left.push(column.name.clone());
+        }
+        column.check = kept.and_then(|x| x.check.clone());
+    }
+    if !left.is_empty() {
+        notes.push(format!(
+            "Table {}: the CHECK of these columns is MariaDB's and does not go to B: {}.",
+            b.name,
+            left.join(", ")
+        ));
+    }
+}
+
+/// A note for the `CHECK`s of the table (not of a column) that differ; the sync leaves them alone.
+fn check_note(a: &TableSchema, b: &TableSchema) -> Option<String> {
+    let differs = |x: &TableSchema, y: &TableSchema| -> Vec<String> {
+        x.checks
+            .iter()
+            .filter(|c| !y.checks.contains(c))
+            .map(|(name, _)| name.clone())
+            .collect()
+    };
+    let mut names = differs(a, b);
+    names.extend(differs(b, a));
+    names.sort_unstable();
+    names.dedup();
+    (!names.is_empty()).then(|| {
+        format!(
+            "Table {}: CHECK constraints differ and are left as they are: {}.",
+            b.name,
+            names.join(", ")
+        )
+    })
 }
 
 const DESC_NOTE: &str =
@@ -1065,7 +1130,7 @@ pub fn plan(a: &SchemaDefs, b: &SchemaDefs, options: &SyncOptions) -> Result<Syn
             ItemKind::Create,
             format!("CREATE SEQUENCE {}", quote_ident(&s.name)),
             qualify_create("SEQUENCE", &s.create_sql, &b.database, &s.name)?,
-            Some(if b.sequences_known {
+            Some(if b.mariadb {
                 format!(
                     "Sequence {} begins at its start value in B, not where A has got to; rows \
                      copied from A may already use those numbers.",
@@ -1076,7 +1141,7 @@ pub fn plan(a: &SchemaDefs, b: &SchemaDefs, options: &SyncOptions) -> Result<Syn
             }),
             (Phase::CreateSequence, rank),
         );
-        item.blocked = !b.sequences_known;
+        item.blocked = !b.mariadb;
         out.items.push(item);
     }
 
@@ -1097,7 +1162,10 @@ pub fn plan(a: &SchemaDefs, b: &SchemaDefs, options: &SyncOptions) -> Result<Syn
             .iter()
             .filter(|r| r.table == bt.name)
             .collect();
-        match alter_plan(at, bt, b, &pairs, &mut out.notes) {
+        if a.mariadb && b.mariadb {
+            out.notes.extend(check_note(at, bt));
+        }
+        match alter_plan(at, bt, a, b, &pairs, &mut out.notes) {
             Ok(p) => {
                 ctx.rewritten.insert(
                     bt.name.clone(),
@@ -1405,6 +1473,7 @@ mod tests {
             comment: String::new(),
             collation: None,
             srid: None,
+            check: None,
         }
     }
 
@@ -1425,6 +1494,7 @@ mod tests {
             },
             foreign_keys: Vec::new(),
             create_sql: format!("CREATE TABLE `{name}` (\n  `id` int\n) ENGINE=InnoDB"),
+            checks: Vec::new(),
         }
     }
 
@@ -1465,7 +1535,7 @@ mod tests {
             collations: Vec::new(),
             srids: true,
             desc_indexes: true,
-            sequences_known: true,
+            mariadb: true,
         }
     }
 
@@ -2042,6 +2112,40 @@ mod tests {
         assert!(plan.script(&[]).starts_with("-- WARNING:"));
     }
 
+    #[test]
+    fn checks_of_columns_stay_between_mariadbs_and_never_reach_mysql() {
+        let checked = |check: Option<&str>, comment: &str| {
+            let mut c = col("n", "int");
+            c.check = check.map(str::to_string);
+            c.comment = comment.into();
+            table("t", vec![c])
+        };
+        let mut a = defs("a", vec![checked(Some("`n` > 0"), "x")], Vec::new());
+        let mut b = defs("b", vec![checked(None, "")], Vec::new());
+        assert!(make(&a, &b).items[0].sql.contains("CHECK (`n` > 0)"));
+
+        // B is MySQL: said, not written.
+        b.mariadb = false;
+        let plan = make(&a, &b);
+        assert!(!plan.items[0].sql.contains("CHECK"));
+        assert!(plan.notes[0].contains("n."), "{:?}", plan.notes);
+
+        // A is MySQL: B's check is not A's to drop.
+        a.mariadb = false;
+        a.tables = vec![checked(None, "x")];
+        b.mariadb = true;
+        b.tables = vec![checked(Some("`n` > 0"), "")];
+        assert!(make(&a, &b).items[0].sql.contains("CHECK (`n` > 0)"));
+
+        // The table's own are compared and left alone.
+        a.mariadb = true;
+        a.tables = b.tables.clone();
+        a.tables[0].checks = vec![("k".into(), "`n` < 9".into())];
+        let plan = make(&a, &b);
+        assert!(plan.items.is_empty());
+        assert!(plan.notes[0].contains("k."), "{:?}", plan.notes);
+    }
+
     fn sequence(name: &str, increment: u32, engine: &str) -> SequenceSchema {
         SequenceSchema {
             name: name.into(),
@@ -2077,7 +2181,7 @@ mod tests {
         assert!(script.contains("-- WARNING: Sequence s begins at its start value"));
 
         // MySQL has none.
-        b.sequences_known = false;
+        b.mariadb = false;
         assert!(make(&a, &b).items[0].blocked);
     }
 

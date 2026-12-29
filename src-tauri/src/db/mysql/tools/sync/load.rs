@@ -101,6 +101,18 @@ pub async fn schema_defs(
     let scope = only.map(|_| table_names.as_slice());
     let (loaded, srids) = alter::load::load_many(&mut c, db, scope).await?;
     let mut keys = foreign_keys(&mut c, db, scope).await?;
+    let mariadb = is_mariadb(&mut c).await?;
+    let mut checks: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    if mariadb {
+        for k in alter::load::checks(&mut c, db, scope).await? {
+            if !k.of_column {
+                checks
+                    .entry(k.table)
+                    .or_default()
+                    .push((k.name, k.expression));
+            }
+        }
+    }
     let mut tables = Vec::new();
     let mut skipped = Vec::new();
     for (name, def) in loaded {
@@ -114,6 +126,7 @@ pub async fn schema_defs(
                 };
                 tables.push(TableSchema {
                     foreign_keys: keys.remove(&name).unwrap_or_default(),
+                    checks: checks.remove(&name).unwrap_or_default(),
                     name,
                     def,
                     create_sql,
@@ -180,6 +193,6 @@ pub async fn schema_defs(
         collations,
         srids,
         desc_indexes: keeps_desc_indexes(&mut c).await?,
-        sequences_known: is_mariadb(&mut c).await?,
+        mariadb,
     })
 }

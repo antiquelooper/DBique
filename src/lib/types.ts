@@ -756,6 +756,8 @@ export interface MysqlColumnDef {
   collation: string | null;
   /** Spatial columns only: the SRID every value must have; null takes any. */
   srid: number | null;
+  /** MariaDB only: the expression of the CHECK that is part of the column. */
+  check: string | null;
 }
 
 export type MysqlIndexKind = "index" | "unique" | "fulltext" | "spatial";
@@ -821,6 +823,8 @@ export interface MysqlTableSchema {
   foreignKeys: MysqlForeignKeyDef[];
   /** SHOW CREATE TABLE; only read for the side new tables come from. */
   createSql: string;
+  /** MariaDB only: the CHECKs that are no part of a column, as [name, expression]. */
+  checks: [string, string][];
 }
 
 export interface MysqlViewSchema {
@@ -858,6 +862,8 @@ export interface MysqlSchemaDefs {
   srids: boolean;
   /** The server keeps DESC index parts (MySQL 5.7 and MariaDB before 10.8 do not). */
   descIndexes: boolean;
+  /** The server is MariaDB. */
+  mariadb: boolean;
 }
 
 /** B's column `from` is A's column `to`, renamed. */
