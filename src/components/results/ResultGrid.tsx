@@ -61,6 +61,7 @@ import { ContextMenu, type MenuEntry } from "../ContextMenu";
 import { Icon } from "../Icon";
 import { useStored } from "../Splitter";
 import { cellText, findCells, perCell, storedText } from "./gridText";
+import { ImeEntry, type ImeEntryRef, savingMove } from "./ImeEntry";
 import {
   ExportButton,
   type ExportSource,
@@ -166,12 +167,10 @@ const TextEditor: ProvideEditorComponent<TextCell> = ({
         e.stopPropagation();
         return;
       }
-      const save = (move: readonly [-1 | 0 | 1, -1 | 0 | 1]) => {
-        e.preventDefault();
-        onFinishedEditing({ ...value, data: e.currentTarget.value }, move);
-      };
-      if (e.key === "Enter" && !e.shiftKey) save([0, 1]);
-      else if (e.key === "Tab") save([e.shiftKey ? -1 : 1, 0]);
+      const move = savingMove(e);
+      if (!move) return;
+      e.preventDefault();
+      onFinishedEditing({ ...value, data: e.currentTarget.value }, move);
     }}
   />
 );
@@ -850,6 +849,11 @@ export function ResultGrid({
     edit.onChange(next);
   };
 
+  const ime = useRef<ImeEntryRef>(null);
+  const cellNow = edit && selection.current?.cell;
+  const typing = cellNow && getCellContent(cellNow);
+  const typable = typing?.kind === GridCellKind.Text && !typing.readonly;
+
   // Double-click, Enter or typing on a cell that cannot be edited says why, once per cell for a while
   // (typing a word is not five notices). A row marked for deletion needs no explanation.
   const blockedAt = useRef({ cell: "", at: 0 });
@@ -999,6 +1003,7 @@ export function ResultGrid({
           ref={wrap}
           onWheel={wheelPage}
           onMouseDownCapture={startDrag}
+          onFocus={() => ime.current?.take()}
           onKeyDown={(e) => {
             // The grid reports right clicks only, so the menu key and Shift+F10 open the
             // menu at the current cell here.
@@ -1088,6 +1093,31 @@ export function ResultGrid({
             width="100%"
             height="100%"
           />
+          {edit && (
+            <ImeEntry
+              ref={ime}
+              grid={grid}
+              wrap={wrap}
+              cell={typable ? cellNow : undefined}
+              label={typable ? result.columns[cellNow?.[0] ?? 0] : undefined}
+              style={{
+                fontFamily: theme.fontFamily,
+                fontSize: theme.editorFontSize,
+              }}
+              onSave={([col, at], text, [right, down]) => {
+                const cell = getCellContent([col, at]);
+                if (cell.kind !== GridCellKind.Text) return;
+                onCellEdited([col, at], { ...cell, data: text });
+                if (right === 0 && down === 0) return;
+                const to: Item = [
+                  Math.min(Math.max(col + right, 0), ncols - 1),
+                  Math.min(at + down, gridRow(result.rows.length, added) - 1),
+                ];
+                setSelection(cellSelection(...to));
+                grid.current?.scrollTo(...to);
+              }}
+            />
+          )}
         </div>
         {valueOpen && (
           <ValuePanel
