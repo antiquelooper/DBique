@@ -2,6 +2,7 @@
 export const en = {
   "complete.table": "table",
   "complete.view": "view",
+  "complete.sequence": "sequence",
   "complete.database": "database",
   "complete.function": "function",
   "complete.collection": "collection",
@@ -17,6 +18,7 @@ export const en = {
 export const ko: Record<keyof typeof en, string> = {
   "complete.table": "테이블",
   "complete.view": "뷰",
+  "complete.sequence": "시퀀스",
   "complete.database": "데이터베이스",
   "complete.function": "함수",
   "complete.collection": "컬렉션",

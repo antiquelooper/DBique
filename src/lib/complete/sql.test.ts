@@ -410,3 +410,13 @@ test("the rest of the script does not change what a caret asks for", () => {
     kind: "table",
   });
 });
+
+test("RETURNING takes the table's columns", () => {
+  for (const sample of [
+    "DELETE FROM users RETURNING |",
+    "DELETE FROM users WHERE id = 1 RETURNING |",
+    "INSERT INTO users (id) VALUES (1) RETURNING |",
+  ]) {
+    has(sample, { kind: "expr", tables: [{ table: "users" }] });
+  }
+});

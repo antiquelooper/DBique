@@ -10,7 +10,7 @@ import type { Range } from "../run/types.ts";
 // What a caret in MySQL, SQLite or PostgreSQL text is asking for. Pure: the Monaco provider turns
 // the answer into suggestions from the cached schema.
 
-export type SqlDialect = "mysql" | "sqlite" | "postgres";
+export type SqlDialect = "mysql" | "mariadb" | "sqlite" | "postgres";
 
 /** A table a statement reads or writes, as named in it. */
 export interface TableRef {
@@ -66,7 +66,7 @@ const WORD = /[\p{L}\p{N}_$@]/u;
  * PostgreSQL has dollar-quoted strings and nested block comments.
  */
 function tokenize(sql: string, dialect: SqlDialect) {
-  const mysql = dialect === "mysql";
+  const mysql = dialect === "mysql" || dialect === "mariadb";
   const toks: Tok[] = [];
   const comments: Comment[] = [];
   let i = 0;
@@ -168,7 +168,7 @@ const upper = (t: Tok | undefined) =>
 /** Words that follow a table name without being its alias or its name. */
 const NOT_A_NAME = new Set(
   `WHERE ON USING LEFT RIGHT INNER OUTER CROSS NATURAL JOIN STRAIGHT_JOIN GROUP ORDER HAVING LIMIT SET UNION
-  FOR LOCK WINDOW PARTITION USE IGNORE FORCE FULL VALUES VALUE SELECT INTO FROM WITH EXCEPT INTERSECT OFFSET`.split(
+  FOR LOCK WINDOW PARTITION USE IGNORE FORCE FULL VALUES VALUE SELECT INTO FROM WITH EXCEPT INTERSECT OFFSET RETURNING`.split(
     /\s+/,
   ),
 );
@@ -244,7 +244,9 @@ const TABLE_CLAUSES = new Set(
   "FROM JOIN STRAIGHT_JOIN UPDATE TABLE INTO DESCRIBE DESC TRUNCATE".split(" "),
 );
 const EXPR_CLAUSES = new Set(
-  "SELECT WHERE ON USING GROUP ORDER HAVING SET VALUES VALUE WINDOW".split(" "),
+  "SELECT WHERE ON USING GROUP ORDER HAVING SET VALUES VALUE WINDOW RETURNING".split(
+    " ",
+  ),
 );
 const CLAUSES = new Set([
   ...TABLE_CLAUSES,
@@ -284,6 +286,7 @@ const NONE: SqlContext = { kind: "none" };
 
 const SPLIT = {
   mysql: splitSql,
+  mariadb: splitSql,
   sqlite: splitSqlite,
   postgres: splitPostgres,
 };
