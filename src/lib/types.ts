@@ -447,6 +447,8 @@ export interface UserAccount {
   locked: boolean | null;
   expired: boolean | null;
   plugin: string | null;
+  /** A MariaDB role, which has no host. */
+  role: boolean;
 }
 
 export interface Users {

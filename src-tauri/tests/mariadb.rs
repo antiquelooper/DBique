@@ -1003,3 +1003,32 @@ async fn mariadb_packages_survive_a_dump() {
     assert_eq!(ctx.sql(&ctx.b, "SELECT n FROM got").await.rows[0][0], 7);
     ctx.done().await;
 }
+
+#[tokio::test]
+async fn mariadb_roles_show_their_grants() {
+    let Some(ctx) = Ctx::new("roles").await else {
+        return;
+    };
+    let pool = ctx.pool();
+    ctx.many(
+        "mysql",
+        &[
+            "DROP ROLE IF EXISTS it_mariadb_reader",
+            "CREATE ROLE it_mariadb_reader",
+            &format!("GRANT SELECT ON {}.* TO it_mariadb_reader", ctx.a),
+        ],
+    )
+    .await;
+    let listed = tools::users(pool).await.unwrap().items;
+    let role = listed
+        .iter()
+        .find(|u| u.user == "it_mariadb_reader")
+        .unwrap();
+    assert!(role.role && role.host.is_empty());
+    assert!(listed.iter().any(|u| u.user == "root" && !u.role));
+    let shown = tools::grants(pool, &role.user, &role.host).await.unwrap();
+    assert!(shown.grants.iter().any(|g| g.contains("SELECT")));
+    assert!(shown.script.contains("CREATE ROLE `it_mariadb_reader`;"));
+    ctx.sql("mysql", "DROP ROLE it_mariadb_reader").await;
+    ctx.done().await;
+}

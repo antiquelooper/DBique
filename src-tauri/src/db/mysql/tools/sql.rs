@@ -440,14 +440,18 @@ pub fn without_credentials(grant: &str) -> String {
     }
 }
 
-/// A `CREATE USER` + `GRANT` template for an existing account. The password is a placeholder:
+/// A `CREATE USER` (or `CREATE ROLE`) + `GRANT` template for an existing account, whose `name` is
+/// quoted as the server takes it. The password is a placeholder:
 /// the stored hash is neither shown nor needed, so `grants` must come through
 /// `without_credentials`.
-pub fn user_script(user: &str, host: &str, grants: &[String]) -> String {
-    let mut script = format!(
-        "-- Template: set a password and review the privileges before running.\nCREATE USER {} IDENTIFIED BY '<password>';\n",
-        account(user, host)
-    );
+pub fn user_script(name: &str, role: bool, grants: &[String]) -> String {
+    let mut script = if role {
+        format!("-- Template: review the privileges before running.\nCREATE ROLE {name};\n")
+    } else {
+        format!(
+            "-- Template: set a password and review the privileges before running.\nCREATE USER {name} IDENTIFIED BY '<password>';\n"
+        )
+    };
     for grant in grants {
         script.push_str(grant);
         script.push_str(";\n");
@@ -741,8 +745,8 @@ mod tests {
     #[test]
     fn user_script_escapes_the_account_and_keeps_the_grants() {
         let script = user_script(
-            "o'b",
-            "10.%",
+            &account("o'b", "10.%"),
+            false,
             &[
                 "GRANT USAGE ON *.* TO `o'b`@`10.%`".into(),
                 "GRANT SELECT ON `shop`.* TO `o'b`@`10.%`".into(),

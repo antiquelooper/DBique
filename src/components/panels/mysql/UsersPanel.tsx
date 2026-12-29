@@ -12,6 +12,10 @@ const NewUserDialog = lazyComponent(() =>
   import("./NewUserDialog").then((m) => m.NewUserDialog),
 );
 
+/** `user@host`; a MariaDB role has a name only. */
+const nameOf = (u: UserAccount, anonymous: string) =>
+  u.role ? u.user : `${u.user || anonymous}@${u.host}`;
+
 /** Users & grants: accounts from mysql.user and the grants of the picked one. */
 export function UsersPanel({ conn, host, font }: PanelProps) {
   const t = useT();
@@ -84,6 +88,7 @@ export function UsersPanel({ conn, host, font }: PanelProps) {
               locked: null,
               expired: null,
               plugin: null,
+              role: false,
             });
             void users.reload();
           }}
@@ -109,8 +114,11 @@ export function UsersPanel({ conn, host, font }: PanelProps) {
                     onClick={() => setPicked(u)}
                   >
                     <span className="name">
-                      {u.user || t("panels.users.anonymous")}@{u.host}
+                      {nameOf(u, t("panels.users.anonymous"))}
                     </span>
+                    {u.role && (
+                      <span className="my-badge">{t("panels.users.role")}</span>
+                    )}
                     {u.locked && (
                       <span className="my-badge warn">
                         {t("panels.users.locked")}
@@ -137,7 +145,7 @@ export function UsersPanel({ conn, host, font }: PanelProps) {
               <>
                 <div className="my-bar" style={{ position: "static" }}>
                   <span className="my-title">
-                    {shown.user || t("panels.users.anonymous")}@{shown.host}
+                    {nameOf(shown, t("panels.users.anonymous"))}
                   </span>
                   {shown.plugin && (
                     <span className="my-badge">{shown.plugin}</span>
