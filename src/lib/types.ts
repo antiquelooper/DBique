@@ -177,7 +177,7 @@ export interface ObjectNode {
   kind: ObjectKind;
   /** True when the node has no children (tables, collections, keys). */
   leaf: boolean;
-  /** MySQL and SQLite: "view" for a view, "sequence" for a MariaDB sequence; PostgreSQL also "matview" and "foreign" (foreign table). Redis: a key's type ("hash", "ReJSON-RL", …) or a database's key count. */
+  /** MySQL and SQLite: "view" for a view, "sequence" for a MariaDB sequence, "versioned" for a MariaDB table that keeps its old rows; PostgreSQL also "matview" and "foreign" (foreign table). Redis: a key's type ("hash", "ReJSON-RL", …) or a database's key count. */
   meta: string | null;
 }
 

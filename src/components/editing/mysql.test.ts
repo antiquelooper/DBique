@@ -25,6 +25,7 @@ async function prepare(
   pk = ["id"],
   generated: string[] = [],
   more: object[] = [],
+  query = "SELECT * FROM t",
 ) {
   const sent: MysqlRowEdit[][] = [];
   Object.assign(api, {
@@ -53,6 +54,7 @@ async function prepare(
   };
   const support = await mysqlEditing.prepare({
     conn: { id: "c" },
+    query,
     result,
   } as never);
   return { support, sent };
@@ -167,4 +169,10 @@ test("a generated column is not editable and says why when the user tries", asyn
   assert.equal(target.why?.(4), t("edit.twice"));
   // It still finds its row when it is the key, but is never set.
   assert.equal(target.nullable?.("3"), false);
+});
+
+test("old versions of rows are read-only: their key is the current row's", async () => {
+  const query = "SELECT * FROM t FOR SYSTEM_TIME ALL";
+  const { support } = await prepare(three, ["id"], [], [], query);
+  assert.ok("readOnly" in support);
 });

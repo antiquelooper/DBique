@@ -1127,6 +1127,9 @@ export const api = {
     name: string,
     next: string,
   ) => invoke<void>("mariadb_restart_sequence", { id, database, name, next }),
+  /** The query that lists every version of the rows of a system-versioned table. Runs nothing. */
+  mariadbHistorySql: (id: string, database: string, table: string) =>
+    invoke<string>("mariadb_history_sql", { id, database, table }),
   mysqlTableDetails: (id: string, database: string, table: string) =>
     invoke<TableDetails>("mysql_table_details", { id, database, table }),
   mysqlTableKeys: (id: string, database: string, table: string) =>

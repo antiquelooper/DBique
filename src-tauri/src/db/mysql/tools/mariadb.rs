@@ -1,4 +1,4 @@
-//! What only MariaDB has: sequences.
+//! What only MariaDB has: sequences, and tables that keep their old rows.
 
 use std::fmt::Write;
 
@@ -6,8 +6,9 @@ use mysql_async::Pool;
 use mysql_async::prelude::*;
 use serde::Deserialize;
 
+use super::primary_key;
 use super::sql::table_ref;
-use crate::db::mysql::get_conn;
+use crate::db::mysql::{exec_rows, get_conn, quote_ident};
 use crate::error::{AppError, Result};
 
 /// The numbers as typed: a JavaScript number cannot hold every BIGINT. Empty is the server's default.
@@ -75,6 +76,44 @@ pub async fn restart_sequence(pool: &Pool, db: &str, name: &str, next: &str) -> 
     .map_err(AppError::query)
 }
 
+/// The query that lists every version of every row of a system-versioned table, each with the time
+/// it was written and replaced.
+pub async fn history_sql(pool: &Pool, db: &str, table: &str) -> Result<String> {
+    let mut c = get_conn(pool).await?;
+    let declared: Vec<(String, String)> = exec_rows(
+        &mut c,
+        "SELECT GENERATION_EXPRESSION, COLUMN_NAME FROM information_schema.COLUMNS \
+         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
+         AND GENERATION_EXPRESSION IN ('ROW START', 'ROW END')",
+        (db, table),
+    )
+    .await?;
+    let start = declared
+        .into_iter()
+        .find_map(|(what, name)| (what == "ROW START").then_some(name));
+    Ok(history(
+        &table_ref(Some(db), table),
+        start.as_deref(),
+        &primary_key(&mut c, db, table).await?,
+    ))
+}
+
+/// `start`: the column the table declares for the time a row was written. Without one the server
+/// has it as `ROW_START`, which `*` leaves out.
+fn history(table: &str, start: Option<&str>, key: &[String]) -> String {
+    let mut order: Vec<String> = key.iter().map(|k| quote_ident(k)).collect();
+    order.push(start.map_or_else(|| "ROW_START".into(), quote_ident));
+    format!(
+        "SELECT *{}\nFROM {table} FOR SYSTEM_TIME ALL\nORDER BY {};\n",
+        if start.is_some() {
+            ""
+        } else {
+            ", ROW_START, ROW_END"
+        },
+        order.join(", ")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,5 +135,17 @@ mod tests {
         s.cache = "1; DROP TABLE t".into();
         assert!(create_sql("d", &s).is_err());
         assert!(create_sql("d", &NewSequence::default()).is_err());
+    }
+
+    #[test]
+    fn history_shows_the_times_of_each_version_whether_declared_or_not() {
+        assert_eq!(
+            history("`d`.`t`", None, &["id".into()]),
+            "SELECT *, ROW_START, ROW_END\nFROM `d`.`t` FOR SYSTEM_TIME ALL\nORDER BY `id`, ROW_START;\n"
+        );
+        assert_eq!(
+            history("`d`.`t`", Some("since"), &[]),
+            "SELECT *\nFROM `d`.`t` FOR SYSTEM_TIME ALL\nORDER BY `since`;\n"
+        );
     }
 }

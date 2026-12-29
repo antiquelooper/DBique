@@ -52,7 +52,7 @@ export function databaseOf(node: ObjectNode): string | undefined {
     : undefined;
 }
 
-const mysqlIdent = (s: string) => `\`${s.replace(/`/g, "``")}\``;
+export const mysqlIdent = (s: string) => `\`${s.replace(/`/g, "``")}\``;
 const sqlIdent = (s: string) => `"${s.replace(/"/g, '""')}"`;
 
 /** A key as one argument for the Redis tokenizer: bare when safe, else double-quoted. */

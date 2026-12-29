@@ -213,6 +213,18 @@ pub async fn mariadb_restart_sequence(
 }
 
 #[tauri::command]
+pub async fn mariadb_history_sql(
+    state: State<'_, AppState>,
+    id: String,
+    database: String,
+    table: String,
+) -> Result<String> {
+    required(&database, "Database")?;
+    required(&table, "Table")?;
+    mariadb::history_sql(&pool(&state, &id).await?, &database, &table).await
+}
+
+#[tauri::command]
 pub async fn mysql_table_details(
     state: State<'_, AppState>,
     id: String,
