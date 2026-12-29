@@ -15,6 +15,18 @@ services:
       - mysql-data:/var/lib/mysql
       - ./seed/mysql:/docker-entrypoint-initdb.d:ro
 
+  # MariaDB with the same sample data (tests: DBIQUE_MARIADB=127.0.0.1:33309).
+  mariadb:
+    image: mariadb:11.4
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: dbique
+      MARIADB_DATABASE: dbique
+    ports: ["127.0.0.1:33309:3306"]
+    volumes:
+      - mariadb-data:/var/lib/mysql
+      - ./seed/mysql:/docker-entrypoint-initdb.d:ro
+
   # MySQL 5.7 for the sync tests (DBIQUE_MYSQL=127.0.0.1:33308). Not started by a plain `up`:
   # `docker compose -f dev/docker-compose.yml --profile mysql57 up -d mysql57`. No seed.
   mysql57:
@@ -157,6 +169,7 @@ services:
 
 volumes:
   mysql-data:
+  mariadb-data:
   mongo-data:
   redis-data:
   postgres-data:
