@@ -381,7 +381,7 @@ pub struct DbTrigger {
 #[serde(rename_all = "camelCase")]
 pub struct DbRoutine {
     pub name: String,
-    /// `PROCEDURE` or `FUNCTION`.
+    /// `PROCEDURE` or `FUNCTION`; MariaDB also `PACKAGE` and `PACKAGE BODY`.
     pub kind: String,
 }
 

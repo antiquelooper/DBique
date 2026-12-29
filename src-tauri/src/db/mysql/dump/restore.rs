@@ -484,7 +484,14 @@ const WRITES: [(&str, &[&str]); 5] = [
 ];
 
 /// Schema objects other than tables whose statements name them right after the kind.
-const OBJECTS: [&str; 5] = ["VIEW", "TRIGGER", "PROCEDURE", "FUNCTION", "EVENT"];
+const OBJECTS: [&str; 6] = [
+    "VIEW",
+    "TRIGGER",
+    "PROCEDURE",
+    "FUNCTION",
+    "EVENT",
+    "PACKAGE",
+];
 
 /// Looks at the head of a statement (from the splitter, so comments outside `/*! */` are gone).
 /// Everything past the first few words is left unread, so a huge INSERT costs one word.
@@ -516,6 +523,9 @@ fn classify(statement: &[u8]) -> Effect {
         }
         for kind in OBJECTS {
             if head.eat(kind) {
+                if kind == "PACKAGE" {
+                    head.eat("body");
+                }
                 head.if_exists();
                 // Only `DROP VIEW` takes a list; the others stop after one name.
                 return reached(&format!("DROP {kind}"), head.tables());
@@ -584,6 +594,11 @@ fn classify(statement: &[u8]) -> Effect {
 /// `CREATE` of a view, trigger, routine or event: `Reaches` when its name, or a trigger's table,
 /// is qualified with a database; else a routine is listed and a view is `Other`.
 fn create_object(head: &mut Head<'_>, kind: &str) -> Effect {
+    let kind = if kind == "PACKAGE" && head.eat("body") {
+        "PACKAGE BODY"
+    } else {
+        kind
+    };
     head.if_exists();
     let Some(name) = head.table() else {
         return Effect::Other;
@@ -1258,6 +1273,11 @@ mod tests {
         assert_eq!(
             classify(b"CREATE DEFINER=root@localhost FUNCTION f(a int) RETURNS int RETURN a"),
             routine("FUNCTION f")
+        );
+        assert_eq!(classify(b"CREATE PACKAGE `p` AS END"), routine("PACKAGE p"));
+        assert_eq!(
+            classify(b"CREATE PACKAGE BODY `p` AS END"),
+            routine("PACKAGE BODY p")
         );
         // A user called like a keyword does not end the search.
         assert_eq!(

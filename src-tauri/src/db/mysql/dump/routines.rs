@@ -13,6 +13,9 @@ pub(super) enum Kind {
     Trigger,
     Procedure,
     Function,
+    /// MariaDB's Oracle-mode package: its declaration, then the body that implements it.
+    Package,
+    PackageBody,
     Event,
 }
 
@@ -23,6 +26,8 @@ impl Kind {
             Self::Trigger => "TRIGGER",
             Self::Procedure => "PROCEDURE",
             Self::Function => "FUNCTION",
+            Self::Package => "PACKAGE",
+            Self::PackageBody => "PACKAGE BODY",
             Self::Event => "EVENT",
         }
     }
@@ -47,7 +52,7 @@ pub(super) async fn triggers(c: &mut Conn, db: &str) -> Result<Vec<(String, Stri
     .await
 }
 
-/// Functions, then procedures, each in name order.
+/// Functions, packages (the declarations before the bodies), then procedures, each in name order.
 pub(super) async fn procedures(c: &mut Conn, db: &str) -> Result<Vec<(Kind, String)>> {
     let rows: Vec<(String, String)> = exec_rows(
         c,
@@ -59,10 +64,11 @@ pub(super) async fn procedures(c: &mut Conn, db: &str) -> Result<Vec<(Kind, Stri
     Ok(rows
         .into_iter()
         .map(|(kind, name)| {
-            let kind = if kind == "FUNCTION" {
-                Kind::Function
-            } else {
-                Kind::Procedure
+            let kind = match kind.as_str() {
+                "FUNCTION" => Kind::Function,
+                "PACKAGE" => Kind::Package,
+                "PACKAGE BODY" => Kind::PackageBody,
+                _ => Kind::Procedure,
             };
             (kind, name)
         })

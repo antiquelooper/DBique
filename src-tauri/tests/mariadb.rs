@@ -18,6 +18,7 @@ use dbique_lib::db::mysql::tools::{self as tools, Generate};
 use dbique_lib::db::mysql::{describe_table, list_databases, list_objects, list_tables};
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::store::{Connection, Kind};
+use mysql_async::prelude::Queryable;
 use serde_json::Value;
 
 const PASSWORD: &str = "dbique";
@@ -962,5 +963,43 @@ async fn mariadb_edits_and_syncs_keep_the_checks_of_columns() {
     ctx.sql(&ctx.b, "ALTER TABLE t ADD CONSTRAINT top CHECK (b < 100)")
         .await;
     ctx.assert_clean().await;
+    ctx.done().await;
+}
+
+#[tokio::test]
+async fn mariadb_packages_survive_a_dump() {
+    let Some(ctx) = Ctx::new("packages").await else {
+        return;
+    };
+    let (pool, a) = (ctx.pool(), ctx.a.as_str());
+    let mut c = pool.get_conn().await.unwrap();
+    for statement in [
+        format!("USE {a}"),
+        "SET sql_mode = ORACLE".into(),
+        "CREATE PACKAGE pk AS FUNCTION seven RETURN INT; END".into(),
+        "CREATE PACKAGE BODY pk AS FUNCTION seven RETURN INT AS BEGIN RETURN 7; END; END".into(),
+        "SET sql_mode = DEFAULT".into(),
+    ] {
+        c.query_drop(&statement)
+            .await
+            .unwrap_or_else(|e| panic!("{statement}: {e}"));
+    }
+    drop(c);
+    let file = std::env::temp_dir().join(format!("{a}.sql"));
+    dump(pool, a, &file).await.unwrap();
+    // Twice: the second one drops what the first made.
+    for _ in 0..2 {
+        restore(pool, &ctx.b, &file).await.unwrap();
+    }
+    std::fs::remove_file(&file).unwrap();
+    // Before 11.4 only Oracle mode can call into a package.
+    let mut c = pool.get_conn().await.unwrap();
+    c.query_drop(format!("USE {}", ctx.b)).await.unwrap();
+    c.query_drop("SET sql_mode = ORACLE").await.unwrap();
+    c.query_drop("CREATE TABLE got AS SELECT pk.seven() AS n")
+        .await
+        .unwrap();
+    drop(c);
+    assert_eq!(ctx.sql(&ctx.b, "SELECT n FROM got").await.rows[0][0], 7);
     ctx.done().await;
 }
