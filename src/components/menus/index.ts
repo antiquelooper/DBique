@@ -1,6 +1,7 @@
 import type { GridMenuContext, Host } from "../../lib/host";
 import type { Connection, Kind, ObjectNode } from "../../lib/types";
 import type { MenuEntry } from "../ContextMenu";
+import { mariadbMenus } from "./mariadb";
 import { mongoMenus } from "./mongo";
 import { mysqlMenus } from "./mysql";
 import { postgresMenus } from "./postgres";
@@ -38,7 +39,7 @@ export interface EngineMenus {
 
 export const ENGINE_MENUS: Record<Kind, EngineMenus> = {
   mysql: mysqlMenus,
-  mariadb: mysqlMenus,
+  mariadb: mariadbMenus,
   postgres: postgresMenus,
   sqlite: sqliteMenus,
   mongodb: mongoMenus,

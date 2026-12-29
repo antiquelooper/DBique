@@ -539,6 +539,17 @@ export interface MysqlDbEvent {
   schedule: string;
 }
 
+/** MariaDB: the numbers as typed (a BIGINT may not fit a number); empty is the server's default. */
+export interface NewSequence {
+  name: string;
+  start: string;
+  increment: string;
+  minimum: string;
+  maximum: string;
+  cache: string;
+  cycle: boolean;
+}
+
 export type SqlTemplate = "select" | "insert" | "update" | "delete" | "create";
 
 export interface ForeignKeyRef {

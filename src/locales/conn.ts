@@ -76,6 +76,7 @@ export const en = {
   "conn.write.alter": "The structure of {table} will change.",
   "conn.write.createTable": "The table {table} will be created.",
   "conn.write.createDb": "The database {name} will be created.",
+  "conn.write.createSequence": "The sequence {name} will be created.",
   "conn.write.createCollection": "The collection {name} will be created.",
   "conn.write.copyCollection":
     "{from} will be copied to a new collection {to}.",
@@ -240,6 +241,7 @@ export const ko: Record<keyof typeof en, string> = {
   "conn.write.alter": "{table}의 구조를 바꿉니다.",
   "conn.write.createTable": "{table} 테이블을 만듭니다.",
   "conn.write.createDb": "{name} 데이터베이스를 만듭니다.",
+  "conn.write.createSequence": "{name} 시퀀스를 만듭니다.",
   "conn.write.createCollection": "{name} 컬렉션을 만듭니다.",
   "conn.write.copyCollection": "{from}을(를) 새 컬렉션 {to}(으)로 복사합니다.",
   "conn.write.importDocs": "파일의 문서를 {name}에 가져옵니다.",

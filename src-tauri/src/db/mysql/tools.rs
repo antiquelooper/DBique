@@ -6,6 +6,7 @@
 pub mod alter;
 pub(crate) mod csv;
 pub mod edit;
+pub mod mariadb;
 pub mod query_export;
 pub mod sql;
 pub mod sync;
