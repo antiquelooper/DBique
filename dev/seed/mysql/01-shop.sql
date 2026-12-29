@@ -4,7 +4,8 @@ SET NAMES utf8mb4;
 CREATE DATABASE IF NOT EXISTS shop CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 USE shop;
 
-SET SESSION cte_max_recursion_depth = 10000;
+-- MySQL runs the first of these comments, MariaDB the second.
+/*!80000 SET SESSION cte_max_recursion_depth = 10000 */ /*M! SET SESSION max_recursive_iterations = 10000 */;
 
 CREATE TABLE users (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,

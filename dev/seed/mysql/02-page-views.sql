@@ -2,7 +2,8 @@
 SET NAMES utf8mb4;
 USE shop;
 
-SET SESSION cte_max_recursion_depth = 100000;
+-- MySQL runs the first of these comments, MariaDB the second.
+/*!80000 SET SESSION cte_max_recursion_depth = 100000 */ /*M! SET SESSION max_recursive_iterations = 100000 */;
 
 CREATE TABLE page_views (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,

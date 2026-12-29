@@ -15,6 +15,16 @@ test("statements are split by a blank line, keywords upper-cased, indented by 2"
   );
 });
 
+test("MariaDB's own clauses format, and DELIMITER lines are left alone", () => {
+  const out = formatSql("delete from t where id = 1 returning id", "mariadb");
+  assert.deepEqual(out, {
+    text: "DELETE FROM t\nWHERE\n  id = 1\nRETURNING\n  id",
+  });
+  assert.deepEqual(formatSql("DELIMITER $$\nSELECT 1$$", "mariadb"), {
+    delimiter: true,
+  });
+});
+
 test("backtick names, placeholders and strings keep their text", () => {
   const out = text(
     "select `from`, `my table`.`select` from `my table` where s = 'select * from where' and x = ? and y = ?",

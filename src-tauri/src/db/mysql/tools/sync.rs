@@ -63,6 +63,25 @@ pub struct ViewSchema {
     pub create_sql: String,
 }
 
+/// A MariaDB sequence.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SequenceSchema {
+    pub name: String,
+    /// `SHOW CREATE SEQUENCE`; empty when only picked tables were read.
+    #[serde(default)]
+    pub create_sql: String,
+}
+
+impl SequenceSchema {
+    /// The settings alone: neither the name nor the storage engine makes numbers differ.
+    fn settings(&self) -> &str {
+        let sql = &self.create_sql;
+        let rest = &sql[skip_name(sql, sql.find('`').unwrap_or(sql.len()))..];
+        rest.split(" ENGINE=").next().unwrap_or(rest)
+    }
+}
+
 /// A table that could not be read into a `TableDef`; the sync leaves it alone on both sides.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -79,6 +98,9 @@ pub struct SchemaDefs {
     pub tables: Vec<TableSchema>,
     /// In creation order: a view comes after the views it selects from.
     pub views: Vec<ViewSchema>,
+    /// Every sequence of the database, also when only picked tables were read.
+    #[serde(default)]
+    pub sequences: Vec<SequenceSchema>,
     #[serde(default)]
     pub skipped: Vec<Skipped>,
     /// The server's collations, lower-cased: what B cannot take. Empty when unknown.
@@ -90,6 +112,9 @@ pub struct SchemaDefs {
     /// The server keeps `DESC` index parts (MySQL 5.7 and MariaDB before 10.8 do not).
     #[serde(default)]
     pub desc_indexes: bool,
+    /// The server has sequences (MariaDB).
+    #[serde(default)]
+    pub sequences_known: bool,
 }
 
 // --- The plan ---
@@ -126,9 +151,11 @@ pub enum ItemKind {
 /// Where a statement goes in the script. Foreign keys are let go first and put back last, so
 /// tables can be created, dropped and changed in any order in between. `Alter` runs after the
 /// drops (a dropped table's keys may stand on a column it removes) and before the creates (a new
-/// table's inline keys may point at a column or index it adds).
+/// table's inline keys may point at a column or index it adds). Sequences come first: a column
+/// default may take its value from one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Phase {
+    CreateSequence,
     DropView,
     DropForeignKey,
     DropTable,
@@ -154,7 +181,7 @@ struct Step {
 pub struct SyncItem {
     /// Stable across plans of the same two databases, so a choice survives a new pairing.
     pub id: String,
-    /// The table or view it belongs to: B's name, or A's for one B lacks.
+    /// The table, view or sequence it belongs to: B's name, or A's for one B lacks.
     pub table: String,
     pub view: bool,
     pub kind: ItemKind,
@@ -206,6 +233,13 @@ pub struct SyncPlan {
 type TablePair<'a> = (Option<&'a TableSchema>, Option<&'a TableSchema>);
 type ViewPair<'a> = (Option<&'a ViewSchema>, Option<&'a ViewSchema>);
 
+/// What to compare: tables, views, and the sequences B lacks.
+type Objects<'a> = (
+    Vec<TablePair<'a>>,
+    Vec<ViewPair<'a>>,
+    Vec<&'a SequenceSchema>,
+);
+
 fn key(name: &str) -> String {
     name.to_lowercase()
 }
@@ -243,15 +277,16 @@ fn skip_name(s: &str, from: usize) -> usize {
     i.min(s.len())
 }
 
-/// `CREATE TABLE `t` (…)` as `CREATE TABLE `db`.`t` (…);`.
-fn qualify_create(sql: &str, db: &str, name: &str) -> Result<String> {
+/// `CREATE TABLE `t` (…)` as `CREATE TABLE `db`.`t` (…);`; `kind` is `TABLE` or `SEQUENCE`.
+fn qualify_create(kind: &str, sql: &str, db: &str, name: &str) -> Result<String> {
     let rest = sql
         .trim()
-        .strip_prefix("CREATE TABLE ")
+        .strip_prefix("CREATE ")
+        .and_then(|s| s.strip_prefix(kind)?.strip_prefix(' '))
         .ok_or_else(|| invalid(format!("The CREATE statement of {name} was not loaded")))?;
     let at = skip_name(rest, 0);
     Ok(format!(
-        "CREATE TABLE {}{};",
+        "CREATE {kind} {}{};",
         table_ref(Some(db), name),
         &rest[at..]
     ))
@@ -279,8 +314,17 @@ fn view_parts(sql: &str, from_db: &str, to_db: &str) -> Result<(String, String)>
 /// `body` with each `` `from`. `` qualifier made `` `to`. ``; string literals, other quoted names
 /// and comments stay as they are.
 fn requalify(body: &str, from: &str, to: &str) -> String {
+    replace_qualifier(body, from, &format!("{}.", quote_ident(to)))
+}
+
+/// `body` without its `` `db`. `` qualifiers. MariaDB names the database of a sequence in a column
+/// default (``nextval(`db`.`seq`)``), so a table made elsewhere would go on using that one.
+pub(in crate::db::mysql) fn unqualify(body: &str, db: &str) -> String {
+    replace_qualifier(body, db, "")
+}
+
+fn replace_qualifier(body: &str, from: &str, to: &str) -> String {
     let from = quote_ident(from);
-    let to = format!("{}.", quote_ident(to));
     let bytes = body.as_bytes();
     let mut out = String::with_capacity(body.len());
     let (mut i, mut copied) = (0, 0);
@@ -291,7 +335,7 @@ fn requalify(body: &str, from: &str, to: &str) -> String {
                 let end = skip_quoted(bytes, i, b'`', false);
                 if body[i..end] == from && bytes.get(end) == Some(&b'.') {
                     out.push_str(&body[copied..i]);
-                    out.push_str(&to);
+                    out.push_str(to);
                     copied = end + 1;
                 }
                 i = end;
@@ -858,12 +902,12 @@ fn choices(a: &TableSchema, b: &TableSchema) -> Option<RenameChoices> {
 
 /// The pairs of tables and of views to compare when whole databases are synced. Skipped tables
 /// are left out of both sides; a name that is a table on one side and a view on the other is
-/// left out with a note.
+/// left out with a note, and so is a sequence that is something else on the other side.
 fn database_objects<'a>(
     a: &'a SchemaDefs,
     b: &'a SchemaDefs,
     notes: &mut Vec<String>,
-) -> (Vec<TablePair<'a>>, Vec<ViewPair<'a>>) {
+) -> Objects<'a> {
     for s in a.skipped.iter().chain(&b.skipped) {
         notes.push(format!("Table {} was left out: {}", s.name, s.reason));
     }
@@ -890,6 +934,36 @@ fn database_objects<'a>(
         notes.push(format!("{name} is a view in A but a table in B; left out."));
         clash.insert(*name);
     }
+    for (defs, tables, views, here, there) in [
+        (a, &b_tables, &b_views, "A", "B"),
+        (b, &a_tables, &a_views, "B", "A"),
+    ] {
+        for name in defs.sequences.iter().map(|s| s.name.as_str()) {
+            if tables.contains_key(name) || views.contains_key(name) {
+                notes.push(format!(
+                    "{name} is a sequence in {here} but a table or view in {there}; left out."
+                ));
+                clash.insert(name);
+            }
+        }
+    }
+    let mut sequences = Vec::new();
+    let left_out = |name: &str| skipped.contains(name) || clash.contains(name);
+    for s in a.sequences.iter().filter(|s| !left_out(&s.name)) {
+        match b.sequences.iter().find(|o| o.name == s.name) {
+            None => sequences.push(s),
+            Some(o) if o.settings() != s.settings() => notes.push(format!(
+                "Sequence {} has other settings in B; left as it is.",
+                s.name
+            )),
+            Some(_) => {}
+        }
+    }
+    for s in b.sequences.iter().filter(|s| !left_out(&s.name)) {
+        if !a.sequences.iter().any(|o| o.name == s.name) {
+            notes.push(format!("Sequence {} is only in B; left as it is.", s.name));
+        }
+    }
     let names = |x: Vec<&'a str>, y: Vec<&'a str>| -> Vec<&'a str> {
         let mut all: Vec<&str> = x
             .into_iter()
@@ -914,7 +988,7 @@ fn database_objects<'a>(
     .into_iter()
     .map(|n| (a_views.get(n).copied(), b_views.get(n).copied()))
     .collect();
-    (tables, views)
+    (tables, views, sequences)
 }
 
 /// The one pair to compare when a table (or view) is synced with another.
@@ -923,8 +997,14 @@ fn pair_objects<'a>(
     b: &'a SchemaDefs,
     x: &str,
     y: &str,
-) -> Result<(Vec<TablePair<'a>>, Vec<ViewPair<'a>>)> {
+    notes: &mut Vec<String>,
+) -> Result<Objects<'a>> {
     for (defs, name) in [(a, x), (b, y)] {
+        if defs.sequences.iter().any(|s| s.name == name) {
+            return Err(invalid(format!(
+                "{name} is a sequence; compare the whole databases to sync it"
+            )));
+        }
         if let Some(s) = defs.skipped.iter().find(|s| s.name == name) {
             return Err(invalid(format!(
                 "Table {name} cannot be synced: {}",
@@ -935,14 +1015,34 @@ fn pair_objects<'a>(
     let table = |d: &'a SchemaDefs, n: &str| d.tables.iter().find(|t| t.name == n);
     let view = |d: &'a SchemaDefs, n: &str| d.views.iter().find(|v| v.name == n);
     match (table(a, x), table(b, y), view(a, x), view(b, y)) {
-        (Some(at), Some(bt), _, _) => Ok((vec![(Some(at), Some(bt))], Vec::new())),
-        (_, _, Some(av), Some(bv)) => Ok((Vec::new(), vec![(Some(av), Some(bv))])),
+        (Some(at), Some(bt), _, _) => {
+            for s in &a.sequences {
+                if draws_from(at, &s.name) && !b.sequences.iter().any(|o| o.name == s.name) {
+                    notes.push(format!(
+                        "{x} takes numbers from sequence {}, which B lacks; create it in B first.",
+                        s.name
+                    ));
+                }
+            }
+            Ok((vec![(Some(at), Some(bt))], Vec::new(), Vec::new()))
+        }
+        (_, _, Some(av), Some(bv)) => Ok((Vec::new(), vec![(Some(av), Some(bv))], Vec::new())),
         (None, _, None, _) => Err(AppError::NotFound(format!("{x} was not found in A"))),
         (_, None, _, None) => Err(AppError::NotFound(format!("{y} was not found in B"))),
         _ => Err(invalid(
             "A table can only be synced with a table, and a view with a view",
         )),
     }
+}
+
+/// Whether a column default of `table` is `nextval` of this sequence of its own database.
+fn draws_from(table: &TableSchema, sequence: &str) -> bool {
+    let call = format!("nextval({})", quote_ident(sequence));
+    table
+        .def
+        .columns
+        .iter()
+        .any(|c| matches!(&c.default, alter::ColumnDefault::Expr(e) if e.contains(&call)))
 }
 
 /// Every difference between A and B as items, with what the renames the user paired imply.
@@ -954,10 +1054,31 @@ pub fn plan(a: &SchemaDefs, b: &SchemaDefs, options: &SyncOptions) -> Result<Syn
         database: b.database.clone(),
         cyclic: false,
     };
-    let (tables, views) = match &options.pair {
-        Some((x, y)) => pair_objects(a, b, x, y)?,
+    let (tables, views, sequences) = match &options.pair {
+        Some((x, y)) => pair_objects(a, b, x, y, &mut out.notes)?,
         None => database_objects(a, b, &mut out.notes),
     };
+    for (rank, s) in sequences.into_iter().enumerate() {
+        let mut item = whole_item(
+            &s.name,
+            false,
+            ItemKind::Create,
+            format!("CREATE SEQUENCE {}", quote_ident(&s.name)),
+            qualify_create("SEQUENCE", &s.create_sql, &b.database, &s.name)?,
+            Some(if b.sequences_known {
+                format!(
+                    "Sequence {} begins at its start value in B, not where A has got to; rows \
+                     copied from A may already use those numbers.",
+                    s.name
+                )
+            } else {
+                "B has no sequences (MariaDB only); the server would refuse this statement.".into()
+            }),
+            (Phase::CreateSequence, rank),
+        );
+        item.blocked = !b.sequences_known;
+        out.items.push(item);
+    }
 
     // The ALTER of every table both sides have, first: foreign keys need to know which columns
     // of other tables it rewrites.
@@ -1020,7 +1141,7 @@ pub fn plan(a: &SchemaDefs, b: &SchemaDefs, options: &SyncOptions) -> Result<Syn
     for (n, (x, y)) in tables.iter().enumerate() {
         match (x, y) {
             (Some(at), None) => {
-                let sql = qualify_create(&at.create_sql, &b.database, &at.name)?;
+                let sql = qualify_create("TABLE", &at.create_sql, &b.database, &at.name)?;
                 let refusal = refused(&sql, b);
                 let warning = refusal.clone().or_else(|| {
                     let mut lost = Vec::new();
@@ -1204,14 +1325,16 @@ impl SyncPlan {
             }
         }
         // A view's body names its tables without a qualifier when they are in the view's own
-        // database, and a statement reads those in the current one.
-        if let Some(first) = statements.iter().position(|(p, _)| *p == Phase::CreateView) {
+        // database, a default names its sequence so too, and a statement reads those in the
+        // current one.
+        if let Some(first) = statements
+            .iter()
+            .position(|(p, sql)| *p == Phase::CreateView || sql.contains("nextval("))
+        {
+            let phase = statements[first].0;
             statements.insert(
                 first,
-                (
-                    Phase::CreateView,
-                    format!("USE {};", quote_ident(&self.database)),
-                ),
+                (phase, format!("USE {};", quote_ident(&self.database))),
             );
         }
         if self.cyclic {
@@ -1337,10 +1460,12 @@ mod tests {
             database: db.into(),
             tables,
             views,
+            sequences: Vec::new(),
             skipped: Vec::new(),
             collations: Vec::new(),
             srids: true,
             desc_indexes: true,
+            sequences_known: true,
         }
     }
 
@@ -1917,6 +2042,105 @@ mod tests {
         assert!(plan.script(&[]).starts_with("-- WARNING:"));
     }
 
+    fn sequence(name: &str, increment: u32, engine: &str) -> SequenceSchema {
+        SequenceSchema {
+            name: name.into(),
+            create_sql: format!(
+                "CREATE SEQUENCE `{name}` start with 1 minvalue 1 maxvalue 99 increment by \
+                 {increment} cache 1000 nocycle ENGINE={engine}"
+            ),
+        }
+    }
+
+    /// A table whose id comes from sequence `s`.
+    fn numbered(name: &str) -> TableSchema {
+        let mut id = col("id", "int");
+        id.default = ColumnDefault::Expr("nextval(`s`)".into());
+        let mut t = table(name, vec![id]);
+        t.create_sql =
+            format!("CREATE TABLE `{name}` (\n  `id` int DEFAULT nextval(`s`)\n) ENGINE=InnoDB");
+        t
+    }
+
+    #[test]
+    fn a_sequence_b_lacks_is_created_before_the_tables_that_use_it() {
+        let mut a = defs("a", vec![numbered("n")], Vec::new());
+        a.sequences = vec![sequence("s", 1, "InnoDB")];
+        let mut b = defs("b", vec![], Vec::new());
+        let plan = make(&a, &b);
+        assert!(plan.items.iter().all(|i| !i.blocked && !i.destructive));
+        let script = safe(&plan);
+        let created = at(&script, "CREATE SEQUENCE `b`.`s` start with 1");
+        // The default names its sequence without a database.
+        let used = at(&script, "USE `b`;");
+        assert!(created < used && used < at(&script, "CREATE TABLE `b`.`n`"));
+        assert!(script.contains("-- WARNING: Sequence s begins at its start value"));
+
+        // MySQL has none.
+        b.sequences_known = false;
+        assert!(make(&a, &b).items[0].blocked);
+    }
+
+    #[test]
+    fn sequences_both_have_or_only_b_has_are_left_alone() {
+        let with = |db: &str, sequences: Vec<SequenceSchema>| SchemaDefs {
+            sequences,
+            ..defs(db, vec![], Vec::new())
+        };
+        let a = with("a", vec![sequence("s", 1, "InnoDB")]);
+        let same = make(&a, &with("b", vec![sequence("s", 1, "Aria")]));
+        assert_eq!(same.script(&[]), "-- Already identical: nothing to sync.");
+        for (b, note) in [
+            (
+                vec![sequence("s", 5, "InnoDB")],
+                "s has other settings in B",
+            ),
+            (
+                vec![sequence("s", 1, "InnoDB"), sequence("t", 1, "InnoDB")],
+                "t is only in B",
+            ),
+        ] {
+            let plan = make(&a, &with("b", b));
+            assert!(plan.items.is_empty(), "{:?}", ids(&plan));
+            assert!(plan.notes[0].contains(note), "{:?}", plan.notes);
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_a_sequence_on_one_side_only_is_left_out() {
+        let mut one = defs("a", vec![], Vec::new());
+        one.sequences = vec![sequence("x", 1, "InnoDB")];
+        let other = defs("b", vec![table("x", vec![col("id", "int")])], Vec::new());
+        for plan in [make(&one, &other), make(&other, &one)] {
+            assert!(plan.items.is_empty(), "{:?}", ids(&plan));
+            assert!(plan.notes[0].contains("x is a sequence in"));
+            assert_eq!(plan.notes.len(), 1, "{:?}", plan.notes);
+        }
+    }
+
+    #[test]
+    fn a_table_pair_says_which_sequence_b_lacks() {
+        let mut a = defs("a", vec![numbered("n")], Vec::new());
+        a.sequences = ["s", "unused"]
+            .map(|name| SequenceSchema {
+                name: name.into(),
+                create_sql: String::new(),
+            })
+            .into();
+        let mut b = defs("b", vec![table("n", vec![col("id", "int")])], Vec::new());
+        let pair = |x: &str| SyncOptions {
+            pair: Some((x.into(), "n".into())),
+            ..SyncOptions::default()
+        };
+        let notes = plan(&a, &b, &pair("n")).unwrap().notes;
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("sequence s, which B lacks"));
+        b.sequences = a.sequences.clone();
+        assert!(plan(&a, &b, &pair("n")).unwrap().notes.is_empty());
+        let refused = plan(&a, &b, &pair("s")).unwrap_err().to_string();
+        assert!(refused.contains("s is a sequence"), "{refused}");
+    }
+
     #[test]
     fn tables_that_could_not_be_read_are_not_dropped_or_created() {
         let a = defs("a", vec![table("kept", vec![col("id", "int")])], Vec::new());
@@ -2092,6 +2316,7 @@ mod tests {
     fn create_text_is_qualified_without_touching_odd_names() {
         assert_eq!(
             qualify_create(
+                "TABLE",
                 "CREATE TABLE `we``ird` (\n  `id` int\n) ENGINE=InnoDB",
                 "b`d",
                 "we`ird"
@@ -2099,7 +2324,7 @@ mod tests {
             .unwrap(),
             "CREATE TABLE `b``d`.`we``ird` (\n  `id` int\n) ENGINE=InnoDB;"
         );
-        assert!(qualify_create("", "b", "t").is_err());
+        assert!(qualify_create("TABLE", "", "b", "t").is_err());
         assert_eq!(
             view_statement(
                 "CREATE VIEW `a`.`v` AS select `a`.`t`.`x` AS `x` from `a`.`t` where `x` = '`a`.'",

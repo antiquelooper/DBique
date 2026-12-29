@@ -5,7 +5,7 @@ import { api } from "../../../lib/api";
 import type { Host } from "../../../lib/host";
 import { useT } from "../../../lib/i18n";
 import type { AppError, MysqlSchemaDdl } from "../../../lib/types";
-import { toAppError } from "../../../lib/util";
+import { engineOf, toAppError } from "../../../lib/util";
 import { editorTheme, LANGUAGE } from "../../../monaco";
 import { Icon } from "../../Icon";
 import { ErrorBox } from "../../Modal";
@@ -48,7 +48,9 @@ export function SchemaDiff({
   const t = useT();
   // PostgreSQL's dialog serves SQLite too.
   const Sync =
-    left.conn.kind === "mysql" ? SchemaSyncDialog : PgSchemaSyncDialog;
+    engineOf(left.conn.kind) === "mysql"
+      ? SchemaSyncDialog
+      : PgSchemaSyncDialog;
   const [load, setLoad] = useState<Load>({ status: "loading" });
   // Bumped by the Reload button.
   const [reloads, setReloads] = useState(0);

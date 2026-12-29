@@ -223,6 +223,7 @@ export function setCompletionTarget(
 
 export const LANGUAGE: Record<Kind, string> = {
   mysql: "mysql",
+  mariadb: "mysql",
   postgres: "pgsql",
   sqlite: "sql",
   // The mongo shell's syntax is JavaScript-like; JSON command documents highlight fine in it.
@@ -231,8 +232,8 @@ export const LANGUAGE: Record<Kind, string> = {
 };
 
 // Per language, not "*": a language with a provider of its own (JSON) is asked first, and a
-// provider of another group is not asked once that one answers.
-registerCompletion(monaco, Object.values(LANGUAGE), (model) =>
+// provider of another group is not asked once that one answers. Each once: two engines share one.
+registerCompletion(monaco, [...new Set(Object.values(LANGUAGE))], (model) =>
   completionTargets.get(model.uri.toString()),
 );
 

@@ -669,10 +669,7 @@ export function Workspace({
     const out =
       kind === "mongodb"
         ? { text: formatMongo(source) }
-        : formatSql(
-            source,
-            kind === "sqlite" || kind === "postgres" ? kind : "mysql",
-          );
+        : formatSql(source, kind === "redis" ? "mysql" : kind);
     if ("text" in out) {
       ed.pushUndoStop();
       ed.executeEdits("format", [{ range, text: out.text }]);
@@ -816,26 +813,31 @@ export function Workspace({
       bindEditorKeys(ed, monaco, kind, (id) => {
         switch (id) {
           case "mysql.run":
+          case "mariadb.run":
           case "postgres.run":
           case "sqlite.run":
           case "mongodb.run":
             return commands.current.execute(tabId);
           case "mysql.runAll":
+          case "mariadb.runAll":
           case "postgres.runAll":
           case "sqlite.runAll":
           case "mongodb.runAll":
             return commands.current.executeAll(tabId);
           case "mysql.explain":
+          case "mariadb.explain":
           case "postgres.explain":
           case "sqlite.explain":
           case "mongodb.explain":
             return commands.current.explain(tabId);
           case "mysql.format":
+          case "mariadb.format":
           case "postgres.format":
           case "sqlite.format":
           case "mongodb.format":
             return commands.current.format(tabId, kind);
           case "mysql.stop":
+          case "mariadb.stop":
           case "postgres.stop":
           case "sqlite.stop":
           case "mongodb.stop":
@@ -1238,6 +1240,7 @@ export function Workspace({
           }
         },
         "mysql.stop": stopRunning,
+        "mariadb.stop": stopRunning,
         "postgres.stop": stopRunning,
         "sqlite.stop": stopRunning,
         "mongodb.stop": stopRunning,

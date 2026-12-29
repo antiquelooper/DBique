@@ -14,7 +14,7 @@ use crate::store::{Connection, Kind};
 /// Does `query` change data, schema, settings or locks on the server?
 pub fn is_write(kind: Kind, query: &str) -> bool {
     match kind {
-        Kind::Mysql => mysql_writes(query),
+        Kind::Mysql | Kind::Mariadb => mysql_writes(query),
         Kind::Postgres => postgres_writes(query),
         Kind::Mongodb => mongo_writes(query),
         Kind::Redis => redis_writes(query),

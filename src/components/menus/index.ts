@@ -38,6 +38,7 @@ export interface EngineMenus {
 
 export const ENGINE_MENUS: Record<Kind, EngineMenus> = {
   mysql: mysqlMenus,
+  mariadb: mysqlMenus,
   postgres: postgresMenus,
   sqlite: sqliteMenus,
   mongodb: mongoMenus,

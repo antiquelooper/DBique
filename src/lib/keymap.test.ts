@@ -230,6 +230,7 @@ test("conflicts: same scope, and engine against Common, never engine against eng
   assert.deepEqual(ids("mysql.stop", "Ctrl+W"), ["common.closeTab"]);
   assert.deepEqual(ids("common.help", "Ctrl+Enter"), [
     "mysql.run",
+    "mariadb.run",
     "postgres.run",
     "sqlite.run",
     "mongodb.run",

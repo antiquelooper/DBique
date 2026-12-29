@@ -427,7 +427,7 @@ export function registerCompletion(
             ),
           };
         }
-        const dialect = target.kind;
+        const dialect = target.kind === "mariadb" ? "mysql" : target.kind;
         const ctx = sqlContext(text, offset, dialect);
         // A space asks only where a name is expected (after FROM, JOIN, USE …), not after every word.
         if (

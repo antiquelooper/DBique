@@ -7,7 +7,7 @@ import {
 } from "react";
 import { api } from "../../../lib/api";
 import type { PanelProps } from "../../../lib/host";
-import { useT } from "../../../lib/i18n";
+import { type TextKey, useT } from "../../../lib/i18n";
 import { pressed, shortcutFree, tip, useKeymap } from "../../../lib/keymap";
 import { confirmProduction } from "../../../lib/protect";
 import type {
@@ -28,6 +28,13 @@ import {
 import { ExactCount, panelStyle, useLoad } from "./common";
 import { fmtNumber } from "./format";
 import { ColumnsEditor, IndexesEditor, OptionsEditor } from "./TableEditor";
+
+/** What `TableDetails.kind` is called; anything else is a table. */
+const KIND_BADGE: Record<string, TextKey> = {
+  VIEW: "panels.table.badgeView",
+  SEQUENCE: "panels.table.badgeSequence",
+  "SYSTEM VERSIONED": "panels.table.badgeVersioned",
+};
 
 const rule = (onUpdate: string, onDelete: string) =>
   `ON UPDATE ${onUpdate} · ON DELETE ${onDelete}`;
@@ -175,14 +182,14 @@ export function TablePanel({
   useEffect(() => {
     if (!active || !editing || !dirty) return;
     const onKey = (e: KeyboardEvent) => {
-      if (shortcutFree(e) && pressed(e, "common.applyEdits", "mysql")) {
+      if (shortcutFree(e) && pressed(e, "common.applyEdits", conn.kind)) {
         e.preventDefault();
         void reviewRef.current();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, editing, dirty]);
+  }, [active, editing, dirty, conn.kind]);
 
   const changes = edit ? describeChanges(edit.state, edit.def) : [];
 
@@ -195,9 +202,7 @@ export function TablePanel({
           </span>
           {data && (
             <span className="my-badge">
-              {data.kind === "VIEW"
-                ? t("panels.table.badgeView")
-                : t("panels.table.badgeTable")}
+              {t(KIND_BADGE[data.kind] ?? "panels.table.badgeTable")}
             </span>
           )}
           {editing && (
@@ -222,7 +227,7 @@ export function TablePanel({
           >
             {t("common.refresh")}
           </button>
-          {data && data.kind !== "VIEW" && !editing && (
+          {data?.kind === "BASE TABLE" && !editing && (
             <button
               type="button"
               className="btn compact ghost"

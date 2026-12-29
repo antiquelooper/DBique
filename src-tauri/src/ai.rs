@@ -36,6 +36,13 @@ const SCHEMA_TTL: Duration = Duration::from_secs(120);
 pub fn system_prompt(kind: Kind, database: Option<&str>, schema: &str) -> String {
     let (engine, tag, format) = match kind {
         Kind::Mysql => ("MySQL 8", "sql", "Write MySQL 8 SQL."),
+        Kind::Mariadb => (
+            "MariaDB",
+            "sql",
+            "Write MariaDB SQL, which is not MySQL 8's everywhere: read JSON with JSON_VALUE() and \
+             JSON_EXTRACT(), not -> or ->>. Sequences (NEXTVAL(name)), INSERT and DELETE with \
+             RETURNING, and FOR SYSTEM_TIME on system-versioned tables are there to use.",
+        ),
         Kind::Postgres => (
             "PostgreSQL",
             "sql",
@@ -659,6 +666,7 @@ mod tests {
             "app.users(id bigint, name varchar(50))\n",
         );
         assert!(p.contains("MySQL 8"));
+        assert!(system_prompt(Kind::Mariadb, None, "").contains("a MariaDB connection"));
         assert!(p.contains("tagged sql"));
         assert!(p.contains("Current database: app"));
         assert!(p.contains("Schema:\napp.users(id bigint, name varchar(50))\n"));

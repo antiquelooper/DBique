@@ -192,7 +192,7 @@ impl Session {
     /// Connects and pings, so a returned session is known to work.
     pub async fn connect(conn: &Connection, password: Option<&str>) -> Result<Self> {
         match conn.kind {
-            Kind::Mysql => mysql::connect(conn, password).await.map(Self::MySql),
+            Kind::Mysql | Kind::Mariadb => mysql::connect(conn, password).await.map(Self::MySql),
             Kind::Postgres => postgres::connect(conn, password).await.map(Self::Postgres),
             Kind::Mongodb => mongo::connect(conn, password, None).await.map(Self::Mongo),
             Kind::Redis => redis::connect(conn, password).await.map(Self::Redis),

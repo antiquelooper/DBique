@@ -1,6 +1,12 @@
 // TS mirrors of the Rust IPC types (serde camelCase). Change both sides in the same commit.
 
-export type Kind = "mysql" | "mongodb" | "redis" | "sqlite" | "postgres";
+export type Kind =
+  | "mysql"
+  | "mariadb"
+  | "mongodb"
+  | "redis"
+  | "sqlite"
+  | "postgres";
 
 export interface Folder {
   /** Empty string = new folder; the backend assigns a UUID. */
@@ -171,7 +177,7 @@ export interface ObjectNode {
   kind: ObjectKind;
   /** True when the node has no children (tables, collections, keys). */
   leaf: boolean;
-  /** MySQL and SQLite: "view" for a view; PostgreSQL also "matview" and "foreign" (foreign table). Redis: a key's type ("hash", "ReJSON-RL", …) or a database's key count. */
+  /** MySQL and SQLite: "view" for a view, "sequence" for a MariaDB sequence; PostgreSQL also "matview" and "foreign" (foreign table). Redis: a key's type ("hash", "ReJSON-RL", …) or a database's key count. */
   meta: string | null;
 }
 
@@ -286,6 +292,8 @@ export interface DumpOptions {
 /** A base table of the Dump dialog's list; rows and bytes are the server's estimates. */
 export interface DumpTable {
   name: string;
+  /** Keeps a history the dump leaves out (MariaDB only). */
+  versioned: boolean;
   rows: number;
   bytes: number;
 }
@@ -305,6 +313,8 @@ export interface DumpReport {
   path: string;
   tables: number;
   views: number;
+  /** MariaDB only. */
+  sequences: number;
   triggers: number;
   /** Procedures and functions. */
   routines: number;
@@ -581,7 +591,7 @@ export interface IndexDetail {
 export interface TableDetails {
   schema: string;
   name: string;
-  /** "BASE TABLE" or "VIEW". */
+  /** "BASE TABLE", "VIEW", or MariaDB's "SEQUENCE" and "SYSTEM VERSIONED". */
   kind: string;
   engine: string | null;
   collation: string | null;
@@ -839,6 +849,8 @@ export interface MysqlSchemaDefs {
   tables: MysqlTableSchema[];
   /** In creation order. */
   views: MysqlViewSchema[];
+  /** MariaDB only. */
+  sequences: { name: string; createSql: string }[];
   skipped: MysqlSkippedTable[];
   /** The server's collations, lower-cased; empty when unknown. */
   collations: string[];
@@ -865,7 +877,7 @@ export interface MysqlSyncOptions {
 export interface MysqlSyncItem {
   /** Stable across plans of the same two sides. */
   id: string;
-  /** The table or view it belongs to. */
+  /** The table, view or sequence it belongs to. */
   table: string;
   view: boolean;
   kind: "create" | "drop" | "alter" | "replace";

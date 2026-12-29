@@ -7,7 +7,7 @@ import { ErrorBox, Modal } from "../../Modal";
 import { type Side, sideLabel } from "./schemaSide";
 
 /**
- * Picks what to compare `source` with: any connection of its engine (MySQL, SQLite) and one of
+ * Picks what to compare `source` with: any connection of its engine (MySQL with MariaDB, SQLite) and one of
  * its databases, and for a MySQL table (or view) source one of that database's tables and views
  * too.
  */

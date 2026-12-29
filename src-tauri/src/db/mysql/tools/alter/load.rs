@@ -11,6 +11,7 @@ use super::{
     base_of, invalid, is_time_fn, refuse_system, unescape_catalog,
 };
 use crate::db::mysql::tools::fresh_stats;
+use crate::db::mysql::tools::sync::unqualify;
 use crate::db::mysql::{MariaDefault, exec_row, exec_rows, get_conn, is_mariadb, mariadb_default};
 use crate::error::{AppError, Result};
 
@@ -70,8 +71,15 @@ fn column_from_row(row: ColumnRow, mariadb: bool) -> ColumnDef {
     }
 }
 
-/// (name, engine, collation, comment, next AUTO_INCREMENT) of a table.
-type TableRow = (String, Option<String>, Option<String>, String, Option<u64>);
+/// (name, type, engine, collation, comment, next AUTO_INCREMENT) of a table.
+type TableRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    Option<u64>,
+);
 
 /// A row of STATISTICS, its table first.
 type IndexRow = (
@@ -213,6 +221,9 @@ fn assemble(
             .into_iter()
             .map(|row| {
                 let mut column = column_from_row(row, mariadb);
+                if let ColumnDefault::Expr(expression) = &mut column.default {
+                    *expression = unqualify(expression, db);
+                }
                 column.srid = srids.and_then(|s| s.get(&column.name)).copied();
                 column
             })
@@ -221,6 +232,18 @@ fn assemble(
         indexes,
         options,
     })
+}
+
+/// Refuses what is no plain table, saying what it is.
+fn editable(db: &str, table: &str, table_type: &str) -> Result<()> {
+    let what = match table_type {
+        "BASE TABLE" => return Ok(()),
+        // An ALTER that does not mention the versioning could drop it from a column or lose history.
+        "SYSTEM VERSIONED" => "a system-versioned table; change it with ALTER TABLE in a query tab",
+        "SEQUENCE" => "a sequence, not a table",
+        _ => "a view; only tables can be edited",
+    };
+    Err(invalid(format!("{db}.{table} is {what}")))
 }
 
 /// Reads `db.table` from information_schema.
@@ -235,11 +258,7 @@ pub(super) async fn load(c: &mut Conn, db: &str, table: &str) -> Result<TableDef
         )
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Table {db}.{table} not found")))?;
-    if kind != "BASE TABLE" {
-        return Err(invalid(format!(
-            "{db}.{table} is a view; only tables can be edited"
-        )));
-    }
+    editable(db, table, &kind)?;
     let only = [table.to_string()];
     let columns = column_rows(c, db, Some(&only))
         .await?
@@ -263,8 +282,8 @@ pub(super) async fn load(c: &mut Conn, db: &str, table: &str) -> Result<TableDef
 
 /// Every base table of `db` (or just those of `names`) with its definition, in name order, read
 /// with one query per kind of catalog row instead of three per table. A table whose structure
-/// cannot be modeled (a primary key on a prefix) comes back as its error, not as a failure of the
-/// rest. The flag says whether the server keeps column SRIDs.
+/// cannot be modeled (a primary key on a prefix, a system-versioned table) comes back as its
+/// error, not as a failure of the rest. The flag says whether the server keeps column SRIDs.
 pub(in crate::db::mysql::tools) async fn load_many(
     c: &mut Conn,
     db: &str,
@@ -278,8 +297,9 @@ pub(in crate::db::mysql::tools) async fn load_many(
     let tables: Vec<TableRow> = exec_rows(
         c,
         format!(
-            "SELECT TABLE_NAME, ENGINE, TABLE_COLLATION, TABLE_COMMENT, AUTO_INCREMENT \
-             FROM information_schema.TABLES WHERE {filter} AND TABLE_TYPE = 'BASE TABLE' \
+            "SELECT TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_COLLATION, TABLE_COMMENT, \
+             AUTO_INCREMENT FROM information_schema.TABLES \
+             WHERE {filter} AND TABLE_TYPE NOT IN ('VIEW', 'SYSTEM VIEW', 'SEQUENCE') \
              ORDER BY TABLE_NAME"
         ),
         params,
@@ -297,7 +317,10 @@ pub(in crate::db::mysql::tools) async fn load_many(
     let srids = srid_columns(c, db, names, mariadb).await;
     let tables = tables
         .into_iter()
-        .map(|(name, engine, collation, comment, auto_increment)| {
+        .map(|(name, kind, engine, collation, comment, auto_increment)| {
+            if let Err(e) = editable(db, &name, &kind) {
+                return (name, Err(e));
+            }
             let options = TableOptions {
                 engine,
                 collation,

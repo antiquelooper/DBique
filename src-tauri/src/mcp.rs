@@ -141,7 +141,7 @@ const SQLITE_TOOLS: [Tool; 4] = [
 
 fn tools(kind: Kind) -> &'static [Tool] {
     match kind {
-        Kind::Mysql => &MYSQL_TOOLS,
+        Kind::Mysql | Kind::Mariadb => &MYSQL_TOOLS,
         Kind::Postgres => &POSTGRES_TOOLS,
         Kind::Mongodb => &MONGO_TOOLS,
         Kind::Redis => &REDIS_TOOLS,
@@ -278,6 +278,7 @@ impl Server {
             .unwrap_or(PROTOCOL_VERSIONS[0]);
         let engine = match self.conn.kind {
             Kind::Mysql => "MySQL",
+            Kind::Mariadb => "MariaDB",
             Kind::Postgres => "PostgreSQL",
             Kind::Mongodb => "MongoDB",
             Kind::Redis => "Redis",

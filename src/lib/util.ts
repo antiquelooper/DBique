@@ -71,7 +71,8 @@ export function redisArg(key: string): string {
 /** Read-only: double-clicking a tree leaf runs it right away. */
 export function starterQuery(kind: Kind, node: ObjectNode): string {
   switch (kind) {
-    case "mysql": {
+    case "mysql":
+    case "mariadb": {
       const db = node.path.length > 1 ? `${mysqlIdent(node.path[0])}.` : "";
       return `SELECT * FROM ${db}${mysqlIdent(node.name)} LIMIT 100;`;
     }
@@ -109,8 +110,12 @@ export function starterQuery(kind: Kind, node: ObjectNode): string {
   }
 }
 
+/** The engine whose tools and editor a connection uses: MariaDB shares MySQL's, and the two can be compared with each other. */
+export const engineOf = (kind: Kind) => (kind === "mariadb" ? "mysql" : kind);
+
 export const DEFAULT_PORT: Record<Kind, number> = {
   mysql: 3306,
+  mariadb: 3306,
   postgres: 5432,
   sqlite: 0,
   mongodb: 27017,
@@ -119,6 +124,7 @@ export const DEFAULT_PORT: Record<Kind, number> = {
 
 export const KIND_LABEL: Record<Kind, string> = {
   mysql: "MySQL",
+  mariadb: "MariaDB",
   postgres: "PostgreSQL",
   sqlite: "SQLite",
   mongodb: "MongoDB",

@@ -120,10 +120,12 @@ mod tests {
                 create_sql: String::new(),
             }],
             views: Vec::new(),
+            sequences: Vec::new(),
             skipped: Vec::new(),
             collations: Vec::new(),
             srids: false,
             desc_indexes: false,
+            sequences_known: false,
         }
     }
 

@@ -3,6 +3,7 @@ import type { Host, PromptField } from "../../lib/host";
 import { locale, type TextKey, t } from "../../lib/i18n";
 import { confirmAction } from "../../lib/protect";
 import type { Connection } from "../../lib/types";
+import { engineOf } from "../../lib/util";
 import { matchColumn } from "./importMapping";
 
 /** What a delimiter looks like in a sentence. */
@@ -109,7 +110,7 @@ export async function importCsv(
     title: t("menus.importConfirmTitle"),
     // MySQL's text adds that a non-InnoDB table cannot roll back.
     message: t(
-      conn.kind === "mysql"
+      engineOf(conn.kind) === "mysql"
         ? "menus.importConfirmText"
         : "pgtransfer.importConfirmText",
       { file: pick.fileName, name },

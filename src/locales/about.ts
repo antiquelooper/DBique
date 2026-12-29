@@ -2,7 +2,7 @@
 export const en = {
   "about.title": "About",
   "about.tagline":
-    "Desktop client for MySQL, PostgreSQL, SQLite, MongoDB and Redis",
+    "Desktop client for MySQL, MariaDB, PostgreSQL, SQLite, MongoDB and Redis",
   "about.beta": "Beta",
   "about.updates": "Updates",
   "about.status": "Status",
@@ -35,7 +35,7 @@ export const en = {
 export const ko: Record<keyof typeof en, string> = {
   "about.title": "정보",
   "about.tagline":
-    "MySQL, PostgreSQL, SQLite, MongoDB, Redis 데스크톱 클라이언트",
+    "MySQL, MariaDB, PostgreSQL, SQLite, MongoDB, Redis 데스크톱 클라이언트",
   "about.beta": "베타",
   "about.updates": "업데이트",
   "about.status": "상태",

@@ -66,7 +66,7 @@ One font name for the whole app; sizes (9px ~ 32px) are set per area.
 
 ## Keyboard section
 
-Change shortcuts per action. Changes apply and are saved immediately. The actions are split into **Common**, **MySQL**, **MongoDB**, and **Redis** tabs.
+Change shortcuts per action. Changes apply and are saved immediately. The actions are split into **Common** and one tab per engine (**MySQL**, **MariaDB**, **PostgreSQL**, **SQLite**, **MongoDB**, **Redis**). MariaDB, PostgreSQL, and SQLite have the same actions and default keys as MySQL.
 
 | Tab     | Where it works       | Actions (default keys)                                                                                                                                                                                               |
 | ------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
