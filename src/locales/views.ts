@@ -162,6 +162,9 @@ export const en = {
   "dump.selectNone": "Select none",
   "dump.tableMeta": "~{rows} rows · {size}",
   "dump.noTables": "No tables",
+  "dump.historyHint": "Not in the dump: the row history of {tables}.",
+  "dump.historyDropHint":
+    "Not in the dump: the row history of {tables}. Restoring over the original deletes that history.",
   "dump.partialHint":
     "Views excluded. Triggers follow their tables; procedures, functions and events cover the whole database.",
   "dump.dropIfExists": "Add DROP … IF EXISTS before each object",
@@ -371,6 +374,9 @@ export const ko: Record<keyof typeof en, string> = {
   "dump.selectNone": "선택 해제",
   "dump.tableMeta": "약 {rows}행 · {size}",
   "dump.noTables": "테이블 없음",
+  "dump.historyHint": "덤프에 들어가지 않음: {tables}의 변경 이력.",
+  "dump.historyDropHint":
+    "덤프에 들어가지 않음: {tables}의 변경 이력. 원본에 복원하면 남아 있던 이력도 지워집니다.",
   "dump.partialHint":
     "뷰는 제외합니다. 트리거는 선택한 테이블 것만, 프로시저·함수·이벤트는 데이터베이스 전체를 넣습니다.",
   "dump.dropIfExists": "각 객체 앞에 DROP … IF EXISTS 추가",

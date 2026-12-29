@@ -5,14 +5,16 @@ use std::collections::HashMap;
 
 use mysql_async::Pool;
 
-use super::{ForeignKeyDef, SchemaDefs, Skipped, TableSchema, ViewSchema, unqualify};
+use super::{
+    ForeignKeyDef, SchemaDefs, SequenceSchema, Skipped, TableSchema, ViewSchema, unqualify,
+};
 use crate::db::mysql::dump::{
     SCHEMA_OBJECT_LIMIT, order_views, show_create, strip_auto_increment, strip_definer,
     view_dependencies,
 };
 use crate::db::mysql::tools::alter;
 use crate::db::mysql::tools::{FK_COLUMNS, FkRow};
-use crate::db::mysql::{exec_rows, get_conn, keeps_desc_indexes, use_db};
+use crate::db::mysql::{exec_rows, get_conn, is_mariadb, keeps_desc_indexes, use_db};
 use crate::error::{AppError, Result};
 
 /// (table, constraint, columns…) rows of every foreign key in the scope, grouped by table.
@@ -83,6 +85,8 @@ pub async fn schema_defs(
             }
         }
     }
+    let (sequences, listed): (Vec<_>, Vec<_>) =
+        listed.into_iter().partition(|(_, kind)| kind == "SEQUENCE");
     let (views, tables): (Vec<_>, Vec<_>) = listed
         .into_iter()
         .filter(|(name, _)| only.is_none_or(|o| o.contains(name)))
@@ -120,6 +124,17 @@ pub async fn schema_defs(
                 reason: e.to_string(),
             }),
         }
+    }
+
+    let mut sequence_defs = Vec::new();
+    for (name, _) in sequences {
+        // A pair of tables only asks which sequences there are.
+        let create_sql = if only.is_none() {
+            show_create(&mut c, "SEQUENCE", db, &name).await?
+        } else {
+            String::new()
+        };
+        sequence_defs.push(SequenceSchema { name, create_sql });
     }
 
     let mut definitions = Vec::new();
@@ -160,9 +175,11 @@ pub async fn schema_defs(
         database: db.to_string(),
         tables,
         views,
+        sequences: sequence_defs,
         skipped,
         collations,
         srids,
         desc_indexes: keeps_desc_indexes(&mut c).await?,
+        sequences_known: is_mariadb(&mut c).await?,
     })
 }

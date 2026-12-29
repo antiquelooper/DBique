@@ -286,6 +286,8 @@ export interface DumpOptions {
 /** A base table of the Dump dialog's list; rows and bytes are the server's estimates. */
 export interface DumpTable {
   name: string;
+  /** Keeps a history the dump leaves out (MariaDB only). */
+  versioned: boolean;
   rows: number;
   bytes: number;
 }
@@ -841,6 +843,8 @@ export interface MysqlSchemaDefs {
   tables: MysqlTableSchema[];
   /** In creation order. */
   views: MysqlViewSchema[];
+  /** MariaDB only. */
+  sequences: { name: string; createSql: string }[];
   skipped: MysqlSkippedTable[];
   /** The server's collations, lower-cased; empty when unknown. */
   collations: string[];
@@ -867,7 +871,7 @@ export interface MysqlSyncOptions {
 export interface MysqlSyncItem {
   /** Stable across plans of the same two sides. */
   id: string;
-  /** The table or view it belongs to. */
+  /** The table, view or sequence it belongs to. */
   table: string;
   view: boolean;
   kind: "create" | "drop" | "alter" | "replace";

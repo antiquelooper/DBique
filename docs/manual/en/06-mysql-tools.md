@@ -118,7 +118,7 @@ On failure, the partially written file is deleted.
 Triggers, routines, and events are written with the `sql_mode` at creation (and `time_zone` for events); `DEFINER` is omitted.
 
 - With **Selected tables**, only the chosen tables and their triggers are included. **Views are not included**, and routines and events are included for the whole database regardless of the selection (if turned on).
-- MariaDB sequences are written before the tables, with their next number. With **Selected tables** they are left out, like views. A system-versioned table is written with its **current rows only**, without the history.
+- MariaDB sequences are written before the tables, with their next number. With **Selected tables** they are left out, like views. A system-versioned table is written with its **current rows only**, without the history; the Dump dialog says so in red when there is one. Restoring a file with `DROP` over the original **deletes the history it still had.** To back up the history too, use `mariadb-dump --dump-history` (10.11 or later).
 - A file made with the default options has no `CREATE DATABASE`, because you choose the target when restoring.
 - Data is consistent as of one point in time (InnoDB) and tables are not locked. Even a large database does not use much memory.
 - The account must be able to read the tables. Without permission to read routine, event, or trigger definitions (`SHOW_ROUTINE`, `EVENT`, `TRIGGER`, …), it fails on those objects; turn those options off if you do not need them.
@@ -211,7 +211,7 @@ If a table has a column only in A and a column only in B, one may be the same co
 
 ### The generated SQL
 
-- Statements are ordered so they can run: views to drop → disconnect foreign keys → tables to drop → one `ALTER TABLE` per table (chosen changes only) → new tables → reattach foreign keys → views (`CREATE OR REPLACE VIEW`). New tables and views come from A's `SHOW CREATE`, with B's database name and without the `AUTO_INCREMENT` counter.
+- Statements are ordered so they can run: new sequences (MariaDB) → views to drop → disconnect foreign keys → tables to drop → one `ALTER TABLE` per table (chosen changes only) → new tables → reattach foreign keys → views (`CREATE OR REPLACE VIEW`). New tables and views come from A's `SHOW CREATE`, with B's database name and without the `AUTO_INCREMENT` counter.
 - A foreign key using a column whose type changes is blocked by the server, so a separate **REBUILD** (detach and reattach) item appears.
 - Tables whose foreign keys point at each other (a cycle) are wrapped in `SET FOREIGN_KEY_CHECKS = 0;` and `= 1;`.
 - Warnings are `-- WARNING: …` comments at the top (columns and tables dropped, shrinking types, engine changes, …). Tables left out because they could not be read (a primary key on a prefix or an expression) are reported as `Table … was left out: …`; with no items then, you get `Nothing else to sync`.
@@ -219,7 +219,8 @@ If a table has a column only in A and a column only in B, one may be the same co
 - A spatial column's `SRID` is synced too. If B is MySQL 5.7, SRIDs are left out with a note.
 - An index column's `DESC` is synced too. MySQL 5.7 and MariaDB before 10.8 cannot store it, so on such a B the index is made ascending with a note.
 - Between servers of different versions (say A on MySQL 8.x, B on 5.7), existing tables and columns that use a collation B lacks (`utf8mb4_0900_ai_ci`, …) keep B's collation, reported as `Table …: B has no collation …`. A new table or view using such a collation would be refused by the server, so its item **starts out off** with the reason. If you need it, fix it with **Open in query tab** and run it there.
-- MariaDB sequences and system-versioned tables are not synced, reported as `Table … was left out`. If a new table uses a sequence, create the sequence in B first.
+- A MariaDB sequence is created only if B lacks it, before the tables. It begins at its **start value**, not where A has got to, so if you copy A's rows over, set it with `SETVAL`. A sequence with other settings, or only in B, is left as it is with a note. Comparing a single table creates none, and says which sequence B lacks.
+- MariaDB system-versioned tables are not synced, reported as `Table … was left out`.
 - In a view's body, A's database name becomes B's only where a backticked name is followed by `.`; strings and comments stay as they are.
 
 Good to know:

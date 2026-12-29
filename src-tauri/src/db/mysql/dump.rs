@@ -155,6 +155,8 @@ pub struct DumpReport {
 #[serde(rename_all = "camelCase")]
 pub struct DumpTable {
     pub name: String,
+    /// Keeps a history the dump leaves out (MariaDB only).
+    pub versioned: bool,
     pub rows: u64,
     pub bytes: u64,
 }
@@ -264,12 +266,17 @@ impl Picks {
     }
 }
 
+/// `TABLE_TYPE` of a MariaDB table that keeps its old rows. A dump holds only the current ones.
+const VERSIONED: &str = "SYSTEM VERSIONED";
+
 /// What `information_schema.TABLES` lists of a database, each kind in name order.
 #[derive(Default)]
 struct Names {
     /// MariaDB only.
     sequences: Vec<String>,
     tables: Vec<String>,
+    /// Which of `tables` are system-versioned (MariaDB only).
+    versioned: HashSet<String>,
     views: Vec<String>,
 }
 
@@ -286,6 +293,10 @@ async fn list_names(c: &mut Conn, db: &str) -> Result<Names> {
         match kind.as_str() {
             "VIEW" => names.views.push(name),
             "SEQUENCE" => names.sequences.push(name),
+            VERSIONED => {
+                names.versioned.insert(name.clone());
+                names.tables.push(name);
+            }
             _ => names.tables.push(name),
         }
     }
@@ -387,8 +398,9 @@ pub async fn dump_plan(pool: &Pool, db: &str) -> Result<DumpPlan> {
     let tables = rows
         .into_iter()
         .filter(|row| !matches!(row.1.as_str(), "VIEW" | "SEQUENCE"))
-        .map(|(name, _, rows, data, index)| DumpTable {
+        .map(|(name, kind, rows, data, index)| DumpTable {
             name,
+            versioned: kind == VERSIONED,
             rows: rows.unwrap_or(0),
             bytes: data.unwrap_or(0) + index.unwrap_or(0),
         })
@@ -495,6 +507,7 @@ fn select_objects(mut names: Names, options: &DumpOptions) -> Result<Names> {
     }
     Ok(Names {
         tables,
+        versioned: names.versioned,
         ..Names::default()
     })
 }
@@ -554,6 +567,13 @@ async fn write_dump(
     for table in &plan.tables {
         // `KILL QUERY` stops the table being read; this stops a cancel that came between two.
         job.check()?;
+        if options.data() && plan.versioned.contains(table) {
+            put(
+                &mut w,
+                "-- System-versioned: this file has the current rows only, not their history.\n",
+            )
+            .await?;
+        }
         report.rows += dump_table(c, db, table, options, &mut w).await?;
     }
     if options.structure() {
@@ -1222,6 +1242,7 @@ mod tests {
                 Names {
                     sequences: names(&["s"]),
                     tables: names(&["a", "b", "c"]),
+                    versioned: HashSet::new(),
                     views: names(&["v"]),
                 },
                 &DumpOptions {

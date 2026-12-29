@@ -282,8 +282,8 @@ pub(super) async fn load(c: &mut Conn, db: &str, table: &str) -> Result<TableDef
 
 /// Every base table of `db` (or just those of `names`) with its definition, in name order, read
 /// with one query per kind of catalog row instead of three per table. A table whose structure
-/// cannot be modeled (a primary key on a prefix, a sequence) comes back as its error, not as a
-/// failure of the rest. The flag says whether the server keeps column SRIDs.
+/// cannot be modeled (a primary key on a prefix, a system-versioned table) comes back as its
+/// error, not as a failure of the rest. The flag says whether the server keeps column SRIDs.
 pub(in crate::db::mysql::tools) async fn load_many(
     c: &mut Conn,
     db: &str,
@@ -299,7 +299,8 @@ pub(in crate::db::mysql::tools) async fn load_many(
         format!(
             "SELECT TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_COLLATION, TABLE_COMMENT, \
              AUTO_INCREMENT FROM information_schema.TABLES \
-             WHERE {filter} AND TABLE_TYPE NOT IN ('VIEW', 'SYSTEM VIEW') ORDER BY TABLE_NAME"
+             WHERE {filter} AND TABLE_TYPE NOT IN ('VIEW', 'SYSTEM VIEW', 'SEQUENCE') \
+             ORDER BY TABLE_NAME"
         ),
         params,
     )

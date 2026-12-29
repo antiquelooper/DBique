@@ -12,6 +12,7 @@ use dbique_lib::db::mysql::dump::{dump, dump_plan, restore, schema_ddl};
 use dbique_lib::db::mysql::exec::Job;
 use dbique_lib::db::mysql::schema_names;
 use dbique_lib::db::mysql::tools::alter::{self, ColumnDefault};
+use dbique_lib::db::mysql::tools::edit::{RowEdit, apply};
 use dbique_lib::db::mysql::tools::sync::{self, SchemaDefs, SyncOptions};
 use dbique_lib::db::mysql::tools::{self as tools, Generate};
 use dbique_lib::db::mysql::{describe_table, list_databases, list_objects, list_tables};
@@ -555,14 +556,18 @@ async fn mariadb_sequences_and_versioned_tables_are_told_apart() {
         let refused = alter::load::table_def(pool, a, name).await.unwrap_err();
         assert!(refused.to_string().contains(what), "{refused}");
     }
-    // The sync leaves both out and says so.
+    // The sync leaves the versioned table out and says so.
     let defs = ctx.defs(a, true).await;
     let skipped: Vec<_> = defs.skipped.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(skipped, ["price", "z_seq"]);
+    assert_eq!(skipped, ["price"]);
 
     let plan = dump_plan(pool, a).await.unwrap();
-    let tables: Vec<_> = plan.tables.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(tables, ["a_uses", "price"]);
+    let tables: Vec<_> = plan
+        .tables
+        .iter()
+        .map(|t| (t.name.as_str(), t.versioned))
+        .collect();
+    assert_eq!(tables, [("a_uses", false), ("price", true)]);
     let file = std::env::temp_dir().join(format!("{a}.sql"));
     let report = dump(pool, a, &file).await.unwrap();
     assert_eq!((report.tables, report.sequences, report.rows), (2, 1, 2));
@@ -570,7 +575,11 @@ async fn mariadb_sequences_and_versioned_tables_are_told_apart() {
         .rows(&format!("SELECT next_not_cached_value FROM {a}.z_seq"))
         .await;
     restore(pool, b, &file).await.unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
     let _ = std::fs::remove_file(&file);
+    let note = "current rows only, not their history.\nDROP TABLE IF EXISTS `price`";
+    assert_eq!(text.matches(note).count(), 1, "{text}");
+    assert_eq!(text.matches("their history").count(), 1, "{text}");
     assert_eq!(
         ctx.rows(&format!("SELECT next_not_cached_value FROM {b}.z_seq"))
             .await,
@@ -588,18 +597,127 @@ async fn mariadb_sequences_and_versioned_tables_are_told_apart() {
         ctx.rows(&format!("SELECT id, amount FROM {a}.price")).await
     );
 
-    // A synced table takes its numbers from its own database too, and then nothing differs.
-    ctx.sql(b, "DROP TABLE a_uses").await;
+    // A synced table takes its numbers from its own database too, and then nothing differs. The
+    // sequence it needs comes along, from its start value.
+    ctx.many(b, &["DROP TABLE a_uses", "DROP SEQUENCE z_seq"])
+        .await;
     ctx.sync_b().await;
     assert_eq!(ctx.sync_b().await, Vec::<String>::new());
     ctx.sql(b, "INSERT INTO a_uses (note) VALUES ('synced')")
         .await;
+    assert_eq!(
+        ctx.rows(&format!("SELECT id FROM {b}.a_uses")).await,
+        [[Value::from(100)]]
+    );
     assert_eq!(
         ctx.rows(&format!("SELECT next_not_cached_value FROM {a}.z_seq"))
             .await,
         before
     );
     tools::drop_table(pool, b, "z_seq").await.unwrap();
+    ctx.done().await;
+}
+
+/// Period columns of the user's own and history partitions, and what a pair of tables says about a
+/// sequence B lacks.
+#[tokio::test]
+async fn mariadb_partitioned_history_dumps_and_a_table_pair_names_its_sequence() {
+    let Some(ctx) = Ctx::new("history").await else {
+        return;
+    };
+    let (pool, a, b) = (ctx.pool(), ctx.a.as_str(), ctx.b.as_str());
+    ctx.many(
+        a,
+        &[
+            "CREATE TABLE audited (id INT PRIMARY KEY, amount INT, \
+             since TIMESTAMP(6) GENERATED ALWAYS AS ROW START, \
+             until TIMESTAMP(6) GENERATED ALWAYS AS ROW END, \
+             PERIOD FOR SYSTEM_TIME (since, until)) WITH SYSTEM VERSIONING \
+             PARTITION BY SYSTEM_TIME (PARTITION old HISTORY, PARTITION cur CURRENT)",
+            "INSERT INTO audited (id, amount) VALUES (1, 10), (2, 20)",
+            "UPDATE audited SET amount = 11 WHERE id = 1",
+            "CREATE SEQUENCE s",
+            "CREATE TABLE n (id INT PRIMARY KEY DEFAULT NEXTVAL(s))",
+        ],
+    )
+    .await;
+    let file = std::env::temp_dir().join(format!("{a}.sql"));
+    dump(pool, a, &file).await.unwrap();
+    restore(pool, b, &file).await.unwrap();
+    let _ = std::fs::remove_file(&file);
+    let current = |db: &str| format!("SELECT id, amount FROM {db}.audited ORDER BY id");
+    assert_eq!(ctx.rows(&current(b)).await, ctx.rows(&current(a)).await);
+
+    ctx.many(
+        b,
+        &[
+            "DROP TABLE n",
+            "DROP SEQUENCE s",
+            "CREATE TABLE n (id INT PRIMARY KEY)",
+        ],
+    )
+    .await;
+    let only = ["n".to_string()];
+    let defs = async |db: &str| {
+        sync::load::schema_defs(pool, db, Some(&only), true)
+            .await
+            .unwrap()
+    };
+    let options = SyncOptions {
+        pair: Some(("n".into(), "n".into())),
+        ..SyncOptions::default()
+    };
+    let notes = sync::plan(&defs(a).await, &defs(b).await, &options)
+        .unwrap()
+        .notes;
+    assert!(
+        notes.len() == 1 && notes[0].contains("sequence s, which B lacks"),
+        "{notes:?}"
+    );
+    ctx.done().await;
+}
+
+/// UUID (10.7) and INET6 are types MySQL lacks: the grid must show their text and write it back,
+/// also as the key.
+#[tokio::test]
+async fn mariadb_uuid_and_inet_cells_are_shown_and_edited_as_text() {
+    let Some(ctx) = Ctx::new("types").await else {
+        return;
+    };
+    let (pool, a) = (ctx.pool(), ctx.a.as_str());
+    let version = ctx.rows("SELECT VERSION()").await;
+    let key_type = if version[0][0].as_str().unwrap().starts_with("10.6") {
+        "CHAR(36)"
+    } else {
+        "UUID"
+    };
+    let id = "123e4567-e89b-12d3-a456-426655440000";
+    ctx.many(
+        a,
+        &[
+            &format!("CREATE TABLE host (id {key_type} PRIMARY KEY, ip INET6, doc JSON)"),
+            &format!("INSERT INTO host VALUES ('{id}', '::1', '{{\"a\": 1}}')"),
+        ],
+    )
+    .await;
+    let all = format!("SELECT * FROM {a}.host");
+    assert_eq!(
+        ctx.rows(&all).await,
+        [[Value::from(id), "::1".into(), "{\"a\": 1}".into()]]
+    );
+    let edits: Vec<RowEdit> = serde_json::from_value(serde_json::json!([{
+        "key": [{ "column": "id", "kind": "text", "value": id }],
+        "set": [
+            { "column": "ip", "kind": "text", "value": "2001:db8::2" },
+            { "column": "doc", "kind": "text", "value": "{\"a\": 2}" },
+        ],
+    }]))
+    .unwrap();
+    assert_eq!(apply(pool, a, "host", &edits).await.unwrap().updated, 1);
+    assert_eq!(
+        ctx.rows(&all).await,
+        [[Value::from(id), "2001:db8::2".into(), "{\"a\": 2}".into()]]
+    );
     ctx.done().await;
 }
 

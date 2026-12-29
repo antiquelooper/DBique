@@ -88,6 +88,9 @@ export function MysqlDumpDialog({
   const structure = options.content !== "data";
   const data = options.content !== "structure";
   const blocked = !plan || (!allTables && picked.size === 0);
+  const versioned = (plan?.tables ?? [])
+    .filter((t) => t.versioned && (allTables || picked.has(t.name)))
+    .map((t) => t.name);
   const toggle = (name: string) =>
     setPicked((p) => {
       const next = new Set(p);
@@ -194,6 +197,20 @@ export function MysqlDumpDialog({
         </div>
       )}
       {!allTables && <p className="hint">{tr("dump.partialHint")}</p>}
+      {data && versioned.length > 0 && (
+        <p className="hint danger" role="status">
+          {tr(
+            structure && options.dropObjects
+              ? "dump.historyDropHint"
+              : "dump.historyHint",
+            {
+              tables:
+                versioned.slice(0, 5).join(", ") +
+                (versioned.length > 5 ? ", …" : ""),
+            },
+          )}
+        </p>
+      )}
       <label className="check">
         <input
           type="checkbox"
