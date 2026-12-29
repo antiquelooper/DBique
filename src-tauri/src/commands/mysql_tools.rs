@@ -10,6 +10,7 @@ use crate::AppState;
 use crate::db::mysql::tools::alter::apply::AlterPreview;
 use crate::db::mysql::tools::alter::{self, TableDef};
 use crate::db::mysql::tools::edit::{self, EditReport, RowEdit};
+use crate::db::mysql::tools::mariadb::{self, NewSequence};
 use crate::db::mysql::tools::query_export;
 use crate::db::mysql::tools::sql::{Condition, RowColumn, Statement};
 use crate::db::mysql::tools::sync::apply::SyncReport;
@@ -183,6 +184,32 @@ pub async fn mysql_generate(
     required(&database, "Database")?;
     required(&table, "Table")?;
     mysql_tools::generate(&pool(&state, &id).await?, &database, &table, what).await
+}
+
+#[tauri::command]
+pub async fn mariadb_create_sequence(
+    state: State<'_, AppState>,
+    id: String,
+    database: String,
+    sequence: NewSequence,
+) -> Result<()> {
+    state.writable(&id)?;
+    required(&database, "Database")?;
+    mariadb::create_sequence(&pool(&state, &id).await?, &database, &sequence).await
+}
+
+#[tauri::command]
+pub async fn mariadb_restart_sequence(
+    state: State<'_, AppState>,
+    id: String,
+    database: String,
+    name: String,
+    next: String,
+) -> Result<()> {
+    state.writable(&id)?;
+    required(&database, "Database")?;
+    required(&name, "Sequence")?;
+    mariadb::restart_sequence(&pool(&state, &id).await?, &database, &name, &next).await
 }
 
 #[tauri::command]

@@ -14,7 +14,7 @@ use dbique_lib::db::mysql::schema_names;
 use dbique_lib::db::mysql::tools::alter::{self, ColumnDefault};
 use dbique_lib::db::mysql::tools::edit::{RowEdit, apply};
 use dbique_lib::db::mysql::tools::sync::{self, SchemaDefs, SyncOptions};
-use dbique_lib::db::mysql::tools::{self as tools, Generate};
+use dbique_lib::db::mysql::tools::{self as tools, Generate, mariadb};
 use dbique_lib::db::mysql::{describe_table, list_databases, list_objects, list_tables};
 use dbique_lib::db::{QueryResult, Session};
 use dbique_lib::store::{Connection, Kind};
@@ -1030,5 +1030,26 @@ async fn mariadb_roles_show_their_grants() {
     assert!(shown.grants.iter().any(|g| g.contains("SELECT")));
     assert!(shown.script.contains("CREATE ROLE `it_mariadb_reader`;"));
     ctx.sql("mysql", "DROP ROLE it_mariadb_reader").await;
+    ctx.done().await;
+}
+
+#[tokio::test]
+async fn mariadb_sequences_are_made_and_restarted() {
+    let Some(ctx) = Ctx::new("numbers").await else {
+        return;
+    };
+    let (pool, a) = (ctx.pool(), ctx.a.as_str());
+    let sequence = mariadb::NewSequence {
+        name: "s".into(),
+        start: "5".into(),
+        increment: "2".into(),
+        ..Default::default()
+    };
+    mariadb::create_sequence(pool, a, &sequence).await.unwrap();
+    let next = async || ctx.sql(a, "SELECT NEXTVAL(s) AS n").await.rows[0][0].clone();
+    assert_eq!(next().await, 5);
+    assert_eq!(next().await, 7);
+    mariadb::restart_sequence(pool, a, "s", "3").await.unwrap();
+    assert_eq!(next().await, 3);
     ctx.done().await;
 }

@@ -72,6 +72,7 @@ import type {
   MysqlSyncPlan,
   MysqlSyncReport,
   MysqlTableDef,
+  NewSequence,
   ObjectNode,
   PgActivity,
   PgDatabaseSizes,
@@ -1114,6 +1115,18 @@ export const api = {
     table: string,
     what: SqlTemplate,
   ) => invoke<string>("mysql_generate", { id, database, table, what }),
+  mariadbCreateSequence: (
+    id: string,
+    database: string,
+    sequence: NewSequence,
+  ) => invoke<void>("mariadb_create_sequence", { id, database, sequence }),
+  /** Makes `next` the number the sequence gives next. */
+  mariadbRestartSequence: (
+    id: string,
+    database: string,
+    name: string,
+    next: string,
+  ) => invoke<void>("mariadb_restart_sequence", { id, database, name, next }),
   mysqlTableDetails: (id: string, database: string, table: string) =>
     invoke<TableDetails>("mysql_table_details", { id, database, table }),
   mysqlTableKeys: (id: string, database: string, table: string) =>

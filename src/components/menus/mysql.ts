@@ -16,7 +16,7 @@ import { mysqlGridMenu } from "./mysql-grid";
 import { importCsv } from "./mysql-import";
 
 /** The server's own schemas; tables cannot be created in them. */
-const SYSTEM_SCHEMAS = [
+export const SYSTEM_SCHEMAS = [
   "mysql",
   "sys",
   "information_schema",

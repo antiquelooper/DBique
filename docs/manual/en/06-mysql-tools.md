@@ -1,6 +1,6 @@
 # MySQL and MariaDB tools
 
-Right-click a MySQL or MariaDB connection, database, table, or result grid to use these tools. Both engines have the same ones, and their schemas can be compared and synced with each other. MariaDB is tested on 10.6, 10.11, 11.4, and 12.3.
+Right-click a MySQL or MariaDB connection, database, table, or result grid to use these tools. Both engines have nearly the same ones ([tools only MariaDB has](#tools-only-mariadb-has)), and their schemas can be compared and synced with each other. MariaDB is tested on 10.6, 10.11, 11.4, and 12.3.
 
 > **Safety note**
 >
@@ -357,6 +357,15 @@ Tables of `mysql`, `sys`, `information_schema` and `performance_schema` (the ser
 > **Warning**: **permanently deletes** the table (or view); for a table its data goes too. This cannot be undone.
 
 **Drop table…** (**Drop view…** for views) shows a confirmation dialog; the **Drop table** (**Drop view**) button turns on only after you **type the name**.
+
+## Tools only MariaDB has
+
+They appear when the connection is saved as **MariaDB**. If it is saved as MySQL, choose the MariaDB card in the connection's **Edit**.
+
+| Right-click | Menu                 | What it does                                                   |
+| ----------- | -------------------- | -------------------------------------------------------------- |
+| A database  | **Create sequence…** | Only the name is required; empty fields use the server default |
+| A sequence  | **Set next number…** | Can also go back. **Numbers already in use can come up again** |
 
 ## Result grid right-click menu
 
