@@ -1533,7 +1533,8 @@ export interface SchemaNames {
     name: string;
     /** PostgreSQL: the table's schema. */
     schema?: string;
-    kind: "table" | "view";
+    /** "sequence": MariaDB. */
+    kind: "table" | "view" | "sequence";
     columns: { name: string; type: string }[];
   }[];
   /** The database has more tables or columns than the caps (2000 tables, 50000 columns). */

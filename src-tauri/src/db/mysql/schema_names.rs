@@ -28,7 +28,7 @@ pub struct TableNames {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
     pub name: String,
-    /// `table` or `view`.
+    /// `table` or `view`; MariaDB also `sequence`.
     pub kind: &'static str,
     pub columns: Vec<ColumnName>,
 }
@@ -64,7 +64,11 @@ pub async fn mysql(pool: &Pool, db: &str) -> Result<SchemaNames> {
     while let Some(row) = result.next().await.map_err(AppError::query)? {
         let (table, kind, column, column_type): (String, String, Option<String>, Option<String>) =
             mysql_async::from_row_opt(row).map_err(AppError::query)?;
-        let kind = if kind == "VIEW" { "view" } else { "table" };
+        let kind = match kind.as_str() {
+            "VIEW" => "view",
+            "SEQUENCE" => "sequence",
+            _ => "table",
+        };
         let column = column
             .zip(column_type)
             .map(|(name, column_type)| ColumnName { name, column_type });

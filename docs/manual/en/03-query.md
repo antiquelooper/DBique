@@ -306,6 +306,7 @@ The editor suggests names from the schema. `Ctrl+Space` invokes it manually. Onl
 
 - To pick tables from another DB, write `db.` in front. Names with spaces, special characters, or reserved words are inserted in backticks.
 - No suggestions appear inside strings (`'…'`) or comments.
+- A MariaDB connection also suggests sequence names and MariaDB's own keywords and functions (`RETURNING`, `NEXTVAL`, `FOR SYSTEM_TIME`, …).
 
 ### MongoDB
 

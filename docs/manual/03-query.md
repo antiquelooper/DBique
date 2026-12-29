@@ -306,6 +306,7 @@ SET greeting "hello world"
 
 - 다른 DB의 테이블은 `db.`를 앞에 써서 고릅니다. 공백, 특수문자, 예약어 이름은 백틱으로 감싸 넣습니다.
 - 문자열(`'…'`)과 주석 안에서는 제안하지 않습니다.
+- MariaDB 커넥션에서는 시퀀스 이름과 MariaDB의 키워드·함수(`RETURNING`, `NEXTVAL`, `FOR SYSTEM_TIME` 등)도 제안합니다.
 
 ### MongoDB
 

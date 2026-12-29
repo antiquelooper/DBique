@@ -17,6 +17,8 @@ import {
   CURSOR_METHODS,
   DB_METHODS,
   FIELD_OPERATORS,
+  MARIADB_FUNCTIONS,
+  MARIADB_KEYWORDS,
   PG_FUNCTIONS,
   PG_KEYWORDS,
   PIPELINE_STAGES,
@@ -55,6 +57,11 @@ const WORDS: Record<
     functions: SQL_FUNCTIONS,
     reserved: reserved(SQL_KEYWORDS),
   },
+  mariadb: {
+    keywords: MARIADB_KEYWORDS,
+    functions: MARIADB_FUNCTIONS,
+    reserved: reserved(MARIADB_KEYWORDS),
+  },
   sqlite: {
     keywords: SQLITE_KEYWORDS,
     functions: SQLITE_FUNCTIONS,
@@ -84,7 +91,7 @@ function sqlName(name: string, open: string | null, dialect: SqlDialect) {
   ) {
     return name;
   }
-  const q = open ?? (dialect === "mysql" ? "`" : '"');
+  const q = open ?? (dialect === "mysql" || dialect === "mariadb" ? "`" : '"');
   const close = CLOSE[q];
   // `[…]` has no escape for `]`.
   return `${q}${q === "[" ? name : name.split(close).join(close + close)}${close}`;
@@ -225,14 +232,18 @@ async function sqlItems(
         ? pgTables(tables, schema, target.schema ?? undefined)
         : tables.map((table) => ({ table, names: [table.name] }))
     ).map(({ table, names }) =>
-      named(
-        names,
-        b.kind("Struct"),
-        t(table.kind === "view" ? "complete.view" : "complete.table"),
-        "0",
-      ),
+      named(names, b.kind("Struct"), t(`complete.${table.kind}`), "0"),
     );
   };
+  /** MariaDB: what NEXTVAL() and NEXT VALUE FOR take. */
+  const sequences = async (): Promise<Item[]> =>
+    home === null
+      ? []
+      : (await tablesOf(connId, home)).tables
+          .filter((table) => table.kind === "sequence")
+          .map((table) =>
+            named([table.name], b.kind("Struct"), t("complete.sequence"), "0"),
+          );
   const databases = async (): Promise<Item[]> =>
     (await databasesOf(connId)).map((name) =>
       named([name], b.kind("Module"), t("complete.database"), "1"),
@@ -274,7 +285,12 @@ async function sqlItems(
       const columns = await Promise.all(
         ctx.tables.map((t) => columnsOf(t, ctx.tables.length > 1)),
       );
-      return [...columns.flat(), ...keywords(), ...functions()];
+      return [
+        ...columns.flat(),
+        ...(dialect === "mariadb" ? await sequences() : []),
+        ...keywords(),
+        ...functions(),
+      ];
     }
     case "qualified": {
       const [first, second] = ctx.parts;
@@ -427,7 +443,7 @@ export function registerCompletion(
             ),
           };
         }
-        const dialect = target.kind === "mariadb" ? "mysql" : target.kind;
+        const dialect = target.kind;
         const ctx = sqlContext(text, offset, dialect);
         // A space asks only where a name is expected (after FROM, JOIN, USE …), not after every word.
         if (
