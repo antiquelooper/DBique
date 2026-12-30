@@ -20,7 +20,7 @@ export const AGENTS: {
   {
     id: "claude",
     name: "Claude",
-    command: "npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
+    command: "npx -y @agentclientprotocol/claude-agent-acp@0.120.1",
     signIn: "ai.signInClaude",
   },
   {
