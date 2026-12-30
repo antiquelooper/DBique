@@ -559,7 +559,7 @@ export function Workspace({
             }
           : { tab };
       closed.current = [kept, ...closed.current].slice(0, MAX_CLOSED);
-      forgetTab(tab.id);
+      forgetTab(tab);
     }
     update((s) =>
       remove(
@@ -571,12 +571,13 @@ export function Workspace({
   const closeTab = (id: string) => closeTabs([id]);
 
   /** Drops what the workspace keeps for a tab that goes away. A query left running in it would only hold its connection. */
-  const forgetTab = (id: string) => {
+  const forgetTab = ({ id, kind }: Tab) => {
     stop(id);
     endSession(id, false);
     forgetCli(id);
     // An editor disposes its own model; one never shown has only the model its text went into.
-    if (!editors.current.has(id)) dropQueryText(id);
+    // Query tabs only: other ids hold names (`user:1`) that Monaco refuses as a URI.
+    if (kind === "query" && !editors.current.has(id)) dropQueryText(id);
     dirty.current.delete(id);
     running.current.delete(id);
     refreshers.current.delete(id);
@@ -590,7 +591,7 @@ export function Workspace({
     const gone = live.current.tabs.filter(
       (t) => !tabConnIds(t).every((id) => ids.has(id)),
     );
-    for (const t of gone) forgetTab(t.id);
+    for (const t of gone) forgetTab(t);
     if (gone.length > 0) {
       update((s) =>
         remove(
