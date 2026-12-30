@@ -77,9 +77,11 @@ jobs:
   # Linux: .AppImage, .deb and .rpm, built on the oldest runner for the oldest glibc.
   # Every bundle also gets its updater artifact and .sig, signed with the key in the repository
   # secrets; the release gets latest.json, which installed apps read once it is published.
+  # Not on main: the pull request already built it, and a release builds the same commit from its tag.
   bundle:
     name: bundle (${{ matrix.os }})
     needs: check
+    if: github.ref != 'refs/heads/main'
     permissions:
       contents: write
     strategy:
